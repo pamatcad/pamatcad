@@ -19,6 +19,7 @@ export async function testSketchAppearance(page) {
       const { tool, viewport } = window.appearanceCheck, s = tool.sketch;
       const selected = await s.primitives.add("circle", { center: [-20, 0], diameter: 10 });
       const free = await s.primitives.add("line", { from: [-35, -25], to: [-22, -12] });
+      const construction = await s.primitives.add("line", { from: [-15, -24], to: [15, -24], construction: true });
       const partial = await s.primitives.add("line", { from: [-25, 15], to: [-10, 15] });
       await s.constraints.add("horizontal", { curves: partial.curves });
       const constrained = await s.primitives.add("circle", { center: [12, 0], diameter: 10 });
@@ -69,7 +70,7 @@ export async function testSketchAppearance(page) {
         const input = document.createElement(tag); document.body.append(input); input.focus();
         const outline = getComputedStyle(input).outlineStyle; input.remove(); return outline;
       });
-      window.appearanceCheck.refs = { selected, free, partial, constrained, fixed, dimension };
+      window.appearanceCheck.refs = { selected, free, partial, constrained, fixed, dimension, construction };
       return { initial, selection, themed, missingFreedom, formats, darkPixels, selectedPixel, field, focus, numeric: numeric.computed.value };
     });
     assert.deepEqual(result.initial, ["d55e00", "1565c0", "007c91", "000000", "7b3fb3"]);
@@ -82,6 +83,27 @@ export async function testSketchAppearance(page) {
     assert.ok(result.darkPixels > 20, "Dimension numerals have dark pixels on their white label background");
     assert.deepEqual(result.field, { text: "12.3457 mm", value: 12.345678901 });
     assert.deepEqual(result.focus, ["none", "none", "none"]);
+    const dotSpacing = await page.evaluate(() => {
+      const { viewport: v, refs, tool } = window.appearanceCheck;
+      const stroke = v.sketchDisplay.children.find(c => c.isLineSegments2 && c.userData.pick.id === refs.construction.curves[0].id);
+      const points = tool.proxy.curves.find(c => c.entity.id === refs.construction.curves[0].id).points;
+      const zoom = v.camera.zoom, ratio = v.renderer.getPixelRatio(), samples = [];
+      try {
+        for (const dpi of [1, 2]) for (const factor of [0.5, 1, 2]) {
+          v.renderer.setPixelRatio(dpi); v.camera.zoom = zoom * factor;
+          v.camera.updateProjectionMatrix(); v.renderFrame();
+          const ends = [points[0], points.at(-1)].map(p => v.camera.position.clone().fromArray(p).project(v.camera));
+          const pixels = Math.hypot((ends[1].x - ends[0].x) * v.host.clientWidth / 2, (ends[1].y - ends[0].y) * v.host.clientHeight / 2);
+          const length = Math.hypot(...points.at(-1).map((n, i) => n - points[0][i]));
+          samples.push([stroke.material.dashSize, stroke.material.gapSize].map(n => n / stroke.material.dashScale * pixels / length));
+        }
+      } finally {
+        v.renderer.setPixelRatio(ratio); v.camera.zoom = zoom;
+        v.camera.updateProjectionMatrix(); v.renderFrame();
+      }
+      return samples;
+    });
+    assert.ok(dotSpacing.every(([dash, gap]) => Math.abs(dash - 1) < 0.01 && Math.abs(gap - 3) < 0.01), "Construction dots stay 1 px with 3 px gaps across zoom and display density");
     await page.mouse.move(5, 5);
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-appearance.png" });
     await page.evaluate(() => {
@@ -376,32 +398,32 @@ export async function testConstraintRelations(page) {
     };
     let view = await select([refs.a.id]);
     assert.deepEqual(view.selected, [refs.a.id]);
-    for (const c of [refs.h, refs.equal, refs.parallel, refs.ab]) assert.equal(view.constraints[c.id], "#eaaf80");
+    for (const c of [refs.h, refs.equal, refs.parallel, refs.ab]) assert.equal(view.constraints[c.id], "#c47a42");
     for (const c of [refs.bc, refs.on]) assert.equal(view.constraints[c.id], "#65727b", "A line does not inherit constraints through another coincident point");
     assert.deepEqual(view.geometry[refs.a.id], { color: "d55e00", size: 2 });
-    assert.notEqual(view.geometry[refs.b.id].color, "eaaf80", "Selecting geometry only highlights its constraints");
+    assert.notEqual(view.geometry[refs.b.id].color, "c47a42", "Selecting geometry only highlights its constraints");
     view = await select([refs.a.points[1].id]);
-    assert.equal(view.constraints[refs.ab.id], "#eaaf80");
+    assert.equal(view.constraints[refs.ab.id], "#c47a42");
     for (const c of [refs.h, refs.equal, refs.parallel]) assert.equal(view.constraints[c.id], "#65727b", "Point selection does not inherit line constraints");
     for (const constraint of [refs.ab, refs.on]) {
       view = await select([constraint.id]); assert.deepEqual(view.selected, [constraint.id]);
       assert.equal(view.constraints[constraint.id], "#d55e00");
-      for (const line of [refs.a, refs.b, refs.c, refs.d]) assert.deepEqual(view.geometry[line.id], { color: "eaaf80", size: 1.5 });
-      for (const p of [refs.a.points[1], refs.b.points[0], refs.c.points[0]]) assert.deepEqual(view.geometry[p.id], { color: "eaaf80", size: 10.5 });
-      assert.notEqual(view.geometry[refs.first.id].color, "eaaf80");
+      for (const line of [refs.a, refs.b, refs.c, refs.d]) assert.deepEqual(view.geometry[line.id], { color: "c47a42", size: 1.5 });
+      for (const p of [refs.a.points[1], refs.b.points[0], refs.c.points[0]]) assert.deepEqual(view.geometry[p.id], { color: "c47a42", size: 10.5 });
+      assert.notEqual(view.geometry[refs.first.id].color, "c47a42");
     }
     view = await select([refs.equal.id]);
-    for (const line of [refs.a, refs.b]) assert.equal(view.geometry[line.id].color, "eaaf80");
-    for (const line of [refs.c, refs.d]) assert.notEqual(view.geometry[line.id].color, "eaaf80", "Ordinary constraint relations do not spread through coincidence");
+    for (const line of [refs.a, refs.b]) assert.equal(view.geometry[line.id].color, "c47a42");
+    for (const line of [refs.c, refs.d]) assert.notEqual(view.geometry[line.id].color, "c47a42", "Ordinary constraint relations do not spread through coincidence");
     view = await select([refs.ab.id, refs.a.id]);
     assert.deepEqual(view.geometry[refs.a.id], { color: "d55e00", size: 2 });
-    assert.equal(view.geometry[refs.b.id].color, "eaaf80");
+    assert.equal(view.geometry[refs.b.id].color, "c47a42");
     view = await select([refs.splineOn.id]);
-    for (const curve of [refs.first, refs.second, refs.support]) assert.deepEqual(view.geometry[curve.id], { color: "eaaf80", size: 1.5 });
+    for (const curve of [refs.first, refs.second, refs.support]) assert.deepEqual(view.geometry[curve.id], { color: "c47a42", size: 1.5 });
     await select([refs.ab.id]);
     await page.waitForFunction(() => [...window.relationCheck.tool.viewport.sketchDisplay.constraintSprites.values()].every(n => n.material.map.image.complete));
     await page.mouse.move(5, 5); await page.screenshot({ path: "/private/tmp/pamatcad-related-constraints.png" });
-    await page.evaluate(async () => { const { editorTheme, lightTheme } = await import("/src/theme.ts"); editorTheme.set({ ...lightTheme, colors: { ...lightTheme.colors, geometrySelected: "#204060" } }); });
+    await page.evaluate(async () => { const { editorTheme, lightTheme } = await import("/src/theme.ts"); editorTheme.set({ ...lightTheme, colors: { ...lightTheme.colors, geometrySelected: "#204060", sketchRelated: "#90a0b0" } }); });
     view = await select([refs.ab.id]);
     assert.equal(view.geometry[refs.a.id].color, "90a0b0"); assert.equal(view.constraints[refs.ab.id], "#204060");
     await page.evaluate(async () => { const { editorTheme, lightTheme } = await import("/src/theme.ts"); editorTheme.set(lightTheme); });

@@ -29,6 +29,7 @@ impl Default for GlyphCache {
     }
 }
 impl GlyphCache {
+    pub(crate) fn stats(&self) -> (usize, usize) { (self.entries.len(), self.bytes) }
     fn normalize(&mut self, outline: &Outline) -> Result<(Rc<Curves>, bool)> {
         let mut key = vec![LINEAR_TOLERANCE.to_bits()];
         for segment in &outline.segments {

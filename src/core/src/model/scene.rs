@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{collections::BTreeMap, ops::Range};
 
+#[derive(Clone)]
 pub struct Body {
     pub reference: BodyRef,
     pub shape: Shape,
@@ -13,17 +14,20 @@ pub struct Body {
     pub revision: u64,
 }
 
+#[derive(Clone)]
 pub struct StoredFeature {
     pub data: Feature,
     pub faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
 }
 
+#[derive(Clone)]
 pub struct Scene {
     pub data: SceneData,
     pub sketches: BTreeMap<String, Sketch>,
+    pub parameters: BTreeMap<String, DocumentParameter>,
     pub bodies: BTreeMap<String, Body>,
     pub timeline: Vec<TimelineEntry>,
-    pub features: BTreeMap<String, StoredFeature>,
+    pub features: BTreeMap<String, std::rc::Rc<StoredFeature>>,
     // Historical body/slot pairs resolve directly to distinct current descendants.
     pub face_successors: BTreeMap<(String, usize), Vec<(String, usize)>>,
 }
@@ -50,6 +54,7 @@ impl Scene {
                 },
             },
             sketches: BTreeMap::new(),
+            parameters: BTreeMap::new(),
             bodies: BTreeMap::new(),
             timeline: Vec::new(),
             features: BTreeMap::new(),

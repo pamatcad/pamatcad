@@ -67,7 +67,7 @@ pub struct Sketch {
     pub constraints: BTreeMap<String, SketchConstraint>,
     pub dimensions: BTreeMap<String, SketchDimension>,
     pub fixed: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
-    pub bindings: BTreeMap<String, BTreeMap<String, SketchEntityRef>>,
+    pub bindings: BTreeMap<String, BTreeMap<String, FormulaValueRef>>,
     pub status: SketchSolveStatus,
     pub revision: u64,
     pub auto_recompute: bool,
@@ -232,7 +232,7 @@ impl Sketch {
     pub fn solve(
         &mut self,
         units: SceneUnits,
-        external: &BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
     ) -> Result<()> {
         solver::solve(self, units, external, &[])?;
         self.refresh_offsets(units, external, true)?;
@@ -244,7 +244,7 @@ impl Sketch {
     pub fn solve_drag(
         &mut self,
         units: SceneUnits,
-        external: &BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
         targets: &[DragGoal],
     ) -> Result<()> {
         solver::solve(self, units, external, targets)?;
@@ -361,7 +361,42 @@ impl Sketch {
         Ok(())
     }
 
+    pub(super) fn validate_magnitudes(&self) -> Result<()> {
+        for entity in self.entities.values() {
+            match &entity.geometry {
+                SketchGeometry::Point { position } => {
+                    for &value in position {
+                        FormulaDimension::Length.validate_magnitude(value, "Sketch coordinate")?;
+                    }
+                }
+                SketchGeometry::Line { from, to } => {
+                    let a = self.point_position(from)?;
+                    let b = self.point_position(to)?;
+                    FormulaDimension::Length.validate_magnitude((b[0] - a[0]).hypot(b[1] - a[1]), "Line length")?;
+                }
+                SketchGeometry::Circle { radius, .. } => {
+                    FormulaDimension::Length.validate_magnitude(*radius, "Radius")?;
+                }
+                SketchGeometry::Arc { radius, start, end, .. } => {
+                    FormulaDimension::Length.validate_magnitude(*radius, "Radius")?;
+                    for value in [start, end] {
+                        FormulaDimension::Angle.validate_magnitude(value.to_degrees(), "Arc angle")?;
+                    }
+                }
+                SketchGeometry::Ellipse { major, minor, angle, .. } => {
+                    for &value in [major, minor] {
+                        FormulaDimension::Length.validate_magnitude(value, "Ellipse semiaxis")?;
+                    }
+                    FormulaDimension::Angle.validate_magnitude(angle.to_degrees(), "Ellipse angle")?;
+                }
+                SketchGeometry::Spline { .. } => (),
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_geometry(&self) -> Result<()> {
+        self.validate_magnitudes()?;
         for (point, (mode, handles)) in self.spline_handles() {
             if mode == SplineHandleMode::Aligned && handles.len() == 2 {
                 let c = self.point_position(&point)?;

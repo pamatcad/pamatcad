@@ -86,7 +86,7 @@ export async function testSketchDimensions(page) {
     await page.mouse.click(...await screen([-18 - dragged.radius, 0])); await page.keyboard.press("d");
     assert.equal(await page.locator("#sketch-dimension-mode").count(), 0);
     await page.mouse.move(...await screen([-28, 13])); await page.mouse.click(...await screen([-28, 13]));
-    const formula = page.getByRole("textbox", { name: "Dimension formula", exact: true });
+    const formula = page.getByRole("combobox", { name: "Dimension formula", exact: true });
     await idle();
     assert.equal(await page.locator(".sketch-popup").count(), 0, "Dimension creation uses a standalone input");
     assert.ok(await formula.evaluate(input => input.parentElement === document.querySelector("#model-canvas").parentElement));
@@ -132,7 +132,7 @@ export async function testSketchDimensions(page) {
     await page.mouse.dblclick(...await screen(after.position));
     assert.equal(await formula.inputValue(), "12.3457 mm");
     const fieldStyle = await formula.evaluate(input => ({ height: input.getBoundingClientRect().height, width: input.getBoundingClientRect().width, fontSize: getComputedStyle(input).fontSize, outline: getComputedStyle(input).outlineStyle, color: getComputedStyle(input).color }));
-    assert.equal(fieldStyle.height, 20); assert.ok(fieldStyle.width < 120); assert.equal(fieldStyle.fontSize, "10px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
+    assert.equal(fieldStyle.height, 24); assert.ok(fieldStyle.width < 120); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
     assert.equal(await page.locator(".sketch-popup").count(), 0, "Dimension editing has no popup shell");
     await idle();
     bounds = await formula.boundingBox();
@@ -162,6 +162,15 @@ export async function testSketchDimensions(page) {
     assert.ok(await formula.isVisible(), "Invalid formulas remain editable");
     assert.ok(await page.locator("#sketch-error").textContent());
     assert.deepEqual(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions[0]), precise.dimension);
+    for (const value of ["5e23 mm", "-5e23 mm"]) {
+      await formula.fill(value); await formula.press("Enter"); await idle();
+      assert.ok(await formula.isVisible(), "Oversized formulas remain editable");
+      const message = await page.locator("#sketch-error").textContent();
+      assert.match(message, /too large.*Maximum magnitude: 100000000 mm/);
+      assert.doesNotMatch(message, /residual|status \d|constraints conflict/);
+      assert.deepEqual(await page.evaluate(() => window.dimensionCheck.tool.state.entities), precise.entities);
+      assert.deepEqual(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions[0]), precise.dimension);
+    }
     await formula.press("Escape");
     await page.mouse.dblclick(...await screen(after.position));
     await formula.fill("12 mm"); await formula.press("Enter"); await idle();

@@ -3,9 +3,9 @@ import wordmarkUrl from "../../../doc/media/logo-letters.svg?url";
 import faviconUrl from "../../../doc/media/logo.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
-import { Core, type Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type SketchSupport } from "@pamatcad/sdk";
+import { Core, Sketch, type Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
 import { editorTransport } from "./runtime/transport";
-import { appendOutput, initOutputDock, logCommand, setConsoleEnabled, updateSceneTree, captureOutput, restoreOutput, type OutputState } from "./dock";
+import { appendOutput, appendTimelineLog, initOutputDock, logCommand, setConsoleEnabled, updateSceneTree, captureOutput, restoreOutput, type OutputState } from "./dock";
 import { Viewport, type Point, type Rectangle, type ViewState } from "./viewport";
 import { initSceneBrowser, type BrowserTab, type TreeNode } from "./scene-browser";
 import { editorTheme } from "./theme";
@@ -19,7 +19,10 @@ import { SketchTool } from "./tools/sketch";
 import { ExtrudeTool } from "./tools/extrude";
 import { initToolWindow, type ToolWindowState } from "./tool-window";
 import { initRibbon, type Workbench } from "./ribbon";
+import { initParameters } from "./parameters";
 import { initTooltips } from "./tooltips";
+import { initTimeline } from "./timeline";
+import { initInspectors } from "./inspectors";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -35,10 +38,15 @@ type EditorDocument = {
   workbench: Workbench;
   scene: Scene;
   entries: TimelineEntry[];
+  timelineStatus?: TimelineStatus;
+  timelineSelected?: string;
+  timelineRelated?: string[];
+  logSequence?: number;
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
   extrude?: ExtrudeTool;
+  featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
@@ -60,6 +68,7 @@ let nextDocument = 0;
 let documentTabs: ReturnType<typeof initDocumentTabs>;
 let browser: ReturnType<typeof initSceneBrowser>;
 let menu: ReturnType<typeof initMenu>;
+let timeline: ReturnType<typeof initTimeline>;
 let toolWindow: ReturnType<typeof initToolWindow>;
 let ribbon: ReturnType<typeof initRibbon>;
 const status = (text: string) => {
@@ -72,9 +81,12 @@ const core = new Core(transport);
 
 function controls() {
   const doc = activeDocument;
-  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
-  button("new-sketch").disabled = busy || pendingPreview || !doc || !!doc.tool;
-  button("extrude").disabled = busy || pendingPreview || !doc || !!doc.tool;
+  const historical = !!doc?.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head;
+  const stale = !!doc?.timelineStatus?.branches.some(b => b.id === doc.timelineStatus!.branch && b.state !== "upToDate");
+  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, ((historical || stale) && !doc?.sketchTool) || busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
+  button("parameters").disabled = busy || !doc || !!doc.sketchTool?.blocking;
+  button("new-sketch").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
+  button("extrude").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
     ["extrude", "extrude"],
@@ -102,6 +114,14 @@ async function work(fn: () => Promise<void>) {
     status(message(e));
     appendOutput(message(e), true);
   } finally {
+    const doc = activeDocument;
+    if (doc) {
+      try {
+        const page = await doc.scene.log.read(doc.logSequence ?? 0);
+        appendTimelineLog(page, new Map(doc.timelineStatus?.branches.map(b => [b.id,b.name]) ?? []));
+        doc.logSequence = page.next;
+      } catch (error) { appendOutput(`Could not read timeline log: ${message(error)}`, true); }
+    }
     busy = false;
     drawLists();
     controls();
@@ -112,6 +132,11 @@ function currentSelection() { return activeDocument?.extrude?.selection ?? activ
 
 function drawSelection() {
   const doc = activeDocument;
+  if (doc?.extrude?.editFeature) {
+    const hidden = new Set(doc.hiddenObjects);
+    for (const item of doc.extrude.profiles) if (item.kind === "region") hidden.delete(item.ref.sketchId);
+    viewport.setVisibility(hidden);
+  }
   viewport.setSelection(currentSelection(), doc?.extrude?.filter ?? doc?.sketchTool?.filter ?? "all");
   drawLists();
   controls();
@@ -140,7 +165,7 @@ function treeNodes(): TreeNode[] {
   });
   let children: TreeNode[] = [];
   if (doc.objectTab === "Bodies") children = [...doc.proxies.keys()].map((id, i) => leaf(id, "Body " + (i + 1), "body"));
-  if (doc.objectTab === "Sketches") children = doc.entries.filter((e) => e.type === "sketch").map((entry, i) => ({
+  if (doc.objectTab === "Sketches") children = doc.entries.filter((e) => e.type === "sketch" && doc.sketches.has(e.id)).map((entry, i) => ({
     ...leaf(entry.id, "Sketch " + (i + 1), "sketch"),
     children: (doc.sketches.get(entry.id)?.regions ?? []).map(({ region }, index) => ({
       id: region.id, label: "Region " + (index + 1), kind: "region" as const,
@@ -161,18 +186,11 @@ function drawLists() {
   const doc = activeDocument;
   browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy || !!(doc?.sketchTool && !doc.sketchTool.pickingSupport), doc?.scene.id);
   if (!doc) {
-    el("features").replaceChildren();
+    timeline?.render("", [], undefined, undefined, true);
     updateSceneTree([]);
     return;
   }
-  const features = doc.entries.map((entry) => {
-    const li = document.createElement("li");
-    li.title = entry.id;
-    li.textContent = entry.type === "sketch" ? "Sketch" : "Extrude";
-    if (entry.type === "sketch") { li.title = "Double-click to edit " + entry.id; li.ondblclick = () => { void beginSketch(entry.id); }; }
-    return li;
-  });
-  el("features").replaceChildren(...features);
+  timeline?.render(doc.scene.id, doc.entries, doc.timelineStatus, doc.timelineSelected, busy || pendingPreview || !!doc.tool, doc.timelineRelated);
   updateSceneTree([
     ["Construction", Object.entries(doc.scene.construction.builtin.planes).map(
       ([name, plane]) => name.toUpperCase() + " plane · " + plane.id,
@@ -183,10 +201,32 @@ function drawLists() {
   ]);
 }
 
+async function timelineOperation<T>(action: () => Promise<T>): Promise<T> {
+  let result: T | undefined, failure: unknown;
+  await work(async () => {
+    try { result = await action(); await refresh(); }
+    catch (error) { failure = error; throw error; }
+  });
+  if (failure) throw failure;
+  return result!;
+}
+function highlightRelated(id?: string) {
+  const doc = activeDocument;
+  if (!doc || busy || doc.tool) return;
+  const source = id ?? (doc.selection[0] ? selectionOwner(doc.selection[0]) : doc.timelineSelected);
+  if (!source) { status("Select a body, sketch, or timeline feature first"); return; }
+  void work(async () => {
+    const related = await doc.scene.features.related(source);
+    doc.timelineRelated = related.features;
+    drawLists(); status(`${related.features.length} related timeline features highlighted`);
+  });
+}
+
 async function refresh() {
   const doc = activeDocument;
   if (!doc) return;
-  const [timeline, bodies] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions()]);
+  const [timeline, bodies, timelineStatus] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions(), doc.scene.timeline.status()]);
+  doc.timelineStatus = timelineStatus;
   const nextProxies = new Map<string, BodyProxy>();
   for (const { body, revision } of bodies) {
     const cached = doc.proxies.get(body.id);
@@ -201,11 +241,15 @@ async function refresh() {
   doc.entries = timeline;
   doc.proxies.clear();
   nextProxies.forEach((proxy, id) => doc.proxies.set(id, proxy));
-  for (const entry of timeline) if (entry.type === "sketch") {
+  doc.sketches.clear();
+  for (const entry of timeline.slice(0, timelineStatus.cursor)) if (entry.type === "sketch") {
     try { doc.sketches.set(entry.id, await doc.scene.sketches.getProxy(entry.id)); }
     catch (error) { appendOutput(message(error), true); }
   }
   doc.selection = doc.selection.filter((item) => {
+    if (item.kind === "sketch") return doc.sketches.has(item.id);
+    if (item.kind === "region") return [...doc.sketches.values()].some(s => (s.regions ?? []).some(r => r.region.id === item.ref.id));
+    if (item.kind === "vertex") return doc.proxies.has(item.ref.bodyId);
     if (item.kind === "body") return doc.proxies.has(item.id);
     if (item.kind === "face") return doc.proxies.get(item.ref.bodyId)?.revision === item.revision;
     if (item.kind === "edge") return doc.proxies.get(item.ref.bodyId)?.revision === item.ref.revision;
@@ -222,8 +266,10 @@ function closeTool(discard = true) {
   if (discard && doc.extrude) doc.selection = [...doc.extrude.profiles];
   doc.extrude?.close(discard);
   doc.extrude = undefined;
-  doc.sketchTool?.close();
+  const sketchTool = doc.sketchTool;
   doc.sketchTool = undefined;
+  sketchTool?.close();
+  viewport.setVisibility(doc.hiddenObjects);
   viewport.setHandles();
   const wasSketching = doc.tool === "sketch";
   if (wasSketching) doc.workbench = "solid";
@@ -381,10 +427,7 @@ function openPanel(name: "sketch" | "extrude") {
   }
   panel.hidden = false;
   toolWindow.restore(activeDocument?.toolWindow);
-  button("cancel").onclick = () => {
-    closeTool();
-    status("Ready");
-  };
+  button("cancel").onclick = () => { void cancelTool(); };
   controls();
   drawLists();
 }
@@ -392,12 +435,31 @@ async function cancelTool() {
   const doc = activeDocument;
   if (!doc || busy) return;
   if (doc.sketchTool) await work(async () => {
+    const saved = doc.featureEdit;
     await doc.sketchTool!.cancel();
+    doc.featureEdit = undefined;
     closeTool();
     // Cancelled new sketches have no timeline entry.
     doc.sketches = new Map([...doc.sketches].filter(([id]) => doc.entries.some(e => e.id === id)));
     await refresh();
+    if (saved) {
+      doc.selection = saved.selection;
+      doc.objectTab = saved.objectTab;
+      drawSelection();
+    }
     status("Ready");
+  });
+  else if (doc.extrude && doc.featureEdit) await work(async () => {
+    const saved = doc.featureEdit!;
+    await doc.extrude!.cancel();
+    doc.featureEdit = undefined;
+    closeTool(false);
+    await doc.scene.timeline.seek(saved.cursor);
+    await refresh();
+    doc.selection = saved.selection;
+    doc.objectTab = saved.objectTab;
+    drawSelection();
+    status("Extrusion edit cancelled");
   });
   else { closeTool(); status("Ready"); }
 }
@@ -405,11 +467,18 @@ async function cancelTool() {
 async function beginSketch(editId?: string) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
+  if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
   await work(async () => {
     const initial = doc.selection[0];
     const support: SketchSupport | undefined = initial?.kind === "plane"
       ? Object.values(doc.scene.construction.builtin.planes).find(p => p.id === initial.id)
       : initial?.kind === "face" ? initial.ref : undefined;
+    let existing: Sketch | undefined;
+    if (editId) {
+      const saved = {cursor: doc.timelineStatus?.cursor ?? doc.entries.length, selection: [...doc.selection], objectTab: doc.objectTab};
+      existing = new Sketch(transport, await transport.request("sketch.edit", {sketch: {sceneId: doc.scene.id, id: editId}}));
+      doc.featureEdit = saved;
+    }
     doc.tool = "sketch";
     doc.workbench = "sketch";
     doc.selection = [];
@@ -440,6 +509,7 @@ async function beginSketch(editId?: string) {
     button("cancel").onclick = () => { void cancelTool(); };
     button("apply").onclick = () => work(async () => {
       const id = await tool.finish();
+      doc.featureEdit = undefined;
       doc.hiddenObjects.delete(id);
       doc.selection = [{kind:"sketch",id}];
       doc.objectTab = "Sketches";
@@ -447,15 +517,38 @@ async function beginSketch(editId?: string) {
       await refresh();
       status("Sketch complete");
     });
-    await tool.start(editId ? await doc.scene.sketches.get(editId) : undefined, support);
+    try {
+      if (existing) await refresh();
+      await tool.start(existing, support, !!existing);
+    } catch (error) {
+      if (existing) await existing.cancel();
+      else await tool.cancel();
+      const saved = doc.featureEdit;
+      doc.featureEdit = undefined;
+      closeTool(false);
+      await refresh();
+      if (saved) {
+        doc.selection = saved.selection; doc.objectTab = saved.objectTab;
+        drawSelection();
+      }
+      throw error;
+    }
   });
 }
 
-async function beginExtrude() {
+async function beginExtrude(editId?: string) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
+  if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
   await work(async () => {
     const initial = doc.selection;
+    const feature = editId ? await doc.scene.features.get(editId) : undefined;
+    if (feature) {
+      const saved = {cursor: doc.timelineStatus!.cursor, selection: [...initial], objectTab: doc.objectTab};
+      await doc.scene.timeline.seek(doc.entries.findIndex(entry => entry.id === feature.id));
+      doc.featureEdit = saved;
+      await refresh();
+    }
     doc.selection = [];
     doc.tool = "extrude";
     openPanel("extrude");
@@ -479,14 +572,33 @@ async function beginExtrude() {
       for (const profile of Array.isArray(profiles) ? profiles : [profiles]) {
         if ("sketchId" in profile) doc.hiddenObjects.add(profile.sketchId);
       }
+      doc.featureEdit = undefined;
       doc.selection = [];
       viewport.setVisibility(doc.hiddenObjects);
       doc.objectTab = "Bodies";
       closeTool(false);
       await refresh();
-      status("Extrusion created");
+      status(editId ? "Extrusion updated" : "Extrusion created");
     });
-    await tool.seed(initial);
+    try {
+      if (feature) {
+        el("tool-panel").querySelector("h2")!.append(" · Edit");
+        button("apply").dataset.tooltip = "Apply changes to this extrusion";
+        await tool.load(feature);
+      } else await tool.seed(initial);
+    } catch (error) {
+      await tool.cancel();
+      const saved = doc.featureEdit;
+      doc.featureEdit = undefined;
+      closeTool(false);
+      if (saved) {
+        await doc.scene.timeline.seek(saved.cursor);
+        await refresh();
+        doc.selection = saved.selection; doc.objectTab = saved.objectTab;
+        drawSelection();
+      }
+      throw error;
+    }
   });
 }
 async function runConsole(source: string) {
@@ -569,13 +681,33 @@ export async function startEditor() {
   editorTheme.subscribe((theme) => viewport.setTheme(theme));
   button("new-sketch").onclick = () => { void beginSketch(); };
   button("sketch-view").onclick = () => viewport.alignSketch();
-  button("extrude").onclick = beginExtrude;
+  button("extrude").onclick = () => { void beginExtrude(); };
   ribbon = initRibbon(document.querySelector<HTMLElement>(".ribbon")!, value => {
     if (!activeDocument) return;
     activeDocument.workbench = value;
     controls();
   }, () => activeDocument?.sketchTool);
-  initTooltips([document.querySelector<HTMLElement>(".ribbon")!, el("viewport")]);
+  const parameters = initParameters({
+    current: () => activeDocument?.scene,
+    locked: () => !!activeDocument?.tool && activeDocument.tool !== "sketch",
+    highlight: features => {if(activeDocument){activeDocument.timelineRelated=features;drawLists();}},
+    apply: async changes => {
+      const doc = activeDocument!;
+      let result: Awaited<ReturnType<Scene["parameters"]["apply"]>> | undefined, failure: unknown;
+      await work(async () => {
+        try {
+          result = await doc.scene.parameters.apply(changes);
+          await refresh();
+          await doc.sketchTool?.refreshParameters();
+          status("Parameters updated");
+        } catch(error) {failure=error;throw error;}
+      });
+      if(failure)throw failure;
+      return result!;
+    },
+  });
+  button("parameters").onclick = () => {void parameters.show();};
+  initTooltips([document.querySelector<HTMLElement>(".timeline")!, document.querySelector<HTMLElement>(".ribbon")!, el("viewport"), el("parameters-dialog")]);
   button("home").onclick = () => viewport.home();
   const cameraButton = button("camera-mode");
   const cameraModes = el("camera-modes");
@@ -620,7 +752,49 @@ export async function startEditor() {
   });
   documentTabs = initDocumentTabs({ activate: activateDocument, close: (id) => { void closeDocument(id); }, create: () => { void newScene(); }, reorder: reorderDocument });
   await initOutputDock(runConsole, status);
-  menu = initMenu({ newScene: () => { void newScene(); }, screenshot: async (mode) => {
+  timeline = initTimeline({
+    seek(after) {
+      const doc = activeDocument;
+      if (!doc || busy || pendingPreview || doc.tool) return;
+      void work(async () => {
+        doc.timelineStatus = await doc.scene.timeline.seek(after);
+        await refresh();
+        status(after === doc.timelineStatus.head ? "Timeline end" : `Viewing state after feature ${after}`);
+      });
+    },
+    select(id) { if (activeDocument) { activeDocument.timelineSelected = id; drawLists(); } },
+    activate: branch => timelineOperation(async () => {
+      const doc = activeDocument!;
+      await doc.scene.timeline.branches.activate(branch);
+      doc.selection = []; doc.timelineRelated = [];
+    }),
+    create: (after, name) => timelineOperation(() => activeDocument!.scene.timeline.branches.create({after,name})),
+    recompute: branches => timelineOperation(() => activeDocument!.scene.timeline.recompute(branches ? {scope:"selected",branches} : {scope:"all"})),
+    replay: after => timelineOperation(() => activeDocument!.scene.timeline.replay({branch:activeDocument!.timelineStatus!.branch,after})),
+    inspect: (id, action) => activeDocument!.scene.timeline.inspectChange(id,action),
+    apply: (id, action, revision) => timelineOperation(() => activeDocument!.scene.timeline.applyChange(id,action,revision)),
+    metadata: (id, metadata) => timelineOperation(() => activeDocument!.scene.features.metadata(id,metadata)),
+    related: highlightRelated,
+    clearRelated() { if(activeDocument) {activeDocument.timelineRelated=[];drawLists();} },
+    edit(id) {
+      const doc = activeDocument;
+      if (!doc || busy || pendingPreview || doc.tool) return;
+      if (doc.entries.find(entry => entry.id === id)?.type === "extrude") { void beginExtrude(id); return; }
+      void beginSketch(id);
+    },
+  });
+  const inspectors = initInspectors(() => activeDocument?.scene, (id, related) => {
+    if (activeDocument) { activeDocument.timelineSelected = id; activeDocument.timelineRelated = related; drawLists(); }
+  }, id => {
+    if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
+    else void beginExtrude(id);
+  });
+  window.addEventListener("pamatcad:log-feature", event => {
+    const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
+    const doc=activeDocument;if(!doc||busy||doc.tool)return;
+    void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();doc.timelineSelected=feature;drawLists();});
+  });
+  menu = initMenu({ graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);
     } catch (error) {
@@ -658,7 +832,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && doc?.tool === "extrude" && e.target instanceof HTMLInputElement) button("apply").click();
+    if (e.key === "Enter" && doc?.tool === "extrude" && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

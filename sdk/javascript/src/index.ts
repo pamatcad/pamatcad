@@ -20,3 +20,9 @@ export type { BodyVertex, SketchEntityFreedom } from "./generated/protocol.js";
 export type { SketchText, SketchTextFrame, TextUpdateParameters } from "./generated/protocol.js";
 
 export type { DimensionAnnotation, AngleBranch } from "./generated/protocol.js";
+
+export type { TimelineStatus, DependencyGraph, DependencyNode, DependencyEdge, CacheBreakdown } from "./generated/protocol.js";
+
+export type { BranchInfo, BranchState, FeatureMetadata, FeatureDiagnostic, RecomputeReport, TimelineAction, TimelineImpact, RelatedFeatures, LogEntry, LogPage } from "./generated/protocol.js";
+
+export type { DocumentParameter, ParameterDraft, ParameterChanges, ParameterTable, ParameterUsage, ParameterRef, FormulaValueRef } from "./generated/protocol.js";

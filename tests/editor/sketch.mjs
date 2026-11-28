@@ -1,6 +1,101 @@
 import assert from "node:assert/strict";
+import { testFloatingRibbon } from "./ribbon.mjs";
+
+export async function testWorkbenchPicker(browser, url) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 840 } });
+  try {
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(url);
+    const selector = page.locator("#workbench");
+    const menu = page.getByRole("menu", { name: "Workbenches", exact: true });
+    const solid = menu.getByRole("menuitemradio", { name: "Solid", exact: true });
+    const sketch = menu.getByRole("menuitemradio", { name: "Sketch", exact: true });
+    await page.waitForFunction(() => !document.querySelector("#workbench").disabled);
+    await page.locator("#loading-screen").waitFor({ state: "hidden" });
+    await selector.click();
+    assert.equal(await selector.getAttribute("aria-expanded"), "true");
+    assert.equal(await solid.getAttribute("aria-checked"), "true");
+    const popup = await menu.boundingBox();
+    const ribbon = await page.locator(".ribbon").boundingBox();
+    const tiles = await Promise.all([solid.boundingBox(), sketch.boundingBox()]);
+    assert.ok(popup.y >= ribbon.y + ribbon.height && popup.x >= 0 && popup.x + popup.width <= 1280);
+    assert.equal(tiles[0].y, tiles[1].y, "The two workbenches share one row");
+    assert.ok(tiles.every(tile => tile.width === tile.height), "Workbench tiles are square");
+    await page.screenshot({ path: "/private/tmp/pamatcad-workbench-picker.png" });
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(":focus").textContent(), "Sketch");
+    await page.keyboard.press("Enter");
+    assert.equal(await selector.getAttribute("value"), "sketch");
+    assert.equal(await selector.getAttribute("aria-label"), "Workbench: Sketch");
+    assert.equal(await page.locator("#workbench-name").textContent(), "Sketch");
+    assert.equal(await menu.isVisible(), false);
+    assert.equal(await page.locator(":focus").getAttribute("id"), "workbench");
+
+    await selector.press("ArrowDown");
+    assert.equal(await sketch.getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Home");
+    assert.equal(await page.locator(":focus").textContent(), "Solid");
+    await page.keyboard.press("End");
+    assert.equal(await page.locator(":focus").textContent(), "Sketch");
+    await page.keyboard.press("Escape");
+    assert.equal(await selector.getAttribute("value"), "sketch", "Escape does not change workbench");
+    assert.equal(await menu.isVisible(), false);
+    await selector.press("Space");
+    await solid.click();
+    assert.equal(await selector.getAttribute("value"), "solid", "Pointer selection changes workbench");
+    await selector.click();
+    await page.locator("#status").click();
+    assert.equal(await menu.isVisible(), false, "Outside click dismisses the picker");
+    await selector.click();
+    await page.keyboard.press("Tab");
+    assert.equal(await menu.isVisible(), false);
+    assert.ok(await page.locator(":focus").evaluate(element => !element.closest("#workbench-menu") && element.id !== "workbench"), "Tab continues past the picker");
+
+    await selector.click();
+    await page.setViewportSize({ width: 960, height: 840 });
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await menu.isVisible(), false, "Resize dismisses the picker");
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await selector.click();
+    await sketch.click();
+    const documentId = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
+    await page.getByText("File", { exact: true }).click();
+    await page.locator("#menu-new").click();
+    await page.waitForFunction(id => document.querySelector('#document-tabs [aria-selected="true"]').getAttribute("data-document") !== id && !document.querySelector("#workbench").disabled, documentId);
+    assert.equal(await selector.getAttribute("value"), "solid");
+    await page.locator(`#document-tabs [data-document="${documentId}"]`).click();
+    assert.equal(await selector.getAttribute("value"), "sketch");
+    await selector.click();
+    assert.equal(await sketch.getAttribute("aria-checked"), "true", "Document switching restores the selected tile");
+    await solid.click();
+    await page.locator("#new-sketch").click();
+    await page.locator("#sketch-support").waitFor();
+    await selector.click();
+    assert.equal(await sketch.getAttribute("aria-checked"), "true", "Starting a sketch updates the picker");
+    await page.keyboard.press("Escape");
+    assert.ok(await page.locator("#sketch-support").isVisible(), "Escape dismisses the menu without cancelling the sketch");
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => !document.querySelector("#workbench").disabled);
+    const close = page.locator("#document-tabs").getByRole("button", { name: /^Close / });
+    while (await close.count()) {
+      const count = await close.count();
+      await close.first().click();
+      await page.waitForFunction(count => document.querySelectorAll('#document-tabs [role="tab"]').length < count, count);
+    }
+    assert.equal(await selector.isDisabled(), true, "No document disables the picker");
+    assert.equal(await menu.isVisible(), false);
+    assert.deepEqual(errors, []);
+    console.log("Workbench tile selection, keyboard navigation, dismissal, document restoration, sketch preservation, and disabled state passed");
+  } finally {
+    await context.close();
+  }
+}
 
 export async function testSketchEditor(browser, url) {
+  await testWorkbenchPicker(browser, url);
+  await testFloatingRibbon(browser, url);
   const context = await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -12,8 +107,8 @@ export async function testSketchEditor(browser, url) {
     const cube={x:bounds.x+bounds.width-120,y:bounds.y,width:120,height:120};
     const originalView=await page.screenshot({clip:cube});
     await page.locator("#new-sketch").click();
-    assert.equal(await page.locator("#workbench").inputValue(), "sketch");
-    assert.deepEqual(await page.locator("#sketch-ribbon .tool-group > span").allTextContents(), ["Geometry", "Constraints", "Tools"]);
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "sketch");
+    assert.deepEqual(await page.locator("#sketch-ribbon .section-caption").allTextContents(), ["Geometry", "Constraints", "Tools"]);
     assert.equal(await page.locator("#tool-panel [data-tool], #tool-panel [data-constraint]").count(), 0);
     assert.equal(await page.locator("#apply").isDisabled(),true);
     await page.evaluate(() => chooseSketchPlane("YZ"));
@@ -60,15 +155,17 @@ export async function testSketchEditor(browser, url) {
     const documentId = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
     await page.getByText("File", {exact:true}).click(); await page.locator("#menu-new").click();
     await page.waitForFunction(id => document.querySelector('#document-tabs [aria-selected="true"]').getAttribute("data-document") !== id && !document.querySelector("#workbench").disabled, documentId);
-    assert.equal(await page.locator("#workbench").inputValue(), "solid");
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "solid");
     await page.locator(`#document-tabs [data-document="${documentId}"]`).click();
-    assert.equal(await page.locator("#workbench").inputValue(), "sketch");
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "sketch");
     assert.equal(await page.locator('#sketch-ribbon [aria-pressed="true"]').count(), 0);
-    await page.locator("#workbench").selectOption("solid");
+    await page.locator("#workbench").click();
+    await page.getByRole("menuitemradio", { name: "Solid", exact: true }).click();
     assert.ok(await page.locator("#new-sketch").isDisabled());
-    await page.locator("#workbench").selectOption("sketch");
+    await page.locator("#workbench").click();
+    await page.getByRole("menuitemradio", { name: "Sketch", exact: true }).click();
     assert.ok(await page.locator("#sketch-workspace").isVisible());
-    const icons = await page.locator("#sketch-ribbon button").evaluateAll(buttons => buttons.length > 20 && buttons.every(button => button.querySelector("svg [class]")));
+    const icons = await page.locator("#sketch-ribbon button[data-tool], #sketch-ribbon button[data-constraint]").evaluateAll(buttons => buttons.length > 20 && buttons.every(button => button.querySelector("svg [class]")));
     assert.ok(icons, "Every geometry, constraint, and tool icon loads");
     await page.setViewportSize({width:960,height:840});
     assert.ok(await page.locator(".ribbon").evaluate(ribbon => ribbon.getBoundingClientRect().right <= innerWidth));
@@ -79,7 +176,7 @@ export async function testSketchEditor(browser, url) {
     await page.screenshot({path:"/private/tmp/pamatcad-sketch-workspace.png"});
     await page.locator("#apply").click();
     await page.waitForFunction(()=>document.querySelector("#features").children.length===1&&!document.querySelector("#new-sketch").disabled);
-    assert.equal(await page.locator("#workbench").inputValue(), "solid");
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "solid");
     assert.ok((await page.screenshot({clip:cube})).equals(originalView),"Finish restores pre-sketch orientation");
     await page.locator("#toggle-output").click();
     const evaluate=async source=>{
@@ -100,7 +197,7 @@ export async function testSketchEditor(browser, url) {
     await page.mouse.click(editView.x + editView.width / 2 + 6 * editView.height / 60, editView.y + editView.height / 2);
     await page.waitForFunction(() => document.querySelector("#sketch-status").textContent.startsWith("Line"));
     await page.locator("#cancel").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
-    assert.equal(await page.locator("#workbench").inputValue(), "solid");
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "solid");
     assert.equal(await page.locator("#features li").count(),2);
     await page.getByText("File", {exact:true}).click(); await page.locator("#menu-new").click();
     await page.waitForFunction(() => !document.querySelector("#js").disabled && !document.querySelector("#features").children.length);

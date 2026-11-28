@@ -227,7 +227,10 @@ fn main() {
                 .text("screenshot-viewport-ui", "Viewport with UI")
                 .text("screenshot-viewport", "Viewport without UI")
                 .build()?;
-            let tools = SubmenuBuilder::new(app, "Tools").item(&screenshots).build()?;
+            let tools = SubmenuBuilder::new(app, "Tools")
+                .text("dependency-graph", "View dependency graph")
+                .text("cache-breakdown", "Cache breakdown")
+                .item(&screenshots).build()?;
             let menu = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
             let menu = {
@@ -253,7 +256,7 @@ fn main() {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if matches!(id, "new" | "reset-ui" | "about" | "app-about" |
-                "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport") {
+                "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }
         })

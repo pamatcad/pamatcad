@@ -27,6 +27,9 @@ export interface ThemeDefinition {
     readonly sketch: string;
     readonly sketchEdge: string;
     readonly sketchHighlight: string;
+    readonly sketchProjected: string;
+    readonly sketchRelated: string;
+    readonly sketchAnnotation: string;
     readonly unconstrained: string;
     readonly partiallyConstrained: string;
     readonly constrained: string;
@@ -93,9 +96,12 @@ export const lightTheme: ThemeDefinition = {
     error: "#964650",
     shadow: "#39434b",
     surface: "#ced3d5",
-    sketch: "#c5ddf0",
+    sketch: "#d8e6ed",
     sketchEdge: "#6588a3",
     sketchHighlight: "#294f6d",
+    sketchProjected: "#667680",
+    sketchRelated: "#c47a42",
+    sketchAnnotation: "#819099",
     unconstrained: "#1565c0",
     partiallyConstrained: "#007c91",
     constrained: "#000000",
@@ -122,7 +128,7 @@ export const lightTheme: ThemeDefinition = {
   opacity: {
     disabled: 0.43,
     occluded: 0.35,
-    fill: 0.32,
+    fill: 0.38,
     construction: 0.15,
     selectedFill: 0.55,
     preview: 1,

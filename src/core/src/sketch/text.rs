@@ -184,6 +184,9 @@ impl Sketch {
         let started =
             std::env::var_os("PAMATCAD_GEOMETRY_PROFILE").map(|_| std::time::Instant::now());
         let size = text_size(&p.size)?;
+        for &value in &p.origin {
+            FormulaDimension::Length.validate_magnitude(value, "Text origin")?;
+        }
         if !size.is_finite()
             || size <= 0.
             || p.text.len() > 16384
@@ -466,14 +469,14 @@ impl Sketch {
     pub fn refresh_texts(
         &mut self,
         units: SceneUnits,
-        external: &BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
     ) -> Result<bool> {
         if self.texts.is_empty() {
             return Ok(false);
         }
         let mut values = external.clone();
         for d in self.dimensions.values() {
-            let value = (self.entity_ref(&d.id), d.computed.clone());
+            let value = (self.entity_ref(&d.id).into(), d.computed.clone());
             for sketch in std::iter::once(self.data.id.as_str()).chain(self.data.name.as_deref()) {
                 for dimension in std::iter::once(d.id.as_str()).chain(d.parameters.name.as_deref())
                 {
@@ -496,22 +499,22 @@ impl Sketch {
                 &text.parameters.size,
                 units.length,
                 &mut |symbol| {
-                    let found = if let Some(bound) = saved.iter().find(|r| r.symbol == symbol) {
-                        values.values().find(|(r, _)| r == &bound.dimension)
+                    if !saved.iter().any(|r| r.symbol() == symbol)
+                        && external.get(symbol).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_)))
+                        && self.dimensions.values().any(|d| d.id == symbol || d.parameters.name.as_deref() == Some(symbol)) {
+                        return Err(invalid("Ambiguous name: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter"));
+                    }
+                    let found = if let Some(bound) = saved.iter().find(|r| r.symbol() == symbol) {
+                        values.values().find(|(r, _)| r == &bound.reference())
                     } else {
                         values.get(symbol)
                     }
                     .ok_or_else(|| invalid("Text size references an unknown dimension"))?;
-                    references.push(FormulaReference {
-                        symbol: symbol.to_owned(),
-                        dimension: found.0.clone(),
-                    });
-                    Ok(crate::formula::Quantity {
-                        expression: crate::formula::Expression::number(
-                            found.1.value * found.1.unit.scale(),
-                        ),
-                        powers: found.1.unit.dimension().powers(),
-                    })
+                    references.push(FormulaReference::new(symbol.to_owned(), found.0.clone()));
+                    Ok(crate::formula::Quantity::from_base(
+                        crate::formula::Expression::number(found.1.value * found.1.unit.scale()),
+                        found.1.unit,
+                    ))
                 },
             )?;
             evaluated.references = references;
@@ -700,13 +703,15 @@ impl Sketch {
 }
 
 fn text_size(formula: &Formula<LengthUnit>) -> Result<f64> {
-    match formula {
-        Formula::Number(n) => Ok(*n),
+    let value = match formula {
+        Formula::Number(n) => *n,
         Formula::Evaluated(e) => {
-            Ok(e.computed.value * FormulaUnit::Length(e.computed.unit).scale())
+            e.computed.value * FormulaUnit::Length(e.computed.unit).scale()
         }
-        _ => Err(invalid(
+        _ => return Err(invalid(
             "Text size must be evaluated before constructing outlines",
         )),
-    }
+    };
+    FormulaDimension::Length.validate_magnitude(value, "Text size")?;
+    Ok(value)
 }

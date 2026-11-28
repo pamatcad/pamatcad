@@ -3,6 +3,10 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { testSketchConstructors, testSketchDrawingStages, testSketchDrawingFixes } from "./sketch-geometry.mjs";
 import { testInteractiveUpdates } from "./interactive-updates.mjs";
+import { testTimeline } from "./timeline.mjs";
+import { testParameters } from "./parameters.mjs";
+import { testBranches } from "./branches.mjs";
+import { testTimelineEditing } from "./timeline-edit.mjs";
 import { testNavigation } from "./navigation.mjs";
 import { testSketchDragging } from "./sketch-drag.mjs";
 import { testSketchUpdates } from "./sketch-updates.mjs";
@@ -32,7 +36,7 @@ export async function testToolInputs(browser) {
       const scene = await core.scene.create("Input units", { length: "in", angle: "rad" });
       const container = document.createElement("div");
       document.body.append(container);
-      const input = document.createElement("input");
+      const input = document.createElement("textarea");
       input.id = "test-formula";
       container.append(input);
       try {
@@ -42,7 +46,7 @@ export async function testToolInputs(browser) {
         length.setFromHandle(6.35);
         const text = input.value;
         const selection = [input.selectionStart, input.selectionEnd];
-        const angleInput = document.createElement("input");
+        const angleInput = document.createElement("textarea");
         angleInput.id = "test-angle";
         container.append(angleInput);
         const angle = new FormulaInput(angleInput, "angle", scene, () => {});
@@ -64,6 +68,10 @@ export async function testToolInputs(browser) {
     assert.ok(Math.abs(result.degrees - 5) < 1e-10);
     assert.deepEqual(result.steps, [2, 0.02, 25.4 / 8, 25.4 / 16, 25.4 * 2.5]);
     console.log("Formula fields: inch/radian evaluation, explicit-unit drag values, selection, and scale-dependent snapping passed");
+    await testTimeline(page);
+    await testTimelineEditing(page);
+    await testBranches(page);
+    await testParameters(page);
     await testSketchConstructors(page, "/@fs" + resolve("sdk/javascript/dist/index.js"));
     await testSketchDrawingStages(page);
     await testSketchDrawingFixes(page);

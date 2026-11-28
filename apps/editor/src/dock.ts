@@ -1,3 +1,4 @@
+import type { LogPage } from "@pamatcad/sdk";
 import stylesheet from "./style.css?url";
 import { editorTheme } from "./theme";
 
@@ -10,6 +11,7 @@ const input = panel.querySelector<HTMLInputElement>("#js")!;
 const runButton = panel.querySelector<HTMLButtonElement>("#console-form button")!;
 const output = panel.querySelector<HTMLElement>("#console-output")!;
 const log = panel.querySelector<HTMLElement>("#log")!;
+const events = panel.querySelector<HTMLElement>("#timeline-log")!;
 const tree = panel.querySelector<HTMLElement>("#tree")!;
 const footer = document.querySelector("footer")!;
 let detached: Window | null = null;
@@ -17,15 +19,16 @@ let releaseTheme: (() => void) | undefined;
 let collapseOnReturn = false;
 let stopConsole: (() => void) | undefined;
 
-export type OutputState = { history: Node[]; commands: Node[]; input: string };
+export type OutputState = { history: Node[]; commands: Node[]; events: Node[]; input: string };
 
 export function captureOutput(): OutputState {
-  return { history: [...output.childNodes], commands: [...log.childNodes], input: input.value };
+  return { history: [...output.childNodes], commands: [...log.childNodes], events: [...events.childNodes], input: input.value };
 }
 
 export function restoreOutput(state?: OutputState) {
   output.replaceChildren(...state?.history ?? []);
   log.replaceChildren(...state?.commands ?? []);
+  events.replaceChildren(...state?.events ?? []);
   input.value = state?.input ?? "";
   tree.replaceChildren();
 }
@@ -39,6 +42,7 @@ export function appendOutput(text: string, error = false) {
 }
 
 export function logCommand(method: string, params: unknown) {
+  if (method === "scene.log.read") return;
   const row = document.createElement("details");
   const title = document.createElement("summary");
   const name = document.createElement("span");
@@ -54,6 +58,27 @@ export function logCommand(method: string, params: unknown) {
   row.append(title, data);
   log.append(row);
   return (elapsedMs: number) => { duration.textContent = `${elapsedMs.toFixed(1)} ms`; };
+}
+
+export function appendTimelineLog(page: LogPage, branchNames: Map<string, string>) {
+  const follow = events.scrollHeight - events.scrollTop - events.clientHeight < 40;
+  if (page.truncated) events.title = "Earlier log lines have been evicted; the latest 10,000 are retained.";
+  for (const entry of page.entries) {
+    const row = document.createElement("div"); row.className = `entry log-${entry.level}`;
+    row.dataset.sequence = String(entry.sequence);
+    const branch = document.createElement("span"); branch.className = "log-branch";
+    branch.textContent = `${branchNames.get(entry.branch) ?? entry.branch} · `;
+    row.append(branch);
+    if (entry.feature) {
+      const link = document.createElement("button"); link.textContent = entry.message;
+      link.dataset.tooltip = "Highlight this timeline feature";
+      link.onclick = () => window.dispatchEvent(new CustomEvent("pamatcad:log-feature", {detail: {branch:entry.branch, feature:entry.feature}}));
+      row.append(link);
+    } else row.append(document.createTextNode(entry.message));
+    events.append(row);
+  }
+  while (events.childNodes.length > 10_000) events.firstChild!.remove();
+  if (follow) events.scrollTop = events.scrollHeight;
 }
 
 export function updateSceneTree(groups: [string, string[]][]) {

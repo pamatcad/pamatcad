@@ -1,5 +1,5 @@
 import { Body, type BodyProxy, type ExtrudeParameters, type FaceProperties, type PlaneFrame,
-  type Profiles, type Scene, type SketchProxy, type Transport, type Parameters } from "@pamatcad/sdk";
+  type FaceRef, type Formula, type FormulaUnit, type LengthUnit, type AngleUnit, type Profiles, type Scene, type SketchProxy, type Transport, type Parameters } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import type { ToolHandle } from "../tool-handles";
@@ -12,6 +12,10 @@ type Callbacks = {
   status(text: string): void;
 };
 type Request = Parameters<"solid.extrude">;
+function negate<U extends FormulaUnit>(formula: Formula<U>): Formula<U> {
+  return typeof formula === "object" ? { ...formula, expression: `-(${formula.expression})` }
+    : typeof formula === "number" ? -formula : `-(${formula})`;
+}
 
 export class ExtrudeTool {
   private previewPending = false;
@@ -32,13 +36,16 @@ export class ExtrudeTool {
   private radius = 5;
   private selectionVersion = 0;
   private failure: HTMLElement;
+  private previewTask?: Promise<void>;
+  private savedFaces = new Map<string, FaceRef>();
+  editFeature?: string;
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure = panel.querySelector<HTMLElement>("#extrude-error")!;
     for (const [id, dimension] of [["length", "length"], ["length2", "length"], ["offset", "length"],
       ["taper1", "angle"], ["taper2", "angle"]] as const) {
-      this.formulas.set(id, new FormulaInput(this.field(id), dimension, scene, () => this.change()));
+      this.formulas.set(id, new FormulaInput(this.panel.querySelector<HTMLTextAreaElement>("#" + id)!, dimension, scene, () => this.change()));
     }
     for (const select of panel.querySelectorAll("select")) select.onchange = () => {
       if (select.id === "extrude-mode" && select.value !== "auto") {
@@ -71,6 +78,45 @@ export class ExtrudeTool {
 
   async seed(selection: SelectionItem[]) {
     for (const item of selection) await this.select(item, true, true);
+    this.change();
+  }
+
+  async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+    this.editFeature = feature.id;
+    const {inputs, parameters: p} = feature.operation;
+    const face = async (ref: FaceRef): Promise<SelectionItem> => {
+      const body = new Body(this.transport, {sceneId: this.scene.id, id: ref.bodyId});
+      const canonical = "origin" in ref ? await body.faces.query({origin: ref.origin}).only() : ref;
+      const proxy = this.bodies.get(ref.bodyId);
+      if (!proxy) throw new Error("The selected face is unavailable before this feature.");
+      const item: SelectionItem = {kind: "face", ref: canonical, revision: proxy.revision};
+      this.savedFaces.set(selectionKey(item), ref);
+      this.faces.set(selectionKey(item), await body.faces.properties(ref));
+      return item;
+    };
+    const profiles = Array.isArray(inputs.profile) ? inputs.profile : [inputs.profile];
+    this.inputs.profiles = await Promise.all(profiles.map(ref => "sketchId" in ref
+      ? {kind: "region" as const, ref} : face(ref)));
+    this.inputs.targets = (inputs.targets ?? []).map(ref => ({kind: "body", id: ref.id}));
+    this.field("target-scope").value = inputs.targets ? "selected" : "all";
+    this.field("extrude-type").value = p.type ?? "oneSide";
+    this.field("extrude-mode").value = p.mode ?? "newBody";
+    this.field("symmetric-length").value = p.symmetricLength ?? "total";
+    this.field("extrude-start").value = p.start?.type ?? "profilePlane";
+    this.field("extrude-reverse").checked = p.direction === "negative";
+    if (p.start?.type === "offset") this.formulas.get("offset")!.load(p.start.offset);
+    if (p.start?.type === "object") this.inputs.start = [await face(p.start.face)];
+    for (const side of [1,2] as const) {
+      const extent = side === 1 ? p.extent1 : p.extent2;
+      this.field("extent" + side).value = extent?.type ?? "length";
+      if (extent?.type === "toObject") {
+        this.inputs[side === 1 ? "limit1" : "limit2"] = [{kind: "body", id: extent.body.id}];
+        this.field("object-extent" + side).value = extent.extent;
+      }
+      const length = (side === 1 ? p.length1 : p.length2) ?? 15;
+      this.formulas.get(side === 1 ? "length" : "length2")!.load(p.direction === "negative" ? negate(length) : length);
+      this.formulas.get("taper" + side)!.load((side === 1 ? p.taperAngle1 : p.taperAngle2) ?? 0);
+    }
     this.change();
   }
 
@@ -124,7 +170,7 @@ export class ExtrudeTool {
       this.selecting--;
       this.callbacks.changed();
       if (!seeding && !this.selecting && !this.disposed && this.active && !this.ready) {
-        void this.preview();
+        this.previewTask = this.preview();
       }
     }
   }
@@ -198,7 +244,7 @@ export class ExtrudeTool {
     this.updateForm();
     if (!this.inputs.profiles.length || (this.value("extrude-start") === "object" && !this.inputs.start.length)) this.callbacks.handles();
     this.callbacks.changed();
-    void this.preview();
+    this.previewTask = this.preview();
   }
 
   private async build(): Promise<Request> {
@@ -214,7 +260,7 @@ export class ExtrudeTool {
       for (const region of regions) points.push(...(proxy.regions ?? []).find((r) => r.region.id === region.id)!.boundary);
     } else {
       const faces = selected as Extract<SelectionItem, { kind: "face" }>[];
-      profile = faces.map((item) => item.ref);
+      profile = faces.map((item) => this.savedFaces.get(selectionKey(item)) ?? item.ref);
       this.frame = this.faces.get(selectionKey(faces[0]))!.frame!;
       for (const item of faces) {
         const proxy = this.bodies.get(item.ref.bodyId)!;
@@ -239,11 +285,11 @@ export class ExtrudeTool {
       (this.value("extent1") !== "length" || (type === "twoSides" && this.value("extent2") !== "length"));
     if (reverse) parameters.direction = "negative";
     const fields: string[] = [];
-    if (this.value("extrude-start") === "offset") { parameters.start = { type: "offset", offset: this.value("offset") }; fields.push("offset"); }
+    if (this.value("extrude-start") === "offset") { parameters.start = { type: "offset", offset: this.formulas.get("offset")!.expression as Formula<LengthUnit> }; fields.push("offset"); }
     else if (this.value("extrude-start") === "object") {
       const face = this.inputs.start[0];
       if (face?.kind !== "face") throw new Error("Select a starting face.");
-      parameters.start = { type: "object", face: face.ref };
+      parameters.start = { type: "object", face: this.savedFaces.get(selectionKey(face)) ?? face.ref };
     } else parameters.start = { type: "profilePlane" };
     for (const side of (type === "twoSides" ? [1, 2] : [1]) as (1 | 2)[]) {
       const extent = type === "symmetric" ? "length" : this.value("extent" + side);
@@ -251,7 +297,8 @@ export class ExtrudeTool {
         const id = side === 1 ? "length" : "length2";
         // The API direction reverses both sides. Compensate length extents so the
         // editor's Reverse checkbox affects only extents without a signed length.
-        parameters[side === 1 ? "length1" : "length2"] = reverse ? `-(${this.value(id)})` : this.value(id);
+        const formula = this.formulas.get(id)!.expression as Formula<LengthUnit>;
+        parameters[side === 1 ? "length1" : "length2"] = reverse ? negate(formula) : formula;
         parameters[side === 1 ? "extent1" : "extent2"] = { type: "length" };
         fields.push(id);
       } else if (extent === "throughAll") parameters[side === 1 ? "extent1" : "extent2"] = { type: "throughAll" };
@@ -261,7 +308,7 @@ export class ExtrudeTool {
         parameters[side === 1 ? "extent1" : "extent2"] = { type: "toObject", body: { sceneId: this.scene.id, id: limit.id },
           extent: this.value("object-extent" + side) as "closest" | "touch" | "intersect" | "farthest" };
       }
-      parameters[side === 1 ? "taperAngle1" : "taperAngle2"] = this.value("taper" + side);
+      parameters[side === 1 ? "taperAngle1" : "taperAngle2"] = this.formulas.get("taper" + side)!.expression as Formula<AngleUnit>;
       fields.push("taper" + side);
     }
     if (type === "symmetric") parameters.symmetricLength = this.value("symmetric-length") as "total" | "half";
@@ -273,7 +320,7 @@ export class ExtrudeTool {
       targets = this.inputs.targets.filter((item) => item.kind === "body").map((item) => ({ sceneId: this.scene.id, id: item.id }));
       if (!targets.length) throw new Error("Select at least one target body, or choose All bodies.");
     }
-    return { profile, parameters, ...(targets ? { targets } : {}) };
+    return { profile, parameters, ...(targets ? { targets } : {}), ...(this.editFeature ? {editFeature: this.editFeature} : {}) };
   }
 
   private updateHandles() {
@@ -376,13 +423,20 @@ export class ExtrudeTool {
       }
       this.previewPending = false;
       this.callbacks.changed();
-      if (this.version !== version || this.interaction !== interaction) void this.preview();
+      if (this.version !== version || this.interaction !== interaction) this.previewTask = this.preview();
     }
   }
 
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
-    return this.transport.request("solid.extrude", this.request);
+    try { return await this.transport.request("solid.extrude", this.request); }
+    catch (error) { this.failure.textContent = error instanceof Error ? error.message : String(error); throw error; }
+  }
+
+  async cancel() {
+    this.close(false);
+    await this.previewTask;
+    await this.scene.discardPreview();
   }
 
   suspend() { this.active = false; this.interaction++; }

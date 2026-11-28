@@ -3,6 +3,10 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
+#include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
+#include <TopExp.hxx>
+#include <memory>
 #include <Bnd_Box.hxx>
 #include <STEPControl_Writer.hxx>
 #include <TopExp_Explorer.hxx>
@@ -61,5 +65,66 @@ extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* con
                 sink(context, xyz);
             }
         }
+    }, error, error_size);
+}
+
+// Versioned process-local cache, not a public document format. Face indices are
+// serialized alongside the BRep so named and historical selection slots survive.
+extern "C" int pamat_shape_save(const PamatShape* shape, PamatBytes sink, void* context,
+                                 char* error, size_t error_size) {
+    return checked([&] {
+        std::ostringstream output;
+        output << "PAMAT-SHAPE-1\n" << shape->named_faces.size() << ' ' << shape->faces.Extent() << '\n';
+        for (size_t slot = 0; slot < shape->named_faces.size(); ++slot) {
+            const auto& faces = shape->named_faces[slot];
+            output << shape->historical_slots.count(slot) << ' ' << faces.Extent();
+            for (const auto& face : faces) {
+                const int index = shape->faces.FindIndex(face);
+                if (!index) throw std::runtime_error("Cached face is not part of body");
+                output << ' ' << index;
+            }
+            output << '\n';
+        }
+        BRepTools::Write(shape->value, output);
+        if (!output.good()) throw std::runtime_error("Could not serialize cached shape");
+        const auto bytes = output.str();
+        sink(context, reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+    }, error, error_size);
+}
+extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatShape** output,
+                                 char* error, size_t error_size) {
+    return checked([&] {
+        std::istringstream input(std::string(reinterpret_cast<const char*>(data), length));
+        std::string version;
+        std::getline(input, version);
+        if (version != "PAMAT-SHAPE-1") throw std::runtime_error("Incompatible shape cache version");
+        size_t count = 0, face_count = 0;
+        input >> count >> face_count;
+        if (!input || count > length || face_count > length) throw std::runtime_error("Invalid shape cache header");
+        std::vector<std::vector<int>> slots(count);
+        auto shape = std::make_unique<PamatShape>();
+        for (size_t slot = 0; slot < count; ++slot) {
+            size_t historical = 0, n = 0;
+            input >> historical >> n;
+            if (!input || n > face_count || historical > 1) throw std::runtime_error("Invalid cached face slots");
+            if (historical) shape->historical_slots.insert(slot);
+            for (size_t i = 0; i < n; ++i) {
+                int index = 0;
+                input >> index;
+                if (!input || index < 1 || size_t(index) > face_count) throw std::runtime_error("Invalid cached face index");
+                slots[slot].push_back(index);
+            }
+        }
+        BRep_Builder builder;
+        BRepTools::Read(shape->value, input, builder);
+        if (shape->value.IsNull()) throw std::runtime_error("Invalid cached BRep");
+        TopExp::MapShapes(shape->value, TopAbs_FACE, shape->faces);
+        if (size_t(shape->faces.Extent()) != face_count) throw std::runtime_error("Cached face count changed");
+        shape->named_faces.resize(count);
+        for (size_t slot = 0; slot < count; ++slot)
+            for (int index : slots[slot]) shape->named_faces[slot].Add(shape->faces.FindKey(index));
+        shape->index_faces();
+        validated_volume(shape->value);
+        *output = shape.release();
     }, error, error_size);
 }

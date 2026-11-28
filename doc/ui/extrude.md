@@ -26,6 +26,8 @@ Viewport changes share one render per animation frame. Handles retain their geom
 
 The source sketch is hidden after the extrude operation is complete. No bodies are selected after the extrude operation.
 
+Timeline → right-click → Edit reopens the saved extrusion, including formula bindings and all geometry inputs. The viewport shows its input boundary plus the live replacement preview. Apply replaces the feature and rebuilds subsequent commands atomically; Cancel restores the previous cursor, selection, and visibility. Closing a sketch clears temporary editing visibility before restoring the document's eye states.
+
 # Topology and references
 
 Use model region and face references for extrusion. Sketch proxies supply world-space region boundaries and the sketch frame; planar face properties supply the exact frame. Display samples do not become modeling inputs. Selection drops topology belonging to obsolete body revisions.
@@ -35,6 +37,8 @@ Use model region and face references for extrusion. Sketch proxies supply world-
 Display field formula errors and operation errors in the window. Reject incompatible profile types, regions from different sketches, nonplanar profile faces, and noncoplanar faces. Invalid inputs never commit geometry.
 
 # Test cases
+
+- Reopen early, middle, and final timeline extrusions through the context menu; check saved expressions/settings, live preview, Apply without extra entries, downstream results, failure recovery, and Cancel. Verify hidden sketches after sketch cancellation and extrusion editing, including document switches and history navigation.
 
 - Start without selection, select a region, change formulas and apply; compare body volume with the requested dimensions. Reject an invalid or dimensionally incorrect expression, then recover.
 - Select multiple regions with Shift-click, remove one, and extrude the remainder. Select a planar face before opening Extrude; retain it and join outward. Discard preselected edges. Reject cylindrical profile faces.

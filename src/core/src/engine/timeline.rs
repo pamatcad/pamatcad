@@ -1,0 +1,713 @@
+use super::*;
+use crate::kernel::Shape;
+use std::{collections::BTreeSet, rc::Rc};
+
+#[derive(Clone)]
+struct BodyVersion {
+    reference: BodyRef,
+    created_at: u64,
+    revision: u64,
+}
+impl BodyVersion {
+    fn key(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.reference.scene_id, self.reference.id, self.revision
+        )
+    }
+}
+#[derive(Clone)]
+struct Snapshot {
+    sketches: BTreeMap<String, Rc<Sketch>>,
+    bodies: Vec<BodyVersion>,
+    features: BTreeMap<String, Rc<crate::model::StoredFeature>>,
+    lineage: BTreeMap<(String, usize), Vec<(String, usize)>>,
+    timeline: Vec<TimelineEntry>,
+}
+#[derive(Clone, Default)]
+pub(super) struct TimelineHistory {
+    states: Vec<Snapshot>,
+    keys: BTreeMap<String, super::dependencies::EvaluationKey>,
+    pub(super) revision: u64,
+}
+
+pub(super) struct SketchEdit {
+    pub(super) sketch: String,
+    pub(super) previous_view: Option<Scene>,
+}
+
+struct CachedShape {
+    shape: Option<Shape>,
+    // Backing is exact bytes, while resident accounting uses this serialized size
+    // as a stable proxy. It is deliberately not described as native heap usage.
+    backing: Backing,
+    bytes: usize,
+    checksum: u64,
+    used: u64,
+    proxy: std::cell::RefCell<Option<BodyProxy>>,
+}
+enum Backing {
+    Memory(Vec<u8>),
+    #[cfg(not(target_os = "emscripten"))]
+    File(std::path::PathBuf),
+}
+impl Backing {
+    fn read(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Memory(bytes) => Ok(bytes.clone()),
+            #[cfg(not(target_os = "emscripten"))]
+            Self::File(path) => std::fs::read(path).map_err(|e| {
+                CoreError::new(
+                    ErrorCode::InvalidState,
+                    format!("Shape cache unavailable: {e}"),
+                )
+            }),
+        }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    fn spill(&mut self) -> Result<()> {
+        use std::{
+            io::Write,
+            sync::atomic::{AtomicU64, Ordering},
+        };
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let Self::Memory(bytes) = self else {
+            return Ok(());
+        };
+        loop {
+            let path = std::env::temp_dir().join(format!(
+                "pamatcad-cache-{}-{}.brep",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
+                Ok(mut file) => {
+                    if let Err(e) = file.write_all(bytes) {
+                        let _ = std::fs::remove_file(&path);
+                        return Err(CoreError::new(
+                            ErrorCode::InvalidState,
+                            format!("Cannot write shape cache: {e}"),
+                        ));
+                    }
+                    *self = Self::File(path);
+                    return Ok(());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(CoreError::new(
+                        ErrorCode::InvalidState,
+                        format!("Cannot create shape cache: {e}"),
+                    ))
+                }
+            }
+        }
+    }
+}
+impl Drop for Backing {
+    fn drop(&mut self) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Self::File(path) = self {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+pub(super) struct ArtifactCache {
+    entries: BTreeMap<String, CachedShape>,
+    budget: usize,
+    clock: u64,
+    hits: u64,
+    restores: u64,
+    evictions: u64,
+    warning: Option<String>,
+}
+impl CachedShape {
+    fn proxy_bytes(&self) -> usize {
+        self.proxy.borrow().as_ref().map_or(0, |p| {
+            (p.positions.capacity()
+                + p.normals.capacity()
+                + p.triangles.capacity()
+                + p.edge_points.capacity())
+                * 4
+                + p.faces.capacity() * std::mem::size_of::<ProxyFace>()
+                + p.edges.capacity() * std::mem::size_of::<ProxyEdge>()
+                + p.vertices.capacity() * std::mem::size_of::<BodyVertex>()
+        })
+    }
+    fn resident_bytes(&self) -> usize {
+        if self.shape.is_some() {
+            self.bytes + self.proxy_bytes()
+        } else {
+            0
+        }
+    }
+}
+impl Default for ArtifactCache {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            budget: 64 * 1024 * 1024,
+            clock: 0,
+            hits: 0,
+            restores: 0,
+            evictions: 0,
+            warning: None,
+        }
+    }
+}
+fn checksum(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ *b as u64).wrapping_mul(0x100000001b3)
+    })
+}
+impl ArtifactCache {
+    fn insert(&mut self, key: String, shape: &Shape) -> Result<()> {
+        if self.entries.contains_key(&key) {
+            return Ok(());
+        }
+        let bytes = shape.cache_bytes()?;
+        self.clock += 1;
+        self.entries.insert(
+            key,
+            CachedShape {
+                shape: Some(shape.clone()),
+                bytes: bytes.len(),
+                checksum: checksum(&bytes),
+                backing: Backing::Memory(bytes),
+                used: self.clock,
+                proxy: Default::default(),
+            },
+        );
+        Ok(())
+    }
+    pub(super) fn proxy(&self, body: &Body, query: BodyRef, revision: String) -> Result<BodyProxy> {
+        let key = format!("{}:{}:{}", query.scene_id, query.id, body.revision);
+        let Some(entry) = self.entries.get(&key) else {
+            return body.shape.proxy(query, revision);
+        };
+        if let Some(proxy) = entry.proxy.borrow().as_ref() {
+            return Ok(proxy.clone());
+        }
+        let proxy = body.shape.proxy(query, revision)?;
+        *entry.proxy.borrow_mut() = Some(proxy.clone());
+        Ok(proxy)
+    }
+    fn get(&mut self, key: &str) -> Result<Shape> {
+        let e = self.entries.get_mut(key).ok_or_else(|| {
+            CoreError::new(ErrorCode::InvalidState, "Checkpoint shape is unavailable")
+        })?;
+        self.clock += 1;
+        e.used = self.clock;
+        if let Some(shape) = &e.shape {
+            self.hits += 1;
+            return Ok(shape.clone());
+        }
+        let bytes = e.backing.read()?;
+        if bytes.len() != e.bytes || checksum(&bytes) != e.checksum {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Shape cache integrity check failed",
+            ));
+        }
+        let shape = Shape::from_cache(&bytes)?;
+        e.shape = Some(shape.clone());
+        self.restores += 1;
+        Ok(shape)
+    }
+    fn evict(&mut self, pins: &BTreeSet<String>) {
+        let mut bytes: usize = self.entries.values().map(CachedShape::resident_bytes).sum();
+        let mut candidates: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(k, e)| e.shape.is_some() && !pins.contains(*k))
+            .map(|(k, e)| (e.used, k.clone()))
+            .collect();
+        candidates.sort();
+        for (_, key) in candidates {
+            if bytes <= self.budget {
+                break;
+            }
+            let e = self.entries.get_mut(&key).unwrap();
+            #[cfg(not(target_os = "emscripten"))]
+            if let Err(error) = e.backing.spill() {
+                self.warning = Some(error.message);
+                continue;
+            }
+            bytes -= e.resident_bytes();
+            e.shape = None;
+            *e.proxy.borrow_mut() = None;
+            self.evictions += 1;
+        }
+    }
+}
+
+impl Engine {
+    pub(super) fn require_head(&self, id: &str) -> Result<()> {
+        if self.timelines.get(id).is_some_and(|doc| doc.branches[&doc.active].info.state != BranchState::UpToDate) {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Recalculate or repair this branch before adding geometry"));
+        }
+        if self.timeline_views.contains_key(id) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Return to the timeline end before changing geometry",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn checkpoint(&mut self, id: &str) -> Result<()> {
+        let scene = self.scenes.get(id).unwrap();
+        let history = self.histories.entry(id.to_owned()).or_default();
+        if history.states.is_empty() {
+            history.states.push(Snapshot {
+                sketches: BTreeMap::new(),
+                bodies: vec![],
+                features: BTreeMap::new(),
+                lineage: BTreeMap::new(),
+                timeline: vec![],
+            });
+        }
+        let previous = history.states.last().unwrap();
+        if let Some(entry) = scene.timeline.last() {
+            let graph = Self::graph_for_scene(scene);
+            let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
+            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches));
+        }
+        let mut sketches = BTreeMap::new();
+        for entry in &scene.timeline {
+            if let TimelineEntry::Sketch { id } = entry {
+                let current = &scene.sketches[id];
+                let sketch = current.saved.as_deref().unwrap_or(current);
+                let shared = previous.sketches.get(id).filter(|old| {
+                    old.revision == sketch.revision && old.data.name == sketch.data.name
+                });
+                sketches.insert(
+                    id.clone(),
+                    shared.cloned().unwrap_or_else(|| Rc::new(sketch.clone())),
+                );
+            }
+        }
+        let mut bodies = vec![];
+        for body in scene.bodies.values() {
+            let version = BodyVersion {
+                reference: body.reference.clone(),
+                created_at: body.created_at,
+                revision: body.revision,
+            };
+            self.artifacts.insert(version.key(), &body.shape)?;
+            bodies.push(version);
+        }
+        let state = Snapshot {
+            sketches,
+            bodies,
+            features: scene.features.clone(),
+            lineage: scene.face_successors.clone(),
+            timeline: scene.timeline.clone(),
+        };
+        // A boundary is published only once, after its feature is complete.
+        history.states.truncate(scene.timeline.len());
+        history.states.push(state);
+        history.revision += 1;
+        self.sync_active_branch(id);
+        self.trim_cache();
+        Ok(())
+    }
+    pub(super) fn timeline_status(&self, id: &str) -> Result<TimelineStatus> {
+        let scene = self
+            .scenes
+            .get(id)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
+        Ok(TimelineStatus {
+            head: scene.timeline.len(),
+            cursor: self
+                .timeline_views
+                .get(id)
+                .map_or(scene.timeline.len(), |s| s.timeline.len()),
+            revision: self.timelines.get(id).map_or(0, |d| d.revision).to_string(),
+            branch: self.timelines.get(id).map_or_else(|| "main".into(), |d| d.active.clone()),
+            branches: self.timelines.get(id).map_or_else(Vec::new, |d| d.branches.values().map(|b| b.info.clone()).collect()),
+            metadata: self.timelines.get(id).map_or_else(BTreeMap::new, |d| d.metadata.clone()),
+        })
+    }
+    pub(super) fn seek_timeline(&mut self, input: TimelineSeek) -> Result<TimelineStatus> {
+        let scene = self
+            .scenes
+            .get(&input.scene_id)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
+        if input.after > scene.timeline.len() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidParameter,
+                "Timeline boundary is out of range",
+            ));
+        }
+        if self.sketch_edits.contains_key(&input.scene_id)
+            || scene.sketches.values().any(|s| !s.data.completed)
+            || self.previews.keys().any(|(_, s)| s == &input.scene_id)
+            || self
+                .sketch_previews
+                .keys()
+                .any(|(_, s)| s == &input.scene_id)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Finish or cancel the active edit or preview before navigating the timeline",
+            ));
+        }
+        if input.after == scene.timeline.len() {
+            self.timeline_views.remove(&input.scene_id);
+        } else {
+            let view = self.checkpoint_scene(&input.scene_id, input.after)?;
+            self.timeline_views.insert(input.scene_id.clone(), view);
+        }
+        self.trim_cache();
+        self.timeline_status(&input.scene_id)
+    }
+    // Restore an input state without publishing a cursor change (also used by feature edits).
+    pub(super) fn checkpoint_scene(&mut self, id: &str, after: usize) -> Result<Scene> {
+        if after == 0 && self.histories.get(id).is_none_or(|h| h.states.is_empty()) {
+            let scene = self.scene(id)?;
+            let mut view = Scene::new(id.into(), scene.data.name.clone(), scene.data.units);
+            view.parameters = scene.parameters.clone();
+            return Ok(view);
+        }
+        let snapshot = self
+            .histories
+            .get(id)
+            .and_then(|h| h.states.get(after))
+            .ok_or_else(|| CoreError::new(ErrorCode::InvalidState, "Checkpoint is unavailable"))?;
+        let mut view = Scene::new(
+            self.scenes[id].data.id.clone(),
+            self.scenes[id].data.name.clone(),
+            self.scenes[id].data.units,
+        );
+        view.parameters = self.scenes[id].parameters.clone();
+        // Build the whole view before replacing the current cursor. Restore failure is atomic.
+        for b in &snapshot.bodies {
+            let shape = self.artifacts.get(&b.key())?;
+            view.bodies.insert(
+                b.reference.id.clone(),
+                Body {
+                    reference: b.reference.clone(),
+                    shape,
+                    revision: b.revision,
+                    created_at: b.created_at,
+                },
+            );
+        }
+        view.sketches = snapshot
+            .sketches
+            .iter()
+            .map(|(k, s)| (k.clone(), (**s).clone()))
+            .collect();
+        view.features = snapshot.features.clone();
+        view.face_successors = snapshot.lineage.clone();
+        view.timeline = snapshot.timeline.clone();
+        Ok(view)
+    }
+    fn cache_pins(&self) -> BTreeSet<String> {
+        self.scenes
+            .values()
+            .chain(self.timeline_views.values())
+            .chain(self.timelines.values().flat_map(|d| d.branches.values().map(|b| &b.scene)))
+            .chain(self.sketch_edits.values().filter_map(|edit| edit.previous_view.as_ref()))
+            .flat_map(|scene| scene.bodies.values())
+            .map(|b| {
+                BodyVersion {
+                    reference: b.reference.clone(),
+                    created_at: b.created_at,
+                    revision: b.revision,
+                }
+                .key()
+            })
+            .collect()
+    }
+    pub(super) fn trim_cache(&mut self) {
+        let live: BTreeSet<_> = self
+            .histories
+            .values()
+            .chain(self.timelines.values().flat_map(|d| d.branches.values().map(|b| &b.history)))
+            .flat_map(|h| &h.states)
+            .flat_map(|s| &s.bodies)
+            .map(BodyVersion::key)
+            .collect();
+        self.artifacts.entries.retain(|key, _| live.contains(key));
+        self.artifacts.evict(&self.cache_pins());
+    }
+    pub(super) fn cache_breakdown(&self, id: &str) -> Result<CacheBreakdown> {
+        self.scene(id)?;
+        let pins = self.cache_pins();
+        let c = &self.artifacts;
+        let resident: Vec<_> = c
+            .entries
+            .iter()
+            .filter(|(_, e)| e.shape.is_some())
+            .collect();
+        let pinned: Vec<_> = resident.iter().filter(|(k, _)| pins.contains(*k)).collect();
+        let resident_bytes = resident.iter().map(|(_, e)| e.resident_bytes()).sum();
+        let pinned_bytes = pinned.iter().map(|(_, e)| e.resident_bytes()).sum();
+        let memory: Vec<_> = c
+            .entries
+            .values()
+            .filter(|e| matches!(e.backing, Backing::Memory(_)))
+            .collect();
+        let disk_bytes = c.entries.values().map(|e| e.bytes).sum::<usize>()
+            - memory.iter().map(|e| e.bytes).sum::<usize>();
+        let checkpoints = self.timelines.values().flat_map(|d| d.branches.values()).map(|b| b.history.states.len()).sum();
+        let (glyphs, glyph_bytes) = self.glyph_cache.borrow().stats();
+        let mut notes = vec!["Engine-wide totals across open scenes. Shape resident bytes use serialized BRep size, not OCCT heap usage.".to_owned(), "Branch heads, displayed shapes, and pending-edit return states are pinned and may exceed the configured budget. Kernel working memory, renderer/GPU buffers and sketch internal caches are not included in the byte totals.".to_owned()];
+        if let Some(w) = &c.warning {
+            notes.push(w.clone());
+        }
+        Ok(CacheBreakdown {
+            scope: "engine".to_owned(),
+            budget_bytes: c.budget,
+            resident_bytes,
+            pinned_bytes,
+            evictable_bytes: resident_bytes - pinned_bytes,
+            resident_shapes: resident.len(),
+            pinned_shapes: pinned.len(),
+            stored_shapes: c.entries.len(),
+            checkpoints,
+            hits: c.hits,
+            restores: c.restores,
+            evictions: c.evictions,
+            modeling_evaluations: self.modeling_evaluations,
+            categories: vec![
+                CacheCategory {
+                    name: "Resident BRep and display proxies".into(),
+                    entries: resident.len(),
+                    bytes: Some(resident_bytes),
+                    accounting: "BRep serialized-size estimate plus proxy buffer allocation".into(),
+                },
+                CacheCategory {
+                    name: "Serialized backing in memory".into(),
+                    entries: memory.len(),
+                    bytes: Some(memory.iter().map(|e| e.bytes).sum()),
+                    accounting: "Exact payload bytes; WASM backing remains in memory".into(),
+                },
+                CacheCategory {
+                    name: "Serialized backing on disk".into(),
+                    entries: c.entries.len() - memory.len(),
+                    bytes: Some(disk_bytes),
+                    accounting: "Exact session-local file payload bytes".into(),
+                },
+                CacheCategory {
+                    name: "Timeline checkpoints".into(),
+                    entries: checkpoints,
+                    bytes: None,
+                    accounting: "Shared sketches and reference maps; not byte-accounted".into(),
+                },
+                CacheCategory {
+                    name: "Glyph outlines".into(),
+                    entries: glyphs,
+                    bytes: Some(glyph_bytes),
+                    accounting: "Existing cache allocation estimate".into(),
+                },
+                CacheCategory {
+                    name: "Active previews".into(),
+                    entries: self.previews.len() + self.sketch_previews.len(),
+                    bytes: None,
+                    accounting: "Transient geometry; not byte-accounted".into(),
+                },
+            ],
+            notes,
+        })
+    }
+    pub(super) fn configure_cache(&mut self, input: CacheConfigure) -> Result<CacheBreakdown> {
+        self.scene(&input.scene_id)?;
+        self.artifacts.budget = input.budget_bytes;
+        self.trim_cache();
+        self.cache_breakdown(&input.scene_id)
+    }
+    pub(super) fn adopt_artifacts(&mut self, rebuilt: &mut Engine) {
+        let mut entries: Vec<_> = std::mem::take(&mut rebuilt.artifacts.entries)
+            .into_iter()
+            .collect();
+        entries.sort_by_key(|(_, e)| e.used);
+        for (key, mut entry) in entries {
+            self.artifacts.clock += 1;
+            entry.used = self.artifacts.clock;
+            self.artifacts.entries.entry(key).or_insert(entry);
+        }
+        self.modeling_evaluations += rebuilt.modeling_evaluations;
+        self.trim_cache();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    fn command(engine: &mut Engine, method: &str, params: Value) -> Value {
+        serde_json::to_value(
+            engine
+                .execute(serde_json::from_value(json!({"method":method,"params":params})).unwrap())
+                .unwrap(),
+        )
+        .unwrap()["value"]
+            .clone()
+    }
+    fn fixture() -> (Engine, String) {
+        let mut engine = Engine::default();
+        let scene = command(&mut engine, "scene.create", json!({"name":"cache restore"}));
+        let id = scene["id"].as_str().unwrap().to_owned();
+        let sketch = command(
+            &mut engine,
+            "sketch.create",
+            json!({"plane":scene["construction"]["builtin"]["planes"]["xy"]}),
+        );
+        let reference = json!({"sceneId":id,"id":sketch["id"]});
+        command(
+            &mut engine,
+            "sketch.primitives.add",
+            json!({"sketch":reference,"primitive":{"type":"rectangle","parameters":{"from":[0,0],"to":[10,10]}}}),
+        );
+        command(&mut engine, "sketch.complete", json!({"sketch":reference}));
+        let profile = command(
+            &mut engine,
+            "sketch.regions.only",
+            json!({"sketch":reference}),
+        );
+        for parameters in [json!({"length1":10}), json!({"length1":2,"mode":"cut"})] {
+            command(
+                &mut engine,
+                "solid.extrude",
+                json!({"profile":profile,"parameters":parameters}),
+            );
+        }
+        engine
+            .configure_cache(CacheConfigure {
+                scene_id: id.clone(),
+                budget_bytes: 0,
+            })
+            .unwrap();
+        (engine, id)
+    }
+    #[test]
+    fn corrupt_backing_does_not_publish_a_partial_cursor() {
+        let (mut engine, id) = fixture();
+        let key = engine.histories[&id].states[2].bodies[0].key();
+        let entry = engine.artifacts.entries.get_mut(&key).unwrap();
+        entry.backing = Backing::Memory(b"broken cache".to_vec());
+        let before = engine.timeline_status(&id).unwrap().cursor;
+        assert!(engine
+            .seek_timeline(TimelineSeek {
+                scene_id: id.clone(),
+                after: 2
+            })
+            .unwrap_err()
+            .message
+            .contains("integrity"));
+        assert_eq!(engine.timeline_status(&id).unwrap().cursor, before);
+        assert!(Shape::from_cache(b"PAMAT-SHAPE-999\n").is_err());
+    }
+    #[test]
+    #[cfg(not(target_os = "emscripten"))]
+    fn missing_backing_preserves_cursor_and_closing_releases_files() {
+        let (mut engine, id) = fixture();
+        let key = engine.histories[&id].states[2].bodies[0].key();
+        let path = match &engine.artifacts.entries[&key].backing {
+            Backing::File(path) => path.clone(),
+            _ => panic!("Expected disk eviction"),
+        };
+        std::fs::remove_file(&path).unwrap();
+        assert!(engine
+            .seek_timeline(TimelineSeek {
+                scene_id: id.clone(),
+                after: 2
+            })
+            .is_err());
+        assert_eq!(engine.timeline_status(&id).unwrap().cursor, 3);
+        // A separate file is actually released by normal scene closure.
+        let (mut other, id) = fixture();
+        let files: Vec<_> = other
+            .artifacts
+            .entries
+            .values()
+            .filter_map(|e| match &e.backing {
+                Backing::File(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(!files.is_empty());
+        command(&mut other, "scene.close", json!({"sceneId":id}));
+        assert!(files.iter().all(|p| !p.exists()));
+    }
+}
+
+impl Engine {
+    pub(super) fn evaluation_status(&self, scene: &str, entry: &TimelineEntry, graph: &DependencyGraph, definitions: &Scene, current: &Scene) -> (bool,String) {
+        let Some(previous) = self.histories.get(scene).and_then(|history| history.keys.get(entry.id())) else { return (false,"no retained result".into()); };
+        let bodies = current.bodies.iter().map(|(id,b)| (id.clone(),b.revision)).collect();
+        let sketches = current.timeline.iter().filter_map(|entry| match entry {
+            TimelineEntry::Sketch {id} => Some((id.clone(), Rc::new(current.sketches[id].clone()))), _ => None,
+        }).collect();
+        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches);
+        if previous == &next { return (true,"inputs unchanged".into()); }
+        let mut reasons = vec![];
+        if previous.definition != next.definition { reasons.push("definition changed".to_owned()); }
+        let keys: BTreeSet<_> = previous.inputs.keys().chain(next.inputs.keys()).collect();
+        reasons.extend(keys.into_iter().filter(|key| previous.inputs.get(*key) != next.inputs.get(*key)).map(|key| format!("changed {key}")));
+        (false,reasons.join("; "))
+    }
+    // Apply only this feature's retained effects. Restoring a whole old snapshot here
+    // would erase changes made by an independent feature earlier in the new path.
+    pub(super) fn reuse_evaluation(&mut self, scene: &str, entry: &TimelineEntry, rebuilt: &mut Engine) -> Result<()> {
+        let history = &self.histories[scene];
+        let index = history.states.iter().position(|s| s.timeline.last().is_some_and(|e| e.id() == entry.id()))
+            .ok_or_else(|| CoreError::new(ErrorCode::InvalidState, "Retained evaluation is unavailable"))?;
+        let before = &history.states[index - 1];
+        let after = &history.states[index];
+        let target = rebuilt.scenes.get_mut(scene).unwrap();
+        for body in &before.bodies {
+            if !after.bodies.iter().any(|b| b.reference.id == body.reference.id) { target.bodies.remove(&body.reference.id); }
+        }
+        for body in &after.bodies {
+            if before.bodies.iter().any(|b| b.key() == body.key()) { continue; }
+            target.bodies.insert(body.reference.id.clone(), Body {
+                reference: body.reference.clone(), shape: self.artifacts.get(&body.key())?, revision: body.revision, created_at: body.created_at,
+            });
+        }
+        for (key, value) in &after.lineage {
+            if before.lineage.get(key) != Some(value) { target.face_successors.insert(key.clone(), value.clone()); }
+        }
+        for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
+        match entry {
+            TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
+            TimelineEntry::Extrude {id} => { target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Branch {..} => {},
+        }
+        target.timeline.push(entry.clone());
+        Ok(())
+    }
+}
+
+impl TimelineHistory {
+    pub(super) fn sketch_revision(&self, id: &str) -> Option<u64> {
+        self.states.last()?.sketches.get(id).map(|s| s.revision)
+    }
+    pub(super) fn prefix(mut self, after: usize) -> Self {
+        self.states.truncate(after + 1);
+        let ids: BTreeSet<_> = self.states.last().into_iter().flat_map(|s| &s.timeline).map(|e| e.id().to_owned()).collect();
+        self.keys.retain(|id, _| ids.contains(id));
+        self
+    }
+}
+
+impl TimelineHistory {
+    pub(super) fn rekey(&mut self, definitions: &Scene) {
+        let graph = Engine::graph_for_scene(definitions);
+        for index in 1..self.states.len() {
+            let before = &self.states[index - 1];
+            if let Some(entry) = self.states[index].timeline.last() {
+                let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();
+                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches));
+            }
+        }
+    }
+}

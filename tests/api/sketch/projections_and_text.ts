@@ -63,6 +63,10 @@ test("projected slot boundaries retain exact arcs and remap centers and endpoint
   const source=await scene.sketches.create(scene.construction.builtin.planes.yz);
   await source.primitives.add("slot",{from:[0,0],to:[20,0],radius:5});
   await source.complete();const profile=await source.regions.only(),solid=await core.solid.extrude(profile,{length1:8});
+  // Replacement geometry must predate the sketch so it is available during rollback.
+  const other=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await other.primitives.add("circle",{center:[0,0],diameter:10});await other.complete();
+  const otherProfile=await other.regions.only(),cylinder=await core.solid.extrude(otherProfile,{length1:2});
   const face=await solid.faces.endCap1({profile}).only(),sketch=await scene.sketches.create(scene.construction.builtin.planes.yz);
   const projection=await sketch.projections.add({type:"face",reference:face});
   const state=await sketch.state(),arcs=state.entities.filter(e=>e.geometry.type==="arc");
@@ -81,9 +85,6 @@ test("projected slot boundaries retain exact arcs and remap centers and endpoint
   await sketch.complete();await sketch.edit();assert.deepEqual((await sketch.state()).entities,state.entities);await sketch.complete();
   const result=await core.solid.extrude(await sketch.regions.only(),{length1:2,mode:"newBody"});
   near((await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value,(200+25*Math.PI)*2);
-  const other=await scene.sketches.create(scene.construction.builtin.planes.xy);
-  await other.primitives.add("circle",{center:[0,0],diameter:10});await other.complete();
-  const otherProfile=await other.regions.only(),cylinder=await core.solid.extrude(otherProfile,{length1:2});
   await sketch.edit();const before=await sketch.state();
   await assert.rejects(sketch.projections.update(projection.id,{type:"face",reference:await cylinder.faces.endCap1({profile:otherProfile}).only()}),/topology|geometry type/);
   assert.deepEqual(await sketch.state(),before);
@@ -263,6 +264,13 @@ test("lost support and projection retain cached geometry during downstream repla
   const state = await sketch.state();
   assert.ok(state.status.warnings.some(w => w.includes("cached plane")));
   assert.ok(state.projections[0]!.warning?.includes("cached projection"));
+  const timeline = await scene.timeline.status();
+  const branch = timeline.branches.find(b => b.id === timeline.branch)!;
+  assert.equal(branch.state, "needsRepair");
+  assert.ok(branch.diagnostics.some(d => d.feature === sketch.id && d.inputPath === "support"));
+  assert.ok(branch.diagnostics.some(d => d.feature === sketch.id && d.inputPath?.startsWith("projections.")));
+  assert.ok((await scene.dependencies()).nodes.find(n => n.id === sketch.id)!.diagnostics.length >= 2);
+  assert.ok((await scene.log.read()).entries.some(e => e.feature === sketch.id && e.level === "warning"));
   const bodies = await scene.bodies.all();
   assert.equal(bodies.length, 1);
   assert.equal(bodies[0]!.id, result.newSolids[0]!.id);

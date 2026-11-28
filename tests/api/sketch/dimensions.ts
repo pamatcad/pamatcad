@@ -70,7 +70,7 @@ test("redundant dimensions become driven and conflicting edits are atomic", asyn
   const redundant = await sketch.dimensions.add("length", { line: line.curves[0]!, value: 10, mode: "driving" });
   assert.equal(redundant.parameters.mode, "driven");
   const before = await sketch.state();
-  await assert.rejects(sketch.dimensions.add("length", { line: line.curves[0]!, value: 20, mode: "driving" }), /conflict|converge/);
+  await assert.rejects(sketch.dimensions.add("length", { line: line.curves[0]!, value: 20, mode: "driving" }), /^CoreError: Sketch constraints conflict\. Change or remove a conflicting dimension or constraint\.$/);
   assert.deepEqual(await sketch.state(), before);
   await sketch.dimensions.update(length.id, { value: 15 });
   near((await sketch.dimensions.get(redundant.id)).computed.value, 15);

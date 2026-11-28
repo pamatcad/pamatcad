@@ -82,6 +82,9 @@ impl Sketch {
                 "Transform requires finite values and a positive scale",
             ));
         }
+        for &value in input.pivot.iter().chain(&input.translation) {
+            FormulaDimension::Length.validate_magnitude(value, "Transform coordinate")?;
+        }
         for reference in &input.entities {
             self.ensure_text_outline_editable(&reference.id)?;
             self.ensure_text_frame_editable(&reference.id)?;
@@ -317,7 +320,7 @@ impl Sketch {
                     let mapped = bindings
                         .into_iter()
                         .map(|(symbol, mut reference)| {
-                            if reference.sketch_id == self.data.id {
+                            if let Some(reference) = reference.dimension_mut().filter(|r| r.sketch_id == self.data.id) {
                                 if let Some(id) = dimension_ids.get(&reference.id) {
                                     reference.id = id.clone();
                                 }
@@ -641,7 +644,7 @@ impl Sketch {
             !removed_dimensions.contains(&d.id)
                 && d.dependencies
                     .iter()
-                    .any(|r| removed_dimensions.contains(&r.id))
+                    .any(|r| r.dimension().is_some_and(|r| r.sketch_id == self.data.id && removed_dimensions.contains(&r.id)))
         }) {
             return Err(invalid("The edit would remove a referenced dimension"));
         }

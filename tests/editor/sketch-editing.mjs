@@ -159,7 +159,7 @@ export async function testSketchProjections(page) {
     assert.equal(await page.locator("#sketch-error").textContent(),"");assert.equal(await page.evaluate(()=>window.projectionCheck.tool.state.constraints.filter(c=>c.kind==="tangent").length),1);
     await page.keyboard.press("Escape");await page.locator('[data-tool="dimension"]').click();
     await page.mouse.click(...await screen([-10,-10]));await page.mouse.click(...await screen([-25,-12]));
-    const field=page.getByRole("textbox",{name:"Dimension formula",exact:true});await field.waitFor({state:"visible"});await field.fill("10 mm");await field.press("Enter");await idle();
+    const field=page.getByRole("combobox", { name: "Dimension formula",exact:true});await field.waitFor({state:"visible"});await field.fill("10 mm");await field.press("Enter");await idle();
     assert.equal(await page.locator("#sketch-error").textContent(),"");
     const radius=await page.evaluate(()=>window.projectionCheck.tool.state.dimensions.find(d=>d.kind==="radius"));assert.ok(radius);assert.equal(radius.parameters.curve.id,circle.reference.id);assert.equal(radius.parameters.mode,"driven");assert.equal(radius.computed.value,10);
     await page.keyboard.press("Escape");await page.mouse.move(40,100);await page.screenshot({path:"/private/tmp/pamatcad-circle-projection.png"});
@@ -278,7 +278,7 @@ export async function testMoveControl(page) {
     await page.getByText("File",{exact:true}).click();await page.locator("#menu-new").click();await page.waitForFunction(id=>document.querySelector('#document-tabs [aria-selected="true"]').dataset.document!==id,documentId);
     await page.locator(`#document-tabs [data-document="${documentId}"]`).click();await idle();assert.deepEqual((await snapshot()).values,resumed.values);
     await control("sketch-move-y").click();await idle();
-    await page.mouse.move(40,100);await page.waitForFunction(()=>document.querySelector("#ui-tooltip").hidden);await page.screenshot({path:"/private/tmp/pamatcad-move-control.png"});
+    await page.mouse.move(500,20);await page.waitForFunction(()=>document.querySelector("#ui-tooltip").hidden);await page.screenshot({path:"/private/tmp/pamatcad-move-control.png"});
     await page.setViewportSize({width:820,height:700});
     await page.waitForFunction(()=>{const f=document.querySelector('#sketch-move-y').parentElement.getBoundingClientRect(),b=document.querySelector('#model-canvas').getBoundingClientRect();return f.x>=b.x&&f.right<=b.right;});await idle();
     const field=await y.locator("..").boundingBox(),bounds=await page.locator("#model-canvas").boundingBox();assert.ok(field.x>=bounds.x&&field.x+field.width<=bounds.x+bounds.width);
@@ -312,6 +312,8 @@ export async function testMoveControl(page) {
 }
 
 export async function testSketchEditing(page) {
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({width:1440,height:1000});
   await page.getByText("File", { exact: true }).click(); await page.locator("#menu-new").click();
   await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
   await page.evaluate(async () => {
@@ -347,9 +349,11 @@ export async function testSketchEditing(page) {
       await t.reload();return {driving,driven,target,circle,left,right,cross,cut1,cut2};
     });
     await page.mouse.dblclick(...await screen([-25,4]));
-    const formula=page.getByRole("textbox",{name:"Dimension formula",exact:true});await formula.fill("100 + 0");
-    await formula.evaluate(el=>el.setSelectionRange(6,7)); await page.mouse.click(...await screen([-25,14]));
-    assert.match(await formula.inputValue(),/^100 \+ sketches\[.+\]dimension\[.+\]$/); assert.equal(await formula.evaluate(el=>document.activeElement===el),true);
+    const formula=page.getByRole("combobox", { name: "Dimension formula",exact:true});
+    const formulaPrefix="100 + "+"0 + ".repeat(10);await formula.fill(formulaPrefix+"0");
+    assert.ok(await formula.evaluate(el=>el.rows>1));
+    await formula.evaluate((el,prefix)=>el.setSelectionRange(prefix.length,prefix.length+1),formulaPrefix); await page.mouse.click(...await screen([-25,14]));
+    assert.ok((await formula.inputValue()).startsWith(formulaPrefix+"sketches["));assert.match(await formula.inputValue(),/dimension\[.+\]$/); assert.equal(await formula.evaluate(el=>document.activeElement===el),true);
     await formula.fill(`sketches[${(await state()).sketch.id}]dimension[${refs.driven.id}] / 2`); await formula.press("Enter");await idle();await error();
     assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===refs.target.id).computed.value-4)<1e-6);
     await page.mouse.dblclick(...await screen([-25,4]));await formula.fill("");await page.mouse.click(...await screen([-25,24]));assert.match(await formula.inputValue(),new RegExp(refs.driving.id));await formula.press("Escape");await idle();
@@ -360,7 +364,7 @@ export async function testSketchEditing(page) {
     await page.getByRole("button",{name:"Independent",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),true);
     await page.locator(".sketch-variants").getByRole("button",{name:"Symmetric",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),false);
     await page.getByRole("button",{name:"One sided",exact:true}).click();await idle();
-    const offset=page.getByRole("textbox",{name:"Offset distance",exact:true});await offset.fill("");await page.mouse.click(...await screen([-25,24]));assert.match(await offset.inputValue(),new RegExp(refs.driving.id));
+    const offset=page.getByRole("combobox", { name: "Offset distance",exact:true});await offset.fill("");await page.mouse.click(...await screen([-25,24]));assert.match(await offset.inputValue(),new RegExp(refs.driving.id));
     await offset.press("End");await offset.pressSequentially(" / 5");await idle();await error();
     await page.screenshot({path:"/private/tmp/pamatcad-offset-interactive.png"});
     await offset.press("Enter");await idle();await error();assert.equal((await state()).entities.filter(e=>e.geometry.type==="circle").length,2);
@@ -390,12 +394,16 @@ export async function testSketchEditing(page) {
     drag.a=[drag.a[0]+drag.axis[0]*10-drag.axis[1]*3,drag.a[1]+drag.axis[1]*10+drag.axis[0]*3];
     await page.mouse.move(...drag.a);await page.mouse.down();assert.equal(await page.evaluate(()=>!!window.editCheck.tool.viewport.handles.drag),true);await page.mouse.move(drag.a[0]+drag.axis[0]*35,drag.a[1]+drag.axis[1]*35,{steps:5});await page.mouse.up();await idle();await error();assert.equal((await state()).entities.filter(e=>e.geometry.type==="circle").length,3);
     await select([refs.target.parameters.line],"offset");await offset.fill("2 mm");await idle();await error();
-    const lineHandle=await handle("sketch-offset");await page.mouse.move(...lineHandle.a);await page.mouse.down();await page.mouse.move(lineHandle.a[0]+lineHandle.axis[0]*18,lineHandle.a[1]+lineHandle.axis[1]*18,{steps:3});const lineDistance=parseFloat(await offset.inputValue());await page.mouse.up();await idle();await error();
+    const lineHandle=await handle("sketch-offset");
+    // The base overlaps the movable dimension line at some viewport scales; grab the arrowhead.
+    lineHandle.a=lineHandle.a.map((v,i)=>v+lineHandle.axis[i]*36);
+    await page.mouse.move(...lineHandle.a);await page.mouse.down();assert.equal(await page.evaluate(()=>!!window.editCheck.tool.viewport.handles.drag),true);
+    await page.mouse.move(lineHandle.a[0]+lineHandle.axis[0]*18,lineHandle.a[1]+lineHandle.axis[1]*18,{steps:3});const lineDistance=parseFloat(await offset.inputValue());await page.mouse.up();await idle();await error();
     assert.ok((await state()).entities.some(e=>e.geometry.type==="point"&&Math.abs(e.geometry.position[1]-lineDistance)<1e-6));
     console.log("Offset: icon modes, inline reference formula, circle/open-line live release and Escape passed");
 
     await select([...refs.left.curves,...refs.right.curves],"rounding");assert.equal(await page.locator("#sketch-tool-title").textContent(),"Fillet");assert.equal(await page.locator("#sketch-action").isVisible(),false);
-    const radius=page.getByRole("textbox",{name:"Radius",exact:true});await radius.fill("2 mm");await idle();await error();await radius.press("Enter");await idle();await error();
+    const radius=page.getByRole("combobox", { name: "Radius",exact:true});await radius.fill("2 mm");await idle();await error();await radius.press("Enter");await idle();await error();
     let fillet=(await state()).dimensions.find(d=>d.kind==="radius");assert.ok(fillet);
     const radiusLabel=await page.evaluate(id=>{const t=window.editCheck.tool;return import("/src/sketch-dimensions.ts").then(m=>m.dimensionLayout(t.state,t.state.dimensions.find(d=>d.id===id)).label);},fillet.id);
     await page.mouse.dblclick(...await screen(radiusLabel));await radius.waitFor({state:"visible"});await radius.fill("3 mm");await idle();await radius.press("Enter");await idle();await error();assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===fillet.id).computed.value-3)<1e-6);
@@ -404,7 +412,10 @@ export async function testSketchEditing(page) {
     const radiusDrag=await handle("sketch-radius");await page.mouse.move(...radiusDrag.a);await page.mouse.down();await page.mouse.move(radiusDrag.a[0]-radiusDrag.axis[0]*16,radiusDrag.a[1]-radiusDrag.axis[1]*16,{steps:4});const draggedRadius=parseFloat(await radius.inputValue());assert.ok(draggedRadius>3,"Dragging inward increases fillet radius");await page.mouse.up();await idle();await error();assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===fillet.id).computed.value-draggedRadius)<1e-5);
     const enlargedLabel=await page.evaluate(id=>{const t=window.editCheck.tool;return import("/src/sketch-dimensions.ts").then(m=>m.dimensionLayout(t.state,t.state.dimensions.find(d=>d.id===id)).label);},fillet.id);
     await page.mouse.dblclick(...await screen(enlargedLabel));await radius.waitFor({state:"visible"});await idle();
+    // Keep the floating tool panel clear of this outward-facing handle.
+    await page.locator('#tool-panel .tool-window-toggle').click();
     const smaller=await handle("sketch-radius");await page.mouse.move(...smaller.a);await page.mouse.down();await page.mouse.move(smaller.a[0]+smaller.axis[0]*8,smaller.a[1]+smaller.axis[1]*8,{steps:3});const smallerRadius=parseFloat(await radius.inputValue());assert.ok(smallerRadius<draggedRadius,"Dragging outward decreases fillet radius");await page.mouse.up();await idle();await error();
+    await page.locator('#tool-panel .tool-window-toggle').click();
     await page.evaluate(async()=>{
       const t=window.editCheck.tool,s=t.sketch,line=await s.primitives.add("line",{from:[70,0],to:[90,0]}),spline=await s.primitives.add("spline",{points:[[90,0],[90,7],[94,14],[95,20]],fit:false});
       await s.modifyCurves([spline.curves[0]],{type:"offset",distance1:2},{preview:true});
@@ -427,7 +438,7 @@ export async function testSketchEditing(page) {
 
     await page.evaluate(()=>{window.editCheck.tool.input("sketch-copy").checked=true;});
     await select(refs.circle.curves,"scale");assert.equal(await page.locator("#sketch-copy").isVisible(),false);const count=(await state()).entities.length;
-    const scale=page.getByRole("textbox",{name:"Scale factor",exact:true});await scale.fill("3 / 2");await idle();await scale.press("Enter");await idle();await error();assert.equal((await state()).entities.length,count);assert.ok(Math.abs((await state()).entities.find(e=>e.reference.id===refs.circle.id).geometry.radius-9)<1e-6);
+    const scale=page.getByRole("combobox", { name: "Scale factor",exact:true});await scale.fill("3 / 2");await idle();await scale.press("Enter");await idle();await error();assert.equal((await state()).entities.length,count);assert.ok(Math.abs((await state()).entities.find(e=>e.reference.id===refs.circle.id).geometry.radius-9)<1e-6);
     await select(refs.circle.curves,"scale");
     await page.evaluate(()=>{const t=window.editCheck.tool,transform=t.sketch.transform.bind(t.sketch);window.editCheck.calls=[];t.sketch.transform=async options=>{window.editCheck.calls.push(options);const result=await transform(options);if(options.preview&&window.editCheck.hold){window.editCheck.hold=false;await new Promise(resolve=>window.editCheck.release=resolve);}return result;};window.editCheck.hold=true;});
     const h=await handle("sketch-scale");await page.mouse.move(...h.a);await page.mouse.down();await page.mouse.move(h.a[0]+h.axis[0]*20,h.a[1]+h.axis[1]*20);await page.waitForFunction(()=>!!window.editCheck.release);
@@ -438,7 +449,7 @@ export async function testSketchEditing(page) {
     await select(refs.circle.curves,"move");assert.equal(await page.evaluate(()=>window.editCheck.tool.viewport.handles.items.every(h=>h.style==="move")),true);
     await page.screenshot({path:"/private/tmp/pamatcad-tools-interactive.png"});
     console.log("Scale: formula, no copy and delayed live drag/final release passed");
-  } catch (error) { console.error(await page.evaluate(()=>({tool:window.editCheck.tool.tool,selected:[...window.editCheck.tool.selected],error:document.querySelector("#sketch-error").textContent,fillet:window.editCheck.tool.filletDimension,pending:window.editCheck.tool.pending,inputs:[...document.querySelectorAll(".sketch-live-dimensions input")].map(el=>[el.id,el.hidden,el.value,el.getClientRects().length])})));await page.screenshot({path:"/private/tmp/pamatcad-tools-failure.png"});throw error; } finally { await page.evaluate(()=>{window.editCheck?.tool.escape();delete window.editCheck;}); }
+  } catch (error) { console.error(await page.evaluate(()=>({tool:window.editCheck.tool.tool,selected:[...window.editCheck.tool.selected],error:document.querySelector("#sketch-error").textContent,fillet:window.editCheck.tool.filletDimension,pending:window.editCheck.tool.pending,inputs:[...document.querySelectorAll(".sketch-live-dimensions textarea")].map(el=>[el.id,el.hidden,el.value,el.getClientRects().length])})));await page.screenshot({path:"/private/tmp/pamatcad-tools-failure.png"});throw error; } finally { await page.evaluate(()=>{window.editCheck?.tool.escape();delete window.editCheck;}); if (originalViewport) await page.setViewportSize(originalViewport); }
 }
 
 export async function testOffsetPlacementAndFilletDefaults(page) {
@@ -489,7 +500,7 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     assert.deepEqual((await state()).offsets,beforeCancel.offsets);
     console.log("Offset placement: overlapping labels separate, geometry stays unchanged, Escape and zoom preserve saved positions");
 
-    await select(refs.circle.curves,"offset");const field=page.getByRole("textbox",{name:"Offset distance",exact:true});
+    await select(refs.circle.curves,"offset");const field=page.getByRole("combobox", { name: "Offset distance",exact:true});
     await field.fill("0 mm");await idle();assert.match(await page.locator("#sketch-error").textContent(),/nonzero/);
     assert.equal(await page.evaluate(()=>window.placementCheck.tool.viewport.handles.items.every(h=>[...h.origin,...h.direction,h.value].every(Number.isFinite))),true);
     await field.fill("12 mm");await idle();assert.equal(await page.locator("#sketch-error").textContent(),"");
@@ -521,7 +532,7 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     await page.screenshot({path:"/private/tmp/pamatcad-offset-placement.png"});
     console.log("Offset creation: Alt-arrow and dimension-line placement keep distance, survive document switching, commit, reopen and cancel correctly");
 
-    await select([...refs.a.curves,...refs.b.curves],"rounding");const radius=page.getByRole("textbox",{name:"Radius",exact:true});assert.equal(parseFloat(await radius.inputValue()),2.5);
+    await select([...refs.a.curves,...refs.b.curves],"rounding");const radius=page.getByRole("combobox", { name: "Radius",exact:true});assert.equal(parseFloat(await radius.inputValue()),2.5);
     await page.evaluate(()=>{const t=window.placementCheck.tool;t.viewport.camera.zoom*=1.5;t.viewport.camera.updateProjectionMatrix();t.viewport.render();});
     await select([...refs.a.curves,...refs.b.curves],"rounding");assert.equal(parseFloat(await radius.inputValue()),2.5);
     await select([],"rounding");await page.evaluate(ref=>window.placementCheck.tool.pick({kind:"geometry",id:ref.id},true),refs.d.curves[0]);await idle();assert.equal(parseFloat(await radius.inputValue()),2);

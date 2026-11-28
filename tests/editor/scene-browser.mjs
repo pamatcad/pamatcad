@@ -95,7 +95,7 @@ export async function testSceneBrowser(browser, url) {
     await resize.focus();
     for (let step = 0; step < 8; step++) await page.keyboard.press("ArrowRight");
     const savedWidth = await resize.getAttribute("aria-valuenow");
-    assert.ok(Number(savedWidth) > 220);
+    assert.ok(Number(savedWidth) > 280);
     await page.locator("#toggle-browser").click();
     await page.reload();
     await page.waitForFunction(() => document.querySelector("#new-sketch") && !document.querySelector("#new-sketch").disabled);
@@ -117,7 +117,7 @@ export async function testSceneBrowser(browser, url) {
     await page.locator("#web-menu").getByText("Help", { exact: true }).click();
     await page.getByRole("button", { name: "Reset UI", exact: true }).click();
     assert.equal(await page.locator("#toggle-browser").getAttribute("aria-expanded"), "true");
-    assert.equal(await resize.getAttribute("aria-valuenow"), "220");
+    assert.equal(await resize.getAttribute("aria-valuenow"), "280");
     assert.equal(await page.locator("#bodies-tab").getAttribute("aria-selected"), "true");
     assert.equal(await tree.locator(".object-row").count(), 1, "Reset UI must preserve the current body");
     assert.equal(await page.locator("#features li").count(), 2, "Reset UI must preserve the current timeline");
@@ -131,8 +131,53 @@ export async function testSceneBrowser(browser, url) {
     await page.waitForFunction(() => document.querySelector("#console-output").lastElementChild?.textContent.includes('"preservedVolume"') && !document.querySelector("#js").disabled);
     const result = JSON.parse(await page.locator("#console-output > :last-child").textContent());
     assert.deepEqual(result, { bodies: 1, preservedVolume: 1500 });
+
+    // Use real model objects so tab changes exercise the editor's normal tree redraws.
+    await page.locator("#js").fill(`for (let i = 0; i < 24; i++) {
+      const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await sketch.primitives.add("circle", { center: [20 + i * 12, 0], diameter: 5 });
+      await sketch.complete();
+      await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
+    }
+    return { navigatorBodies: (await scene.bodies.all()).length };`);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(() => document.querySelector("#console-output").lastElementChild?.textContent.includes('"navigatorBodies"') && !document.querySelector("#js").disabled);
+    assert.equal(JSON.parse(await page.locator("#console-output > :last-child").textContent()).navigatorBodies, 25);
+    await page.locator("#toggle-output").click();
+    const content = page.locator("#browser-content");
+    await tab("Bodies");
+    await content.evaluate(element => { element.scrollTop = 140; });
+    await tab("Sketches");
+    assert.equal(await content.evaluate(element => element.scrollTop), 0, "An unscrolled tab starts at the top");
+    await content.evaluate(element => { element.scrollTop = 280; });
+    await tab("Construction");
+    assert.equal(await content.evaluate(element => element.scrollTop), 0, "Construction must not inherit another tab's scroll");
+    await tab("Bodies");
+    assert.equal(await content.evaluate(element => element.scrollTop), 140, "Bodies restore their own scroll position");
+    await tab("Sketches");
+    assert.equal(await content.evaluate(element => element.scrollTop), 280, "Sketches restore their own scroll position");
+    await page.locator("#toggle-browser").click();
+    await page.locator("#toggle-browser").click();
+    assert.equal(await content.evaluate(element => element.scrollTop), 280, "Collapsing the Navigator preserves its scroll position");
+
+    await page.setViewportSize({ width: 760, height: 530 });
+    const card = await page.locator("#scene-browser").boundingBox();
+    const workArea = await page.locator("main").boundingBox();
+    const viewport = await page.locator("#viewport").boundingBox();
+    assert.ok(card.x >= workArea.x && card.y > workArea.y && card.y + card.height <= workArea.y + workArea.height);
+    assert.ok(card.x + card.width < viewport.x, "Navigator reserves space beside the viewport");
+    for (const name of ["Components", "Construction", "Bodies", "Sketches"]) {
+      const label = page.locator("#" + name.toLowerCase() + "-tab span");
+      assert.ok(await label.isVisible(), `${name} label remains visible`);
+      assert.ok(await label.evaluate(element => element.scrollWidth <= element.parentElement.clientWidth), `${name} label fits its tab`);
+    }
+    assert.ok(await content.evaluate(element => element.scrollHeight > element.clientHeight), "Long trees scroll inside the card");
+    await row("Sketch 25").focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    assert.equal(await page.locator(":focus").getAttribute("title"), "Sketch 25", "Keyboard navigation reaches the last sketch");
     assert.deepEqual(errors, []);
-    console.log("Scene tree nesting, visibility, viewport picking, persisted layout, and Reset UI preservation passed");
+    console.log("Navigator nesting, visibility, viewport picking, persisted layout, independent tab scrolling, compact layout, and Reset UI preservation passed");
   } finally {
     await context.close();
   }

@@ -5,12 +5,12 @@
   padding: 0;
 }
 #browser-content .scene-tree {
-  padding: 9px 0;
+  padding: 5px 0 7px;
 }
 .scene-tree ul {
-  margin-left: 16px;
+  margin-left: 13px;
   border-left: 1px solid var(--border);
-  padding-left: 3px;
+  padding-left: 8px;
 }
 .scene-tree-item {
   min-width: 0;
@@ -19,8 +19,12 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 28px;
-  border-radius: 3px;
+  min-height: 29px;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.scene-tree-row:hover {
+  background: var(--hover-background);
 }
 .scene-tree-row.is-selected {
   background: var(--selection-background);
@@ -40,7 +44,11 @@
   padding: 3px;
   text-align: left;
   color: inherit;
+  font-size: 12px;
   font-weight: 400;
+}
+.scene-tree .tree-label:hover:not(:disabled) {
+  background: transparent;
 }
 .scene-tree .tree-label span {
   overflow: hidden;
@@ -64,6 +72,9 @@
   display: grid;
   place-items: center;
   color: var(--foreground-muted);
+}
+.scene-tree .tree-expand {
+  width: 18px;
 }
 .scene-tree .tree-expand::before,
 .scene-tree .tree-visibility::before {
@@ -89,5 +100,6 @@
   mask-image: url("./icons/eye-off.svg");
 }
 .scene-tree .empty {
-  margin: 0;
+  margin: 6px;
+  color: var(--foreground-muted);
 }

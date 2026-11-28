@@ -26,3 +26,97 @@ test("evaluate an angle formula in scene units without creating a feature", asyn
   assert.deepEqual(await scene.timeline.list(), []);
   assert.deepEqual(await radians.timeline.list(), []);
 });
+
+test("additive inference preserves the five requested multiplication and division examples", async t => {
+  const { scene } = await startCore(t, "additive-examples");
+  const length = { expectedDimension: "length" } as const;
+  for (const [expression, expected] of [
+    ["1 mm + 3mm * 6", 19],
+    ["1mm + 3* 6", 19],
+    ["1mm + 360deg/120deg", 4],
+  ] as const) {
+    await t.test(`${expression} = ${expected} mm`, async () => {
+      const result = await scene.evaluateFormula(expression, length);
+      near(result.computed.value, expected);
+      assert.equal(result.expression, expression);
+      assert.equal(result.implicitUnit, undefined);
+    });
+  }
+  for (const expression of ["1mm + 3mm * 3 deg", "1mm + 360deg / 3"]) {
+    await t.test(`${expression} = error`, async () => {
+      await assert.rejects(scene.evaluateFormula(expression, length), /incompatible units/);
+    });
+  }
+  assert.deepEqual(await scene.timeline.list(), []);
+});
+
+test("unitless addends inherit exact units across the complete additive group", async t => {
+  const { core, scene } = await startCore(t, "additive-units");
+  const length = { expectedDimension: "length" } as const;
+  for (const [expression, expected] of [
+    ["1 cm + 2 + 3", 60], ["2 + 1 cm + 3", 60], ["2 + 3 + 1 cm", 60],
+    ["2 - 1 cm + 3", 40], ["-1 cm - 2 + 3", 0], ["-2 - 1 cm", -30],
+    ["1 in + 2", 76.2], ["1 m - 0.5", 500], ["1 cm + 2 * 3", 70],
+    ["(1 cm + 2) * 3", 90], ["1 mm + (2 + 3 cm)", 51],
+    ["1 mm + 3 cm", 31], ["1 cm + 2 mm / 1 mm", 30],
+    ["(1 cm + 5 mm) / 5 mm + 1 mm", 4], ["1 cm * 2 cm / 1 cm + 3", 50],
+    ["1 mm + 360 deg / (2 rad)", 1 + Math.PI],
+  ] as const) {
+    near((await scene.evaluateFormula(expression, length)).computed.value, expected);
+  }
+  near((await scene.evaluateFormula("1 rad + 2", { expectedDimension: "angle" })).computed.value, 3 * 180 / Math.PI);
+  const inches = await core.scene.create("destination-inches", { length: "in", angle: "rad" });
+  const explicit = await scene.evaluateFormula("1 cm + 2", length);
+  near((await inches.evaluateFormula(explicit, length)).computed.value, 30 / 25.4);
+  const scalar = await scene.evaluateFormula("3 * 6", length);
+  assert.equal(scalar.implicitUnit, "mm");
+  near((await inches.evaluateFormula(scalar, length)).computed.value, 18 / 25.4);
+  near((await inches.evaluateFormula("3 * 6", length)).computed.value, 18);
+  near((await scene.evaluateFormula("360 deg / 120 deg", { expectedDimension: "scalar" })).computed.value, 3);
+});
+
+test("ambiguous exact-unit inference and invalid arithmetic fail without changing the scene", async t => {
+  const { scene } = await startCore(t, "additive-errors");
+  const length = { expectedDimension: "length" } as const;
+  for (const expression of [
+    "1 mm + 2 + 3 cm", "1 mm + 3 cm + 2", "2 + 1 mm + 3 cm",
+    "2 + 3 cm + 1 mm", "3 cm + 1 mm + 2", "3 cm + 2 + 1 mm",
+    "1 mm - 2 - 3 cm", "(1 mm + 3 cm) + 2",
+  ]) {
+    await assert.rejects(scene.evaluateFormula(expression, length), /ambiguous units/);
+  }
+  for (const expression of ["1 mm + 3 deg", "1 mm + 3 cm * 2 cm", "1 / 0", "1 mm + 2 / 0", "1e308 * 1e308"]) {
+    await assert.rejects(scene.evaluateFormula(expression, length), e => e instanceof CoreError && e.details?.code === "INVALID_PARAMETER");
+  }
+  assert.deepEqual(await scene.timeline.list(), []);
+});
+
+test("modeling magnitudes are limited after unit conversion and final arithmetic", async t => {
+  const { core, scene } = await startCore(t, "formula-magnitude-limits");
+  for (const dimension of ["length", "angle"] as const) {
+    const options = { expectedDimension: dimension };
+    const units = dimension === "length" ? [["mm", 1], ["cm", 10], ["m", 1000], ["in", 25.4]] as const
+      : [["deg", 1], ["rad", 180 / Math.PI]] as const;
+    for (const [unit, factor] of units) for (const sign of [-1, 1]) {
+      const expression = `${sign * 1e8 / factor} ${unit}`;
+      near((await scene.evaluateFormula(expression, options)).computed.value, sign * 1e8, 1e-7);
+      await assert.rejects(scene.evaluateFormula(`${sign * (1e8 + 1) / factor} ${unit}`, options), /too large.*Maximum magnitude: 100000000 (mm|deg)/);
+    }
+    for (const sign of [-1, 1]) {
+      near((await scene.evaluateFormula(sign * 1e8, options)).computed.value, sign * 1e8);
+      await assert.rejects(scene.evaluateFormula(sign * (1e8 + 1), options), /too large/);
+    }
+  }
+  const metres = await core.scene.create("metres", { length: "m", angle: "rad" });
+  const length = { expectedDimension: "length" } as const;
+  near((await metres.evaluateFormula("100000", length)).computed.value, 100000);
+  await assert.rejects(metres.evaluateFormula("100001", length), /too large.*mm/);
+  const stored = await scene.evaluateFormula("100000000", length);
+  near((await metres.evaluateFormula(stored, length)).computed.value, 100000);
+  for (const expression of ["1e30 / 1e30 * 10 mm", "(1e23 mm - 1e23 mm) + 10 mm"]) {
+    near((await scene.evaluateFormula(expression, length)).computed.value, 10);
+  }
+  near((await scene.evaluateFormula("7200 deg", { expectedDimension: "angle" })).computed.value, 7200);
+  assert.equal((await scene.evaluateFormula("5e23", { expectedDimension: "scalar" })).computed.value, 5e23);
+  assert.deepEqual(await scene.timeline.list(), []);
+});

@@ -61,9 +61,16 @@ async function testOutputDock() {
   form.requestSubmit();
   await wait(() => !js.disabled && output.lastElementChild.textContent.includes("Division by zero"), "Log a failed command");
   check(timed(lastCommand("scene.evaluateFormula")), "Failed commands should also have elapsed time");
+  js.value = 'await scene.timeline.recompute({scope: "active"}); return "Recalculated"';
+  form.requestSubmit();
+  await wait(() => !js.disabled && output.lastElementChild.textContent === "Recalculated", "Populate recomputation log");
+  const timelineLog = panel.querySelector("#timeline-log");
+  const timelineHistory = timelineLog.textContent;
+  check(timelineHistory.includes("Recalculation started") && timelineHistory.includes("reused"), "Report recomputation separately");
   const history = output.textContent;
   js.value = "return await scene.bodies.all()";
   const logTab = panel.querySelector('[data-dock="log"]');
+  check(logTab.textContent.trim() === "Command log", "Rename the command history tab");
   logTab.click();
   checkTimings();
   await popOut();
@@ -77,6 +84,10 @@ async function testOutputDock() {
   check(viewportHeight() > expanded, "Detached dock should give space to the viewport");
   checkTimings();
 
+  panel.querySelector('[data-dock="timeline-log"]').click();
+  check(!timelineLog.hidden && timelineLog.textContent === timelineHistory, "Keep Log history in the detached window");
+  logTab.click();
+
   const count = document.querySelector("#features").children.length;
   const oldLogs = panel.querySelector("#log").children.length;
   panel.querySelector('[data-dock="console"]').click();
@@ -87,8 +98,13 @@ async function testOutputDock() {
   await wait(() => document.querySelector("#features").children.length === count + 1 && !js.disabled,
     "Detached command should update main scene");
   check(output.lastElementChild.textContent.includes("Detached sketch complete"), "Detached command result");
-  check(panel.querySelector("#log").children.length > oldLogs, "Live CAD log");
+  check(panel.querySelector("#log").children.length > oldLogs, "Live command log");
   check(panel.querySelector("#tree").textContent.includes("Sketches (2)"), "Live scene tree");
+  js.value = 'await scene.timeline.recompute({scope: "active"}); return "Detached recalculation complete"';
+  form.requestSubmit();
+  await wait(() => !js.disabled && output.lastElementChild.textContent === "Detached recalculation complete", "Recalculate in detached console");
+  check(timelineLog.textContent.startsWith(timelineHistory) && timelineLog.textContent.length > timelineHistory.length, "Append live recomputation log");
+  const detachedTimelineHistory = timelineLog.textContent;
 
   for (const source of ["while (true) {}", "await new Promise(() => {})"]) await stopScript(source);
   if (!window.__TAURI_INTERNALS__) {
@@ -147,6 +163,7 @@ async function testOutputDock() {
   await wait(docked, "Dock back into editor");
   check(treeTab.getAttribute("aria-selected") === "true" && js.value === "unfinished input", "Keep tab and input on return");
   check(output.textContent.startsWith(history) && viewportHeight() === expanded, "Restore history and layout");
+  check(timelineLog.textContent === detachedTimelineHistory, "Retain Log history after docking");
   await wait(() => popup.closed, "Close detached window when docking");
 
   await popOut();

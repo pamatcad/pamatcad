@@ -1,3 +1,7 @@
+mod timeline;
+mod parameters;
+pub use parameters::*;
+pub use timeline::*;
 use crate::error::{CoreError, ErrorCode};
 pub use crate::sketch::types::*;
 use serde::{Deserialize, Serialize};
@@ -232,12 +236,6 @@ pub struct EvaluatedFormula<U> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<_>")]
     pub references: Vec<FormulaReference>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct FormulaReference {
-    pub symbol: String,
-    pub dimension: SketchEntityRef,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -559,6 +557,13 @@ pub type ExtrudeResult = FeatureResult;
 pub enum TimelineEntry {
     Sketch { id: String },
     Extrude { id: String },
+    Branch { id: String },
+}
+
+impl TimelineEntry {
+    pub(crate) fn id(&self) -> &str {
+        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Branch {id} => id }
+    }
 }
 
 impl Feature {
@@ -673,6 +678,9 @@ pub struct SketchQuery {
 pub struct ModelingRequest<T> {
     #[ts(optional)]
     pub preview: Option<bool>,
+    #[serde(rename = "editFeature")]
+    #[ts(optional, rename = "editFeature")]
+    pub edit_feature: Option<String>,
     #[serde(flatten)]
     pub command: T,
 }
@@ -686,7 +694,7 @@ pub struct EdgeRef {
     pub revision: String,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyFace {
     pub face: FaceRef,
@@ -694,7 +702,7 @@ pub struct ProxyFace {
     pub triangle_count: usize,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyEdge {
     pub edge: EdgeRef,
@@ -709,13 +717,13 @@ pub struct BodyRevision {
     pub revision: String,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct BodyVertex {
     pub vertex: VertexRef,
     pub position: [f64; 3],
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BodyProxy {
     pub body: BodyRef,
@@ -854,6 +862,8 @@ macro_rules! api {
 api! {
     SceneCreate(CreateScene) -> SceneData = "scene.create",
     SceneClose(SceneQuery) -> () = "scene.close",
+    ParametersList(SceneQuery) -> ParameterTable = "scene.parameters.list",
+    ParametersChange(ParameterChanges) -> ParameterTable = "scene.parameters.change",
     SceneEvaluateFormula(EvaluateFormula) -> EvaluatedFormula<FormulaUnit> = "scene.evaluateFormula",
     SceneExport(ExportScene) -> EncodedFile = "scene.export",
     SceneCapture(CaptureScene) -> EncodedFile = "scene.capture",
@@ -883,6 +893,20 @@ api! {
     RegionOnly(SketchQuery) -> RegionRef = "sketch.regions.only",
     RegionsAll(SketchQuery) -> Vec<RegionRef> = "sketch.regions.all",
     SketchGetProxy(SketchProxyQuery) -> SketchProxy = "sketch.getProxy",
+    TimelineStatus(SceneQuery) -> TimelineStatus = "scene.timeline.status",
+    FeatureGet(FeatureQuery) -> Feature = "scene.features.get",
+    TimelineSeek(TimelineSeek) -> TimelineStatus = "scene.timeline.seek",
+    DependencyGraph(DependencyQuery) -> DependencyGraph = "scene.dependencies",
+    CacheBreakdown(SceneQuery) -> CacheBreakdown = "scene.cache.breakdown",
+    CacheConfigure(CacheConfigure) -> CacheBreakdown = "scene.cache.configure",
+    BranchCreate(BranchCreate) -> BranchInfo = "scene.timeline.branches.create",
+    BranchActivate(BranchQuery) -> TimelineStatus = "scene.timeline.branches.activate",
+    TimelineRecompute(TimelineRecompute) -> Vec<RecomputeReport> = "scene.timeline.recompute",
+    TimelineReplay(TimelineReplay) -> RecomputeReport = "scene.timeline.replay",
+    TimelineMutation(TimelineMutation) -> TimelineImpact = "scene.timeline.mutate",
+    FeatureMetadataUpdate(FeatureMetadataUpdate) -> FeatureMetadata = "scene.features.metadata",
+    RelatedFeatures(RelatedQuery) -> RelatedFeatures = "scene.features.related",
+    SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
     SolidExtrude(ModelingRequest<Extrude>) -> ExtrudeResult = "solid.extrude",
     ExtrudeFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.extrude.faces.all",
@@ -959,6 +983,8 @@ pub fn typescript() -> String {
         FeaturePreview::decl(),
         FeatureResult::decl(),
         TimelineEntry::decl(),
+        timeline::timeline_declarations().join("\nexport "),
+        parameters::parameter_declarations().join("\nexport "),
         SceneQuery::decl(),
         VolumeUnit::decl(),
         Volume::decl(),

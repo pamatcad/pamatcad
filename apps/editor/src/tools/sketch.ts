@@ -5,6 +5,7 @@ import { sketchDisplayDefaults, type SketchDisplayOptions, type SketchPick } fro
 import { type Hit, type Point, type ViewState, Viewport } from "../viewport";
 import type { SelectionItem } from "../selection";
 import { niceValue, unitScale } from "../formula-input";
+import { parameterAutocomplete, resizeFormulaField } from "../formula-autocomplete";
 import type { ToolHandle } from "../tool-handles";
 const icons = import.meta.glob<string>("../icons/*.svg", { query: "?url", import: "default", eager: true });
 const toolIcons = import.meta.glob<string>("../icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
@@ -131,7 +132,7 @@ export class SketchTool {
         });
       button.dataset.construction = String(construction);
     }
-    this.input("sketch-auto").onchange = () => this.run(() => this.sketch!.settings({ autoRecompute: this.input("sketch-auto").checked }));
+    this.input("sketch-auto").onchange = () => this.run(() => this.sketch!.settings({ autoRecompute: (this.get("sketch-auto") as HTMLInputElement).checked }));
     this.get("sketch-recompute").onclick = () => this.run(() => this.sketch!.recompute());
     for (const [value, label, icon] of [
       ["none", "No highlight", "sketch-highlight-none"], ["constrained", "Constrained geometry", "sketch-highlight-constrained"],
@@ -189,7 +190,7 @@ export class SketchTool {
       this.creating = true;
       void this.run(() => this.action()).finally(() => { this.creating = false; this.hooks.changed(this.pending); });
     };
-    for (const field of this.panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("#sketch-config input, #sketch-config select, #sketch-config textarea, .sketch-live-dimensions input")) {
+    for (const field of this.panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("#sketch-config input, #sketch-config select, #sketch-config textarea, .sketch-live-dimensions textarea")) {
       if (field.type === "file" || ["sketch-font-family", "sketch-weight"].includes(field.id)) {
         continue;
       }
@@ -203,12 +204,16 @@ export class SketchTool {
         this.handles();
       });
       const dimension = field.dataset.dimension as "length" | "angle" | undefined;
-      if (dimension && field instanceof HTMLInputElement) {
+      if (field instanceof HTMLTextAreaElement && (dimension || field.id === "sketch-scale")) {
+        parameterAutocomplete(field, async () => (await this.scene.parameters.list()).parameters, () => this.viewport.render());
+      }
+      if (dimension && field instanceof HTMLTextAreaElement) {
         this.setNumericField(field.id, Number(field.value));
         field.addEventListener("focus", () => {
           edit++;
           const stored = this.numericFields.get(field.id);
           if (stored?.formula && stored.text === field.value) field.value = stored.source;
+          resizeFormulaField(field);
         });
         field.addEventListener("blur", async () => {
           if (!this.dirty.has(field.id) && !this.numericFields.get(field.id)?.formula) return;
@@ -236,7 +241,7 @@ export class SketchTool {
     return this.panel.querySelector<HTMLElement>(selector)!;
   }
   private input(id: string) {
-    return this.get(id) as HTMLInputElement;
+    return this.get(id) as HTMLInputElement | HTMLTextAreaElement;
   }
   get pending() {
     return this.pendingCount > 0;
@@ -264,10 +269,10 @@ export class SketchTool {
     this.updateCursor();
     this.hooks.changed(this.pending);
   }
-  async start(existing?: Sketch, support?: SketchSupport) {
+  async start(existing?: Sketch, support?: SketchSupport, alreadyEditing = false) {
     if (existing) {
       this.sketch = existing;
-      await existing.edit();
+      if (!alreadyEditing) await existing.edit();
       this.viewport.sketching(true);
       await this.reload();
       this.supportChooser(false);
@@ -317,6 +322,16 @@ export class SketchTool {
       this.hooks.status(message);
     }
   }
+  async refreshParameters() {
+    await this.queue;
+    this.version++;
+    this.handleVersion++;
+    this.previewQueued = false;
+    this.editPreview = undefined;
+    this.editProxy = undefined;
+    await this.reload();
+    this.schedulePreview();
+  }
   private async reload(regions = true) {
     if (!this.sketch) {
       return;
@@ -338,7 +353,7 @@ export class SketchTool {
     if (!this.active) {
       return;
     }
-    this.input("sketch-auto").checked = state.autoRecompute;
+    (this.get("sketch-auto") as HTMLInputElement).checked = state.autoRecompute;
     this.get("sketch-recompute").hidden = state.autoRecompute;
     this.hooks.proxy(proxy);
     this.references();
@@ -577,7 +592,7 @@ export class SketchTool {
     document.getElementById("model-canvas")!.focus();
   }
   private updateDimensions(primitive?: Primitive) {
-    if (this.popup instanceof HTMLInputElement && this.popup.isConnected) return;
+    if (this.popup instanceof HTMLTextAreaElement && this.popup.isConnected) return;
     if (this.tool === "circle" && [1, 2].includes(this.variant)) this.input("sketch-radius").hidden = this.points.length < 2;
     if (["offset", "rounding", "scale", "move"].includes(this.tool)) { void this.handles(); return; }
     const visible = this.active && !editing.has(this.tool) && this.points.length > 0;
@@ -615,7 +630,7 @@ export class SketchTool {
       positions.width = [(p.from[0] + p.to[0]) / 2, (p.from[1] + p.to[1]) / 2];
     }
     const frame = this.state.frame, offset = this.viewport.pixelLength * 24;
-    this.viewport.setSketchInputs([...this.liveDimensions.querySelectorAll<HTMLInputElement>("input")].filter(input => !input.hidden).map(element => {
+    this.viewport.setSketchInputs([...this.liveDimensions.querySelectorAll<HTMLTextAreaElement>("textarea")].filter(input => !input.hidden).map(element => {
       const p = positions[element.id];
       return { element, position: frame.origin.map((v, i) => v + frame.u[i] * p[0] + frame.v[i] * (p[1] + offset)) as [number, number, number] };
     }));
@@ -901,7 +916,7 @@ export class SketchTool {
     if (typeof formula === "object") {
       this.setNumericField("sketch-size", formula.computed.value * unitScale[formula.computed.unit] / unitScale[this.scene.units.length]);
       this.numericFields.set("sketch-size", { text: this.input("sketch-size").value, source, formula: true });
-    } else { this.input("sketch-size").value = source; }
+    } else { this.input("sketch-size").value = source; resizeFormulaField(this.input("sketch-size")); }
     this.get("sketch-text-edit-actions").hidden = false;
     this.updateCursor(); this.selectionChanged();
     this.schedulePreview();
@@ -927,6 +942,7 @@ export class SketchTool {
     suffix ??= dimension ? " " + this.scene.units[dimension] : "";
     const text = formatDimension(value) + suffix, source = String(value) + suffix;
     this.input(id).value = text;
+    resizeFormulaField(this.input(id));
     this.numericFields.set(id, { text, source });
   }
   private fieldSource(id: string) {
@@ -940,9 +956,15 @@ export class SketchTool {
       const formula = id === "sketch-offset" ? offset?.distance1 : offset?.distance2;
       if (formula && typeof formula === "object" && source === formula.expression) return formula.computed.value * unitScale[formula.computed.unit];
     }
+    let parameterNames: Set<string> | undefined;
     for (const d of this.state?.dimensions ?? []) {
       for (const name of [d.id, d.parameters.name].filter((v): v is string => !!v).sort((a, b) => b.length - a.length)) {
-        source = source.replace(new RegExp(`(?<![\\w.\\[])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w\\]])`, "g"), `sketches[${this.sketch!.id}]dimension[${d.id}]`);
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const token = new RegExp(`(^\\s*|[+*/(-]\\s*)${escaped}(?![\\w\\]])`, "g");
+        if (!token.test(source)) continue;
+        parameterNames ??= new Set((await this.scene.parameters.list()).parameters.map(p => p.name));
+        if (parameterNames.has(name)) throw new Error(`Ambiguous name ${name}: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter`);
+        source = source.replace(token, (_, prefix: string) => `${prefix}sketches[${this.sketch!.id}]dimension[${d.id}]`);
       }
     }
     const value = await this.scene.evaluateFormula(source, { expectedDimension: dimension });
@@ -1235,7 +1257,7 @@ export class SketchTool {
     }
     else if (this.tool === "scale" || this.tool === "move") {
       if (this.tool === "move") move ??= await this.readMove();
-      await this.sketch!.transform({ preview, entities: entities.map(e => e.reference), pivot: move?.pivot ?? this.pivot, copy: this.tool === "move" && this.input("sketch-copy").checked, ...(this.tool === "scale" ? { scale: this.fieldSource("sketch-scale") } : { translation: move!.values.slice(0,2) as Point, angle: move!.sources[2] }) });
+      await this.sketch!.transform({ preview, entities: entities.map(e => e.reference), pivot: move?.pivot ?? this.pivot, copy: this.tool === "move" && (this.get("sketch-copy") as HTMLInputElement).checked, ...(this.tool === "scale" ? { scale: this.fieldSource("sketch-scale") } : { translation: move!.values.slice(0,2) as Point, angle: move!.sources[2] }) });
     }
     if (!preview) {
       this.selected.clear();
@@ -1264,7 +1286,7 @@ export class SketchTool {
       inputs:this.moveInput !== id ? [] : i === 3 ? [{element:elements[0],offset:[-100,-18]},{element:elements[1],offset:[-100,16]}] : [{element:elements[i],offset:i === 0 ? [18,30] : [80,0]}],
       activate:()=>{ this.moveInput=id; void this.handles(); },
       begin:()=>{
-        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+        if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
         this.moveGesture={draft:this.moveAccepted,state:this.editPreview,proxy:this.editProxy};
       },
       change:(value,second)=>{
@@ -1406,6 +1428,7 @@ export class SketchTool {
     this.offsetPositions = [offset.annotations[0]?.position, offset.annotations[1]?.position];
     for (const [field, formula] of [["sketch-offset", offset.distance1], ["sketch-offset2", offset.distance2 ?? offset.distance1]] as const) {
       this.input(field).value = typeof formula === "object" ? formula.expression : typeof formula === "number" ? `${formula} mm` : formula;
+      resizeFormulaField(this.input(field));
       this.numericFields.delete(field);
     }
     this.schedulePreview(); void this.handles();
@@ -1512,21 +1535,18 @@ export class SketchTool {
   }
   private dimensionFormula(at: Point, formula: string, save: (value: string, changed: boolean) => Promise<void>, dimension = "dimension-preview") {
     this.popup?.remove();
-    const value = document.createElement("input"), canvas = document.getElementById("model-canvas")!;
+    const value = document.createElement("textarea"), canvas = document.getElementById("model-canvas")!;
     value.className = "sketch-dimension-input";
     const initial = formatDimension(formula);
     value.value = initial;
     const frame = this.state!.frame;
     const position = frame.origin.map((v, i) => v + frame.u[i] * at[0] + frame.v[i] * at[1]) as [number, number, number];
-    const resize = () => {
-      value.style.width = Math.min(26, Math.max(12, value.value.length + 2)) + "ch";
-      this.viewport.setSketchInputs([{ element: value, position, dimension }]);
-    };
-    value.oninput = resize;
+    const place = () => this.viewport.setSketchInputs([{ element: value, position, dimension }]);
     value.setAttribute("aria-label", "Dimension formula");
     value.dataset.dimensionId = dimension;
     value.autocomplete = "off";
     value.spellcheck = false;
+    parameterAutocomplete(value, async () => (await this.scene.parameters.list()).parameters, place);
     value.onkeydown = e => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.escape(); return; }
       if (e.key !== "Enter" || e.isComposing) return;
@@ -1543,7 +1563,7 @@ export class SketchTool {
     this.popup = value;
     this.liveDimensions.hidden = true;
     canvas.parentElement!.append(value);
-    resize();
+    resizeFormulaField(value); place();
     value.focus(); value.select();
   }
   private editDimension(id: string, client: Point, context = false) {
@@ -1556,7 +1576,7 @@ export class SketchTool {
     if (!context) {
       if (d.kind === "radius" && d.parameters.curve && this.state!.constraints.filter(c => c.kind === "tangent" && c.parameters.curves?.some(r => r.id === d.parameters.curve!.id)).length >= 2) {
         this.choose("rounding"); this.selected.clear(); this.selected.add(d.parameters.curve.id);
-        this.filletDimension = id; this.input("sketch-radius").value = source; this.numericFields.delete("sketch-radius");
+        this.filletDimension = id; this.input("sketch-radius").value = source; this.numericFields.delete("sketch-radius"); resizeFormulaField(this.input("sketch-radius"));
         void this.handles(); this.input("sketch-radius").focus(); this.input("sketch-radius").select(); return;
       }
       if (d.parameters.mode === "driven") { this.hooks.status("This dimension measures the geometry. Right-click to make it driving."); return; }
@@ -1822,7 +1842,7 @@ export class SketchTool {
         return;
       }
       if (e.key === "Tab" && (!editing.has(this.tool) || ["offset", "rounding", "scale"].includes(this.tool))) {
-        const fields = [...this.liveDimensions.querySelectorAll<HTMLInputElement>("input"), ...this.panel.querySelectorAll<HTMLInputElement>("#sketch-config input")].filter(f => f.type !== "checkbox" && f.type !== "file" && !!f.getClientRects().length);
+        const fields = [...this.liveDimensions.querySelectorAll<HTMLTextAreaElement>("textarea"), ...this.panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#sketch-config input, #sketch-config textarea.formula-editor")].filter(f => f.type !== "checkbox" && f.type !== "file" && !!f.getClientRects().length);
         if (fields.length && (e.target === canvas || e.target === document.body || e.target instanceof Element && !!e.target.closest("#sketch-ribbon") || fields.includes(e.target as HTMLInputElement))) {
           e.preventDefault();
           const i = fields.indexOf(e.target as HTMLInputElement);
@@ -1831,7 +1851,7 @@ export class SketchTool {
           next.select();
         }
       }
-      const geometryInput = e.target instanceof HTMLInputElement && (this.get("sketch-config").contains(e.target) || this.liveDimensions.contains(e.target));
+      const geometryInput = (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement && e.target.classList.contains("formula-editor")) && (this.get("sketch-config").contains(e.target) || this.liveDimensions.contains(e.target));
       if(this.tool === "move" && geometryInput && e.key === "Enter"){
         e.preventDefault();(e.target as HTMLInputElement).blur();
         if(this.moveInput === "sketch-move-xy" && e.target === this.input("sketch-move-x")){this.input("sketch-move-y").focus();this.input("sketch-move-y").select();}
@@ -1860,7 +1880,7 @@ export class SketchTool {
     }, { signal });
     document.addEventListener("pointerdown", e => {
       const field = document.activeElement;
-      if (e.button !== 0 || e.target !== canvas || !(field instanceof HTMLInputElement) || !(field === this.popup || this.liveDimensions.contains(field) || this.get("sketch-config").contains(field)) || field.type === "checkbox") return;
+      if (e.button !== 0 || e.target !== canvas || !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement && field.classList.contains("formula-editor")) || !(field === this.popup || this.liveDimensions.contains(field) || this.get("sketch-config").contains(field)) || field.type === "checkbox") return;
       const pick = this.viewport.sketchPicks(e).find(p => p.kind === "dimension" && this.state?.dimensions.some(d => d.id === p.id) && p.id !== field.dataset.dimensionId && p.id !== this.filletDimension);
       if (!pick) return;
       e.preventDefault(); e.stopImmediatePropagation(); this.formulaPointer = e.pointerId;
@@ -1873,7 +1893,7 @@ export class SketchTool {
     document.addEventListener("pointerdown", e => {
       if (this.popup?.isConnected && !this.popup.contains(e.target as Node)) {
         this.popup.remove();
-        if (this.popup instanceof HTMLInputElement) this.updateDimensions();
+        if (this.popup instanceof HTMLTextAreaElement) this.updateDimensions();
       }
     }, { signal });
     canvas.addEventListener("pointerdown", e => {

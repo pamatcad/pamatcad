@@ -66,13 +66,18 @@ export function initTooltips(roots: HTMLElement[]) {
     }
     tooltip.classList.toggle("ui-tooltip-expanded", !description.hidden || !illustration.hidden);
     const rect = active!.getBoundingClientRect();
-    // Keep ribbon tooltips below both rows so they do not cover another tool.
-    const anchor = active!.closest(".ribbon .tools")?.getBoundingClientRect() ?? rect;
+    // Keep tooltips outside the command grid, including ribbon overflow menus.
+    const menu = active!.closest(".ribbon-popup")?.getBoundingClientRect();
+    const anchor = menu ?? active!.closest(".ribbon .tools")?.getBoundingClientRect() ?? rect;
     const size = tooltip.getBoundingClientRect();
     const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
-    const x = Math.max(8, Math.min(rect.left + (rect.width - size.width) / 2, width - size.width - 8));
+    let x = Math.max(8, Math.min(rect.left + (rect.width - size.width) / 2, width - size.width - 8));
     const below = anchor.bottom + 6;
-    const y = below + size.height <= height - 8 ? below : anchor.top - size.height - 6;
+    let y = below + size.height <= height - 8 ? below : anchor.top - size.height - 6;
+    if (menu && menu.left >= size.width + 14) {
+      x = menu.left - size.width - 6;
+      y = rect.top;
+    }
     tooltip.style.left = x + "px";
     tooltip.style.top = Math.max(8, Math.min(y, height - size.height - 8)) + "px";
   };
@@ -90,6 +95,8 @@ export function initTooltips(roots: HTMLElement[]) {
     if (active === element && !tooltip.hidden) { expandLater(); return; }
     hide();
     active = element;
+    // Native modal dialogs occupy the top layer; their tooltip must share it.
+    (element.closest("dialog") ?? document.body).append(tooltip);
     started = performance.now();
     const open = () => {
       if (!valid()) { hide(); return; }
@@ -141,7 +148,9 @@ export function initTooltips(roots: HTMLElement[]) {
   document.addEventListener("visibilitychange", hide);
   window.addEventListener("resize", hide);
   window.addEventListener("blur", () => { pointerPressed = false; hide(); });
-  const observer = new MutationObserver(() => { if (active) position(); });
+  const observer = new MutationObserver(records => {
+    if (active && records.some(record => !tooltip.contains(record.target))) position();
+  });
   for (const root of roots) observer.observe(root, {
     subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "class", "style", "data-tooltip", "data-tooltip-command"],
   });

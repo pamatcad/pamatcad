@@ -180,7 +180,9 @@ test("text formula follows dimensions and preserves its bound dependency", async
   const text = await sketch.texts.get(created.id), formula = text.parameters.size;
   if (typeof formula !== "object") assert.fail("Expected evaluated text formula");
   near(formula.computed.value, 20);
-  assert.equal(formula.references![0]!.dimension.id, dimension.id);
+  const reference = formula.references![0]!;
+  assert.ok("dimension" in reference);
+  assert.equal(reference.dimension.id, dimension.id);
   assert.deepEqual(text.geometry.curves, created.curves);
   await assert.rejects(sketch.dimensions.remove(dimension.id), /referenc|unknown/i);
 });

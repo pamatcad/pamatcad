@@ -180,9 +180,10 @@ export async function testSketchDrawingStages(page) {
     await move([-15, 20]);
     assert.equal(await page.locator("#sketch-radius").inputValue(), "10 mm");
     assert.equal(await page.locator("#sketch-angle").inputValue(), "90 deg");
-    assert.ok(await page.locator(".sketch-live-dimensions > input").evaluateAll(fields => fields.length === 4 && fields.every(f =>
-      f.getAttribute("aria-label") && !f.hasAttribute("title") && getComputedStyle(f).fontSize === "10px" && getComputedStyle(f).height === "20px")));
-    assert.equal(await page.locator(".sketch-live-dimensions label, .sketch-live-dimensions span").count(), 0);
+    assert.deepEqual(await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.map(f => f.id).sort()), ["sketch-angle", "sketch-radius"]);
+    assert.ok(await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.every(f =>
+      f.getAttribute("aria-label") && !f.hasAttribute("title") && getComputedStyle(f).fontSize === "12px" && getComputedStyle(f).height === "24px")));
+    assert.equal(await page.locator(".sketch-live-dimensions label:visible, .sketch-live-dimensions span:visible").count(), 0);
     assert.equal((await state()).valid, true);
     // The final click differs from the last completed preview.
     await click([-20, 15]);
@@ -298,11 +299,11 @@ export async function testSketchDrawingStages(page) {
 
     await choose("rectangle", "Three points");
     await click([-8, 8]); await click([6, 16]); await move([12, 5]);
-    const compactFields = await page.locator(".sketch-live-dimensions > input:visible").evaluateAll(fields => fields.map(f => ({
+    const compactFields = await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.map(f => ({
       name: f.getAttribute("aria-label"), value: f.value, width: f.getBoundingClientRect().width, height: f.getBoundingClientRect().height,
     })));
     assert.deepEqual(compactFields.map(f => f.name), ["Width", "Height"]);
-    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 20 && f.width < 90));
+    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 24 && f.width < 110));
     await page.screenshot({ path: "/private/tmp/pamatcad-compact-drawing-inputs.png" });
     await page.keyboard.press("Escape"); await idle();
 
@@ -443,10 +444,14 @@ export async function testSketchDrawingFixes(page) {
     await page.locator("#sketch-radius").fill("10 mm"); await move([-3, 17]); await click([-3, 17]);
     near((await state()).entities.find(e => e.geometry.type === "circle").geometry.radius, 10);
 
-    await choose("circle", "Three points"); await click([10, -15]); await click([20, -15]);
+    await choose("circle", "Three points");
+    // This construction crosses the floating tool panel's expanded bounds.
+    await page.locator('#tool-panel .tool-window-toggle').click();
+    await click([10, -15]); await click([20, -15]);
     assert.ok(await page.locator("#sketch-radius").isVisible());
     await move([15, -8]); await page.locator("#sketch-radius").fill("8 mm"); await click([15, -8]);
     s = await state(); near(s.entities.filter(e => e.geometry.type === "circle").at(-1).geometry.radius, 8);
+    await page.locator('#tool-panel .tool-window-toggle').click();
     await choose("circle", "Three points"); await click([-20, 15]); await click([-10, 15]);
     await page.locator("#sketch-radius").fill("2 mm"); await click([-15, 20]);
     assert.match(await page.locator("#sketch-error").textContent(), /radius/i);

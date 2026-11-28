@@ -164,7 +164,7 @@ pub struct SketchDimension {
     pub kind: DimensionKind,
     pub parameters: DimensionParameters,
     pub computed: FormulaQuantity<FormulaUnit>,
-    pub dependencies: Vec<SketchEntityRef>,
+    pub dependencies: Vec<FormulaValueRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

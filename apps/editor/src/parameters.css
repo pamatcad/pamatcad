@@ -1,0 +1,29 @@
+#parameters-dialog { width: min(max(1000px, var(--formula-min-width, 0px)), 94vw); max-width: 94vw; max-height: 82vh; box-sizing: border-box; padding: 20px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--panel-background); font: inherit; }
+#parameters-dialog::backdrop { background: #0003; }
+#parameters-dialog header, #parameters-dialog footer { display: flex; align-items: center; gap: 10px; }
+#parameters-dialog h2 { flex: 1; font-size: 18px; margin: 0; }
+#parameters-dialog h3 { font-size: 14px; }
+#parameters-dialog footer { justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+#parameters-dialog button, #parameters-dialog input, #parameters-dialog textarea, #parameters-dialog select { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 4px; background: var(--background); padding: 6px 8px; box-sizing: border-box; }
+#parameters-dialog button { cursor: pointer; }
+#parameters-dialog button:disabled, #parameters-dialog input:disabled, #parameters-dialog textarea:disabled, #parameters-dialog select:disabled { opacity: .55; cursor: default; }
+#parameters-dialog [data-action="apply"] { background: var(--selection-fill, #c5ddf0); }
+#parameters-dialog .parameter-table-scroll { max-height: 42vh; overflow: auto; margin: 16px 0 10px; }
+#parameters-dialog table { border-collapse: collapse; width: 100%; font-size: 13px; }
+#parameters-dialog th { text-align: left; font-weight: 600; }
+#parameters-dialog td, #parameters-dialog th { padding: 6px 5px; border-bottom: 1px solid var(--border); }
+#parameters-dialog td:first-child input { width: 140px; }
+#parameters-dialog .parameter-unit { position: relative; display: block; }
+#parameters-dialog .parameter-unit select { appearance: none; -webkit-appearance: none; height: 34px; min-width: 90px; padding-right: 28px; line-height: 20px; }
+#parameters-dialog .parameter-unit::after { content: ""; position: absolute; right: 8px; top: calc(50% - 6px); width: 12px; height: 12px; background: currentColor; mask: url("./icons/tree-chevron.svg") center / contain no-repeat; transform: rotate(90deg); pointer-events: none; }
+#parameters-dialog .parameter-unit:has(select:disabled)::after { opacity: .55; }
+#parameters-dialog td:nth-child(3) { width: 100%; }
+#parameters-dialog td:nth-child(3) textarea { min-width: 0; }
+#parameters-dialog output { display: block; min-width: 100px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#parameters-dialog .parameter-row-actions { display: flex; gap: 5px; }
+#parameters-dialog p { font-size: 13px; line-height: 1.5; }
+#parameters-dialog .parameter-help { color: var(--foreground-muted); }
+#parameters-dialog .parameter-error { color: var(--error, #a53a30); }
+#parameters-dialog .parameter-lock, #parameters-dialog .parameter-removals { background: var(--warning-fill, #fff1d2); padding: 10px 12px; border-radius: 4px; }
+#parameters-dialog .parameter-removals p { overflow-wrap: anywhere; }
+#parameters-dialog .parameter-removals label { font-size: 13px; }

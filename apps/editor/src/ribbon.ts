@@ -1,8 +1,12 @@
+import parametersIcon from "./icons/parameters.svg?raw";
+import solidIcon from "./icons/scene.svg?url";
+import sketchIcon from "./icons/sketch.svg?url";
 import type { ConstraintKind } from "@pamatcad/sdk";
 import type { SketchTool } from "./tools/sketch";
 import type { SketchToolName } from "./tools/sketch-geometry";
 
-export type Workbench = "solid" | "sketch";
+const workbenches = { solid: solidIcon, sketch: sketchIcon };
+export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
@@ -10,11 +14,107 @@ const editing: SketchToolName[] = ["dimension", "project", "offset", "split", "r
 const title = (name: string) => (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
-  const selector = root.querySelector<HTMLSelectElement>("#workbench")!;
+  const selector = root.querySelector<HTMLButtonElement>("#workbench")!;
+  const workbenchIcon = root.querySelector<HTMLImageElement>("#workbench-icon")!;
+  const workbenchName = root.querySelector<HTMLElement>("#workbench-name")!;
+  const workbenchMenu = root.querySelector<HTMLElement>("#workbench-menu")!;
+  const workbenchButtons: HTMLButtonElement[] = [];
+  const columns = Math.max(2, Math.ceil(Math.sqrt(Object.keys(workbenches).length)));
+  workbenchMenu.style.setProperty("--workbench-columns", String(columns));
   const solid = root.querySelector<HTMLElement>("#solid-ribbon")!;
   const sketch = root.querySelector<HTMLElement>("#sketch-ribbon")!;
   const buttons: HTMLButtonElement[] = [];
-  selector.onchange = () => changeWorkbench(selector.value as Workbench);
+  const more = root.querySelector<HTMLButtonElement>("#ribbon-more")!;
+  const popup = root.querySelector<HTMLElement>("#ribbon-overflow-menu")!;
+  const viewport = document.querySelector<HTMLElement>("#viewport")!;
+  const viewControls = viewport.querySelector<HTMLElement>(".view-top")!;
+  const gizmoBounds = () => {
+    const view = viewport.getBoundingClientRect();
+    const controls = viewControls.getBoundingClientRect();
+    const size = parseFloat(getComputedStyle(viewport).getPropertyValue("--gizmo-size")) || 120;
+    return { left: Math.min(view.right - size, controls.left), bottom: Math.max(view.top + size, controls.bottom) };
+  };
+  const positionMenu = (menu: HTMLElement, anchor: HTMLElement) => {
+    const gizmo = gizmoBounds();
+    const left = Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - menu.offsetWidth - 8));
+    let top = root.getBoundingClientRect().bottom + 6;
+    if (left + menu.offsetWidth > gizmo.left - 32) top = Math.max(top, gizmo.bottom + 32);
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+    menu.style.maxHeight = Math.max(0, innerHeight - top - 8) + "px";
+  };
+  root.querySelector<HTMLImageElement>("#parameters img")!.outerHTML = parametersIcon;
+  root.querySelector("#parameters svg")!.setAttribute("aria-hidden", "true");
+  const closeWorkbenchMenu = (restoreFocus = false) => {
+    if (workbenchMenu.hidden) return;
+    workbenchMenu.hidden = true;
+    selector.setAttribute("aria-expanded", "false");
+    if (restoreFocus && !selector.disabled) selector.focus();
+  };
+  const openWorkbenchMenu = () => {
+    if (selector.disabled) return;
+    closeOverflow();
+    workbenchMenu.hidden = false;
+    selector.setAttribute("aria-expanded", "true");
+    positionMenu(workbenchMenu, selector);
+    (workbenchButtons.find(button => button.value === selector.value) ?? workbenchButtons[0])?.focus();
+  };
+  for (const [name, icon] of Object.entries(workbenches)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.value = name;
+    button.setAttribute("role", "menuitemradio");
+    button.tabIndex = -1;
+    const image = document.createElement("img");
+    image.src = icon;
+    image.alt = "";
+    const label = document.createElement("span");
+    label.textContent = title(name);
+    button.append(image, label);
+    button.onclick = () => {
+      closeWorkbenchMenu(true);
+      changeWorkbench(name as Workbench);
+    };
+    button.onfocus = () => {
+      for (const item of workbenchButtons) item.tabIndex = item === button ? 0 : -1;
+    };
+    workbenchButtons.push(button);
+    workbenchMenu.append(button);
+  }
+  selector.onclick = () => workbenchMenu.hidden ? openWorkbenchMenu() : closeWorkbenchMenu(true);
+  selector.onkeydown = event => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    event.stopPropagation();
+    openWorkbenchMenu();
+  };
+  workbenchMenu.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeWorkbenchMenu(true);
+      return;
+    }
+    const index = workbenchButtons.indexOf(document.activeElement as HTMLButtonElement);
+    if (index < 0) return;
+    let next = index;
+    switch (event.key) {
+      case "ArrowLeft": if (index % columns > 0) next--; break;
+      case "ArrowRight": if ((index + 1) % columns > 0 && index + 1 < workbenchButtons.length) next++; break;
+      case "ArrowUp": if (index >= columns) next -= columns; break;
+      case "ArrowDown": if (index + columns < workbenchButtons.length) next += columns; break;
+      case "Home": next = 0; break;
+      case "End": next = workbenchButtons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    workbenchButtons[next].focus();
+  };
+  for (const event of ["pointerdown", "focusin"] as const) document.addEventListener(event, event => {
+    if (event.target instanceof Node && !workbenchMenu.contains(event.target) && !selector.contains(event.target)) closeWorkbenchMenu();
+    if (event.target instanceof Node && !popup.contains(event.target) && !popupTrigger?.contains(event.target)) closeOverflow();
+  });
+  window.addEventListener("blur", () => { closeWorkbenchMenu(); closeOverflow(); });
 
   for (const [label, names] of [["Geometry", geometry], ["Constraints", constraints], ["Tools", editing]] as const) {
     const group = document.createElement("div");
@@ -50,10 +150,188 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     sketch.append(group);
   }
 
+  const sections = Array.from(root.querySelectorAll<HTMLElement>(".tool-group"), element => {
+    const tools = element.querySelector<HTMLElement>(".tools")!;
+    const commands = Array.from(tools.querySelectorAll<HTMLButtonElement>("button"));
+    const oldCaption = element.querySelector<HTMLElement>(":scope > span")!;
+    const caption = document.createElement("button");
+    caption.type = "button";
+    caption.className = "section-caption";
+    caption.textContent = oldCaption.textContent;
+    caption.setAttribute("aria-haspopup", "dialog");
+    caption.setAttribute("aria-controls", popup.id);
+    caption.setAttribute("aria-expanded", "false");
+    oldCaption.replaceWith(caption);
+    for (const command of commands) {
+      if (!command.dataset.tool && !command.dataset.constraint) continue;
+      const label = document.createElement("span");
+      label.className = "ribbon-command-label";
+      label.textContent = command.dataset.tooltip!;
+      command.append(label);
+    }
+    return { element, host: element.parentElement!, tools, commands, caption,
+      columns: tools.classList.contains("sketch-ribbon-tools") ? Math.ceil(commands.length / 2) : 0,
+      visibleCount: commands.length };
+  });
+  let popupTrigger: HTMLButtonElement | undefined;
+  const closeOverflow = (restoreFocus = false) => {
+    if (popup.hidden) return;
+    const trigger = popupTrigger;
+    popup.hidden = true;
+    popupTrigger = undefined;
+    trigger?.setAttribute("aria-expanded", "false");
+    // Move the original commands back, retaining their callbacks and live state.
+    for (const section of sections) {
+      section.commands.forEach((command, index) => {
+        if (command.parentElement !== section.tools) section.tools.append(command);
+        command.hidden = index >= section.visibleCount;
+      });
+    }
+    popup.replaceChildren();
+    if (restoreFocus && trigger && !trigger.disabled) trigger.focus();
+  };
+  const openOverflow = (trigger: HTMLButtonElement) => {
+    if (trigger.disabled) return;
+    const wasOpen = popupTrigger === trigger;
+    closeOverflow();
+    closeWorkbenchMenu();
+    if (wasOpen) return;
+    const hiddenSections = trigger === more;
+    const contents = sections.filter(section => !section.host.hidden && (hiddenSections ? section.element.hidden : section.caption === trigger));
+    let count = 0;
+    for (const section of contents) {
+      const group = document.createElement("section");
+      group.className = "ribbon-menu-section";
+      const heading = document.createElement("h3");
+      heading.textContent = section.caption.textContent;
+      const tools = document.createElement("div");
+      tools.className = "ribbon-menu-tools";
+      for (const command of section.commands.slice(hiddenSections ? 0 : section.visibleCount)) {
+        command.hidden = false;
+        tools.append(command);
+        count++;
+      }
+      group.append(heading, tools);
+      popup.append(group);
+    }
+    popupTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+    popup.setAttribute("aria-label", hiddenSections ? "More ribbon sections" : trigger.textContent + " commands");
+    popup.style.width = (count === 1 ? 220 : 360) + "px";
+    popup.hidden = false;
+    positionMenu(popup, trigger);
+    popup.tabIndex = -1;
+    (popup.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? popup).focus();
+  };
+  for (const trigger of [more, ...sections.map(section => section.caption)]) {
+    trigger.onclick = () => openOverflow(trigger);
+    trigger.onkeydown = event => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      event.stopPropagation();
+      openOverflow(trigger);
+    };
+  }
+  // Close before invoking the command so a newly opened tool owns focus.
+  popup.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest("button:not(:disabled)")) closeOverflow(true);
+  }, true);
+  popup.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeOverflow(true);
+      return;
+    }
+    const commands = Array.from(popup.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+    const index = commands.indexOf(document.activeElement as HTMLButtonElement);
+    let next = index;
+    switch (event.key) {
+      case "ArrowLeft": case "ArrowUp": next--; break;
+      case "ArrowRight": case "ArrowDown": next++; break;
+      case "Home": next = 0; break;
+      case "End": next = commands.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    commands[Math.max(0, Math.min(next, commands.length - 1))]?.focus();
+  };
+  const updateOverflowState = () => {
+    let activeCollapsed = false;
+    for (const section of sections) {
+      section.caption.disabled = selector.disabled || section.visibleCount === section.commands.length;
+      const active = section.commands.some((command, index) => command.getAttribute("aria-pressed") === "true" && (section.element.hidden || index >= section.visibleCount));
+      section.caption.classList.toggle("has-active-command", active);
+      activeCollapsed ||= !section.host.hidden && section.element.hidden && active;
+    }
+    more.disabled = selector.disabled;
+    more.classList.toggle("has-active-command", activeCollapsed);
+  };
+  const layout = () => {
+    closeWorkbenchMenu(workbenchMenu.contains(document.activeElement));
+    closeOverflow(popup.contains(document.activeElement));
+    const focused = document.activeElement;
+    const available = Math.max(0, gizmoBounds().left - 32 - root.getBoundingClientRect().left);
+    const active = sections.filter(section => !section.host.hidden);
+    root.style.maxWidth = "none";
+    more.hidden = true;
+    for (const section of sections) {
+      section.element.hidden = false;
+      section.visibleCount = section.commands.length;
+      section.commands.forEach(command => command.hidden = false);
+    }
+    updateOverflowState();
+    // Reduce the largest sections together, retaining at least three icon columns.
+    for (let columns = Math.max(3, ...active.map(section => section.columns)); columns > 3 && root.getBoundingClientRect().width > available;) {
+      columns--;
+      for (const section of active) {
+        if (!section.columns) continue;
+        section.visibleCount = Math.min(section.commands.length, columns * 2);
+        section.commands.forEach((command, index) => command.hidden = index >= section.visibleCount);
+      }
+      updateOverflowState();
+    }
+    if (root.getBoundingClientRect().width > available) {
+      more.hidden = false;
+      for (const section of [...active].reverse()) {
+        section.element.hidden = true;
+        if (root.getBoundingClientRect().width <= available) break;
+      }
+    }
+    // Keep the reserved space responsive even before the next observer callback.
+    root.style.maxWidth = `calc(100% - ${root.parentElement!.getBoundingClientRect().width - available}px)`;
+    updateOverflowState();
+    if (focused instanceof HTMLElement && root.contains(focused) && !focused.getClientRects().length) {
+      const section = sections.find(section => section.commands.includes(focused as HTMLButtonElement) || section.caption === focused);
+      (section?.element.hidden ? more : section?.caption ?? selector).focus();
+    }
+  };
+  let layoutFrame = 0;
+  const scheduleLayout = () => {
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = requestAnimationFrame(layout);
+  };
+  const observer = new ResizeObserver(scheduleLayout);
+  observer.observe(root.parentElement!);
+  observer.observe(viewport);
+  observer.observe(viewControls);
+  window.addEventListener("resize", scheduleLayout);
+
   return {
     render(workbench: Workbench, tool: SketchTool | undefined, busy: boolean, hasDocument: boolean) {
+      const changed = selector.value !== workbench;
+      if (changed || busy || !hasDocument) { closeWorkbenchMenu(); closeOverflow(); }
       selector.value = workbench;
       selector.disabled = busy || !hasDocument;
+      selector.setAttribute("aria-label", "Workbench: " + title(workbench));
+      workbenchIcon.src = workbenches[workbench];
+      workbenchName.textContent = title(workbench);
+      for (const button of workbenchButtons) {
+        const selected = button.value === workbench;
+        button.setAttribute("aria-checked", String(selected));
+        button.tabIndex = selected ? 0 : -1;
+        button.disabled = selector.disabled;
+      }
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
       root.setAttribute("aria-label", title(workbench) + " workbench");
@@ -66,6 +344,8 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
         }
         if (button.dataset.tool) button.setAttribute("aria-pressed", String(tool?.tool === button.dataset.tool));
       }
+      if (changed) layout();
+      else updateOverflowState();
     },
   };
 }

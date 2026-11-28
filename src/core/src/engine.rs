@@ -1,5 +1,9 @@
 pub(crate) mod modeling;
 mod sketching;
+mod timeline;
+mod dependencies;
+mod branches;
+mod parameters;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -12,8 +16,15 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct Engine {
     scenes: BTreeMap<String, Scene>,
+    timelines: BTreeMap<String, branches::DocumentTimeline>,
     next_id: u64,
     next_revision: u64,
+    histories: BTreeMap<String, timeline::TimelineHistory>,
+    timeline_views: BTreeMap<String, Scene>,
+    sketch_edits: BTreeMap<String, timeline::SketchEdit>,
+    artifacts: timeline::ArtifactCache,
+    modeling_evaluations: u64,
+    suppress_timeline_log: bool,
     previews: BTreeMap<(u64, String), modeling::PreviewOverlay>,
     sketch_previews: BTreeMap<(u64, String), Sketch>,
     glyph_cache: std::rc::Rc<std::cell::RefCell<crate::sketch::GlyphCache>>,
@@ -26,8 +37,7 @@ impl Engine {
     }
 
     fn scene(&self, id: &str) -> Result<&Scene> {
-        self.scenes
-            .get(id)
+        self.timeline_views.get(id).or_else(|| self.scenes.get(id))
             .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))
     }
 
@@ -38,6 +48,39 @@ impl Engine {
             .ok_or_else(|| {
                 CoreError::new(ErrorCode::NotFound, "Sketch does not exist in this scene")
             })
+    }
+
+    fn require_sketch_writable(&self, reference: &SketchRef) -> Result<()> {
+        if let Some(edit) = self.sketch_edits.get(&reference.scene_id) {
+            if edit.sketch != reference.id {
+                return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the active sketch edit first"));
+            }
+            Ok(())
+        } else {
+            self.require_head(&reference.scene_id)
+        }
+    }
+
+    fn sketch_mut(&mut self, reference: &SketchRef) -> Result<&mut Sketch> {
+        self.require_sketch_writable(reference)?;
+        let scenes = if self.sketch_edits.contains_key(&reference.scene_id) {
+            &mut self.timeline_views
+        } else {
+            &mut self.scenes
+        };
+        scenes.get_mut(&reference.scene_id).and_then(|scene| scene.sketches.get_mut(&reference.id))
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Sketch does not exist in this scene"))
+    }
+
+    // Parameter definitions remain document-wide, while geometry reads use the displayed boundary.
+    fn formula_scene(&self, id: &str) -> Result<std::borrow::Cow<'_, Scene>> {
+        if let Some(edit) = self.sketch_edits.get(id) {
+            let mut scene = self.branch_definitions(id, &self.timelines[id].active)?;
+            scene.sketches.insert(edit.sketch.clone(), self.timeline_views[id].sketches[&edit.sketch].clone());
+            Ok(std::borrow::Cow::Owned(scene))
+        } else {
+            Ok(std::borrow::Cow::Borrowed(self.scene(id)?))
+        }
     }
 
     fn body(&self, reference: &BodyRef) -> Result<&Body> {
@@ -83,13 +126,16 @@ impl Engine {
                     input.units.unwrap_or_default(),
                 );
                 let data = scene.data.clone();
+                self.timelines.insert(data.id.clone(), branches::DocumentTimeline::new(scene.clone()));
                 self.scenes.insert(data.id.clone(), scene);
                 Ok(Response::SceneCreate(data))
             }
+            Request::ParametersList(input) => self.list_parameters(input).map(Response::ParametersList),
+            Request::ParametersChange(input) => self.change_parameters(input).map(Response::ParametersChange),
             Request::SceneEvaluateFormula(input) => {
                 let units = self.scene(&input.scene_id)?.data.units;
                 let result = self
-                    .scene(&input.scene_id)?
+                    .formula_scene(&input.scene_id)?
                     .evaluate_formula(&input.expression, units.unit(input.expected_dimension))?;
                 Ok(Response::SceneEvaluateFormula(result))
             }
@@ -98,9 +144,15 @@ impl Engine {
                     .remove(&query.scene_id)
                     .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
                 self.invalidate_previews(&query.scene_id);
+                self.histories.remove(&query.scene_id);
+                self.timelines.remove(&query.scene_id);
+                self.timeline_views.remove(&query.scene_id);
+                self.sketch_edits.remove(&query.scene_id);
+                self.trim_cache();
                 Ok(Response::SceneClose(()))
             }
             Request::SketchCreate(input) => {
+                self.require_head(input.plane.scene_id())?;
                 let frame = match &input.plane {
                     SketchSupport::Plane(plane) => {
                         if !self.scene(&plane.scene_id)?.has_plane(plane) {
@@ -146,7 +198,7 @@ impl Engine {
             )),
             Request::PrimitiveAdd(mut input) => {
                 if let Primitive::Text(p) = &mut input.primitive {
-                    let scene = self.scene(&input.sketch.scene_id)?;
+                    let scene = self.formula_scene(&input.sketch.scene_id)?;
                     let evaluated = scene.evaluate_formula(&p.size, scene.data.units.length)?;
                     p.size = Formula::Evaluated(evaluated);
                 }
@@ -185,7 +237,7 @@ impl Engine {
                     guide,
                     construction
                 );
-                let scene = self.scene(&input.sketch.scene_id)?;
+                let scene = self.formula_scene(&input.sketch.scene_id)?;
                 parameters.size = Formula::Evaluated(
                     scene.evaluate_formula(&parameters.size, scene.data.units.length)?,
                 );
@@ -315,8 +367,36 @@ impl Engine {
             Request::SketchDrag(input) => {
                 self.drag_sketch_geometry(input).map(Response::SketchDrag)
             }
+            Request::TimelineStatus(input) => self.timeline_status(&input.scene_id).map(Response::TimelineStatus),
+            Request::FeatureGet(input) => {
+                self.scene(&input.scene_id)?;
+                self.scenes[&input.scene_id].features.get(&input.id)
+                    .map(|feature| {
+                        let mut data = feature.data.clone();
+                        if let Some(operation) = self.timelines[&input.scene_id].operations.get(&input.id) {
+                            // Keep this branch's evaluated formula values when its definition
+                            // is current; only overlay an actually changed shared definition.
+                            let version = |operation: &Operation| dependencies::fingerprint(&serde_json::to_value(operation).unwrap());
+                            if version(operation) != version(&data.operation) { data.operation = operation.clone(); }
+                        }
+                        Response::FeatureGet(data)
+                    })
+                    .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))
+            },
+            Request::TimelineSeek(input) => self.seek_timeline(input).map(Response::TimelineSeek),
+            Request::DependencyGraph(input) => self.branch_graph(input).map(Response::DependencyGraph),
+            Request::CacheBreakdown(input) => self.cache_breakdown(&input.scene_id).map(Response::CacheBreakdown),
+            Request::CacheConfigure(input) => self.configure_cache(input).map(Response::CacheConfigure),
+            Request::BranchCreate(input) => self.create_branch(input).map(Response::BranchCreate),
+            Request::BranchActivate(input) => self.activate_branch(input).map(Response::BranchActivate),
+            Request::TimelineRecompute(input) => self.recompute_branches(input).map(Response::TimelineRecompute),
+            Request::TimelineReplay(input) => self.replay_branch(input).map(Response::TimelineReplay),
+            Request::TimelineMutation(input) => self.mutate_timeline(input).map(Response::TimelineMutation),
+            Request::FeatureMetadataUpdate(input) => self.feature_metadata(input).map(Response::FeatureMetadataUpdate),
+            Request::RelatedFeatures(input) => self.related_features(input).map(Response::RelatedFeatures),
+            Request::SceneLog(input) => self.read_log(input).map(Response::SceneLog),
             Request::TimelineList(input) => Ok(Response::TimelineList(
-                self.scene(&input.scene_id)?.timeline.clone(),
+                { self.scene(&input.scene_id)?; self.scenes[&input.scene_id].timeline.clone() },
             )),
             Request::RegionsAll(input) => Ok(Response::RegionsAll(
                 self.sketch(&input.sketch)?.all_regions()?,
@@ -405,9 +485,11 @@ impl Engine {
                     })
                     .collect(),
             )),
-            Request::SceneGetProxyFor(query) => self
-                .proxy_for(session, query)
-                .map(Response::SceneGetProxyFor),
+            Request::SceneGetProxyFor(query) => {
+                let result = self.proxy_for(session, query);
+                self.trim_cache();
+                result.map(Response::SceneGetProxyFor)
+            },
             Request::SceneDiscardPreview(query) => {
                 self.scene(&query.scene_id)?;
                 self.sketch_previews

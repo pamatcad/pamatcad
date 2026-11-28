@@ -75,6 +75,10 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator("#length").fill("2 deg");
     await page.waitForFunction(() => document.querySelector("#length").getAttribute("aria-invalid") === "true");
     assert.ok(await page.locator("#apply").isDisabled());
+    // The error can scroll the tool window. Re-enter after that layout change;
+    // shared tooltips intentionally dismiss when their scroll container moves.
+    await page.locator("#length").scrollIntoViewIfNeeded();
+    await page.locator("#extrude-profiles-heading").hover();
     await page.locator("#length").hover();
     await page.waitForFunction(() => !document.querySelector("#ui-tooltip").hidden && document.querySelector("#ui-tooltip .ui-tooltip-name").textContent === "Side 1: length");
     assert.ok((await page.locator("#length").getAttribute("aria-describedby")).includes("length-error"));

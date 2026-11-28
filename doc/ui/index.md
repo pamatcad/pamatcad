@@ -38,8 +38,23 @@ List open scenes. Each "new scene" opens a tab. There is a home button in front 
 
 There are multiple ribbon configurations that can we switched with a selector on the left or the ribbon. Each ribbon is divided by sections, each sections has two rows of icons.
 
+The ribbon is a floating card at the upper left of the working area; the navigator begins below it. Preserve at least 32 px clearance from the view cube and its Home/align controls. The ribbon and its dropdowns must respect this space, including during resizing. Desktop minimum window dimensions stay unchanged.
+
+When space is limited, cap the visible icon columns across sections, retaining leading commands in their original order. Trailing commands appear under the section caption dropdown. Stop at three columns; naturally smaller sections retain their natural size. If this still cannot fit, move whole sections, from right to left, into the tall More button. Its popup groups all commands by section. Growing the window restores the original order and full contents. Active and disabled states, tooltips, keyboard access and command behavior are identical in the ribbon and its dropdowns.
+
+Overflow tooltips sit outside the command grid: to its left when there is room, otherwise below or above the popup.
+
+Verify both collapse stages and one-pixel boundaries between them, restoration on expansion, gizmo clearance with the navigator open/collapsed/resized, and dropdown placement within short windows. Execute hidden commands, preserve active tool state through resizing and Escape dismissal, and verify the workbench picker and all section menus with pointer and keyboard.
+
+The workbench selector opens a grid of square icon-and-name tiles below the ribbon. Use two columns for up to four workbenches, three for five through nine, and continue with the ceiling of the square root of the count. Empty cells are not shown. The active workbench is highlighted. The picker is disabled while busy or without an open document.
+
+Verify pointer selection, arrow-key navigation, Home/End, Enter/Space, Escape, outside click and Tab dismissal. Escape closes only the picker, preserving an active modeling tool. Selection restores focus to the selector; document changes and automatic workbench switches update its icon, name and selected tile. The popup stays within the window and closes when the window resizes.
+
 Currently the sections, starting from ribbon configurations, are:
 
+- Shared by all workbenches
+  - Configuration
+    - [Parameters](../api/command/scene/parameters/spec.md)
 - Solid
   - Solid
     - New sketch
@@ -80,7 +95,7 @@ Currently the sections, starting from ribbon configurations, are:
 
 ### Working area
 
-3D viewport of the current scene with a scene browser on the left (tabbed, full height block displaying Construction / Bodies / Sketches ), and a 3d view on the right. On the 3D view there are at least three overlays - a gizmo cube, axes and a home button in the top right, a current tool configuration in the pop-up just below the gizmo, and a misc switcher in the right bottom corner.
+3D viewport of the current scene with a tabbed Navigator card fixed at the upper left, and a 3d view on the right. On the 3D view there are at least three overlays - a gizmo cube, axes and a home button in the top right, a current tool configuration in the pop-up just below the gizmo, and a misc switcher in the right bottom corner.
 
 See [Scene browser](scene_browser.md) for more details.
 See [Working area and tool window guidelines](working_area_and_tool_windows.md)
@@ -92,7 +107,7 @@ Current timeline display.
 
 ### Logs and JS console area
 
-Tabbed logs windows. **Console** is an interactive js console, and **CAD log** logs every  command sent to backend. **Scene browser** displays current scene as a browseable tree view.
+Tabbed logs windows. **Console** is an interactive js console, and **Command log** logs every command sent to the backend. **Log** reports timeline recomputation and retains the latest 10,000 lines per document. **Scene browser** displays current scene as a browseable tree view.
 
 This block is collapsed by default, and can be popped out (and back) as a separate window, similar to Chrome dev console. To open console, click "Debug console" button.
 

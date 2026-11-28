@@ -41,8 +41,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
 
   const savedTab = readUiSetting<unknown>("browser.tab", "Bodies");
   let initialTab: BrowserTab = tabNames.includes(savedTab as BrowserTab) ? savedTab as BrowserTab : "Bodies";
-  const savedWidth = readUiSetting<unknown>("browser.width", 220);
-  let requestedWidth = typeof savedWidth === "number" && Number.isFinite(savedWidth) ? savedWidth : 220;
+  const savedWidth = readUiSetting<unknown>("browser.width", 280);
+  let requestedWidth = typeof savedWidth === "number" && Number.isFinite(savedWidth) ? savedWidth : 280;
   let width = requestedWidth;
   let activeTab: BrowserTab = initialTab;
   let nodes: TreeNode[] = [];
@@ -51,12 +51,16 @@ export function initSceneBrowser(callbacks: Callbacks) {
   let focusedId: string | undefined;
   const selectedByDocument = new Map<string, string | undefined>();
   const expandedByDocument = new Map<string, Record<string, boolean>>();
+  const scrollByDocument = new Map<string, number>();
   const buttons = new Map<string, HTMLButtonElement>();
   const branches = new Map<string, { parent?: string; children: string[]; key: string; item: HTMLLIElement }>();
 
   const setCollapsed = (collapsed: boolean) => {
+    const key = documentKey + "/" + activeTab;
+    if (!content.hidden) scrollByDocument.set(key, content.scrollTop);
     layout.classList.toggle("browser-collapsed", collapsed);
     tabs.hidden = content.hidden = resize.hidden = collapsed;
+    if (!collapsed) content.scrollTop = scrollByDocument.get(key) ?? 0;
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.title = collapsed ? "Expand scene browser" : "Collapse scene browser";
     toggle.setAttribute("aria-label", toggle.title);
@@ -66,6 +70,9 @@ export function initSceneBrowser(callbacks: Callbacks) {
     const collapsed = !layout.classList.contains("browser-collapsed");
     setCollapsed(collapsed);
     writeUiSetting("browser.collapsed", collapsed);
+  };
+  content.onscroll = () => {
+    if (!content.hidden) scrollByDocument.set(documentKey + "/" + activeTab, content.scrollTop);
   };
 
   const tabButtons = [...tabs.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -86,8 +93,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
   };
 
   const setWidth = (requested: number) => {
-    const maximum = Math.max(220, Math.floor(layout.clientWidth * 0.55));
-    width = Math.min(maximum, Math.max(220, requested));
+    const maximum = Math.max(280, Math.floor(layout.clientWidth * 0.55));
+    width = Math.min(maximum, Math.max(280, requested));
     layout.style.setProperty("--browser-width", width + "px");
     resize.setAttribute("aria-valuenow", String(width));
     resize.setAttribute("aria-valuemax", String(maximum));
@@ -151,7 +158,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
     buttons.get(id)?.focus();
   }
 
-  function draw() {
+  function draw(scrollTop = content.scrollTop) {
     const previous = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement)
       ? { id: document.activeElement.dataset.nodeId, action: document.activeElement.dataset.action }
       : undefined;
@@ -225,7 +232,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
         for (const [id, button] of buttons) button.tabIndex = id === node.id ? 0 : -1;
       };
       buttons.set(node.id, label);
-      row.append(expander, visibility, label);
+      row.append(expander, label, visibility);
       item.append(row);
       if (children.length) {
         const group = document.createElement("ul");
@@ -253,8 +260,9 @@ export function initSceneBrowser(callbacks: Callbacks) {
       const item = branches.get(previous.id)?.item;
       const target = [...(item?.firstElementChild?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
         .find((button) => button.dataset.action === previous.action && !button.disabled);
-      if (target && !target.closest("[hidden]")) target.focus();
+      if (target && !target.closest("[hidden]")) target.focus({ preventScroll: true });
     }
+    if (!content.hidden) content.scrollTop = scrollTop;
   }
 
   tree.onkeydown = (event) => {
@@ -283,6 +291,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
   };
 
   function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default") {
+    if (!content.hidden) scrollByDocument.set(documentKey + "/" + activeTab, content.scrollTop);
     activeTab = tab;
     nodes = nextNodes;
     disabled = nextDisabled;
@@ -315,16 +324,18 @@ export function initSceneBrowser(callbacks: Callbacks) {
       tabButton.tabIndex = selected ? 0 : -1;
     }
     content.setAttribute("aria-labelledby", activeTab.toLowerCase() + "-tab");
-    draw();
+    draw(scrollByDocument.get(selectionKey) ?? 0);
   }
 
   function reset() {
     initialTab = "Bodies";
-    requestedWidth = 220;
+    requestedWidth = 280;
     setWidth(requestedWidth);
     setCollapsed(false);
     expandedByDocument.clear();
     selectedByDocument.clear();
+    scrollByDocument.clear();
+    content.scrollTop = 0;
     focusedId = undefined;
     callbacks.onTab("Bodies");
   }

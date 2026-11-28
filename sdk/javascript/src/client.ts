@@ -45,11 +45,11 @@ export class Core {
         new Scene(transport, await transport.request("scene.create", { name, units })),
     };
     function extrude<P extends Profiles, O extends ExtrudeOptions>(
-      profile: P, options: O & Record<Exclude<keyof O, keyof ExtrudeOptions>, never>, execution?: { preview?: false },
+      profile: P, options: O & Record<Exclude<keyof O, keyof ExtrudeOptions>, never>, execution?: { preview?: false; editFeature?: string },
     ): Promise<FeatureFor<P, O>>;
-    function extrude(profile: Profiles, options: ExtrudeOptions, execution: { preview: true }): Promise<ExtrudePreview>;
-    function extrude(profile: Profiles, options: ExtrudeOptions, execution: { preview: boolean }): Promise<ExtrudeFeature | ExtrudePreview>;
-    function extrude(profile: Profiles, options: ExtrudeOptions, execution?: { preview?: boolean }) {
+    function extrude(profile: Profiles, options: ExtrudeOptions, execution: { preview: true; editFeature?: string }): Promise<ExtrudePreview>;
+    function extrude(profile: Profiles, options: ExtrudeOptions, execution: { preview: boolean; editFeature?: string }): Promise<ExtrudeFeature | ExtrudePreview>;
+    function extrude(profile: Profiles, options: ExtrudeOptions, execution?: { preview?: boolean; editFeature?: string }) {
       const { targets, ...parameters } = options;
       return transport.request("solid.extrude", {
         profile, parameters, ...execution,

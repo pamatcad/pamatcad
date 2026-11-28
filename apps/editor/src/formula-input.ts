@@ -1,4 +1,5 @@
-import type { FormulaDimension, FormulaUnit, Scene } from "@pamatcad/sdk";
+import type { Formula, FormulaDimension, FormulaUnit, Scene } from "@pamatcad/sdk";
+import { parameterAutocomplete, resizeFormulaField } from "./formula-autocomplete";
 
 export const unitScale: Record<FormulaUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, deg: 1, rad: 180 / Math.PI, scalar: 1 };
 
@@ -7,8 +8,9 @@ export class FormulaInput {
   value = 0;
   private version = 0;
   private error: HTMLElement;
+  private loaded?: { text: string; formula: Formula<FormulaUnit> };
 
-  constructor(readonly input: HTMLInputElement, readonly dimension: FormulaDimension, private scene: Scene, changed: () => void) {
+  constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, changed: () => void) {
     input.autocomplete = "off";
     input.spellcheck = false;
     this.error = document.createElement("small");
@@ -18,15 +20,24 @@ export class FormulaInput {
     input.setAttribute("aria-describedby", this.error.id);
     input.parentElement!.append(this.error);
     input.oninput = () => { this.version++; this.setError(""); changed(); };
+    parameterAutocomplete(input, async () => (await scene.parameters.list()).parameters);
   }
 
   get unit() { return this.dimension === "scalar" ? "scalar" : this.scene.units[this.dimension]; }
+
+  load(formula: Formula<FormulaUnit>) {
+    this.input.value = typeof formula === "object" ? formula.expression : typeof formula === "number"
+      ? `${formula}${this.dimension === "length" ? " mm" : this.dimension === "angle" ? " deg" : ""}` : formula;
+    this.loaded = { text: this.input.value, formula };
+    resizeFormulaField(this.input);
+  }
+  get expression(): Formula<FormulaUnit> { return this.loaded?.text === this.input.value ? this.loaded.formula : this.input.value; }
 
   async evaluate(): Promise<number> {
     const version = ++this.version;
     try {
       if (!this.input.value.trim()) throw new Error("Enter a value.");
-      const result = await this.scene.evaluateFormula(this.input.value, { expectedDimension: this.dimension });
+      const result = await this.scene.evaluateFormula(this.expression, { expectedDimension: this.dimension });
       const value = result.computed.value * unitScale[result.computed.unit];
       if (version === this.version) { this.value = value; this.setError(""); }
       return value;

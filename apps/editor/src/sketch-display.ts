@@ -75,8 +75,7 @@ export class SketchDisplay extends T.Group {
     selected = new Set([...selected, ...[...textOwners].filter(([, owner]) => selected.has(owner)).map(([id]) => id)]);
     for (const text of state.texts) if (selected.has(text.id)) for (const ref of Object.values(text.frame ?? {})) selected.add(ref.id);
     const related = constraintHighlights(state, selected);
-    const relatedColor = "#" + new T.Color(theme.colors.geometrySelected).convertLinearToSRGB()
-      .lerp(new T.Color(theme.colors.background).convertLinearToSRGB(), 0.5).convertSRGBToLinear().getHexString();
+    const relatedColor = theme.colors.sketchRelated;
     const entities = new Map(state.entities.map(e => [e.reference.id, e]));
     const linked = (id: string) => {
       const geometry = entities.get(id)?.geometry;
@@ -110,7 +109,7 @@ export class SketchDisplay extends T.Group {
       }
       if (related.geometry.has(id)) return relatedColor;
       if (projected) {
-        return theme.colors.foregroundMuted;
+        return theme.colors.sketchProjected;
       }
       const freedom = textFreedom.get(textOwners.get(id) ?? id) ?? freedoms.get(id);
       const geometry = entities.get(id)?.geometry;
@@ -137,7 +136,7 @@ export class SketchDisplay extends T.Group {
         const segments = curve.points.slice(1).flatMap((p, i) => [...curve.points[i], ...p]);
         const stroke = new LineSegments2(new LineSegmentsGeometry().setPositions(segments), new LineMaterial({
           color: material.color, linewidth: selected.has(curve.entity.id) ? 2 : related.geometry.has(curve.entity.id) ? 1.5 : 1, worldUnits: false, depthTest: false, depthWrite: false, transparent: true,
-          toneMapped: false, dashed: curve.construction, dashSize: 1, gapSize: 0.7,
+          toneMapped: false, dashed: curve.construction, dashSize: 1, gapSize: 3,
         }));
         stroke.computeLineDistances();
         stroke.raycast = () => {};
@@ -172,7 +171,8 @@ export class SketchDisplay extends T.Group {
         const layout = dimensionLayout(state, dimension);
         if (!layout) continue;
         const world = (p: [number, number]) => new T.Vector3(...proxy.frame.origin).addScaledVector(new T.Vector3(...proxy.frame.u), p[0]).addScaledVector(new T.Vector3(...proxy.frame.v), p[1]);
-        const color = selected.has(dimension.id) || dimension.id === hover ? theme.colors.geometrySelected : theme.colors.foregroundStrong;
+        const emphasized = selected.has(dimension.id) || dimension.id === hover;
+        const color = emphasized ? theme.colors.geometrySelected : theme.colors.sketchAnnotation;
         const pick: SketchPick = { kind: "dimension", id: dimension.id };
         const lines = new T.LineSegments(new T.BufferGeometry().setFromPoints(layout.segments.flatMap(s => s.map(world))), new T.LineBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
         lines.userData.pick = pick;
@@ -185,7 +185,7 @@ export class SketchDisplay extends T.Group {
         }
         const value = formatDimension(dimension.computed.value);
         const unit = dimension.computed.unit === "deg" ? "°" : " " + dimension.computed.unit;
-        this.label(`${dimension.parameters.name ? dimension.parameters.name + " = " : ""}${dimension.parameters.mode === "driven" ? "(" : ""}${layout.prefix}${value}${unit}${dimension.parameters.mode === "driven" ? ")" : ""}`, world(layout.label), pick, theme.colors.foregroundStrong, theme);
+        this.label(`${dimension.parameters.name ? dimension.parameters.name + " = " : ""}${dimension.parameters.mode === "driven" ? "(" : ""}${layout.prefix}${value}${unit}${dimension.parameters.mode === "driven" ? ")" : ""}`, world(layout.label), pick, emphasized ? color : theme.colors.foregroundStrong, theme);
       }
     }
     if (options.constraints) {
@@ -205,7 +205,7 @@ export class SketchDisplay extends T.Group {
     }
   }
   private constraintTexture(kind: ConstraintKind, emphasis: string | undefined, theme: ThemeDefinition): T.Texture {
-    const palette = [theme.colors.edge, theme.colors.constructionEdge, theme.colors.geometryHighlight, theme.colors.geometrySelected, theme.colors.background].join("|");
+    const palette = [theme.colors.edge, theme.colors.constructionEdge, theme.colors.geometryHighlight, theme.colors.geometrySelected, theme.colors.sketchRelated, theme.colors.background].join("|");
     if (palette !== this.iconTheme) {
       for (const texture of this.iconTextures.values()) texture.dispose();
       this.iconTextures.clear(); this.iconTheme = palette;
@@ -231,7 +231,7 @@ export class SketchDisplay extends T.Group {
     canvas.width = Math.ceil(ctx.measureText(text).width) + 12;
     canvas.height = 36;
     ctx.font = `500 24px ${theme.typography.fontFamily}`;
-    ctx.fillStyle = theme.colors.panelBackground;
+    ctx.fillStyle = theme.colors.background;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = color;
     ctx.textBaseline = "middle";
@@ -249,6 +249,10 @@ export class SketchDisplay extends T.Group {
     this.add(sprite);
   }
   updateScale(scale: number, camera: T.Camera, width: number, height: number) {
+    // Line distances are world-space; keep construction dots in CSS pixels.
+    for (const node of this.children) if (node instanceof LineSegments2 && node.material.dashed) {
+      node.material.dashScale = 1 / scale;
+    }
     for (const arrow of this.arrows) {
       const back = arrow.tip.clone().addScaledVector(arrow.direction, 7 * scale);
       const side = arrow.direction.clone().cross(arrow.normal).multiplyScalar(2.5 * scale);

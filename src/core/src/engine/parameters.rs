@@ -1,0 +1,634 @@
+use super::*;
+use crate::formula::{Expression, FormulaEvaluator, Quantity};
+use std::collections::BTreeSet;
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::InvalidParameter, message)
+}
+
+// Rewrite whole reference tokens, never substrings of names or numeric literals.
+fn rewrite_symbols(source: &str, mut replace: impl FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = source;
+    let mut operand = true;
+    while !rest.is_empty() {
+        let first = rest.chars().next().unwrap();
+        if first.is_ascii_alphabetic() || first == '_' {
+            let mut brackets = 0i32;
+            let mut end = 0;
+            for (i, c) in rest.char_indices() {
+                if c == '[' {
+                    brackets += 1;
+                }
+                if c == ']' {
+                    brackets -= 1;
+                }
+                if brackets == 0 && !(c.is_alphanumeric() || matches!(c, '_' | '.' | ']')) {
+                    break;
+                }
+                end = i + c.len_utf8();
+            }
+            let token = &rest[..end];
+            out.push_str(&if operand {
+                replace(token).unwrap_or_else(|| token.into())
+            } else {
+                token.into()
+            });
+            rest = &rest[end..];
+            operand = false;
+        } else if first.is_ascii_digit() || first == '.' {
+            let bytes = rest.as_bytes();
+            let mut end = bytes
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || **c == b'.')
+                .count();
+            if matches!(bytes.get(end), Some(b'e' | b'E')) {
+                end += 1;
+                if matches!(bytes.get(end), Some(b'+' | b'-')) {
+                    end += 1;
+                }
+                end += bytes[end..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .count();
+            }
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            operand = false;
+        } else {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+            if matches!(first, '+' | '-' | '*' | '/' | '(') {
+                operand = true;
+            } else if first == ')' {
+                operand = false;
+            }
+        }
+    }
+    out
+}
+fn literal(parameter: &DocumentParameter) -> String {
+    let unit = serde_json::to_value(parameter.unit).unwrap();
+    let suffix = unit.as_str().unwrap();
+    if suffix == "scalar" {
+        format!("({})", parameter.computed.value)
+    } else {
+        format!("({} {suffix})", parameter.computed.value)
+    }
+}
+fn rewrite_formula<U: Clone>(
+    formula: &mut Formula<U>,
+    bindings: Option<&mut BTreeMap<String, FormulaValueRef>>,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
+    let mut refs: BTreeMap<String, FormulaValueRef> =
+        bindings.as_deref().cloned().unwrap_or_default();
+    if let Formula::Evaluated(value) = formula {
+        refs.extend(
+            value
+                .references
+                .iter()
+                .map(|r| (r.symbol().into(), r.reference())),
+        );
+    }
+    let source = match formula {
+        Formula::Expression(s) => s,
+        Formula::Evaluated(e) => &mut e.expression,
+        Formula::Number(_) => return,
+    };
+    let mut rebound = refs.clone();
+    *source = rewrite_symbols(source, |symbol| {
+        let id = match refs.get(symbol) {
+            Some(FormulaValueRef::Parameter(r)) => Some(r.parameter_id.clone()),
+            Some(_) => None,
+            None => old
+                .values()
+                .find(|p| p.name == symbol || format!("parameters[{}]", p.name) == symbol)
+                .map(|p| p.id.clone()),
+        }?;
+        let previous = old.get(&id)?;
+        let replacement = next.get(&id).map_or_else(
+            || literal(previous),
+            |p| {
+                if symbol.starts_with("parameters[") {
+                    format!("parameters[{}]", p.name)
+                } else {
+                    p.name.clone()
+                }
+            },
+        );
+        if let Some(reference) = rebound.remove(symbol) {
+            if next.contains_key(&id) {
+                rebound.insert(replacement.clone(), reference);
+            }
+        }
+        Some(replacement)
+    });
+    if let Formula::Evaluated(e) = formula {
+        e.references = rebound
+            .iter()
+            .map(|(symbol, r)| FormulaReference::new(symbol.clone(), r.clone()))
+            .collect();
+    }
+    if let Some(bindings) = bindings {
+        *bindings = rebound;
+    }
+}
+fn rewrite_sketch(
+    sketch: &mut Sketch,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
+    for d in sketch.dimensions.values_mut() {
+        if let Some(formula) = &mut d.parameters.value {
+            rewrite_formula(formula, sketch.bindings.get_mut(&d.id), old, next);
+        }
+        d.dependencies.retain(|r| match r {
+            FormulaValueRef::Parameter(p) => next.contains_key(&p.parameter_id),
+            _ => true,
+        });
+    }
+    for text in sketch.texts.values_mut() {
+        rewrite_formula(&mut text.parameters.size, None, old, next);
+    }
+    for offset in sketch.offsets.values_mut() {
+        rewrite_formula(&mut offset.distance1, None, old, next);
+        if let Some(formula) = &mut offset.distance2 {
+            rewrite_formula(formula, None, old, next);
+        }
+    }
+    if let Some(saved) = &mut sketch.saved {
+        rewrite_sketch(saved, old, next);
+    }
+}
+fn rewrite_operation(
+    operation: &mut Operation,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
+    let Operation::Extrude { parameters, .. } = operation;
+    for f in [&mut parameters.length1, &mut parameters.length2]
+        .into_iter()
+        .flatten()
+    {
+        rewrite_formula(f, None, old, next);
+    }
+    for f in [&mut parameters.taper_angle1, &mut parameters.taper_angle2]
+        .into_iter()
+        .flatten()
+    {
+        rewrite_formula(f, None, old, next);
+    }
+    if let Some(ExtrudeStart::Offset { offset }) = &mut parameters.start {
+        rewrite_formula(offset, None, old, next);
+    }
+}
+fn evaluate_parameters(
+    scene: &str,
+    parameters: &mut BTreeMap<String, DocumentParameter>,
+) -> Result<()> {
+    fn visit(
+        id: &str,
+        scene: &str,
+        parameters: &mut BTreeMap<String, DocumentParameter>,
+        path: &mut BTreeSet<String>,
+        done: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        if done.contains(id) {
+            return Ok(());
+        }
+        let parameter = parameters
+            .get(id)
+            .cloned()
+            .ok_or_else(|| invalid("Referenced parameter was removed"))?;
+        if !path.insert(id.into()) {
+            return Err(invalid(format!(
+                "Parameter dependency cycle involving {}",
+                parameter.name
+            )));
+        }
+        let saved = match &parameter.formula {
+            Formula::Evaluated(e) => e.references.as_slice(),
+            _ => &[],
+        };
+        let mut references = vec![];
+        let evaluated = FormulaEvaluator::evaluate_with(
+            &parameter.formula,
+            parameter.unit,
+            &mut |symbol| {
+                let key = match saved.iter().find(|r| r.symbol() == symbol) {
+                Some(FormulaReference::Parameter {parameter:r,..}) if r.scene_id == scene => Some(r.parameter_id.clone()),
+                Some(_) => None,
+                None => parameters.values().find(|p| p.name == symbol || format!("parameters[{}]",p.name) == symbol).map(|p| p.id.clone()),
+            }.ok_or_else(|| invalid(format!("Unknown parameter {symbol}; parameter formulas may use only constants and other parameters")))?;
+                visit(&key, scene, parameters, path, done)?;
+                let value = &parameters[&key];
+                references.push(FormulaReference::Parameter {
+                    symbol: symbol.into(),
+                    parameter: ParameterRef {
+                        scene_id: scene.into(),
+                        parameter_id: key,
+                    },
+                });
+                Ok(Quantity::from_base(
+                    Expression::number(value.computed.value * value.unit.scale()), value.unit,
+                ))
+            },
+        )?;
+        let mut evaluated = evaluated;
+        evaluated.references = references;
+        let parameter = parameters.get_mut(id).unwrap();
+        parameter.computed = evaluated.computed.clone();
+        parameter.formula = Formula::Evaluated(evaluated);
+        path.remove(id);
+        done.insert(id.into());
+        Ok(())
+    }
+    let mut done = BTreeSet::new();
+    for id in parameters.keys().cloned().collect::<Vec<_>>() {
+        visit(&id, scene, parameters, &mut BTreeSet::new(), &mut done)?;
+    }
+    Ok(())
+}
+impl Engine {
+    fn parameter_revision(&self, id: &str) -> String {
+        let working = self
+            .scene(id)
+            .ok()
+            .and_then(|s| s.sketches.values().find(|s| !s.data.completed));
+        format!(
+            "{}:{}",
+            self.timelines[id].revision,
+            working.map_or(String::new(), |s| format!("{}:{}", s.data.id, s.revision))
+        )
+    }
+    pub(super) fn list_parameters(&self, input: SceneQuery) -> Result<ParameterTable> {
+        self.scene(&input.scene_id)?;
+        Ok(ParameterTable {
+            revision: self.parameter_revision(&input.scene_id),
+            parameters: self.timelines[&input.scene_id]
+                .parameters
+                .values()
+                .cloned()
+                .collect(),
+            removals: vec![],
+        })
+    }
+    pub(super) fn change_parameters(&mut self, input: ParameterChanges) -> Result<ParameterTable> {
+        let id = &input.scene_id;
+        self.scene(id)?;
+        if input.expected_revision != self.parameter_revision(id) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Parameters or their users changed; refresh the parameter table",
+            ));
+        }
+        if !input.preview && self.previews.keys().any(|(_, s)| s == id) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Finish or cancel the solid tool before editing parameters",
+            ));
+        }
+        let old = self.timelines[id].parameters.clone();
+        let mut next = old.clone();
+        let mut next_id = self.next_id;
+        let mut changed_ids = BTreeSet::new();
+        for draft in input.parameters {
+            let key = if let Some(key) = draft.id {
+                if !old.contains_key(&key) {
+                    return Err(CoreError::new(
+                        ErrorCode::NotFound,
+                        "Parameter does not exist",
+                    ));
+                }
+                key
+            } else {
+                next_id += 1;
+                format!("parameter-{next_id}")
+            };
+            if !changed_ids.insert(key.clone()) {
+                return Err(invalid("Parameter is listed more than once"));
+            }
+            if input.remove.contains(&key) {
+                return Err(invalid("Cannot update and remove the same parameter"));
+            }
+            let name = draft.name;
+            if !name
+                .bytes()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == b'_')
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            {
+                return Err(invalid(
+                    "Parameter names must match [a-z_][a-z0-9_]*: start with a lowercase letter or underscore, then use lowercase letters, digits or underscores",
+                ));
+            }
+            let mut formula = match draft.formula {
+                Formula::Number(n) => Formula::Expression(n.to_string()),
+                f => f,
+            };
+            if old.get(&key).is_some_and(|p| {
+                serde_json::to_value(p.unit).unwrap() != serde_json::to_value(draft.unit).unwrap()
+            }) {
+                if let Formula::Evaluated(e) = &mut formula {
+                    e.dimension = draft.unit.dimension();
+                    e.implicit_unit = None;
+                }
+            }
+            next.insert(
+                key.clone(),
+                DocumentParameter {
+                    id: key,
+                    name,
+                    unit: draft.unit,
+                    formula,
+                    computed: FormulaQuantity {
+                        value: 0.,
+                        unit: draft.unit,
+                    },
+                },
+            );
+        }
+        let mut names = BTreeSet::new();
+        for p in next.values() {
+            if !input.remove.contains(&p.id) && !names.insert(p.name.clone()) {
+                return Err(invalid("Parameter names must be unique"));
+            }
+        }
+        for key in &input.remove {
+            if next.remove(key).is_none() {
+                return Err(CoreError::new(
+                    ErrorCode::NotFound,
+                    "Parameter does not exist or is removed twice",
+                ));
+            }
+            changed_ids.insert(key.clone());
+        }
+        let declared = next.clone();
+        for p in next.values_mut() {
+            rewrite_formula(&mut p.formula, None, &old, &declared);
+        }
+        evaluate_parameters(id, &mut next)?;
+        let mut working = self
+            .scene(id)?
+            .sketches
+            .values()
+            .find(|s| !s.data.completed)
+            .cloned();
+        let mut removals = vec![];
+        for key in &input.remove {
+            let parameter = &old[key];
+            let parameters = old.values().filter(|p| match &p.formula { Formula::Evaluated(e) => e.references.iter().any(|r| matches!(r,FormulaReference::Parameter {parameter,..} if &parameter.parameter_id == key)), _ => false }).map(|p| p.name.clone()).collect();
+            let mut branches = vec![];
+            for (branch, data) in &self.timelines[id].branches {
+                let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?);
+                let features: BTreeSet<_> = graph
+                    .affected
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| {
+                        graph
+                            .nodes
+                            .iter()
+                            .find(|n2| &n2.id == n)
+                            .and_then(|n| n.feature.clone())
+                    })
+                    .collect();
+                if !features.is_empty() {
+                    branches.push(BranchImpact {
+                        branch: data.info.id.clone(),
+                        features: features.into_iter().collect(),
+                    });
+                }
+            }
+            let working_sketch = working
+                .as_ref()
+                .filter(|s| {
+                    let mut view = self.scene(id).unwrap().clone();
+                    view.sketches.insert(s.data.id.clone(), (*s).clone());
+                    if !view.timeline.iter().any(|e| e.id() == s.data.id) {
+                        view.timeline.push(TimelineEntry::Sketch {
+                            id: s.data.id.clone(),
+                        });
+                    }
+                    let mut active = (*s).clone();
+                    active.saved = None;
+                    view.sketches.insert(s.data.id.clone(), active);
+                    Self::graph_for_scene(&view)
+                        .affected
+                        .get(key)
+                        .is_some_and(|features| features.contains(&s.data.id))
+                })
+                .map(|s| s.data.id.clone());
+            removals.push(ParameterUsage {
+                id: key.clone(),
+                name: parameter.name.clone(),
+                computed: parameter.computed.clone(),
+                parameters,
+                branches,
+                working_sketch,
+            });
+        }
+        let used = removals.iter().any(|r| {
+            !r.parameters.is_empty() || !r.branches.is_empty() || r.working_sketch.is_some()
+        });
+        if input.preview {
+            return Ok(ParameterTable {
+                revision: input.expected_revision,
+                parameters: next.values().cloned().collect(),
+                removals,
+            });
+        }
+        if used && !input.replace_used {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Parameter is used; confirm replacing its references with the current value",
+            ));
+        }
+        let mut candidate = self.timelines[id].clone();
+        candidate.parameters = next.clone();
+        for sketch in candidate.sketches.values_mut() {
+            rewrite_sketch(sketch, &old, &next);
+        }
+        for operation in candidate.operations.values_mut() {
+            rewrite_operation(operation, &old, &next);
+        }
+        if let Some(working) = &mut working {
+            rewrite_sketch(working, &old, &next);
+        }
+        let active = candidate.active.clone();
+        let before_cursor = self.timeline_views.get(id).map(|s| s.timeline.len());
+        let editing = self.sketch_edits.get(id).map(|edit| {
+            (
+                edit.sketch.clone(),
+                edit.previous_view.as_ref().map(|v| v.timeline.len()),
+            )
+        });
+        let mut definitions = self.branch_definitions(id, &active)?;
+        definitions.parameters = next.clone();
+        for (key, s) in &mut definitions.sketches {
+            if let Some(d) = candidate.sketches.get(key) {
+                *s = d.clone();
+            }
+        }
+        for (key, f) in &mut definitions.features {
+            if let Some(d) = candidate.operations.get(key) {
+                std::rc::Rc::make_mut(f).data.operation = d.clone();
+            }
+        }
+        let (mut rebuilt, report) = self
+            .evaluate_timeline(id, &active, definitions, None)
+            .map_err(|(error, _)| error)?;
+        rebuilt.next_id = rebuilt.next_id.max(next_id);
+        // Prepare the complete working edit and return cursor before publishing anything.
+        let mut edit_view = None;
+        let mut return_view = None;
+        if let Some(mut working) = working {
+            let mut view = if editing.is_some() {
+                rebuilt.checkpoint_scene(id, before_cursor.unwrap())?
+            } else {
+                rebuilt.scenes[id].clone()
+            };
+            let saved = view.sketches.get(&working.data.id).cloned();
+            working.saved = None;
+            working.data.completed = false;
+            let reference = SketchRef {
+                scene_id: id.clone(),
+                id: working.data.id.clone(),
+            };
+            view.sketches.insert(working.data.id.clone(), working);
+            let mut draft = Engine {
+                glyph_cache: self.glyph_cache.clone(),
+                ..Engine::default()
+            };
+            draft.scenes.insert(id.clone(), view);
+            let support = draft.scenes[id].sketches[&reference.id].data.plane.clone();
+            let frame = match support {
+                SketchSupport::Plane(p) => Some(Frame::builtin(p.plane)),
+                SketchSupport::Face(f) => draft.face_frame(&f).ok(),
+            };
+            if let Some(frame) = frame {
+                draft
+                    .scenes
+                    .get_mut(id)
+                    .unwrap()
+                    .sketches
+                    .get_mut(&reference.id)
+                    .unwrap()
+                    .frame = frame;
+            }
+            draft.refresh_projections(&reference)?;
+            if editing.is_some() {
+                draft
+                    .scenes
+                    .get_mut(id)
+                    .unwrap()
+                    .sketches
+                    .get_mut(&reference.id)
+                    .unwrap()
+                    .saved = saved.map(Box::new);
+            }
+            edit_view = draft.scenes.remove(id);
+        }
+        let return_after =
+            editing
+                .as_ref()
+                .and_then(|(_, after)| *after)
+                .or(if editing.is_none() {
+                    before_cursor
+                } else {
+                    None
+                });
+        if let Some(after) = return_after {
+            return_view = Some(rebuilt.checkpoint_scene(id, after)?);
+        }
+        let mut affected = BTreeMap::new();
+        for branch in candidate.branches.keys() {
+            let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?);
+            let mut features = BTreeSet::new();
+            for key in &changed_ids {
+                if serde_json::to_value(old.get(key)).unwrap()
+                    != serde_json::to_value(next.get(key)).unwrap()
+                {
+                    features.extend(graph.affected.get(key).into_iter().flatten().filter_map(
+                        |node| {
+                            graph
+                                .nodes
+                                .iter()
+                                .find(|n| &n.id == node)
+                                .and_then(|n| n.feature.clone())
+                        },
+                    ));
+                }
+            }
+            affected.insert(branch.clone(), features);
+        }
+        let doc = self.timelines.get_mut(id).unwrap();
+        doc.parameters = next;
+        doc.sketches = candidate.sketches;
+        doc.operations = candidate.operations;
+        for (branch, features) in affected {
+            if branch == active {
+                continue;
+            }
+            let data = doc.branches.get_mut(&branch).unwrap();
+            if !features.is_empty() {
+                let info = &mut data.info;
+                info.state = BranchState::Stale;
+                info.changed.extend(features);
+                info.changed.sort();
+                info.changed.dedup();
+                info.diagnostics.clear();
+            } else if data.info.state == BranchState::UpToDate {
+                // No geometry consumes the changed inputs, so this branch needs no rebuild.
+                data.scene.parameters = doc.parameters.clone();
+            }
+        }
+        self.publish_branch_result(id, &active, &mut rebuilt, &report);
+        if let Some((sketch, _)) = editing {
+            self.timeline_views.insert(id.clone(), edit_view.unwrap());
+            self.sketch_edits.insert(
+                id.clone(),
+                super::timeline::SketchEdit {
+                    sketch,
+                    previous_view: return_view,
+                },
+            );
+        } else if let Some(view) = edit_view {
+            for (key, sketch) in view.sketches.into_iter().filter(|(_, s)| !s.data.completed) {
+                self.scenes
+                    .get_mut(id)
+                    .unwrap()
+                    .sketches
+                    .insert(key, sketch);
+            }
+        } else if let Some(view) = return_view {
+            self.timeline_views.insert(id.clone(), view);
+        }
+        self.trim_cache();
+        for key in changed_ids {
+            let before = old.get(&key);
+            let after = self.timelines[id].parameters.get(&key);
+            if serde_json::to_value(before).unwrap() == serde_json::to_value(after).unwrap() {
+                continue;
+            }
+            let text = match (before, after) {
+                (Some(p), None) => format!(
+                    "Removed parameter {}; replaced references with {}",
+                    p.name,
+                    literal(p)
+                ),
+                (_, Some(p)) => format!("Parameter {} = {}", p.name, literal(p)),
+                _ => continue,
+            };
+            self.log_timeline(id, &active, None, "info", text);
+        }
+        self.list_parameters(SceneQuery {
+            scene_id: id.clone(),
+        })
+    }
+}

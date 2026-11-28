@@ -22,6 +22,9 @@ impl ModelingCommand for Extrude {
         })
     }
 
+    fn operation(self) -> Operation {
+        Operation::Extrude { inputs: ExtrudeInputs {profile: self.profile, targets: self.targets}, parameters: self.parameters, resolved_mode: None }
+    }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
         let mode = self.parameters.mode.unwrap_or(ExtrudeMode::NewBody);
         if mode == ExtrudeMode::NewBody && self.targets.is_some() {

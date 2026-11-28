@@ -13,7 +13,7 @@ impl Engine {
         if let Some(name) = name {
             if name.trim().is_empty()
                 || self
-                    .scene(scene)?
+                    .scenes.get(scene).ok_or_else(|| invalid("Scene does not exist"))?
                     .sketches
                     .values()
                     .any(|s| s.data.id != id && s.data.name.as_deref() == Some(name))
@@ -25,17 +25,18 @@ impl Engine {
         }
         Ok(())
     }
-    fn external_dimensions(
+    pub(super) fn external_dimensions(
         &self,
         reference: &SketchRef,
-    ) -> Result<BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>> {
+    ) -> Result<BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>> {
         let mut values = BTreeMap::new();
-        for sketch in self.scene(&reference.scene_id)?.sketches.values() {
+        let scene = self.formula_scene(&reference.scene_id)?;
+        for sketch in scene.sketches.values() {
             if sketch.data.id == reference.id {
                 continue;
             }
             for d in sketch.dimensions.values() {
-                let value = (sketch.entity_ref(&d.id), d.computed.clone());
+                let value = (sketch.entity_ref(&d.id).into(), d.computed.clone());
                 for name in
                     std::iter::once(sketch.data.id.as_str()).chain(sketch.data.name.as_deref())
                 {
@@ -50,6 +51,11 @@ impl Engine {
                 }
                 values.insert(format!("{}{}", sketch.data.id, d.id), value);
             }
+        }
+        for p in scene.parameters.values() {
+            let value = (FormulaValueRef::Parameter(ParameterRef {scene_id:reference.scene_id.clone(),parameter_id:p.id.clone()}),p.computed.clone());
+            values.insert(p.name.clone(), value.clone());
+            values.insert(format!("parameters[{}]", p.name), value);
         }
         Ok(values)
     }
@@ -90,6 +96,7 @@ impl Engine {
         validate: impl FnOnce(&Sketch, &T) -> Result<()>,
         drag: &[DragGoal],
     ) -> Result<T> {
+        self.require_sketch_writable(reference)?;
         if preview {
             self.sketch_previews
                 .remove(&(session, reference.scene_id.clone()));
@@ -117,16 +124,12 @@ impl Engine {
                 .insert((session, reference.scene_id.clone()), sketch);
             return Ok(result);
         }
-        self.scenes
-            .get_mut(&reference.scene_id)
-            .unwrap()
-            .sketches
-            .insert(reference.id.clone(), sketch);
+        *self.sketch_mut(reference)? = sketch;
         self.invalidate_previews(&reference.scene_id);
         Ok(result)
     }
     fn validate_dimension_dependencies(&self, candidate: &Sketch) -> Result<()> {
-        let scene = self.scene(&candidate.data.scene_id)?;
+        let scene = self.formula_scene(&candidate.data.scene_id)?;
         fn visit(
             id: &str,
             scene: &Scene,
@@ -152,7 +155,7 @@ impl Engine {
             let dependencies = sketch
                 .dimensions
                 .values()
-                .flat_map(|d| d.dependencies.iter())
+                .flat_map(|d| d.dependencies.iter().cloned())
                 .chain(
                     sketch
                         .texts
@@ -161,9 +164,10 @@ impl Engine {
                             Formula::Evaluated(e) => e.references.as_slice(),
                             _ => &[],
                         })
-                        .map(|r| &r.dimension),
+                        .map(|r| r.reference()),
                 ).chain(sketch.offset_dependencies());
-            for r in dependencies {
+            for reference in dependencies {
+                let Some(r) = reference.dimension() else { continue; };
                 let source = if r.sketch_id == candidate.data.id {
                     candidate
                 } else {
@@ -195,7 +199,8 @@ impl Engine {
                             serde_json::from_value::<EvaluatedFormula<FormulaUnit>>(value.clone())
                         {
                             for reference in formula.references {
-                                let r = reference.dimension;
+                                let value = reference.reference();
+                                let Some(r) = value.dimension() else { continue; };
                                 if r.sketch_id == candidate.data.id
                                     && !candidate.dimensions.contains_key(&r.id)
                                 {
@@ -224,22 +229,19 @@ impl Engine {
         }
         let mut done = std::collections::BTreeSet::new();
         for id in scene.sketches.keys() {
-            visit(id, scene, candidate, &mut vec![], &mut done)?;
+            visit(id, &scene, candidate, &mut vec![], &mut done)?;
         }
         Ok(())
     }
     pub(super) fn recompute_sketch(&mut self, r: &SketchRef) -> Result<()> {
+        self.require_sketch_writable(r)?;
         let external = self.external_dimensions(r)?;
         let units = self.scene(&r.scene_id)?.data.units;
         let mut sketch = self.sketch(r)?.clone();
         sketch.solve(units, &external)?;
         self.validate_dimension_dependencies(&sketch)?;
         sketch.revision += 1;
-        self.scenes
-            .get_mut(&r.scene_id)
-            .unwrap()
-            .sketches
-            .insert(r.id.clone(), sketch);
+        *self.sketch_mut(r)? = sketch;
         self.invalidate_previews(&r.scene_id);
         Ok(())
     }
@@ -258,36 +260,46 @@ impl Engine {
             .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Sketch not found"))
     }
     pub(super) fn edit_sketch(&mut self, input: SketchQuery) -> Result<SketchData> {
-        let sketch = self.sketch(&input.sketch)?;
-        if !sketch.data.completed {
-            return Err(CoreError::new(
-                ErrorCode::InvalidState,
-                "Sketch is already being edited",
-            ));
+        let id = &input.sketch.scene_id;
+        self.scene(id)?;
+        let head = &self.scenes[id];
+        if self.sketch_edits.contains_key(id) || head.sketches.values().any(|s| !s.data.completed) {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the active sketch edit first"));
         }
-        let mut working = sketch.clone();
-        working.saved = Some(Box::new(sketch.clone()));
+        if !head.sketches.contains_key(&input.sketch.id) { return Err(CoreError::new(ErrorCode::NotFound, "Sketch does not exist in this scene")); }
+        let after = head.timeline.iter().position(|entry| matches!(entry, TimelineEntry::Sketch {id} if id == &input.sketch.id))
+            .ok_or_else(|| invalid("Sketch has no completed timeline entry"))? + 1;
+        let mut view = self.feature_input_boundary(id, after)?;
+        let mut working = view.sketches[&input.sketch.id].clone();
+        working.saved = Some(Box::new(working.clone()));
         working.data.completed = false;
         let data = working.data.clone();
-        self.scenes
-            .get_mut(&data.scene_id)
-            .unwrap()
-            .sketches
-            .insert(data.id.clone(), working);
-        self.invalidate_previews(&data.scene_id);
+        view.sketches.insert(data.id.clone(), working);
+        let previous_view = self.timeline_views.insert(id.clone(), view);
+        self.sketch_edits.insert(id.clone(), super::timeline::SketchEdit {sketch: data.id.clone(), previous_view});
+        self.invalidate_previews(id);
+        self.trim_cache();
         Ok(data)
     }
     pub(super) fn cancel_sketch(&mut self, input: SketchQuery) -> Result<()> {
+        self.require_sketch_writable(&input.sketch)?;
         self.sketch(&input.sketch)?.ensure_editable()?;
-        let scene = self.scenes.get_mut(&input.sketch.scene_id).unwrap();
-        let sketch = scene.sketches.remove(&input.sketch.id).unwrap();
-        if let Some(saved) = sketch.saved {
-            scene.sketches.insert(input.sketch.id, *saved);
+        if let Some(edit) = self.sketch_edits.remove(&input.sketch.scene_id) {
+            self.timeline_views.remove(&input.sketch.scene_id);
+            if let Some(previous) = edit.previous_view {
+                self.timeline_views.insert(input.sketch.scene_id.clone(), previous);
+            }
+        } else {
+            let scene = self.scenes.get_mut(&input.sketch.scene_id).unwrap();
+            let sketch = scene.sketches.remove(&input.sketch.id).unwrap();
+            if let Some(saved) = sketch.saved { scene.sketches.insert(input.sketch.id, *saved); }
         }
         self.invalidate_previews(&input.sketch.scene_id);
+        self.trim_cache();
         Ok(())
     }
     pub(super) fn complete_sketch(&mut self, input: SketchQuery) -> Result<SketchData> {
+        self.require_sketch_writable(&input.sketch)?;
         self.sketch(&input.sketch)?.ensure_editable()?;
         let mut sketch = self.sketch(&input.sketch)?.clone();
         sketch.solve(
@@ -309,6 +321,7 @@ impl Engine {
                 id: data.id.clone(),
             });
             scene.sketches.insert(data.id.clone(), sketch);
+            self.checkpoint(&data.scene_id)?;
             self.invalidate_previews(&data.scene_id);
             return Ok(data);
         }
@@ -398,11 +411,7 @@ impl Engine {
                 return Err(invalid("Dimension annotation coordinates must be finite"));
             }
             if input.value.is_none() && input.name.is_none() && input.mode.is_none() {
-                let sketch = self
-                    .scenes
-                    .get_mut(&input.sketch.scene_id)
-                    .and_then(|s| s.sketches.get_mut(&input.sketch.id))
-                    .ok_or_else(|| invalid("Sketch does not exist"))?;
+                let sketch = self.sketch_mut(&input.sketch)?;
                 sketch.ensure_editable()?;
                 let d = sketch
                     .dimensions
@@ -546,7 +555,7 @@ impl Engine {
                     !input.ids.contains(&d.id)
                         && d.dependencies
                             .iter()
-                            .any(|r| r.sketch_id == sketch.data.id && r.id == *id)
+                            .any(|r| r.dimension().is_some_and(|r| r.sketch_id == sketch.data.id && r.id == *id))
                 }) {
                     return Err(invalid("Cannot remove a referenced dimension"));
                 }
@@ -801,159 +810,152 @@ impl Engine {
 
 impl Engine {
     fn rebuild_with_sketch(&mut self, candidate: Sketch) -> Result<SketchData> {
-        use super::modeling::ModelingCommand;
         let scene_id = candidate.data.scene_id.clone();
-        let original = self.scene(&scene_id)?;
-        let mut timeline = original.timeline.clone();
-        if !timeline
-            .iter()
-            .any(|e| matches!(e,TimelineEntry::Sketch{id}if id==&candidate.data.id))
-        {
-            timeline.push(TimelineEntry::Sketch {
-                id: candidate.data.id.clone(),
-            });
+        let id = candidate.data.id.clone();
+        self.rebuild_timeline(&scene_id, Some(candidate), None)?;
+        Ok(self.scenes[&scene_id].sketches[&id].data.clone())
+    }
+
+    pub(super) fn rebuild_timeline(&mut self, scene_id: &str, candidate: Option<Sketch>, replacement: Option<(String, Operation)>) -> Result<()> {
+        let branch = self.timelines[scene_id].active.clone();
+        let mut definitions = self.branch_definitions(scene_id, &branch)?;
+        let mut changed = std::collections::BTreeSet::new();
+        if let Some(candidate) = candidate {
+            changed.insert(candidate.data.id.clone());
+            definitions.sketches.insert(candidate.data.id.clone(), candidate);
         }
-        let features = original
-            .features
-            .iter()
-            .map(|(id, f)| (id.clone(), f.data.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let mut scene = Scene::new(
-            scene_id.clone(),
-            original.data.name.clone(),
-            original.data.units,
-        );
-        scene.sketches = original.sketches.clone();
-        scene
-            .sketches
-            .insert(candidate.data.id.clone(), candidate.clone());
-        let mut rebuilt = Engine {
-            next_id: self.next_id,
-            next_revision: self.next_revision,
-            ..Engine::default()
-        };
-        rebuilt.scenes.insert(scene_id.clone(), scene);
-        fn solve_dependencies(
-            engine: &mut Engine,
-            scene: &str,
-            id: &str,
-            visited: &mut std::collections::BTreeSet<String>,
-        ) -> Result<()> {
-            if !visited.insert(id.to_owned()) {
-                return Ok(());
-            }
-            let dependencies = engine.scene(scene)?.sketches[id]
-                .dimensions
-                .values()
-                .flat_map(|d| {
-                    d.dependencies
-                        .iter()
-                        .filter(|r| r.sketch_id != id)
-                        .map(|r| r.sketch_id.clone())
-                })
-                .collect::<Vec<_>>();
-            let text_dependencies = engine.scene(scene)?.sketches[id]
-                .texts
-                .values()
-                .flat_map(|t| match &t.parameters.size {
-                    Formula::Evaluated(e) => e.references.as_slice(),
-                    _ => &[],
-                })
-                .filter(|r| r.dimension.sketch_id != id)
-                .map(|r| r.dimension.sketch_id.clone())
-                .collect::<Vec<_>>();
-            let offset_dependencies = engine.scene(scene)?.sketches[id].offset_dependencies()
-                .filter(|r| r.sketch_id != id).map(|r| r.sketch_id.clone()).collect::<Vec<_>>();
-            for dependency in dependencies.into_iter().chain(text_dependencies).chain(offset_dependencies) {
-                solve_dependencies(engine, scene, &dependency, visited)?;
-            }
-            engine.recompute_sketch(&SketchRef {
-                scene_id: scene.to_owned(),
-                id: id.to_owned(),
-            })
-        }
-        let mut visited = std::collections::BTreeSet::new();
-        let ids = rebuilt
-            .scene(&scene_id)?
-            .sketches
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        for id in ids {
-            solve_dependencies(&mut rebuilt, &scene_id, &id, &mut visited)?;
-        }
-        for entry in timeline {
-            match entry {
-                TimelineEntry::Sketch { id } => {
-                    let support = rebuilt.scene(&scene_id)?.sketches[&id].data.plane.clone();
-                    let frame = match support {
-                        SketchSupport::Plane(p) => Ok(Frame::builtin(p.plane)),
-                        SketchSupport::Face(f) => rebuilt.face_frame(&f),
+        if let Some((id, operation)) = replacement {
+            let previous = &definitions.features.get(&id).ok_or_else(|| invalid("Feature is unavailable"))?.data.operation;
+            let old = serde_json::to_value(previous).unwrap();
+            let new = serde_json::to_value(&operation).unwrap();
+            for group in ["inputs", "parameters"] {
+                let keys: std::collections::BTreeSet<_> = old[group].as_object().into_iter().flat_map(|m| m.keys())
+                    .chain(new[group].as_object().into_iter().flat_map(|m| m.keys())).collect();
+                for field in keys {
+                    let display = |v: &serde_json::Value| {
+                        let v = v.get("expression").unwrap_or(v);
+                        if v.is_null() {"default".into()} else {v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())}
                     };
-                    let sketch = rebuilt
-                        .scenes
-                        .get_mut(&scene_id)
-                        .unwrap()
-                        .sketches
-                        .get_mut(&id)
-                        .unwrap();
-                    match frame {
-                        Ok(frame) => {
-                            sketch.frame = frame;
-                            sketch
-                                .status
-                                .warnings
-                                .retain(|w| !w.starts_with("Sketch support"));
-                        }
-                        Err(_) => {
-                            let warning =
-                                "Sketch support is unavailable; using the cached plane".to_owned();
-                            if !sketch.status.warnings.contains(&warning) {
-                                sketch.status.warnings.push(warning);
+                    let before = display(&old[group][field]); let after = display(&new[group][field]);
+                    if before != after { self.log_timeline(scene_id, &branch, Some(&id), "info", format!("Requested {id} {field}: {before} → {after}")); }
+                }
+            }
+            std::rc::Rc::make_mut(definitions.features.get_mut(&id).unwrap()).data.operation = operation;
+            changed.insert(id);
+        }
+        for id in &changed { self.log_timeline(scene_id, &branch, Some(id), "info", format!("Updating shared definition {id}")); }
+        let sketch_definitions = definitions.sketches.clone();
+        match self.evaluate_timeline(scene_id, &branch, definitions, None) {
+            Ok((mut rebuilt, report)) => {
+                // Publish only fully evaluated definitions, preserving formula bindings.
+                let mut committed = rebuilt.scenes[scene_id].clone();
+                committed.sketches = sketch_definitions;
+                self.publish_shared_definitions(scene_id, &committed, &changed);
+                self.publish_branch_result(scene_id, &branch, &mut rebuilt, &report);
+                Ok(())
+            }
+            Err((error, _)) => Err(error),
+        }
+    }
+
+    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: Scene, force_after: Option<usize>)
+        -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport)> {
+        use super::modeling::ModelingCommand;
+        let graph = Self::graph_for_scene(&definitions);
+        let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
+        scene.sketches = definitions.sketches.clone();
+        scene.parameters = definitions.parameters.clone();
+        for sketch in scene.sketches.values_mut() { sketch.saved = None; }
+        let mut rebuilt = Engine {next_id: self.next_id, next_revision: self.next_revision, glyph_cache: self.glyph_cache.clone(), ..Engine::default()};
+        rebuilt.scenes.insert(scene_id.to_owned(), scene);
+        let mut report = RecomputeReport {branch: branch.into(), success: false, evaluated: vec![], reused: vec![], diagnostics: vec![]};
+        self.log_timeline(scene_id, branch, None, "info", if force_after.is_some() {"Replay started"} else {"Recalculation started"});
+        let positions: BTreeMap<_,_> = definitions.timeline.iter().enumerate().map(|(i,e)| (e.id(),i)).collect();
+        for edge in &graph.edges {
+            let owner = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.feature.as_deref());
+            if let (Some(source),Some(target)) = (owner(&edge.source),owner(&edge.target)) {
+                if source != target && positions.get(source).zip(positions.get(target)).is_some_and(|(s,t)| s >= t) {
+                    let message = format!("{target} needs {source} before it ({})",edge.input_path);
+                    report.diagnostics.push(FeatureDiagnostic {feature:target.into(),kind:"failed".into(),input_path:Some(edge.input_path.clone()),message:message.clone()});
+                    self.log_timeline(scene_id,branch,Some(target),"error",&message);
+                    return Err((CoreError::new(ErrorCode::InvalidState,message),report));
+                }
+            }
+        }
+        for (index, entry) in definitions.timeline.iter().enumerate() {
+            let id = entry.id();
+            let (reusable, reason) = self.evaluation_status(scene_id, entry, &graph, &definitions, &rebuilt.scenes[scene_id]);
+            let forced = force_after.is_some_and(|after| index >= after);
+            let reuse = !forced && reusable;
+            let result = (|| -> Result<()> {
+                if reuse {
+                    self.reuse_evaluation(scene_id, entry, &mut rebuilt)?;
+                    if let TimelineEntry::Sketch {id} = entry {
+                        let sketch = rebuilt.scenes.get_mut(scene_id).unwrap().sketches.get_mut(id).unwrap();
+                        let definition = &definitions.sketches[id];
+                        sketch.data.name = definition.data.name.clone();
+                        for (id, dimension) in &mut sketch.dimensions { dimension.parameters.name = definition.dimensions[id].parameters.name.clone(); }
+                    }
+                    return Ok(());
+                }
+                match entry {
+                    TimelineEntry::Sketch {id} => {
+                        let support = rebuilt.scenes[scene_id].sketches[id].data.plane.clone();
+                        let frame = match support { SketchSupport::Plane(p) => Ok(Frame::builtin(p.plane)), SketchSupport::Face(f) => rebuilt.face_frame(&f) };
+                        let sketch = rebuilt.scenes.get_mut(scene_id).unwrap().sketches.get_mut(id).unwrap();
+                        match frame {
+                            Ok(frame) => { sketch.frame = frame; sketch.status.warnings.retain(|w| !w.starts_with("Sketch support")); },
+                            Err(error) => {
+                                let warning = format!("Sketch support is unavailable; using the cached plane: {}", error.message);
+                                sketch.status.warnings.retain(|w| !w.starts_with("Sketch support")); sketch.status.warnings.push(warning);
                             }
                         }
+                        rebuilt.refresh_projections(&SketchRef {scene_id: scene_id.into(), id: id.clone()})?;
+                        let sketch = rebuilt.scenes.get_mut(scene_id).unwrap().sketches.get_mut(id).unwrap();
+                        // Re-evaluating the same canonical sketch with new inputs must
+                        // produce a newer revision than its previously evaluated result.
+                        let previous = self.histories.get(scene_id).and_then(|h| h.sketch_revision(id)).unwrap_or(0);
+                        sketch.revision = sketch.revision.max(previous + 1);
+                        sketch.data.completed = false; sketch.complete()?;
+                        rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    rebuilt.refresh_projections(&SketchRef {
-                        scene_id: scene_id.clone(),
-                        id: id.clone(),
-                    })?;
-                    let sketch = rebuilt
-                        .scenes
-                        .get_mut(&scene_id)
-                        .unwrap()
-                        .sketches
-                        .get_mut(&id)
-                        .unwrap();
-                    sketch.data.completed = false;
-                    sketch.complete()?;
-                    rebuilt
-                        .scenes
-                        .get_mut(&scene_id)
-                        .unwrap()
-                        .timeline
-                        .push(TimelineEntry::Sketch { id });
+                    TimelineEntry::Extrude {id} => {
+                        let previous = &definitions.features[id].data;
+                        let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
+                        rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
+                        rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous));
+                    }
+                    TimelineEntry::Branch {..} => rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone()),
                 }
-                TimelineEntry::Extrude { id } => {
-                    let previous = &features[&id];
-                    let changes = previous
-                        .operation
-                        .clone()
-                        .evaluate(rebuilt.scene(&scene_id)?)?;
-                    rebuilt.next_revision += 1;
-                    rebuilt.commit_recomputed(scene_id.clone(), changes, Some(previous));
+                Ok(())
+            })().and_then(|_| rebuilt.checkpoint(scene_id));
+            if let Err(error) = result {
+                report.diagnostics.push(FeatureDiagnostic {feature: id.into(), kind: "failed".into(), input_path: None, message: error.message.clone()});
+                let blocked: std::collections::BTreeSet<_> = graph.affected.get(id).into_iter().flatten()
+                    .filter_map(|key| graph.nodes.iter().find(|n| &n.id == key).and_then(|n| n.feature.clone())).collect();
+                for feature in blocked { if feature != id { report.diagnostics.push(FeatureDiagnostic {feature, kind: "blocked".into(), input_path: None, message: format!("Blocked by {id}")}); } }
+                self.log_timeline(scene_id, branch, Some(id), "error", format!("Failed {id}: {}. Last successful geometry retained.", error.message));
+                for diagnostic in report.diagnostics.iter().filter(|d| d.kind == "blocked") { self.log_timeline(scene_id, branch, Some(&diagnostic.feature), "warning", &diagnostic.message); }
+                return Err((error, report));
+            }
+            if reuse { report.reused.push(id.into()); } else { report.evaluated.push(id.into()); }
+            self.log_timeline(scene_id, branch, Some(id), "info", if reuse {format!("Reused {id}: inputs unchanged")} else {format!("Recomputed {id}: {}",if forced {"explicit replay"} else {&reason})});
+            if let TimelineEntry::Sketch {id} = entry {
+                let sketch = &rebuilt.scenes[scene_id].sketches[id];
+                for warning in &sketch.status.warnings {
+                    if warning.starts_with("Sketch support") { report.diagnostics.push(FeatureDiagnostic {feature:id.clone(),kind:"missingReference".into(),input_path:Some("support".into()),message:warning.clone()}); }
+                }
+                for projection in sketch.projections.values() {
+                    if let Some(warning) = &projection.warning { report.diagnostics.push(FeatureDiagnostic {feature:id.clone(),kind:"missingReference".into(),input_path:Some(format!("projections.{}",projection.id)),message:warning.clone()}); }
                 }
             }
         }
-        let result = rebuilt.scene(&scene_id)?.sketches[&candidate.data.id]
-            .data
-            .clone();
-        self.next_id = rebuilt.next_id;
-        self.next_revision = rebuilt.next_revision;
-        self.scenes
-            .insert(scene_id.clone(), rebuilt.scenes.remove(&scene_id).unwrap());
-        self.invalidate_previews(&scene_id);
-        Ok(result)
+        for diagnostic in &report.diagnostics { self.log_timeline(scene_id, branch, Some(&diagnostic.feature), "warning", &diagnostic.message); }
+        self.log_timeline(scene_id, branch, None, "info", format!("Complete: {} features evaluated; {} reused{}", report.evaluated.len(), report.reused.len(), if report.diagnostics.is_empty() {""} else {"; references need repair"}));
+        report.success = true;
+        Ok((rebuilt, report))
     }
+
 }
 
 impl super::modeling::ModelingCommand for Operation {
@@ -973,6 +975,7 @@ impl super::modeling::ModelingCommand for Operation {
             },
         }
     }
+    fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
             Operation::Extrude {
@@ -1056,16 +1059,12 @@ impl Engine {
             Ok(())
         })?;
         if let Err(error) = self.refresh_projections(&input.sketch) {
-            self.scenes
-                .get_mut(&input.sketch.scene_id)
-                .unwrap()
-                .sketches
-                .insert(input.sketch.id.clone(), previous);
+            *self.sketch_mut(&input.sketch)? = previous;
             return Err(error);
         }
         Ok(self.sketch(&input.sketch)?.state())
     }
-    fn refresh_projections(&mut self, r: &SketchRef) -> Result<()> {
+    pub(super) fn refresh_projections(&mut self, r: &SketchRef) -> Result<()> {
         let projections = self
             .sketch(r)?
             .projections
@@ -1090,11 +1089,7 @@ impl Engine {
                     Some(format!("Using cached projection: {}", error.message));
             }
             sketch.data.completed = completed;
-            self.scenes
-                .get_mut(&r.scene_id)
-                .unwrap()
-                .sketches
-                .insert(r.id.clone(), sketch);
+            *self.sketch_mut(r)? = sketch;
         }
         self.recompute_sketch(r)
     }
@@ -1105,7 +1100,7 @@ impl Engine {
         session: u64,
         input: TransformSketchGeometry,
     ) -> Result<Vec<SketchEntityRef>> {
-        let scene = self.scene(&input.sketch.scene_id)?;
+        let scene = self.formula_scene(&input.sketch.scene_id)?;
         let angle = input
             .angle
             .as_ref()
@@ -1146,6 +1141,7 @@ impl Engine {
         session: u64,
         input: ModifySketchCurves,
     ) -> Result<SketchEditResult> {
+        self.require_sketch_writable(&input.sketch)?;
         if let SketchCurveEdit::OffsetAnnotation { id, side, position } = &input.operation {
             if !input.curves.is_empty() || *side > 1 || position.iter().any(|v| !v.is_finite()) {
                 return Err(invalid("Offset annotation requires a valid side, finite position and no curve operands"));
@@ -1167,9 +1163,7 @@ impl Engine {
                 update(&mut sketch)?;
                 self.sketch_previews.insert(key, sketch);
             } else {
-                let sketch = self.scenes.get_mut(&input.sketch.scene_id)
-                    .and_then(|s| s.sketches.get_mut(&input.sketch.id))
-                    .ok_or_else(|| invalid("Sketch does not exist"))?;
+                let sketch = self.sketch_mut(&input.sketch)?;
                 update(sketch)?;
             }
             return Ok(SketchEditResult { created: vec![], removed: vec![], removed_constraints: vec![], removed_dimensions: vec![] });
@@ -1182,7 +1176,7 @@ impl Engine {
                 s.set_offset(id.clone(), input.curves.clone(), mode, distance1.clone(), distance2.clone(), annotations.clone(), units, &external)
             });
         }
-        let scene = self.scene(&input.sketch.scene_id)?;
+        let scene = self.formula_scene(&input.sketch.scene_id)?;
         let length = |f: &Formula<LengthUnit>| {
             scene
                 .evaluate_formula(f, scene.data.units.length)

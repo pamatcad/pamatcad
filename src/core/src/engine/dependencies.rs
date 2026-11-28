@@ -1,0 +1,491 @@
+use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+// Deterministic definition fingerprint, deliberately independent of display names
+// and evaluated numeric values. The immutable definition itself remains in the
+// feature/sketch record; fingerprints never stand in for reference identities.
+pub(super) fn fingerprint(value: &Value) -> String {
+    fn clean(value: &Value) -> Value {
+        match value {
+            Value::Object(fields) => Value::Object(
+                fields
+                    .iter()
+                    .filter(|(k, _)| {
+                        !matches!(
+                            k.as_str(),
+                            "name"
+                                | "computed"
+                                | "revision"
+                                | "status"
+                                | "warning"
+                                | "frame"
+                                | "completed"
+                                | "resolvedMode"
+                        )
+                    })
+                    .map(|(k, v)| (k.clone(), clean(v)))
+                    .collect(),
+            ),
+            Value::Array(items) => Value::Array(items.iter().map(clean).collect()),
+            _ => value.clone(),
+        }
+    }
+    let bytes = serde_json::to_vec(&clean(value)).unwrap();
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ *b as u64).wrapping_mul(0x100000001b3)
+    });
+    format!("v1-{hash:016x}")
+}
+fn edge(
+    graph: &mut DependencyGraph,
+    source: &str,
+    target: &str,
+    role: &str,
+    path: &str,
+    reference: &str,
+) {
+    if source == target {
+        return;
+    }
+    graph.edges.push(DependencyEdge {
+        source: source.into(),
+        target: target.into(),
+        role: role.into(),
+        input_path: path.into(),
+        reference: reference.into(),
+    });
+}
+fn body_input(
+    graph: &mut DependencyGraph,
+    body: &str,
+    target: &str,
+    role: &str,
+    path: &str,
+    writers: &BTreeMap<String, String>,
+) {
+    edge(
+        graph,
+        writers
+            .get(body)
+            .map(String::as_str)
+            .unwrap_or(&format!("missing:{body}")),
+        target,
+        role,
+        path,
+        body,
+    );
+}
+fn face_input(
+    graph: &mut DependencyGraph,
+    face: &FaceRef,
+    target: &str,
+    role: &str,
+    path: &str,
+    writers: &BTreeMap<String, String>,
+) {
+    let (FaceRef::Origin { body_id, .. } | FaceRef::Selected { body_id, .. }) = face;
+    body_input(graph, body_id, target, role, path, writers);
+}
+fn parameter_input(
+    graph: &mut DependencyGraph,
+    reference: &FormulaValueRef,
+    target: &str,
+    path: &str,
+) {
+    match reference {
+        FormulaValueRef::Dimension(r) if r.sketch_id != target => edge(graph,&reference.node_id(),target,"formula",path,&r.id),
+        FormulaValueRef::Parameter(r) => edge(graph,&r.parameter_id,target,"parameter",path,&r.parameter_id),
+        _ => {},
+    }
+}
+fn formula_inputs<U>(graph: &mut DependencyGraph, formula: &Formula<U>, target: &str, path: &str) {
+    if let Formula::Evaluated(value) = formula {
+        for reference in &value.references {
+            parameter_input(graph, &reference.reference(), target, path);
+        }
+    }
+}
+impl Engine {
+    pub(super) fn graph_for_scene(scene: &Scene) -> DependencyGraph {
+        let mut graph = DependencyGraph::default();
+        for parameter in scene.parameters.values() {
+            graph.nodes.push(DependencyNode {id:parameter.id.clone(),kind:"parameter".into(),label:parameter.name.clone(),feature:None,
+                definition_version:fingerprint(&serde_json::to_value(parameter).unwrap()),outputs:vec![],diagnostics:vec![]});
+            formula_inputs(&mut graph,&parameter.formula,&parameter.id,"formula");
+        }
+        let mut writers = BTreeMap::<String, String>::new();
+        for entry in &scene.timeline {
+            match entry {
+                TimelineEntry::Sketch { id } => {
+                    let current = &scene.sketches[id];
+                    let sketch = current.saved.as_deref().unwrap_or(current);
+                    let state = serde_json::to_value(sketch.state()).unwrap();
+                    graph.nodes.push(DependencyNode {
+                        id: id.clone(),
+                        kind: "sketch".into(),
+                        label: sketch.data.name.clone().unwrap_or_else(|| id.clone()),
+                        feature: Some(id.clone()),
+                        definition_version: fingerprint(&state),
+                        outputs: vec![],
+                        diagnostics: sketch.status.warnings.clone(),
+                    });
+                    if let SketchSupport::Face(face) = &sketch.data.plane {
+                        face_input(&mut graph, face, id, "support", "support", &writers);
+                    }
+                    for projection in sketch.projections.values() {
+                        let path = format!("projections.{}.source", projection.id);
+                        match &projection.source {
+                            ProjectionSource::Face(reference) => {
+                                face_input(&mut graph, reference, id, "projection", &path, &writers)
+                            }
+                            ProjectionSource::Edge(reference) => body_input(
+                                &mut graph,
+                                &reference.body_id,
+                                id,
+                                "projection",
+                                &path,
+                                &writers,
+                            ),
+                            ProjectionSource::Vertex(reference) => body_input(
+                                &mut graph,
+                                &reference.body_id,
+                                id,
+                                "projection",
+                                &path,
+                                &writers,
+                            ),
+                        }
+                    }
+                    for d in sketch.dimensions.values() {
+                        let key = format!("{id}:{}", d.id);
+                        graph.nodes.push(DependencyNode {
+                            id: key.clone(),
+                            kind: "parameter".into(),
+                            label: format!(
+                                "{} · {}",
+                                sketch.data.name.as_deref().unwrap_or(id),
+                                d.parameters.name.as_deref().unwrap_or(&d.id)
+                            ),
+                            feature: Some(id.clone()),
+                            definition_version: fingerprint(&serde_json::to_value(d).unwrap()),
+                            outputs: vec![],
+                            diagnostics: vec![],
+                        });
+                        edge(&mut graph, id, &key, "dimension", "dimensions", &d.id);
+                        for reference in &d.dependencies {
+                            parameter_input(
+                                &mut graph,
+                                reference,
+                                id,
+                                &format!("dimensions.{}.dependencies", d.id),
+                            );
+                        }
+                    }
+                    for (key, text) in &sketch.texts {
+                        formula_inputs(
+                            &mut graph,
+                            &text.parameters.size,
+                            id,
+                            &format!("texts.{key}.size"),
+                        );
+                    }
+                    for reference in sketch.offset_dependencies() {
+                        parameter_input(&mut graph, &reference, id, "offsets.distance");
+                    }
+                }
+                TimelineEntry::Branch { id } => graph.nodes.push(DependencyNode {
+                    id: id.clone(),
+                    kind: "branch".into(),
+                    label: id.clone(),
+                    feature: Some(id.clone()),
+                    definition_version: "branch".into(),
+                    outputs: vec![],
+                    diagnostics: vec![],
+                }),
+                TimelineEntry::Extrude { id } => {
+                    let stored = &scene.features[id];
+                    let feature = &stored.data;
+                    let Operation::Extrude {
+                        inputs, parameters, ..
+                    } = &feature.operation;
+                    graph.nodes.push(DependencyNode {
+                        id: id.clone(),
+                        kind: "extrude".into(),
+                        label: id.clone(),
+                        feature: Some(id.clone()),
+                        definition_version: fingerprint(
+                            &serde_json::to_value(&feature.operation).unwrap(),
+                        ),
+                        outputs: feature
+                            .new_solids
+                            .iter()
+                            .chain(&feature.affected_solids)
+                            .cloned()
+                            .collect(),
+                        diagnostics: vec![],
+                    });
+                    match &inputs.profile {
+                        Profiles::Single(region) => edge(
+                            &mut graph,
+                            &region.sketch_id,
+                            id,
+                            "profile",
+                            "inputs.profile",
+                            &region.id,
+                        ),
+                        Profiles::Multiple(regions) => {
+                            for region in regions {
+                                edge(
+                                    &mut graph,
+                                    &region.sketch_id,
+                                    id,
+                                    "profile",
+                                    "inputs.profile",
+                                    &region.id,
+                                );
+                            }
+                        }
+                        Profiles::Face(face) => {
+                            face_input(&mut graph, face, id, "profile", "inputs.profile", &writers)
+                        }
+                        Profiles::Faces(faces) => {
+                            for face in faces {
+                                face_input(
+                                    &mut graph,
+                                    face,
+                                    id,
+                                    "profile",
+                                    "inputs.profile",
+                                    &writers,
+                                );
+                            }
+                        }
+                    }
+                    if let Some(targets) = &inputs.targets {
+                        for body in targets {
+                            body_input(
+                                &mut graph,
+                                &body.id,
+                                id,
+                                "target",
+                                "inputs.targets",
+                                &writers,
+                            );
+                        }
+                    }
+                    for (path, formula) in [
+                        ("length1", &parameters.length1),
+                        ("length2", &parameters.length2),
+                    ] {
+                        if let Some(formula) = formula {
+                            formula_inputs(&mut graph, formula, id, &format!("parameters.{path}"));
+                        }
+                    }
+                    for (path, formula) in [
+                        ("taperAngle1", &parameters.taper_angle1),
+                        ("taperAngle2", &parameters.taper_angle2),
+                    ] {
+                        if let Some(formula) = formula {
+                            formula_inputs(&mut graph, formula, id, &format!("parameters.{path}"));
+                        }
+                    }
+                    match &parameters.start {
+                        Some(ExtrudeStart::Object { face }) => {
+                            face_input(&mut graph, face, id, "start", "parameters.start", &writers)
+                        }
+                        Some(ExtrudeStart::Offset { offset }) => {
+                            formula_inputs(&mut graph, offset, id, "parameters.start.offset")
+                        }
+                        _ => {}
+                    }
+                    for (path, extent) in [
+                        ("extent1", &parameters.extent1),
+                        ("extent2", &parameters.extent2),
+                    ] {
+                        if let Some(ExtrudeExtent::ToObject { body, .. }) = extent {
+                            body_input(
+                                &mut graph,
+                                &body.id,
+                                id,
+                                "extent",
+                                &format!("parameters.{path}"),
+                                &writers,
+                            );
+                        }
+                    }
+                    let through_all = matches!(parameters.extent1, Some(ExtrudeExtent::ThroughAll))
+                        || matches!(parameters.extent2, Some(ExtrudeExtent::ThroughAll));
+                    if inputs.targets.is_none()
+                        && (parameters.mode.unwrap_or(ExtrudeMode::NewBody) != ExtrudeMode::NewBody
+                            || through_all)
+                    {
+                        let query = format!("{id}:body-set");
+                        graph.nodes.push(DependencyNode {
+                            id: query.clone(),
+                            kind: "query".into(),
+                            label: "Bodies before this feature".into(),
+                            feature: Some(id.clone()),
+                            definition_version: fingerprint(
+                                &serde_json::to_value(&writers).unwrap(),
+                            ),
+                            outputs: vec![],
+                            diagnostics: vec![],
+                        });
+                        for (body, producer) in &writers {
+                            edge(
+                                &mut graph,
+                                producer,
+                                &query,
+                                "queryMember",
+                                "inputs.targets[*]",
+                                body,
+                            );
+                        }
+                        edge(
+                            &mut graph,
+                            &query,
+                            id,
+                            "bodySetQuery",
+                            "inputs.targets",
+                            "all bodies at input boundary",
+                        );
+                    }
+                    for body in stored
+                        .faces_by_body
+                        .keys()
+                        .chain(feature.removed_solids.iter().map(|b| &b.id))
+                    {
+                        if let Some(previous) = writers.get(body) {
+                            edge(&mut graph, previous, id, "bodyVersion", "effects", body);
+                        }
+                    }
+                    for removed in &feature.removed_solids {
+                        writers.remove(&removed.id);
+                    }
+                    for body in stored.faces_by_body.keys() {
+                        writers.insert(body.clone(), id.clone());
+                    }
+                }
+            }
+        }
+        graph.edges.sort();
+        graph.edges.dedup();
+        let ids: BTreeSet<_> = graph.nodes.iter().map(|n| n.id.clone()).collect();
+        for e in &graph.edges {
+            if !ids.contains(&e.source) {
+                let diagnostic = format!(
+                    "Missing input {} at {}.{}",
+                    e.source, e.target, e.input_path
+                );
+                graph.diagnostics.push(diagnostic.clone());
+                if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == e.target) {
+                    node.diagnostics.push(diagnostic);
+                }
+            }
+            graph
+                .inputs
+                .entry(e.target.clone())
+                .or_default()
+                .push(e.source.clone());
+            graph
+                .consumers
+                .entry(e.source.clone())
+                .or_default()
+                .push(e.target.clone());
+        }
+        for values in graph
+            .inputs
+            .values_mut()
+            .chain(graph.consumers.values_mut())
+        {
+            values.sort();
+            values.dedup();
+        }
+        for id in &ids {
+            graph.inputs.entry(id.clone()).or_default();
+            graph.consumers.entry(id.clone()).or_default();
+            let mut seen = BTreeSet::new();
+            let mut pending = graph.consumers[id].clone();
+            while let Some(next) = pending.pop() {
+                if !seen.insert(next.clone()) {
+                    continue;
+                }
+                if let Some(consumers) = graph.consumers.get(&next) {
+                    pending.extend(consumers.iter().cloned());
+                }
+            }
+            if seen.remove(id) {
+                graph
+                    .diagnostics
+                    .push(format!("Dependency cycle involving {id}"));
+            }
+            graph
+                .affected
+                .insert(id.clone(), seen.into_iter().collect());
+        }
+        graph.diagnostics.sort();
+        graph.diagnostics.dedup();
+        graph
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct EvaluationKey {
+    pub definition: String,
+    pub inputs: BTreeMap<String, String>,
+}
+
+// Keys contain the declared definition and the versions/values actually read at
+// this boundary. Query membership is read from the boundary, never the old result.
+pub(super) fn evaluation_key(
+    scene: &Scene,
+    entry: &TimelineEntry,
+    graph: &DependencyGraph,
+    bodies: &BTreeMap<String, u64>,
+    sketches: &BTreeMap<String, std::rc::Rc<Sketch>>,
+) -> EvaluationKey {
+    let id = entry.id();
+    let definition = match entry {
+        TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
+        TimelineEntry::Extrude { id } => {
+            serde_json::to_value(&scene.features[id].data.operation).unwrap()
+        }
+        TimelineEntry::Branch { .. } => Value::String("branch".into()),
+    };
+    let mut inputs = BTreeMap::new();
+    for edge in graph.edges.iter().filter(|edge| edge.target == id) {
+        let value = match edge.role.as_str() {
+            "bodySetQuery" => serde_json::to_value(bodies).unwrap(),
+            "parameter" => scene.parameters.get(&edge.reference).map(|p| serde_json::to_value(&p.computed).unwrap()).unwrap_or(Value::Null),
+            "formula" => {
+                let reference = edge.source.split_once(':');
+                reference
+                    .and_then(|(s, d)| sketches.get(s).and_then(|s| s.dimensions.get(d)))
+                    .map(|d| serde_json::to_value(&d.computed).unwrap())
+                    // Forward formula definitions are validated separately; retaining a missing
+                    // value in the key ensures a later resolution cannot incorrectly reuse it.
+                    .unwrap_or(Value::Null)
+            }
+            "profile" if sketches.contains_key(&edge.source) => {
+                Value::String(sketches[&edge.source].revision.to_string())
+            }
+            _ => bodies
+                .get(&edge.reference)
+                .map(|revision| Value::String(revision.to_string()))
+                .unwrap_or(Value::Null),
+        };
+        inputs.insert(
+            format!("{} · {} · {}", edge.role, edge.input_path, edge.reference),
+            fingerprint(&serde_json::json!([edge.reference, value])),
+        );
+    }
+    inputs.insert(
+        "document units".into(),
+        fingerprint(&serde_json::to_value(scene.data.units).unwrap()),
+    );
+    EvaluationKey {
+        definition: fingerprint(&definition),
+        inputs,
+    }
+}

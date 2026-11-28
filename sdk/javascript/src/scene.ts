@@ -1,4 +1,4 @@
-import type { BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData } from "./generated/protocol.js";
+import type { BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
 import type { Transport } from "./transport.js";
@@ -26,13 +26,59 @@ export class Scene {
   readonly sketches;
   readonly bodies;
   readonly timeline;
+  readonly features;
+  readonly cache;
+  readonly log;
+  readonly parameters;
 
   constructor(private readonly transport: Transport, data: SceneData) {
     this.id = data.id;
     this.name = data.name;
     this.construction = data.construction;
     this.units = Object.freeze({ ...data.units });
-    this.timeline = { list: () => transport.request("scene.timeline.list", { sceneId: this.id }) };
+    this.timeline = {
+      list: () => transport.request("scene.timeline.list", { sceneId: this.id }),
+      status: () => transport.request("scene.timeline.status", { sceneId: this.id }),
+      seek: (after: number) => transport.request("scene.timeline.seek", { sceneId: this.id, after }),
+      branches: {
+        create: (options: {after: string | null; name: string}) => transport.request("scene.timeline.branches.create", {sceneId:this.id, ...options}),
+        activate: (branch: string) => transport.request("scene.timeline.branches.activate", {sceneId:this.id, branch}),
+      },
+      recompute: (options: {scope: "active" | "selected" | "all"; branches?: string[]}) => transport.request("scene.timeline.recompute", {sceneId:this.id, branches:[], ...options}),
+      replay: (options: {branch: string; after: string | null}) => transport.request("scene.timeline.replay", {sceneId:this.id, ...options}),
+      inspectChange: (id: string, action: TimelineAction) => transport.request("scene.timeline.mutate", {sceneId:this.id, id, action, apply:false, expectedRevision:null}),
+      applyChange: (id: string, action: TimelineAction, expectedRevision: string) => transport.request("scene.timeline.mutate", {sceneId:this.id, id, action, apply:true, expectedRevision}),
+    };
+    this.features = {
+      get: (id: string) => transport.request("scene.features.get", { sceneId: this.id, id }),
+      metadata: (id: string, metadata: FeatureMetadata) => transport.request("scene.features.metadata", {sceneId:this.id,id,metadata}),
+      related: (id: string) => transport.request("scene.features.related", {sceneId:this.id,id}),
+    };
+    this.parameters = {
+      list: () => transport.request("scene.parameters.list", {sceneId:this.id}),
+      preview: (changes: Omit<ParameterChanges,"sceneId"|"preview"|"replaceUsed">) => transport.request("scene.parameters.change",{...changes,sceneId:this.id,preview:true,replaceUsed:false}),
+      apply: (changes: Omit<ParameterChanges,"sceneId"|"preview">) => transport.request("scene.parameters.change",{...changes,sceneId:this.id,preview:false}),
+      add: async (parameter: Omit<ParameterDraft,"id">) => {
+        const before = await this.parameters.list();
+        const after = await this.parameters.apply({expectedRevision:before.revision,parameters:[{...parameter,id:null}],remove:[],replaceUsed:false});
+        return after.parameters.find(p => !before.parameters.some(old => old.id === p.id))!;
+      },
+      update: async (id: string, changes: Partial<Omit<ParameterDraft,"id">>) => {
+        const before = await this.parameters.list(), parameter = before.parameters.find(p => p.id === id);
+        if (!parameter) throw new Error("Parameter does not exist");
+        const after = await this.parameters.apply({expectedRevision:before.revision,parameters:[{id,name:parameter.name,unit:parameter.unit,formula:parameter.formula,...changes}],remove:[],replaceUsed:false});
+        return after.parameters.find(p => p.id === id)!;
+      },
+      remove: async (id: string, options: {replaceUsed?: boolean; expectedRevision?: string} = {}) => {
+        const expectedRevision = options.expectedRevision ?? (await this.parameters.list()).revision;
+        return this.parameters.apply({expectedRevision,parameters:[],remove:[id],replaceUsed:options.replaceUsed ?? false});
+      },
+    };
+    this.log = {read: (after = 0) => transport.request("scene.log.read", {sceneId:this.id,after})};
+    this.cache = {
+      breakdown: () => transport.request("scene.cache.breakdown", { sceneId: this.id }),
+      configure: (budgetBytes: number) => transport.request("scene.cache.configure", { sceneId: this.id, budgetBytes }),
+    };
     this.sketches = {
       findByName: async (name: string) => new Sketch(transport, await transport.request("sketch.find", { sceneId: this.id, name })),
       get: async (id: string) => new Sketch(transport, await transport.request("sketch.find", { sceneId: this.id, id })),
@@ -50,6 +96,8 @@ export class Scene {
         await transport.request("body.get", { body: { sceneId: this.id, id } })),
     };
   }
+
+  dependencies(branch: string | null = null) { return this.transport.request("scene.dependencies", { sceneId: this.id, branch }); }
 
   evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length" }): Promise<EvaluatedFormula<LengthUnit>>;
   evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle" }): Promise<EvaluatedFormula<AngleUnit>>;

@@ -3,7 +3,8 @@ import { chromium } from "playwright-core";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { testSketchEditor } from "./sketch.mjs";
+import { testSketchEditor, testWorkbenchPicker } from "./sketch.mjs";
+import { testFloatingRibbon } from "./ribbon.mjs";
 import { testEditorTheme } from "./theme.mjs";
 import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
@@ -44,6 +45,11 @@ try {
     await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sketch") {
     await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "ribbon") {
+    const url = "http://127.0.0.1:" + server.address().port;
+    await testWorkbenchPicker(browser, url);
+    await testFloatingRibbon(browser, url);
+    await testSceneBrowser(browser, url);
   } else {
   const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
   page.on("pageerror", (error) => console.error(error));
@@ -53,7 +59,7 @@ try {
   await page.addScriptTag({ path: "tests/editor/output.js" });
   const popup = page.waitForEvent("popup");
   await Promise.all([popup, page.evaluate(() => testOutputDock())]);
-  console.log("Detached console, live CAD log and scene tree, docking, and window close passed");
+  console.log("Detached console, live Command log and Log, scene tree, docking, and window close passed");
   await page.addScriptTag({ path: "tests/editor/documents.js" });
   console.log(await page.evaluate(() => testDocumentEditor()));
   if (process.env.PAMATCAD_SCREENSHOT) await page.screenshot({ path: process.env.PAMATCAD_SCREENSHOT });

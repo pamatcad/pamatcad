@@ -236,7 +236,7 @@ export class ToolHandles {
       label.onkeydown = event => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault(); const current = this.items.find(h => h.id === item.id); current?.activate?.();
-        const field = this.items.find(h => h.id === item.id)?.inputs?.[0]?.element.querySelector("input"); field?.focus(); field?.select();
+        const field = this.items.find(h => h.id === item.id)?.inputs?.[0]?.element.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea"); field?.focus(); field?.select();
       };
       this.labels.set(item.id,label); this.host.append(label);
     }

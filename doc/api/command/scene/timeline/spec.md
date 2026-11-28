@@ -1,0 +1,86 @@
+# Name
+
+Timeline
+
+# Short Description
+
+Inspect completed model states, dependencies, and cache residency.
+
+# Description
+
+Move the timeline cursor to inspect an earlier result. Open the read-only dependency graph or cache breakdown from Tools.
+
+# Timeline states and inspection
+
+## Scope
+
+Scene history, dependency inspection, retained evaluation data, and editing existing sketches and extrusions. Includes selective recalculation, branches, metadata, reordering, deletion, and diagnostic repair navigation.
+
+## Intent
+
+Inspect any completed timeline boundary without replaying modeling commands. Explain dependencies and cache residency through Tools → View dependency graph and Tools → Cache breakdown.
+
+## Inputs
+
+A scene and a boundary from zero (empty scene) through the completed feature count. Navigation is unavailable during a sketch edit or preview. Creating geometry requires returning to the timeline end; navigating never truncates later features. An explicit extrusion edit evaluates its inputs at the boundary before that feature, independently of the displayed cursor. It rejects inputs created later and edits while a sketch is unfinished.
+
+## Parameters
+
+Feature IDs identify commands independently of their definition versions and evaluated body revisions. Input edges record their role and input path. Cross-feature inputs must precede their consumers on each branch; applying an edit with a forward input fails with the conflicting feature and input path. Parameter lookup remains document-wide for editing and cycle validation. Body references resolve against the version at the consumer's boundary. Formula bindings use dimension or document-parameter identities, not display names. Document parameters are shared inputs outside the timeline; their changes recalculate active consumers and mark dependent inactive branches stale. See [Parameters](../parameters/spec.md). Document parameter lookup and dependency validation retain the full definition graph during sketch rollback; this does not expose later geometry for selection or projection. Implicit all-body selection is a query dependency, including its current members.
+
+The retained shape and display-proxy cache has an engine-wide accounted-byte budget of 64 MiB by default. Active, head, and pending-edit return-state shapes are pinned; pins can exceed the budget, including a zero budget. Unpinned least-recently-used shapes are evicted after successful navigation or commits. Native backing files are session-local and removed with their owning cache entries; WASM uses serialized memory backing. Serialized bytes are an accounting measure, not a claim about OCCT heap usage. Sketch solver/region/display caches and transient kernel memory are reported as unmeasured where applicable.
+
+SDK entry points: `scene.timeline.list/status/seek`, `.branches.create/activate`, `.recompute`, `.replay`, `.inspectChange/applyChange`; `scene.features.metadata/related`; `scene.dependencies(branch?)`; `scene.cache.breakdown/configure`; and `scene.log.read(afterSequence)`. Graph/cache inspectors are read-only; cache-budget configuration remains an API operation. Recompute scope is `active`, `selected` (branch IDs), or `all`. Replay and branch creation take a feature ID or `null` for the start. See [Log behavior](../../../../ui/logs_and_console.md) for the fixed retention limit.
+
+`scene.features.get(id)` reads a committed solid feature from the full timeline. `core.solid.extrude(profile, parameters, {editFeature: id, preview?})` replaces that extrusion in place. Preview evaluates only the replacement at its input boundary; Apply atomically recalculates affected features and reapplies retained effects for unaffected features, using existing feature/output identities where compatible. Failure leaves the committed history and displayed cursor unchanged. Successful Apply returns to the timeline end.
+
+## Preview, results and effects
+
+Completed boundaries retain bodies, sketches, feature records, topology lineage, formula bindings, and diagnostics. Unchanged sketches and shapes are shared. Edits replace the current history atomically; this is not an unlimited edit log. Failed edits and previews do not publish new checkpoints or graph definitions.
+
+Resident restoration runs no modeling or solver operation; previously requested resident display proxies are reused. Evicted shapes restore from serialized BRep with face-slot mappings. Missing or incompatible backing fails explicitly and leaves the cursor unchanged. Closing a scene releases its checkpoints and artifacts.
+
+The timeline scrolls horizontally, uses 24 px command icons in 30 px buttons separated by 6 px cursor slots, and shows a cursor between entries. Selecting a feature is independent from moving the cursor. Right-click or the keyboard context-menu key offers Edit for sketches and extrusions; sketch double-click editing remains available. Extrusion editing loads the existing tool window with saved formulas and geometry inputs, temporarily displays the input boundary, and previews the replacement. Cancel restores the prior cursor, selection, and visibility. Sketch editing rolls back to the boundary immediately after that sketch: earlier body versions remain available, while later geometry is absent from rendering, picking, and geometry queries. Finish atomically updates the complete timeline and returns to its end; Cancel restores the previous cursor and display state. Failed completion retains the working edit for correction. Timeline selection uses a contrasting background without a border. The graph viewer is read-only, supports search, pan, zoom, fit, and input/consumer exploration, and highlights the chosen timeline entry. Cache breakdown reports retained shapes, backing, checkpoints, pins, hits/restores/evictions, and known accounting exclusions.
+
+Branches share feature definitions and retain separate ordered paths, checkpoints and evaluated geometry. Creating a branch inherits the selected prefix, adds a branch entry, and leaves the original continuation intact. Shared edits update all inheriting definitions, immediately recalculate the active branch, and mark other affected branches stale. Switching to a stale branch shows its last successful result with a persistent workspace notice; appending geometry is unavailable until recalculation. Recalculation supports active, selected, or all branches; explicit replay forces evaluation from a chosen boundary. Results publish atomically per branch. A failed branch does not prevent other selected branches from being processed.
+
+Branch controls and expanded lanes show both an icon and a text label: Up to date, Needs recalculation, Recalculating, Failed, or Needs repair for retained support/projection fallback geometry. Stale and failed results must never be represented as current. Collapsed view shows the active path; expanded view aligns shared feature columns and exposes each branch's name and status. Feature names and colors are metadata, do not cause modeling, and are shared wherever the feature appears.
+
+Deleting a branch entry removes that branch and its descendants, preserves the shared prefix in surviving branches, and activates the nearest surviving parent if needed. Moving a feature validates every affected branch and blocks conflicting dependencies or inconsistent fork prefixes. Deletion first reports the feature and dependent features removed in each branch; confirmation includes the inspected revision and is rejected if the impact changed. Failed mutations leave definitions and evaluated results intact. Related-feature queries accept a body, feature, or dimension and include producer/consumer paths.
+
+The dependency viewer remains read-only. Nodes can be dragged with attached edges following them; layout is remembered per document/branch and can be reset. Failed features, blocked dependents, and missing/ambiguous references link to the existing feature editor for repair.
+
+## Topology and references
+
+Checkpoints retain each boundary's face-successor mapping. Shape cache serialization preserves named and historical face slots. The dependency graph records profile, support, projection, formula, explicit target, implicit target query, and body-write inputs, with forward and reverse indexes and transitive affected sets. Missing references and cycles are diagnostics; they must not be silently rebound.
+
+## Errors
+
+InvalidParameter for an out-of-range boundary or cache limit. InvalidState for navigation during editing/preview or ordinary mutation while viewing history. NotFound for an extrusion edit target outside the scene's solid features. Missing/corrupt cache data returns an error without changing the displayed state. Existing sketch support/projection fallback warnings remain visible.
+
+## Test cases
+
+- Use checkpoints separated by two to six operations. Compare body volumes, topology references, sketch presence, and unchanged forward history at start/middle/end; repeated retained navigation performs no modeling or solving.
+- Small cache budgets evict unpinned shapes, preserve active/head pins, restore shapes and face slots without modeling, and report consistent residency/counts. Scene close releases records. Missing or invalid backing does not move the cursor.
+- Editing an earlier sketch keeps feature IDs and compatible output IDs, replaces its definition version, updates downstream geometry, and publishes complete new checkpoints atomically. Cancelled edits/previews preserve prior definitions.
+- Graph tests cover sketch → extrusion → face-supported sketch → extrusion, independent intervening features, formula consumers, projections, explicit targets, body writes, and implicit body-set queries. Forward/reverse indexes agree; affected closure excludes unrelated features.
+- Editor tests cover shared icons/tooltips, narrow horizontal overflow, feature selection versus cursor selection, start/middle/end navigation, keyboard controls, return to head, document isolation, and sketch double-click editing.
+- Both Tools inspectors work from web and native menus. Graph exploration and cache inspection do not change definitions, geometry, or cursor. Empty scenes and diagnostics are readable.
+- Run native and WASM API regressions and editor checks. Replay the same public commands with stable geometry; no special test-only model format.
+- Edit first, middle, and final extrusions; preserve timeline order/count, feature IDs, compatible body IDs, formulas and bindings, and downstream face-supported sketch results. Exercise result modes, both side settings, object/offset starts, targets and extents. Verify restored checkpoints, graph updates, and repeatability after edits.
+- Replacement previews, invalid inputs, forward references, missing feature IDs, and downstream recompute failures never publish partial edits. Cancel restores the exact prior display state, including after switching documents or cancelling an in-flight preview.
+- Verify right-click and keyboard Edit, populated Extrude fields, compact spacing, borderless selection, and source-sketch visibility. Hidden sketches remain hidden after cancelling edits, finishing extrusion, navigating history, and switching documents; newly completed sketches remain visible until consumed.
+- Editing the first sketch shows no bodies; editing a face-supported sketch retains its original supporting body version and hides all later geometry, including later changes to the same body. Verify body revisions, properties, queries, projection/picking exclusion, cursor position, and unchanged complete timeline/definition graph.
+- Sketch rollback permits edits only to the active sketch, preserves dimension bindings and dependent-dimension deletion guards, and blocks timeline navigation, nested edits, new sketches and modeling. Preview and annotations remain local to the working sketch. Finish updates downstream geometry atomically; a failed rebuild stays in edit mode, and Cancel restores the exact previous head or historical view without solving or modeling, including after cache eviction or document switching.
+
+- Selective recomputation matches forced replay in volume, topology and stable references. Independent features retain revisions and incur no solver/kernel work; changed supports, formulas, projections, body writes and implicit-query membership recalculate all required consumers.
+- Empty-branch creation/replay and branch-subtree deletion release unused checkpoints and definitions while preserving surviving prefixes. No-op edits keep other branches current.
+- Branch creation/switching preserves shared-prefix identities and original suffixes. Shared edits mark only inheriting branches stale; selected/all recalculation refreshes them independently, including branch failure and subsequent repair. Cache eviction and repeated switching retain branch snapshots and reference lineage.
+- Lost support/projection references retain cached geometry, mark the branch Needs repair, and identify the affected feature and input in the graph and Log.
+- Applying a forward cross-sketch parameter reference fails without publishing a partial model; the working sketch remains available for correction or cancellation.
+- Move validation rejects forward inputs, reverse consumers and inconsistent forks with named conflicts. Confirmed deletion removes the inspected closure across branches; stale confirmations and failed rebuilds are atomic. Names/colors do not increase modeling counters.
+- Editor tests cover explicit branch status labels/icons and workspace notices, expanded/collapsed horizontal lanes, create/switch/recalculate, drag reorder and deletion impact confirmation, related-feature highlighting, failed/blocked diagnostics and repair entry points. Dragging graph nodes updates edges, preserves layout on refresh, resets correctly, and never mutates graph definitions.
+
+## History
+
+Current delivery: dependency-aware evaluation, branching, timeline editing and diagnostics, retained state/cache inspection, and read-only graph exploration.

@@ -223,14 +223,12 @@ function cubeFace(label: string, theme: ThemeDefinition, material = new T.MeshLa
   const c = canvas.getContext("2d")!;
   c.fillStyle = theme.colors.panelBackground;
   c.fillRect(0, 0, 128, 128);
-  c.strokeStyle = theme.colors.edge;
-  c.lineWidth = 5;
-  c.strokeRect(1, 1, 126, 126);
   c.fillStyle = theme.colors.foreground;
-  c.font = `bold 25px ${theme.typography.fontFamily}`;
+  c.font = `500 24px ${theme.typography.fontFamily}`;
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillText(label, 64, 64);
+  material.color.set(theme.colors.construction);
   material.map ??= new T.CanvasTexture(canvas);
   material.map.colorSpace = T.SRGBColorSpace;
   material.map.needsUpdate = true;
@@ -271,7 +269,7 @@ function styleAxes(axes: T.AxesHelper, theme: ThemeDefinition) {
     const i = child.userData.axis as number;
     c.clearRect(0, 0, canvas.width, canvas.height);
     c.fillStyle = colors[i];
-    c.font = `bold 48px ${theme.typography.fontFamily}`;
+    c.font = `500 60px ${theme.typography.fontFamily}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText("XYZ"[i], 32, 32);
@@ -299,10 +297,11 @@ export class Viewport {
   private gizmo = new T.Scene();
   private gizmoCamera = new T.OrthographicCamera(-1.75, 1.75, 1.75, -1.75, 0.1, 20);
   private cube: T.Mesh<T.BoxGeometry, T.MeshLambertMaterial[]>;
+  private cubeEdges: LineSegments2;
   private hemisphere = new T.HemisphereLight(undefined, undefined, 2);
   private light = new T.DirectionalLight(undefined, 2.1);
-  private cubeLight = new T.DirectionalLight(undefined, 2.3);
-  private ambient = new T.AmbientLight(undefined, 1.25);
+  private cubeLight = new T.DirectionalLight(undefined, 0.8);
+  private ambient = new T.AmbientLight(undefined, 2.7);
   private ray = new T.Raycaster();
   private span = 60;
   private down = new T.Vector2();
@@ -332,6 +331,15 @@ export class Viewport {
       new T.BoxGeometry(cubeSize, cubeSize, cubeSize).rotateX(Math.PI / 2),
       ["RIGHT", "LEFT", "TOP", "BOTTOM", "FRONT", "BACK"].map((label) => cubeFace(label, theme)),
     );
+    // Draw shared edges once in screen space, rather than a border on each face texture.
+    const edges = new T.EdgesGeometry(this.cube.geometry);
+    this.cubeEdges = new LineSegments2(new LineSegmentsGeometry().fromEdgesGeometry(edges), new LineMaterial({
+      linewidth: 1, worldUnits: false, depthTest: true, depthWrite: false, transparent: true, toneMapped: false,
+    }));
+    edges.dispose();
+    this.cubeEdges.raycast = () => {};
+    this.cubeEdges.renderOrder = 1;
+    this.cube.add(this.cubeEdges);
     const canvas = this.renderer.domElement;
     host.style.setProperty("--gizmo-size", `${gizmoSize}px`);
     canvas.id = "model-canvas";
@@ -504,6 +512,7 @@ export class Viewport {
     for (const light of [this.light, this.cubeLight, this.ambient]) light.color.set(theme.colors.light);
     styleAxes(this.axes, theme);
     styleAxes(this.triad, theme);
+    this.cubeEdges.material.color.set(theme.colors.constructionEdge);
     ["RIGHT", "LEFT", "TOP", "BOTTOM", "FRONT", "BACK"].forEach((label, i) => {
       cubeFace(label, theme, this.cube.material[i]);
     });
@@ -835,7 +844,8 @@ export class Viewport {
     }
   }
 
-  private render() {
+  /** Schedule a display-only refresh, including resized canvas formula fields. */
+  render() {
     if (this.renderPending) return;
     this.renderPending = true;
     requestAnimationFrame(() => {

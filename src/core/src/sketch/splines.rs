@@ -324,7 +324,7 @@ impl Sketch {
                 .chain(&mut d.parameters.curves)
                 .chain(&mut d.parameters.line)
                 .chain(&mut d.parameters.curve)
-                .chain(&mut d.dependencies)
+
             {
                 replace(&mut r.id);
             }
@@ -339,8 +339,11 @@ impl Sketch {
                 values.insert(to.id.clone(), value);
             }
         }
+        for d in self.dimensions.values_mut() {
+            for r in d.dependencies.iter_mut().filter_map(FormulaValueRef::dimension_mut) { replace(&mut r.id); }
+        }
         for values in self.bindings.values_mut() {
-            for r in values.values_mut() {
+            for r in values.values_mut().filter_map(FormulaValueRef::dimension_mut) {
                 replace(&mut r.id);
             }
         }

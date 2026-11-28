@@ -135,7 +135,7 @@ test("constant-only conflicting equations fail without publishing partial compon
   await sketch.constraints.add("fix", { points: [a, b] });
   await sketch.primitives.add("circle", { center: [30, 0], diameter: 4 });
   const before = await sketch.state();
-  await assert.rejects(sketch.constraints.add("coincident", { points: [a, b] }), /conflict|converge/);
+  await assert.rejects(sketch.constraints.add("coincident", { points: [a, b] }), /^CoreError: Sketch constraints conflict\. Change or remove a conflicting dimension or constraint\.$/);
   assert.deepEqual(await sketch.state(), before);
 });
 

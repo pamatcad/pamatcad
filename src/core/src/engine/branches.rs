@@ -1,0 +1,970 @@
+use super::*;
+use std::collections::{BTreeSet, VecDeque};
+
+#[derive(Clone)]
+pub(super) struct Branch {
+    pub info: BranchInfo,
+    pub scene: Scene,
+    pub history: timeline::TimelineHistory,
+    pub cursor: usize,
+}
+#[derive(Clone)]
+pub(super) struct DocumentTimeline {
+    pub active: String,
+    pub revision: u64,
+    pub branches: BTreeMap<String, Branch>,
+    // Definitions are shared; each branch's scene/history stores evaluated results.
+    pub sketches: BTreeMap<String, Sketch>,
+    pub parameters: BTreeMap<String, DocumentParameter>,
+    pub operations: BTreeMap<String, Operation>,
+    pub metadata: BTreeMap<String, FeatureMetadata>,
+    pub log: VecDeque<LogEntry>,
+    pub sequence: u32,
+}
+impl DocumentTimeline {
+    pub fn new(scene: Scene) -> Self {
+        let branch = Branch {
+            info: BranchInfo {
+                id: "main".into(),
+                name: "Main".into(),
+                parent: None,
+                fork: None,
+                state: BranchState::UpToDate,
+                changed: vec![],
+                entries: vec![],
+                diagnostics: vec![],
+            },
+            scene,
+            history: Default::default(),
+            cursor: 0,
+        };
+        Self {
+            active: "main".into(),
+            revision: 0,
+            branches: BTreeMap::from([("main".into(), branch)]),
+            sketches: BTreeMap::new(),
+            parameters: BTreeMap::new(),
+            operations: BTreeMap::new(),
+            metadata: BTreeMap::new(),
+            log: VecDeque::new(),
+            sequence: 0,
+        }
+    }
+}
+impl Engine {
+    pub(super) fn sync_active_branch(&mut self, id: &str) {
+        let Some(doc) = self.timelines.get_mut(id) else {
+            return;
+        };
+        let scene = &self.scenes[id];
+        let branch = doc.branches.get_mut(&doc.active).unwrap();
+        branch.scene = scene.clone();
+        branch.history = self.histories.get(id).cloned().unwrap_or_default();
+        branch.info.entries = scene.timeline.clone();
+        branch.cursor = self
+            .timeline_views
+            .get(id)
+            .map_or(scene.timeline.len(), |view| view.timeline.len());
+        for (id, sketch) in &scene.sketches {
+            if sketch.data.completed {
+                doc.sketches
+                    .entry(id.clone())
+                    .or_insert_with(|| sketch.clone());
+            }
+        }
+        for (id, feature) in &scene.features {
+            doc.operations
+                .entry(id.clone())
+                .or_insert_with(|| feature.data.operation.clone());
+        }
+        doc.revision += 1;
+    }
+    pub(super) fn log_timeline(
+        &mut self,
+        scene: &str,
+        branch: &str,
+        feature: Option<&str>,
+        level: &str,
+        message: impl Into<String>,
+    ) {
+        if self.suppress_timeline_log {
+            return;
+        }
+        let Some(doc) = self.timelines.get_mut(scene) else {
+            return;
+        };
+        doc.sequence += 1;
+        doc.log.push_back(LogEntry {
+            sequence: doc.sequence,
+            branch: branch.into(),
+            feature: feature.map(str::to_owned),
+            level: level.into(),
+            message: message.into().replace(['\n', '\r'], " "),
+        });
+        while doc.log.len() > 10_000 {
+            doc.log.pop_front();
+        }
+    }
+    pub(super) fn read_log(&self, input: LogQuery) -> Result<LogPage> {
+        self.scene(&input.scene_id)?;
+        let doc = &self.timelines[&input.scene_id];
+        Ok(LogPage {
+            next: doc.sequence,
+            truncated: doc
+                .log
+                .front()
+                .is_some_and(|e| input.after.saturating_add(1) < e.sequence),
+            entries: doc
+                .log
+                .iter()
+                .filter(|e| e.sequence > input.after)
+                .cloned()
+                .collect(),
+        })
+    }
+    pub(super) fn branch_definitions(&self, id: &str, branch: &str) -> Result<Scene> {
+        self.scene(id)?;
+        let doc = &self.timelines[id];
+        let branch = doc
+            .branches
+            .get(branch)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Branch does not exist"))?;
+        let mut scene = branch.scene.clone();
+        scene.timeline = branch.info.entries.clone();
+        scene.parameters = doc.parameters.clone();
+        for entry in &scene.timeline {
+            match entry {
+                TimelineEntry::Sketch { id } => {
+                    if let Some(definition) = doc.sketches.get(id) {
+                        scene.sketches.insert(id.clone(), definition.clone());
+                    }
+                }
+                TimelineEntry::Extrude { id } => {
+                    if let Some(definition) = doc.operations.get(id) {
+                        if let Some(feature) = scene.features.get_mut(id) {
+                            std::rc::Rc::make_mut(feature).data.operation = definition.clone();
+                        }
+                    }
+                }
+                TimelineEntry::Branch { .. } => {}
+            }
+        }
+        scene
+            .sketches
+            .retain(|id, _| scene.timeline.iter().any(|e| e.id() == id));
+        scene
+            .features
+            .retain(|id, _| scene.timeline.iter().any(|e| e.id() == id));
+        Ok(scene)
+    }
+    pub(super) fn branch_graph(&self, input: DependencyQuery) -> Result<DependencyGraph> {
+        self.scene(&input.scene_id)?;
+        let doc = &self.timelines[&input.scene_id];
+        let branch = input.branch.as_deref().unwrap_or(&doc.active);
+        let mut graph = Self::graph_for_scene(&self.branch_definitions(&input.scene_id, branch)?);
+        for node in &mut graph.nodes {
+            if let Some(metadata) = doc.metadata.get(&node.id) {
+                if let Some(name) = &metadata.name {
+                    node.label = name.clone();
+                }
+            }
+            if node.kind == "branch" {
+                if let Some(branch) = doc.branches.get(&node.id) {
+                    node.label = branch.info.name.clone();
+                }
+            }
+            if node.kind == "sketch" {
+                node.diagnostics
+                    .retain(|d| !d.starts_with("Sketch support"));
+                if let Some(sketch) = doc.branches[branch].scene.sketches.get(&node.id) {
+                    node.diagnostics
+                        .extend(sketch.status.warnings.iter().cloned());
+                    node.diagnostics.extend(
+                        sketch
+                            .projections
+                            .values()
+                            .filter_map(|p| p.warning.clone()),
+                    );
+                }
+            }
+            for diagnostic in doc.branches[branch]
+                .info
+                .diagnostics
+                .iter()
+                .filter(|d| d.feature == node.id)
+            {
+                node.diagnostics.push(diagnostic.message.clone());
+            }
+            node.diagnostics.sort();
+            node.diagnostics.dedup();
+        }
+        Ok(graph)
+    }
+    fn require_idle_timeline(&self, id: &str) -> Result<()> {
+        let scene = self.scene(id)?;
+        if self.sketch_edits.contains_key(id)
+            || scene.sketches.values().any(|s| !s.data.completed)
+            || self.previews.keys().any(|(_, s)| s == id)
+            || self.sketch_previews.keys().any(|(_, s)| s == id)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Finish or cancel the active edit or preview first",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn create_branch(&mut self, input: BranchCreate) -> Result<BranchInfo> {
+        self.require_idle_timeline(&input.scene_id)?;
+        let doc = &self.timelines[&input.scene_id];
+        let name = input.name.trim();
+        if name.is_empty() || doc.branches.values().any(|b| b.info.name == name) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidParameter,
+                "Branch name must be nonempty and unique",
+            ));
+        }
+        if doc.branches[&doc.active].info.state != BranchState::UpToDate {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Recalculate the active branch before branching",
+            ));
+        }
+        let parent = doc.active.clone();
+        let after = match &input.after {
+            None => 0,
+            Some(id) => {
+                self.scenes[&input.scene_id]
+                    .timeline
+                    .iter()
+                    .position(|e| e.id() == id)
+                    .ok_or_else(|| {
+                        CoreError::new(ErrorCode::NotFound, "Branch point does not exist")
+                    })?
+                    + 1
+            }
+        };
+        let mut scene = self.checkpoint_scene(&input.scene_id, after)?;
+        self.sync_active_branch(&input.scene_id);
+        let id = self.id("branch");
+        let history = self
+            .histories
+            .get(&input.scene_id)
+            .cloned()
+            .unwrap_or_default()
+            .prefix(after);
+        scene
+            .timeline
+            .push(TimelineEntry::Branch { id: id.clone() });
+        let info = BranchInfo {
+            id: id.clone(),
+            name: name.into(),
+            parent: Some(parent),
+            fork: input.after,
+            state: BranchState::UpToDate,
+            changed: vec![],
+            entries: scene.timeline.clone(),
+            diagnostics: vec![],
+        };
+        let branch = Branch {
+            info: info.clone(),
+            scene: scene.clone(),
+            history: history.clone(),
+            cursor: scene.timeline.len(),
+        };
+        let doc = self.timelines.get_mut(&input.scene_id).unwrap();
+        doc.branches.insert(id.clone(), branch);
+        doc.active = id.clone();
+        self.scenes.insert(input.scene_id.clone(), scene);
+        self.histories.insert(input.scene_id.clone(), history);
+        self.timeline_views.remove(&input.scene_id);
+        self.checkpoint(&input.scene_id)?;
+        self.log_timeline(
+            &input.scene_id,
+            &id,
+            Some(&id),
+            "info",
+            format!("Created branch {}", info.name),
+        );
+        Ok(info)
+    }
+    pub(super) fn activate_branch(&mut self, input: BranchQuery) -> Result<TimelineStatus> {
+        self.require_idle_timeline(&input.scene_id)?;
+        let branch = self.timelines[&input.scene_id]
+            .branches
+            .get(&input.branch)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Branch does not exist"))?
+            .clone();
+        self.sync_active_branch(&input.scene_id);
+        self.scenes.insert(input.scene_id.clone(), branch.scene);
+        self.histories
+            .insert(input.scene_id.clone(), branch.history);
+        self.timelines.get_mut(&input.scene_id).unwrap().active = input.branch;
+        self.timeline_views.remove(&input.scene_id);
+        if branch.cursor < self.scenes[&input.scene_id].timeline.len() {
+            let view = self.checkpoint_scene(&input.scene_id, branch.cursor)?;
+            self.timeline_views.insert(input.scene_id.clone(), view);
+        }
+        self.trim_cache();
+        self.timeline_status(&input.scene_id)
+    }
+    pub(super) fn publish_shared_definitions(
+        &mut self,
+        id: &str,
+        definitions: &Scene,
+        changed: &BTreeSet<String>,
+    ) {
+        let doc = self.timelines.get_mut(id).unwrap();
+        let mut effective = BTreeSet::new();
+        for key in changed {
+            if let Some(sketch) = definitions.sketches.get(key) {
+                let version = |s: &Sketch| {
+                    (
+                        super::dependencies::fingerprint(&serde_json::to_value(s.state()).unwrap()),
+                        s.data.name.clone(),
+                        s.dimensions
+                            .values()
+                            .map(|d| d.parameters.name.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                if doc
+                    .sketches
+                    .get(key)
+                    .is_none_or(|old| version(old) != version(sketch))
+                {
+                    effective.insert(key.clone());
+                }
+                doc.sketches.insert(key.clone(), sketch.clone());
+            }
+            if let Some(feature) = definitions.features.get(key) {
+                let version = |operation: &Operation| {
+                    super::dependencies::fingerprint(&serde_json::to_value(operation).unwrap())
+                };
+                if doc
+                    .operations
+                    .get(key)
+                    .is_none_or(|old| version(old) != version(&feature.data.operation))
+                {
+                    effective.insert(key.clone());
+                }
+                doc.operations
+                    .insert(key.clone(), feature.data.operation.clone());
+            }
+        }
+        for branch in doc
+            .branches
+            .values_mut()
+            .filter(|b| b.info.id != doc.active)
+        {
+            let inherited: Vec<_> = effective
+                .iter()
+                .filter(|id| branch.info.entries.iter().any(|e| e.id() == *id))
+                .cloned()
+                .collect();
+            if inherited.is_empty() {
+                continue;
+            }
+            branch.info.changed.extend(inherited);
+            branch.info.changed.sort();
+            branch.info.changed.dedup();
+            branch.info.state = BranchState::Stale;
+            branch.info.diagnostics.clear();
+        }
+        doc.revision += 1;
+    }
+    pub(super) fn recompute_branches(
+        &mut self,
+        input: TimelineRecompute,
+    ) -> Result<Vec<RecomputeReport>> {
+        self.require_idle_timeline(&input.scene_id)?;
+        let doc = &self.timelines[&input.scene_id];
+        let branches = match input.scope.as_str() {
+            "active" => vec![doc.active.clone()],
+            "all" => doc.branches.keys().cloned().collect(),
+            "selected" if !input.branches.is_empty() => input.branches,
+            _ => {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidParameter,
+                    "Choose active, selected branches, or all",
+                ))
+            }
+        };
+        let branches: BTreeSet<_> = branches.into_iter().collect();
+        if branches.iter().any(|id| !doc.branches.contains_key(id)) {
+            return Err(CoreError::new(ErrorCode::NotFound, "Branch does not exist"));
+        }
+        let mut reports = vec![];
+        for branch in branches {
+            reports.push(self.recompute_branch(&input.scene_id, &branch, None)?);
+        }
+        Ok(reports)
+    }
+    pub(super) fn replay_branch(&mut self, input: TimelineReplay) -> Result<RecomputeReport> {
+        self.require_idle_timeline(&input.scene_id)?;
+        let scene = self.branch_definitions(&input.scene_id, &input.branch)?;
+        let after = match input.after {
+            None => 0,
+            Some(id) => {
+                scene
+                    .timeline
+                    .iter()
+                    .position(|e| e.id() == id)
+                    .ok_or_else(|| {
+                        CoreError::new(ErrorCode::NotFound, "Replay boundary does not exist")
+                    })?
+                    + 1
+            }
+        };
+        self.recompute_branch(&input.scene_id, &input.branch, Some(after))
+    }
+    fn recompute_branch(
+        &mut self,
+        id: &str,
+        branch: &str,
+        force_after: Option<usize>,
+    ) -> Result<RecomputeReport> {
+        let definitions = self.branch_definitions(id, branch)?;
+        let history = self.timelines[id].branches[branch].history.clone();
+        let active_history = self.histories.insert(id.into(), history);
+        let evaluated = self.evaluate_timeline(id, branch, definitions, force_after);
+        if let Some(history) = active_history {
+            self.histories.insert(id.into(), history);
+        } else {
+            self.histories.remove(id);
+        }
+        match evaluated {
+            Ok((mut rebuilt, report)) => {
+                self.publish_branch_result(id, branch, &mut rebuilt, &report);
+                Ok(report)
+            }
+            Err((error, report)) => {
+                let info = &mut self
+                    .timelines
+                    .get_mut(id)
+                    .unwrap()
+                    .branches
+                    .get_mut(branch)
+                    .unwrap()
+                    .info;
+                info.state = BranchState::Failed;
+                info.diagnostics = report.diagnostics.clone();
+                let _ = error;
+                Ok(report)
+            }
+        }
+    }
+    pub(super) fn publish_branch_result(
+        &mut self,
+        id: &str,
+        branch: &str,
+        rebuilt: &mut Engine,
+        report: &RecomputeReport,
+    ) {
+        self.next_id = rebuilt.next_id;
+        self.next_revision = rebuilt.next_revision;
+        let scene = rebuilt.scenes.remove(id).unwrap();
+        let mut history = rebuilt.histories.remove(id).unwrap_or_default();
+        let mut definitions = scene.clone();
+        let stored = &self.timelines[id];
+        for (key, sketch) in &mut definitions.sketches {
+            if let Some(definition) = stored.sketches.get(key) {
+                *sketch = definition.clone();
+            }
+        }
+        for (key, feature) in &mut definitions.features {
+            if let Some(operation) = stored.operations.get(key) {
+                std::rc::Rc::make_mut(feature).data.operation = operation.clone();
+            }
+        }
+        history.rekey(&definitions);
+        let doc = self.timelines.get_mut(id).unwrap();
+        let data = doc.branches.get_mut(branch).unwrap();
+        data.scene = scene.clone();
+        data.history = history.clone();
+        data.cursor = scene.timeline.len();
+        data.info.entries = scene.timeline.clone();
+        data.info.changed.clear();
+        data.info.diagnostics = report.diagnostics.clone();
+        data.info.state = if report.diagnostics.is_empty() {
+            BranchState::UpToDate
+        } else {
+            BranchState::NeedsRepair
+        };
+        doc.revision += 1;
+        if doc.active == branch {
+            self.scenes.insert(id.into(), scene);
+            self.histories.insert(id.into(), history);
+            self.timeline_views.remove(id);
+            self.sketch_edits.remove(id);
+        }
+        self.adopt_artifacts(rebuilt);
+        self.invalidate_previews(id);
+        self.trim_cache();
+    }
+    pub(super) fn feature_metadata(
+        &mut self,
+        input: FeatureMetadataUpdate,
+    ) -> Result<FeatureMetadata> {
+        self.scene(&input.scene_id)?;
+        let doc = self.timelines.get_mut(&input.scene_id).unwrap();
+        if !doc
+            .branches
+            .values()
+            .any(|b| b.info.entries.iter().any(|e| e.id() == input.id))
+        {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "Feature does not exist",
+            ));
+        }
+        if input
+            .metadata
+            .name
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty())
+            || input.metadata.color.as_ref().is_some_and(|s| {
+                s.len() != 7
+                    || !s.starts_with('#')
+                    || !s[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            })
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidParameter,
+                "Use a nonempty name and a #RRGGBB color",
+            ));
+        }
+        if let Some(name) = &input.metadata.name {
+            if doc.branches.contains_key(&input.id)
+                && doc
+                    .branches
+                    .values()
+                    .any(|b| b.info.id != input.id && b.info.name == *name)
+            {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidParameter,
+                    "Branch name must be unique",
+                ));
+            }
+            if let Some(branch) = doc.branches.get_mut(&input.id) {
+                branch.info.name = name.clone();
+            }
+        }
+        doc.metadata.insert(input.id, input.metadata.clone());
+        doc.revision += 1;
+        Ok(input.metadata)
+    }
+    pub(super) fn related_features(&self, input: RelatedQuery) -> Result<RelatedFeatures> {
+        let graph = self.branch_graph(DependencyQuery {
+            scene_id: input.scene_id,
+            branch: None,
+        })?;
+        let mut producers = BTreeSet::new();
+        let mut roots: Vec<String> = graph
+            .nodes
+            .iter()
+            .filter(|n| n.id == input.id || n.outputs.iter().any(|b| b.id == input.id))
+            .map(|n| n.id.clone())
+            .collect();
+        if roots.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "Body, parameter or feature does not exist",
+            ));
+        }
+        // A dimension belongs to the sketch's simultaneous solve. Include geometry
+        // consumers of that solve without inventing a graph cycle inside the solver.
+        if let Some(owner) = graph
+            .nodes
+            .iter()
+            .find(|n| n.id == input.id && n.kind == "parameter")
+            .and_then(|n| n.feature.clone())
+        {
+            roots.push(owner);
+        }
+        let consumers: BTreeSet<_> = roots
+            .iter()
+            .flat_map(|id| graph.affected.get(id).into_iter().flatten().cloned())
+            .collect();
+        let mut pending = roots.clone();
+        while let Some(id) = pending.pop() {
+            if producers.insert(id.clone()) {
+                pending.extend(graph.inputs.get(&id).into_iter().flatten().cloned());
+            }
+        }
+        roots.extend(producers.iter().cloned());
+        roots.extend(consumers.iter().cloned());
+        let to_features = |ids: Vec<String>| -> Vec<String> {
+            ids.iter()
+                .filter_map(|id| {
+                    graph
+                        .nodes
+                        .iter()
+                        .find(|n| &n.id == id)
+                        .and_then(|n| n.feature.clone())
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        Ok(RelatedFeatures {
+            features: to_features(roots),
+            producers: to_features(producers.into_iter().collect()),
+            consumers: to_features(consumers.into_iter().collect()),
+        })
+    }
+}
+
+impl Engine {
+    pub(super) fn mutate_timeline(&mut self, input: TimelineMutation) -> Result<TimelineImpact> {
+        self.require_idle_timeline(&input.scene_id)?;
+        let id = &input.scene_id;
+        let doc = &self.timelines[id];
+        let revision = doc.revision.to_string();
+        let mut impact = TimelineImpact {
+            allowed: true,
+            revision: revision.clone(),
+            conflicts: vec![],
+            branches: vec![],
+        };
+        let mut paths = BTreeMap::new();
+        let deleting_branch =
+            matches!(input.action, TimelineAction::Delete) && doc.branches.contains_key(&input.id);
+        for (key, branch) in &doc.branches {
+            if !branch.info.entries.iter().any(|e| e.id() == input.id) {
+                continue;
+            }
+            let definitions = self.branch_definitions(id, key)?;
+            let graph = Self::graph_for_scene(&definitions);
+            let mut path = branch.info.entries.clone();
+            let affected = match &input.action {
+                TimelineAction::Move { before } => {
+                    if before.as_ref() == Some(&input.id) {
+                        impact
+                            .conflicts
+                            .push("A feature cannot be moved before itself".into());
+                    }
+                    let entry = path.remove(path.iter().position(|e| e.id() == input.id).unwrap());
+                    let position = match before {
+                        None => Some(path.len()),
+                        Some(before) => path.iter().position(|e| e.id() == before),
+                    };
+                    if let Some(position) = position {
+                        path.insert(position, entry);
+                    } else {
+                        impact.conflicts.push(format!(
+                            "{}: destination is outside this shared branch path",
+                            branch.info.name
+                        ));
+                    }
+                    let positions: BTreeMap<_, _> =
+                        path.iter().enumerate().map(|(i, e)| (e.id(), i)).collect();
+                    for edge in &graph.edges {
+                        let owner = |node: &str| {
+                            graph
+                                .nodes
+                                .iter()
+                                .find(|n| n.id == node)
+                                .and_then(|n| n.feature.as_deref())
+                        };
+                        if let (Some(source), Some(target)) =
+                            (owner(&edge.source), owner(&edge.target))
+                        {
+                            if source != target
+                                && positions
+                                    .get(source)
+                                    .zip(positions.get(target))
+                                    .is_some_and(|(s, t)| s >= t)
+                            {
+                                impact.conflicts.push(format!(
+                                    "{}: {target} needs {source} ({})",
+                                    branch.info.name, edge.role
+                                ));
+                            }
+                        }
+                    }
+                    let mut reordered = definitions.clone();
+                    reordered.timeline = path.clone();
+                    let next_graph = Self::graph_for_scene(&reordered);
+                    let mut affected = BTreeSet::from([input.id.clone()]);
+                    for dependencies in [&graph, &next_graph] {
+                        affected.extend(dependencies.affected.get(&input.id).into_iter().flatten()
+                            .filter_map(|id| dependencies.nodes.iter().find(|n| &n.id == id)
+                                .and_then(|n| n.feature.clone())));
+                    }
+                    affected.into_iter().collect()
+                }
+                TimelineAction::Delete => {
+                    let mut remove = BTreeSet::from([input.id.clone()]);
+                    if deleting_branch {
+                        let start = path.iter().position(|e| e.id() == input.id).unwrap();
+                        remove.extend(path[start..].iter().map(|e| e.id().to_owned()));
+                    } else {
+                        remove.extend(
+                            graph
+                                .affected
+                                .get(&input.id)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|id| {
+                                    graph
+                                        .nodes
+                                        .iter()
+                                        .find(|n| &n.id == id)
+                                        .and_then(|n| n.feature.clone())
+                                }),
+                        );
+                    }
+                    path.retain(|e| !remove.contains(e.id()));
+                    remove.into_iter().collect()
+                }
+            };
+            impact.branches.push(BranchImpact {
+                branch: key.clone(),
+                features: affected,
+            });
+            paths.insert(key.clone(), path);
+        }
+        if paths.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "Feature does not exist",
+            ));
+        }
+        if matches!(input.action, TimelineAction::Move { .. }) {
+            for (key, path) in &paths {
+                let branch = &doc.branches[key];
+                if let Some(parent) = &branch.info.parent {
+                    let parent_path = paths
+                        .get(parent)
+                        .unwrap_or(&doc.branches[parent].info.entries);
+                    let fork = branch
+                        .info
+                        .fork
+                        .as_ref()
+                        .and_then(|id| parent_path.iter().position(|e| e.id() == id))
+                        .map_or(0, |i| i + 1);
+                    let marker = path.iter().position(|e| e.id() == key).unwrap_or(0);
+                    if path[..marker]
+                        .iter()
+                        .map(TimelineEntry::id)
+                        .ne(parent_path[..fork].iter().map(TimelineEntry::id))
+                    {
+                        impact.conflicts.push(format!(
+                            "{}: move crosses or changes the shared fork at {}",
+                            branch.info.name,
+                            branch.info.fork.as_deref().unwrap_or("start")
+                        ));
+                    }
+                }
+            }
+        }
+        impact.conflicts.sort();
+        impact.conflicts.dedup();
+        impact.allowed = impact.conflicts.is_empty();
+        if !input.apply {
+            return Ok(impact);
+        }
+        if input.expected_revision.as_deref() != Some(&revision) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Timeline changed; inspect the affected features again",
+            ));
+        }
+        if !impact.allowed {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                impact.conflicts.join("; "),
+            ));
+        }
+        if deleting_branch {
+            let removed: BTreeSet<_> = paths.keys().cloned().collect();
+            let mut fallback = doc.active.clone();
+            while removed.contains(&fallback) {
+                fallback = doc.branches[&fallback]
+                    .info
+                    .parent
+                    .clone()
+                    .unwrap_or_else(|| "main".into());
+            }
+            if removed.contains(&doc.active) {
+                self.activate_branch(BranchQuery {
+                    scene_id: id.clone(),
+                    branch: fallback,
+                })?;
+            }
+            let doc = self.timelines.get_mut(id).unwrap();
+            doc.branches.retain(|key, _| !removed.contains(key));
+            let live: BTreeSet<_> = doc
+                .branches
+                .values()
+                .flat_map(|b| b.info.entries.iter().map(|e| e.id().to_owned()))
+                .collect();
+            doc.sketches.retain(|key, _| live.contains(key));
+            doc.operations.retain(|key, _| live.contains(key));
+            doc.metadata.retain(|key, _| live.contains(key));
+            doc.revision += 1;
+            let active = doc.active.clone();
+            self.log_timeline(
+                id,
+                &active,
+                Some(&input.id),
+                "info",
+                format!(
+                    "Deleted branch {} and {} dependent branch(es)",
+                    input.id,
+                    removed.len().saturating_sub(1)
+                ),
+            );
+            self.trim_cache();
+            return Ok(impact);
+        }
+        // Prepare every affected branch before publishing any of them.
+        let counters = (self.next_id, self.next_revision);
+        let mut prepared = vec![];
+        for (branch, path) in &paths {
+            let mut definitions = self.branch_definitions(id, branch)?;
+            definitions.timeline = path.clone();
+            definitions
+                .sketches
+                .retain(|key, _| path.iter().any(|e| e.id() == key));
+            definitions
+                .features
+                .retain(|key, _| path.iter().any(|e| e.id() == key));
+            let old = self.histories.insert(
+                id.clone(),
+                self.timelines[id].branches[branch].history.clone(),
+            );
+            let result = self.evaluate_timeline(id, branch, definitions, None);
+            if let Some(history) = old {
+                self.histories.insert(id.clone(), history);
+            } else {
+                self.histories.remove(id);
+            }
+            match result {
+                Ok((rebuilt, report)) => {
+                    self.next_id = rebuilt.next_id;
+                    self.next_revision = rebuilt.next_revision;
+                    prepared.push((branch.clone(), rebuilt, report));
+                }
+                Err((error, _)) => {
+                    (self.next_id, self.next_revision) = counters;
+                    return Err(error);
+                }
+            }
+        }
+        (self.next_id, self.next_revision) = counters;
+        for (branch, mut rebuilt, report) in prepared {
+            self.publish_branch_result(id, &branch, &mut rebuilt, &report);
+        }
+        let doc = self.timelines.get_mut(id).unwrap();
+        if matches!(input.action, TimelineAction::Delete) {
+            for (branch, path) in &paths {
+                if let Some(index) = path.iter().position(|e| e.id() == branch) {
+                    doc.branches.get_mut(branch).unwrap().info.fork =
+                        index.checked_sub(1).map(|i| path[i].id().to_owned());
+                }
+            }
+            let live: BTreeSet<_> = doc
+                .branches
+                .values()
+                .flat_map(|b| b.info.entries.iter().map(|e| e.id().to_owned()))
+                .collect();
+            doc.sketches.retain(|key, _| live.contains(key));
+            doc.operations.retain(|key, _| live.contains(key));
+            doc.metadata.retain(|key, _| live.contains(key));
+        }
+        let active = doc.active.clone();
+        self.log_timeline(
+            id,
+            &active,
+            Some(&input.id),
+            "info",
+            format!(
+                "{} {} across {} branch(es)",
+                if matches!(input.action, TimelineAction::Delete) {
+                    "Deleted"
+                } else {
+                    "Moved"
+                },
+                input.id,
+                impact.branches.len()
+            ),
+        );
+        Ok(impact)
+    }
+}
+
+impl Engine {
+    // Repair tools need current upstream definitions even when the branch's last
+    // successful result is stale. Preparing this boundary does not publish it.
+    pub(super) fn feature_input_boundary(&mut self, id: &str, after: usize) -> Result<Scene> {
+        let branch = self.timelines[id].active.clone();
+        if self.timelines[id].branches[&branch].info.state == BranchState::UpToDate {
+            return self.checkpoint_scene(id, after);
+        }
+        let mut definitions = self.branch_definitions(id, &branch)?;
+        definitions.timeline.truncate(after);
+        let suppressed = self.suppress_timeline_log;
+        self.suppress_timeline_log = true;
+        let result = self.evaluate_timeline(id, &branch, definitions, None);
+        self.suppress_timeline_log = suppressed;
+        let (mut rebuilt, _) = result.map_err(|(error, _)| error)?;
+        self.modeling_evaluations += rebuilt.modeling_evaluations;
+        let mut scene = rebuilt.scenes.remove(id).unwrap();
+        scene
+            .sketches
+            .retain(|key, _| scene.timeline.iter().any(|e| e.id() == key));
+        Ok(scene)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn log_retains_latest_ten_thousand_lines_per_document() {
+        let mut engine = Engine::default();
+        for id in ["a", "b"] {
+            let scene = Scene::new(id.into(), None, SceneUnits::default());
+            engine
+                .timelines
+                .insert(id.into(), DocumentTimeline::new(scene.clone()));
+            engine.scenes.insert(id.into(), scene);
+        }
+        for i in 0..10_005 {
+            engine.log_timeline("a", "main", None, "info", format!("record {i}\ncontinued"));
+        }
+        engine.log_timeline("b", "main", None, "error", "other document");
+        let page = engine
+            .read_log(LogQuery {
+                scene_id: "a".into(),
+                after: 0,
+            })
+            .unwrap();
+        assert_eq!(page.entries.len(), 10_000);
+        assert!(page.truncated);
+        assert_eq!(page.entries[0].sequence, 6);
+        assert_eq!(page.next, 10_005);
+        assert!(page.entries.iter().all(|e| !e.message.contains('\n')));
+        let tail = engine
+            .read_log(LogQuery {
+                scene_id: "a".into(),
+                after: 10_002,
+            })
+            .unwrap();
+        assert_eq!(tail.entries.len(), 3);
+        assert!(!tail.truncated);
+        assert_eq!(
+            engine
+                .read_log(LogQuery {
+                    scene_id: "b".into(),
+                    after: 0
+                })
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
+    }
+}

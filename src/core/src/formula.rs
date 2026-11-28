@@ -25,6 +25,22 @@ impl From<AngleUnit> for FormulaUnit {
 }
 
 impl FormulaUnit {
+    // Preserve exact units alongside dimension powers until additive inference.
+    fn factors(self) -> [i32; 6] {
+        let index = match self {
+            Self::Length(LengthUnit::Mm) => 0,
+            Self::Length(LengthUnit::Cm) => 1,
+            Self::Length(LengthUnit::M) => 2,
+            Self::Length(LengthUnit::In) => 3,
+            Self::Angle(AngleUnit::Deg) => 4,
+            Self::Angle(AngleUnit::Rad) => 5,
+            Self::Scalar(_) => return [0; 6],
+        };
+        let mut factors = [0; 6];
+        factors[index] = 1;
+        factors
+    }
+
     pub(crate) fn dimension(self) -> FormulaDimension {
         match self {
             Self::Length(_) => FormulaDimension::Length,
@@ -57,6 +73,26 @@ impl SceneUnits {
 }
 
 impl FormulaDimension {
+    /// Validate final modeling values in the kernel's millimetres/degrees.
+    /// Constants and scalar intermediates remain unrestricted except for finiteness.
+    pub(crate) fn validate_magnitude(self, value: f64, label: &str) -> Result<()> {
+        if !value.is_finite() {
+            return Err(invalid(&format!("{label} must be finite")));
+        }
+        let unit = match self {
+            Self::Length => "mm",
+            Self::Angle => "deg",
+            Self::Scalar => return Ok(()),
+        };
+        const LIMIT: f64 = 100_000_000.;
+        if value.abs() > LIMIT {
+            return Err(invalid(&format!(
+                "{label} is too large: {value:e} {unit}. Maximum magnitude: {LIMIT} {unit}."
+            )));
+        }
+        Ok(())
+    }
+
     pub(crate) fn powers(self) -> [i32; 2] {
         match self {
             Self::Length => [1, 0],
@@ -112,6 +148,7 @@ impl FormulaEvaluator {
         if !base.is_finite() || !value.is_finite() {
             return Err(invalid("Formula result must be finite"));
         }
+        dimension.validate_magnitude(base, "Formula result")?;
         Ok(EvaluatedFormula {
             expression,
             dimension,
@@ -132,6 +169,7 @@ impl<U: Copy + Into<FormulaUnit>> Formula<U> {
         scene_unit: U,
     ) -> Result<f64> {
         if let Self::Number(value) = self {
+            scene_unit.into().dimension().validate_magnitude(*value, "Value")?;
             return Ok(*value);
         }
         let evaluated = scene.evaluate_formula(self, scene_unit)?;
@@ -145,6 +183,18 @@ impl<U: Copy + Into<FormulaUnit>> Formula<U> {
 pub(crate) struct Quantity {
     pub expression: Expression,
     pub powers: [i32; 2],
+    // mm, cm, m, in, deg, rad. None means an explicit sum of different units.
+    units: Option<[i32; 6]>,
+}
+
+impl Quantity {
+    pub(crate) fn from_base(expression: Expression, unit: FormulaUnit) -> Self {
+        Self {
+            expression,
+            powers: unit.dimension().powers(),
+            units: Some(unit.factors()),
+        }
+    }
 }
 
 pub(crate) fn parse(
@@ -192,25 +242,95 @@ impl Parser<'_, '_> {
             let right = self.expression(precedence + 1, depth)?;
             match op {
                 b'+' | b'-' => {
-                    if left.powers != right.powers {
-                        return Err(invalid(
-                            "Addition and subtraction require matching dimensions",
-                        ));
+                    // Inspect the whole additive group before assigning units;
+                    // a later term can supply a unit or make inference ambiguous.
+                    let mut terms = vec![(b'+', left), (op, right)];
+                    while let Some(op @ (b'+' | b'-')) = self.peek() {
+                        self.rest = &self.rest[1..];
+                        terms.push((op, self.expression(2, depth)?));
                     }
-                    left.expression = if op == b'+' {
-                        left.expression.add(right.expression)
+                    let powers = terms
+                        .iter()
+                        .map(|(_, q)| q.powers)
+                        .find(|p| *p != [0, 0])
+                        .unwrap_or([0, 0]);
+                    let mut units = Some([0; 6]);
+                    let mut first_unit = true;
+                    let mut has_unitless = false;
+                    for (_, term) in &terms {
+                        if term.powers == [0, 0] {
+                            has_unitless = true;
+                            continue;
+                        }
+                        if term.powers != powers {
+                            return Err(invalid(
+                                "Addition and subtraction have incompatible units",
+                            ));
+                        }
+                        if first_unit {
+                            units = term.units;
+                            first_unit = false;
+                        } else if units != term.units {
+                            units = None;
+                        }
+                    }
+                    let scale = if has_unitless && powers != [0, 0] {
+                        let factors = units.ok_or_else(|| {
+                            invalid(
+                                "Unitless terms have ambiguous units; specify a unit explicitly",
+                            )
+                        })?;
+                        [1_f64, 10., 1000., 25.4, 1., 1_f64.to_degrees()]
+                            .iter()
+                            .zip(factors)
+                            .map(|(scale, power)| scale.powi(power))
+                            .product()
                     } else {
-                        left.expression.sub(right.expression)
+                        1.
                     };
+                    let mut terms = terms.into_iter().map(|(op, term)| {
+                        (
+                            op,
+                            if term.powers == [0, 0] && powers != [0, 0] {
+                                term.expression.scale(scale)
+                            } else {
+                                term.expression
+                            },
+                        )
+                    });
+                    let mut expression = terms.next().unwrap().1;
+                    for (op, term) in terms {
+                        expression = if op == b'+' {
+                            expression.add(term)
+                        } else {
+                            expression.sub(term)
+                        };
+                    }
+                    return Ok(Quantity {
+                        expression,
+                        powers,
+                        units,
+                    });
                 }
                 b'*' => {
                     left.expression = left.expression.mul(right.expression);
                     left.powers = std::array::from_fn(|i| left.powers[i] + right.powers[i]);
+                    left.units = left
+                        .units
+                        .zip(right.units)
+                        .map(|(a, b)| std::array::from_fn(|i| a[i] + b[i]));
                 }
                 _ => {
                     left.expression = left.expression.div(right.expression);
                     left.powers = std::array::from_fn(|i| left.powers[i] - right.powers[i]);
+                    left.units = left
+                        .units
+                        .zip(right.units)
+                        .map(|(a, b)| std::array::from_fn(|i| a[i] - b[i]));
                 }
+            }
+            if left.powers == [0, 0] {
+                left.units = Some([0; 6]);
             }
         }
         Ok(left)
@@ -266,6 +386,7 @@ impl Parser<'_, '_> {
             Quantity {
                 expression: Expression::number(self.number()?),
                 powers: [0, 0],
+                units: Some([0; 6]),
             }
         };
         if sign < 0. {
@@ -291,6 +412,9 @@ impl Parser<'_, '_> {
             let powers = unit.dimension().powers();
             quantity.powers = std::array::from_fn(|i| quantity.powers[i] + powers[i]);
             quantity.expression = quantity.expression.scale(unit.scale());
+            quantity.units = quantity
+                .units
+                .map(|factors| std::array::from_fn(|i| factors[i] + unit.factors()[i]));
         }
         Ok(quantity)
     }
@@ -331,44 +455,32 @@ impl crate::model::Scene {
         };
         let mut references = vec![];
         let mut result = FormulaEvaluator::evaluate_with(input, unit, &mut |symbol| {
-            let bound = saved
-                .iter()
-                .find(|r| r.symbol == symbol)
-                .map(|r| &r.dimension);
-            let found = if let Some(r) = bound {
-                self.sketches
-                    .get(&r.sketch_id)
-                    .and_then(|s| s.dimensions.get(&r.id).map(|d| (s, d)))
-            } else {
-                self.sketches.values().find_map(|s| {
-                    s.dimensions
-                        .values()
-                        .find(|d| {
-                            std::iter::once(s.data.id.as_str())
-                                .chain(s.data.name.as_deref())
-                                .any(|sketch| {
-                                    std::iter::once(d.id.as_str())
-                                        .chain(d.parameters.name.as_deref())
-                                        .any(|dimension| {
-                                            format!("sketches[{sketch}]dimension[{dimension}]")
-                                                == symbol
-                                        })
-                                })
-                                || format!("{}{}", s.data.id, d.id) == symbol
-                        })
-                        .map(|d| (s, d))
-                })
+            let bound = saved.iter().find(|r| r.symbol() == symbol).map(|r| r.reference());
+            if bound.is_none() && self.parameters.values().any(|p| p.name == symbol)
+                && self.sketches.values().any(|s| !s.data.completed && s.dimensions.values().any(|d| d.id == symbol || d.parameters.name.as_deref() == Some(symbol))) {
+                return Err(invalid(&format!("Ambiguous name {symbol}: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter")));
             }
-            .ok_or_else(|| invalid(&format!("Unknown document dimension {symbol}")))?;
-            references.push(crate::protocol::FormulaReference {
-                symbol: symbol.to_owned(),
-                dimension: found.0.entity_ref(&found.1.id),
-            });
+            if matches!(bound, Some(crate::protocol::FormulaValueRef::Parameter(_))) || bound.is_none() && (symbol.starts_with("parameters[") || self.parameters.values().any(|p| p.name == symbol)) {
+                let parameter = match &bound {
+                    Some(crate::protocol::FormulaValueRef::Parameter(r)) if r.scene_id == self.data.id => self.parameters.get(&r.parameter_id),
+                    None => self.parameters.values().find(|p| p.name == symbol || format!("parameters[{}]",p.name) == symbol),
+                    _ => None,
+                }.ok_or_else(|| invalid(&format!("Unknown document parameter {symbol}")))?;
+                references.push(crate::protocol::FormulaReference::Parameter {symbol:symbol.into(),parameter:crate::protocol::ParameterRef {scene_id:self.data.id.clone(),parameter_id:parameter.id.clone()}});
+                return Ok(Quantity::from_base(Expression::number(parameter.computed.value * parameter.unit.scale()), parameter.unit));
+            }
+            let found = if let Some(crate::protocol::FormulaValueRef::Dimension(r)) = &bound {
+                self.sketches.get(&r.sketch_id).and_then(|s| s.dimensions.get(&r.id).map(|d| (s,d)))
+            } else {
+                self.sketches.values().find_map(|s| s.dimensions.values().find(|d| {
+                    std::iter::once(s.data.id.as_str()).chain(s.data.name.as_deref()).any(|sketch| {
+                        std::iter::once(d.id.as_str()).chain(d.parameters.name.as_deref()).any(|dimension| format!("sketches[{sketch}]dimension[{dimension}]") == symbol)
+                    }) || format!("{}{}",s.data.id,d.id) == symbol
+                }).map(|d| (s,d)))
+            }.ok_or_else(|| invalid(&format!("Unknown document dimension {symbol}")))?;
+            references.push(crate::protocol::FormulaReference::Dimension {symbol:symbol.into(),dimension:found.0.entity_ref(&found.1.id)});
             let quantity = &found.1.computed;
-            Ok(Quantity {
-                expression: Expression::number(quantity.value * quantity.unit.scale()),
-                powers: quantity.unit.dimension().powers(),
-            })
+            Ok(Quantity::from_base(Expression::number(quantity.value * quantity.unit.scale()), quantity.unit))
         })?;
         result.references = references;
         Ok(result)

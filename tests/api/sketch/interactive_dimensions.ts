@@ -359,8 +359,8 @@ test("projected arc edges reject dragging without changing the sketch", async t 
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
   await sketch.projections.add({ type: "face", reference: await feature.faces.endCap1({ profile }).only() });
   const before = await sketch.state();
-  // The projection bridge preserves the trimmed circular boundary as an exact spline.
-  const arc = before.entities.find(e => e.projected && e.geometry.type === "spline")!;
+  // The projection bridge preserves the trimmed circular boundary as an analytic arc.
+  const arc = before.entities.find(e => e.projected && e.geometry.type === "arc")!;
   assert.ok(arc);
   await assert.rejects(sketch.drag(arc.reference, { position: [0, 20] }), /read-only/);
   assert.deepEqual(await sketch.state(), before);

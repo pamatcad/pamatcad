@@ -23,7 +23,7 @@ Use pastel fills with darker companions for outlines, symbols and labels. Keep r
 | --- | --- | --- | --- |
 | Default geometry | `#CED3D5` | `#65727B` | Ordinary solid faces and edges |
 | Active geometry | `#AEBEC3` | `#536974` | Geometry currently being edited |
-| Sketch profiles | `#C5DDF0` | `#6588A3` | Flat sketch regions and live drawing previews |
+| Sketch profiles | `#D8E6ED` | `#6588A3` | Flat sketch regions and live drawing previews |
 | Selection | `#C0D8CC` | `#487561` | Picked solid faces, edges, bodies and points |
 | Arrows and handles | `#DCB58C` | `#815A36` | Direction arrows and draggable controls |
 | Primary buttons | `#C5DDF0` | `#294F6D` | Apply, Create, Save and similar actions |
@@ -33,7 +33,7 @@ Use pastel fills with darker companions for outlines, symbols and labels. Keep r
 
 - Geometry uses neutral lighting and restrained shading that preserves edges, holes and changes in surface direction.
 - Active geometry identifies the editing context; a face on it can independently be selected.
-- Sketch profiles use a translucent pale blue fill and blue boundary. Selected profiles and live drawing previews use a stronger fill and boundary `#294F6D`; solid selection remains sage.
+- Sketch profiles use a pale blue fill at 38% opacity and a blue boundary. Selected profiles and live drawing previews use a stronger fill and boundary `#294F6D`; solid selection remains sage.
 - Selection combines a sage face tint with a stronger boundary. Selected tree rows use `#E7F0EB` with text `#315C48`.
 - Hover uses a thin outline or subtle background change; persistent selection has a stronger treatment.
 - Manipulation uses copper. Direction controls may repeat it in arrow symbols and selected backgrounds.
@@ -52,7 +52,7 @@ Blue identifies primary actions, active tools, tabs and keyboard focus. Solid se
 | Pressed | Fill `#A4C7E1` |
 | Active toolbar tool | Fill `#E7F1F8`, dark blue label |
 | Secondary button | White fill, graphite text, gray border |
-| Keyboard focus | 2px blue outline, 2px offset on buttons and menus; no outline on inputs, textareas or selects |
+| Keyboard focus | Subtle background highlight without a focus outline; retain ordinary field borders |
 | Disabled | Dim content; no hover or pressed response |
 
 Use one visually primary action per operation panel. Keep text dark on pastel fills.
@@ -79,6 +79,8 @@ Keep essential text at least 12px. Use tabular numerals for dimensions, coordina
 
 Keep editable SVG assets in the existing icon directories. Use consistent proportions, viewing angles and lighting directions for geometry icons. New Sketch is a flat blue square and a pencil. Extrude uses steel sides, a sage top with a sage boundary, and a copper arrow with a darker outline.
 
+Parameters uses a compact blue panel with steel sliders and a copper handle, on the same 32-unit canvas as Sketch and Extrude.
+
 | Location | Visible icon | Typical control |
 | --- | --- | --- |
 | Scene tree, menus and status bar | 16 × 16px | 24–28px |
@@ -102,11 +104,11 @@ Use a 4px spacing scale: 4, 8, 12, 16 and 24px.
 
 Keep the viewport white. Prioritize the model, then interaction feedback, then construction information. Starting screen-space edge widths are 1px for ordinary edges, 1.5px for silhouettes and 2px for selection. Keep their apparent width stable during zoom.
 
-Sketch geometry uses shared theme roles: unconstrained blue `#1565C0`, partially constrained teal `#007C91`, fully constrained black `#000000`, explicitly fixed purple `#7B3FB3`, and selected orange `#D55E00`. Selection overrides constraint colors, doubles line width (1px to 2px) and point size (7px to 14px), and draws above overlapping unselected geometry. New geometry without a DOF result uses the unconstrained color. Projected geometry retains the muted foreground color.
+Sketch geometry uses shared theme roles: unconstrained blue `#1565C0`, partially constrained teal `#007C91`, fully constrained black `#000000`, explicitly fixed purple `#7B3FB3`, and selected orange `#D55E00`. Selection overrides constraint colors, doubles line width (1px to 2px) and point size (7px to 14px), and draws above overlapping unselected geometry. New geometry without a DOF result uses the unconstrained color. Projected geometry uses `sketchProjected` (`#667680`). Related geometry and constraints use `sketchRelated` (`#C47A42`) with 1.5px lines and 10.5px points; explicit selection takes priority. Construction curves retain their state colors and use 1px dots with 3px gaps, stable during zoom.
 
 Sketch category highlighting uses the shared `geometryHighlight` role, bright green `#16A34A`; see [Highlight controls](sketches.md#tool-window).
 
-Sketch dimension numbers use strong foreground `#111111` on white, at medium weight. Display and numeric edit fields use up to four decimal places, trimming trailing zeros; formulas and unchanged stored values retain full precision. Dimension edit fields are 24px high and start at 12 characters wide, expanding for longer expressions.
+Sketch dimension numbers use strong foreground `#111111` on the viewport background, at medium weight; extension lines and arrows use `sketchAnnotation` (`#819099`). Selecting or hovering a dimension colors its lines, arrows and number orange. Display and numeric edit fields use up to four decimal places, trimming trailing zeros; formulas and unchanged stored values retain full precision. Single-row dimension edit fields are 24px high. All formula fields use the adaptive width and multiline rules in [Parameters](../api/command/scene/parameters/spec.md#preview-results-and-effects); suggestions share the compact sketch-field typography without a shadow.
 
 Default user colors are steel `#BAC5CD`, sage `#BDD1C3`, sand `#DEC8A5`, blue `#B5D0E6`, rose `#D8B9BB` and copper `#D7B391`. Allow arbitrary user colors. Preserve them during interaction; use temporary overlays, boundaries and contrasting halos for selection.
 
@@ -119,5 +121,6 @@ These guidelines define appearance for supported states; they do not introduce n
 - Confirm sketch profiles have blue fills and boundaries, retain selection after theme changes, and inactive toolbar tools have no background or border.
 - Inspect New Sketch and Construction at their actual toolbar and tree sizes.
 - Verify text and controls fit at supported desktop sizes, with no clipped fields or overlapping controls.
+- Verify projected and related sketch geometry against white, construction dot spacing at multiple zoom levels and pixel ratios, dimension selection colors, and 12px/24px live and dimension-edit fields.
 - Preserve sketching, extrusion, selection, camera controls, document tabs, panel dragging and console docking.
 - Target [4.5:1 text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [3:1 for essential control and state indicators](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html). Verify actual rendering, including transparency and shading.

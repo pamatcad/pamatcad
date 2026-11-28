@@ -18,6 +18,7 @@ pub(super) struct PreviewOverlay {
 
 pub(crate) trait ModelingCommand {
     fn scene_id(&self) -> Result<&str>;
+    fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
 }
 
@@ -107,7 +108,8 @@ impl Engine {
                 "Geometry revision has changed",
             ));
         }
-        shape.proxy(query.body, revision)
+        if query.preview.unwrap_or(false) { shape.proxy(query.body, revision) }
+        else { self.artifacts.proxy(self.body(&query.body)?, query.body, revision) }
     }
 
     pub(super) fn execute_modeling<C: ModelingCommand>(
@@ -116,11 +118,31 @@ impl Engine {
         request: ModelingRequest<C>,
     ) -> Result<FeatureResult> {
         let scene_id = request.command.scene_id()?.to_owned();
+        let input = if let Some(id) = &request.edit_feature {
+            self.scene(&scene_id)?;
+            let head = &self.scenes[&scene_id];
+            if self.sketch_edits.contains_key(&scene_id) || head.sketches.values().any(|sketch| !sketch.data.completed) {
+                return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the sketch before editing a feature"));
+            }
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} if feature == id))
+                .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
+            Some(self.feature_input_boundary(&scene_id, boundary)?)
+        } else {
+            self.require_head(&scene_id)?;
+            None
+        };
         let preview = request.preview.unwrap_or(false);
         if preview {
             self.previews.remove(&(session, scene_id.clone()));
         }
-        let changes = request.command.evaluate(self.scene(&scene_id)?)?;
+        if !preview {
+            if let Some(id) = request.edit_feature {
+                self.rebuild_timeline(&scene_id, None, Some((id.clone(), request.command.operation())))?;
+                return Ok(FeatureResult::Feature(self.scenes[&scene_id].features[&id].data.clone()));
+            }
+        }
+        let changes = request.command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
+        self.modeling_evaluations += 1;
         self.next_revision += 1;
         if preview {
             let (result, overlay) = changes.preview(&scene_id, self.next_revision.to_string())?;
@@ -128,9 +150,14 @@ impl Engine {
             return Ok(FeatureResult::Preview(result));
         }
         self.invalidate_previews(&scene_id);
-        Ok(FeatureResult::Feature(
-            self.commit_changes(scene_id, changes),
-        ))
+        let previous = self.scenes[&scene_id].clone();
+        let feature = self.commit_changes(scene_id.clone(), changes);
+        if let Err(error) = self.checkpoint(&scene_id) {
+            self.scenes.insert(scene_id, previous);
+            self.trim_cache();
+            return Err(error);
+        }
+        Ok(FeatureResult::Feature(feature))
     }
 
     // Evaluation has validated every proposed body before IDs are assigned or the scene is updated.
@@ -229,10 +256,10 @@ impl Engine {
         scene.timeline.push(feature.timeline_entry());
         scene.features.insert(
             feature.id.clone(),
-            crate::model::StoredFeature {
+            std::rc::Rc::new(crate::model::StoredFeature {
                 data: feature.clone(),
                 faces_by_body,
-            },
+            }),
         );
         feature
     }

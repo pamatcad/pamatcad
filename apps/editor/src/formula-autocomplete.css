@@ -1,0 +1,11 @@
+.formula-completions {
+  position: fixed; z-index: 1000; box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px); max-height: min(192px, 50vh); overflow: auto;
+  padding: 2px; border: 1px solid var(--field-border); border-radius: 2px;
+  background: var(--field-background); color: var(--foreground-strong);
+  font: 500 12px/18px var(--font-family);
+}
+.formula-completions [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 4px; border-radius: 1px; cursor: pointer; }
+.formula-completions [role="option"] > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.formula-completions [role="option"][aria-selected="true"], .formula-completions [role="option"]:hover { background: var(--active-background); }
+.formula-completions .formula-completion-value { color: var(--foreground-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.formula-editor { display: block; box-sizing: border-box; resize: none; max-width: 100%; max-height: min(50vh, 480px); overflow: auto; font: inherit; color: inherit; }

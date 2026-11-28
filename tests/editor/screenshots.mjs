@@ -21,6 +21,10 @@ export async function testScreenshots(browser, url) {
       const tools = page.locator('#web-menu > details > summary').filter({ hasText: /^Tools$/ });
       await tools.click();
       await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator(':focus').textContent(), "View dependency graph");
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator(':focus').textContent(), "Cache breakdown");
+      await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator(':focus').textContent(), "Capture screenshot ›");
       await page.keyboard.press("ArrowRight");
       assert.equal(await page.locator(':focus').textContent(), "Full app");

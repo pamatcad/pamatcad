@@ -37,6 +37,9 @@ impl Sketch {
     }
     pub fn add_point(&mut self, position: [f64; 2], construction: bool) -> Result<SketchEntityRef> {
         finite(&position)?;
+        for value in position {
+            FormulaDimension::Length.validate_magnitude(value, "Sketch coordinate")?;
+        }
         let id = self.id("point");
         Ok(self.insert_geometry(id, SketchGeometry::Point { position }, construction))
     }
@@ -69,6 +72,10 @@ impl Sketch {
     }
     fn add_arc(&mut self, p: ArcParameters) -> Result<GeometryData> {
         finite(&[p.radius, p.start, p.end])?;
+        FormulaDimension::Length.validate_magnitude(p.radius, "Arc radius")?;
+        for value in [p.start, p.end] {
+            FormulaDimension::Angle.validate_magnitude(value, "Arc angle")?;
+        }
         if p.radius <= LINEAR_TOLERANCE
             || (p.end - p.start).abs() < 1e-9
             || (p.end - p.start).abs() > 360. + 1e-9
@@ -132,6 +139,7 @@ impl Sketch {
             }
             Primitive::Rectangle(p) => {
                 finite(&[p.from[0], p.from[1], p.to[0], p.to[1], p.angle])?;
+                FormulaDimension::Angle.validate_magnitude(p.angle, "Rectangle angle")?;
                 let min = std::array::from_fn(|i| p.from[i].min(p.to[i]));
                 let max: [f64; 2] = std::array::from_fn(|i| p.from[i].max(p.to[i]));
                 if (max[0] - min[0]).min(max[1] - min[1]) <= LINEAR_TOLERANCE {
@@ -245,6 +253,7 @@ impl Sketch {
             }
             Primitive::Circle(p) => {
                 finite(&[p.diameter])?;
+                FormulaDimension::Length.validate_magnitude(p.diameter, "Circle diameter")?;
                 if p.diameter <= LINEAR_TOLERANCE * 2. {
                     return Err(invalid("Circle requires a positive diameter"));
                 }
@@ -268,6 +277,10 @@ impl Sketch {
             Primitive::Arc(p) => PrimitiveData::Geometry(self.add_arc(p)?),
             Primitive::Ellipse(p) => {
                 finite(&[p.major, p.minor, p.angle])?;
+                for value in [p.major, p.minor] {
+                    FormulaDimension::Length.validate_magnitude(value, "Ellipse semiaxis")?;
+                }
+                FormulaDimension::Angle.validate_magnitude(p.angle, "Ellipse angle")?;
                 if p.major <= LINEAR_TOLERANCE || p.minor <= LINEAR_TOLERANCE {
                     return Err(invalid("Ellipse requires positive semiaxes"));
                 }

@@ -47,7 +47,7 @@ class Expression final : public GCS::Constraint {
             }
             default: throw std::runtime_error("Unknown sketch expression instruction");
             }
-            if (!std::isfinite(c.value) || !std::isfinite(c.derivative)) throw std::runtime_error("Non-finite sketch equation");
+            if (!std::isfinite(c.value) || !std::isfinite(c.derivative)) throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
             stack.push_back(c);
         }
         if (stack.size() != 1) throw std::runtime_error("Invalid sketch equation");
@@ -195,8 +195,29 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
         Eigen::MatrixXd jacobian(permanent_count, active.size());
         double residual = 0.;
         for (size_t i=0; i<permanent_count; ++i) {
-            residual = std::max(residual,std::abs(constraints[i]->error()));
+            const double value = constraints[i]->error();
+            if (!std::isfinite(value)) throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
+            residual = std::max(residual,std::abs(value));
             for (size_t j=0; j<active.size(); ++j) jacobian(i,j)=constraints[i]->grad(values+active[j]);
+        }
+        if (!jacobian.allFinite() || !std::all_of(values, values + count, [](double v) { return std::isfinite(v); })) {
+            throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
+        }
+        // Convergence flags alone do not guarantee satisfied equations. Only
+        // diagnosed conflicts (or impossible fixed equations) establish a conflict.
+        if (residual > 1e-7 || status == GCS::SuccessfulSolutionInvalid) {
+            const char* message;
+            if (!conflicts.empty() || (active.empty() && residual > 1e-7)) {
+                message = "Sketch constraints conflict. Change or remove a conflicting dimension or constraint.";
+            } else if (status == GCS::SuccessfulSolutionInvalid) {
+                message = "Solving produced invalid geometry. Adjust the dimensions or constraints.";
+            } else if (status == GCS::Success || status == GCS::Converged) {
+                message = "The sketch could not be solved accurately enough. Adjust the dimensions or simplify the constraints.";
+            } else {
+                message = "The solver could not find a valid sketch. Check the dimensions and constraints.";
+            }
+            std::snprintf(error,error_size,"%s",message);
+            return 1;
         }
         if (profile) profile->jacobian_ms += elapsed();
         std::fill_n(movable,count,0);
@@ -233,11 +254,6 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
             }
         }
         if (profile) profile->freedom_ms += elapsed();
-        // A solver convergence flag alone does not guarantee satisfied constraints.
-        if (!std::isfinite(residual) || residual > 1e-7) {
-            std::snprintf(error,error_size,"Sketch constraints conflict or did not converge (residual %.9g, status %d)",residual,status);
-            return 1;
-        }
         return 0;
     } catch (const std::exception& e) {
         std::snprintf(error,error_size,"%s",e.what()); return 1;

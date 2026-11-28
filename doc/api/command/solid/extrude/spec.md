@@ -22,9 +22,13 @@ For a to-object extent, advance a planar end cap along the configured side’s e
 
 Extrusion, by default, affects all bodies on the way of extrusion. Supply `targets` to restrict it to specific bodies.
 
+Supply execution option `editFeature` to replace an existing extrusion at its original input boundary, with optional `preview`. Editing, atomic replay, and regression cases follow the [timeline specification](../../scene/timeline/spec.md).
+
 A join skips connected profile groups that add no material and merge no bodies. It raises `INVALID_PARAMETER` if the entire operation has no effect.
 
 Mode is auto-detected and updated on preview. If there are no adjacent bodies the mode is "New"; if it has adjacent bodies but does not get inside any of these the mode is "Join", otherwise "Cut". If the user ever changes the mode the autodetection is disabled. "Intersect" mode can be only selected manually.
+
+Formula and numeric lengths/angles obey the shared [magnitude limits](../../scene/parameters/spec.md#parameters). Oversized values report the value and limit before kernel evaluation; previews and failed commits preserve the current bodies and timeline.
 
 # Topology
 
@@ -45,6 +49,8 @@ Contiguous faces on the same geometric surface merge after two-sided extrusion a
 Body IDs follow the [body identity rules](../../../../body-identity.md).
 
 # Test cases
+
+- Reject oversized numeric/formula lengths, start offsets and angles before preview/commit changes bodies or timeline. Correcting the input restores preview/commit agreement, expected shape volume and repeatable replay in native/WASM.
 
 - Join with an unchanged profile. Create separated 10 × 10 mm blocks of heights 10 and 5 mm, then join both footprints to height 8 mm in one command. Preview and commit affect only the shorter block; volumes become 1000 and 800 mm³, both IDs remain, and the unchanged block retains its geometry revision. Reversing the profile order in a fresh scene gives the same geometry and effects. Repeating the join, in preview or commit, raises `INVALID_PARAMETER` without changing bodies or the timeline.
 - Formula length. Extrude a 10 × 10 mm square by `"20/ 2"` in a default scene. Expect a 10 mm cap height and 1000 mm³ volume. The feature retains the expression and its computed length.

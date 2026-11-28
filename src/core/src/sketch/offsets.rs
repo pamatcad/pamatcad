@@ -23,7 +23,7 @@ impl Sketch {
         Ok(())
     }
 
-    pub fn offset_dependencies(&self) -> impl Iterator<Item = &SketchEntityRef> {
+    pub fn offset_dependencies(&self) -> impl Iterator<Item = FormulaValueRef> + '_ {
         self.offsets.values().flat_map(|offset| {
             std::iter::once(&offset.distance1)
                 .chain(offset.distance2.iter())
@@ -31,7 +31,7 @@ impl Sketch {
                     Formula::Evaluated(e) => e.references.as_slice(),
                     _ => &[],
                 })
-                .map(|r| &r.dimension)
+                .map(|r| r.reference())
         })
     }
 
@@ -44,7 +44,7 @@ impl Sketch {
         mut distance2: Option<Formula<LengthUnit>>,
         annotations: Option<[Option<DimensionAnnotation>; 2]>,
         units: SceneUnits,
-        external: &BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
     ) -> Result<SketchEditResult> {
         let previous = id
             .as_ref()
@@ -134,7 +134,7 @@ impl Sketch {
     pub fn refresh_offsets(
         &mut self,
         units: SceneUnits,
-        external: &BTreeMap<String, (SketchEntityRef, FormulaQuantity<FormulaUnit>)>,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
         recompute: bool,
     ) -> Result<()> {
         let mut pending = self.offsets.keys().cloned().collect::<BTreeSet<_>>();
@@ -162,11 +162,11 @@ impl Sketch {
                         &mut |symbol| {
                             let bound = saved
                                 .iter()
-                                .find(|r| r.symbol == symbol)
-                                .map(|r| &r.dimension);
+                                .find(|r| r.symbol() == symbol)
+                                .map(|r| r.reference());
                             let local = self.dimensions.values().find(|d| {
-                                if let Some(r) = bound {
-                                    return r.sketch_id == self.data.id && r.id == d.id;
+                                if let Some(r) = &bound {
+                                    return r.dimension().is_some_and(|r| r.sketch_id == self.data.id && r.id == d.id);
                                 }
                                 std::iter::once(self.data.id.as_str())
                                     .chain(self.data.name.as_deref())
@@ -183,6 +183,9 @@ impl Sketch {
                                     || symbol == d.id
                                     || d.parameters.name.as_deref() == Some(symbol)
                             });
+                            if bound.is_none() && local.is_some() && external.get(symbol).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_))) {
+                                return Err(invalid("Ambiguous name: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter"));
+                            }
                             let (reference, computed) = if let Some(d) = local {
                                 let mut dimensions = vec![d.id.clone()];
                                 let mut visited = BTreeSet::new();
@@ -206,13 +209,13 @@ impl Sketch {
                                     dimensions.extend(
                                         d.dependencies
                                             .iter()
-                                            .filter(|r| r.sketch_id == self.data.id)
+                                            .filter_map(FormulaValueRef::dimension).filter(|r| r.sketch_id == self.data.id)
                                             .map(|r| r.id.clone()),
                                     );
                                 }
-                                (self.entity_ref(&d.id), d.computed.clone())
+                                (self.entity_ref(&d.id).into(), d.computed.clone())
                             } else {
-                                if let Some(r) = bound {
+                                if let Some(r) = &bound {
                                     external.values().find(|(id, _)| id == r)
                                 } else {
                                     external.get(symbol)
@@ -222,16 +225,11 @@ impl Sketch {
                                     invalid("Offset distance references an unknown dimension")
                                 })?
                             };
-                            references.push(FormulaReference {
-                                symbol: symbol.to_owned(),
-                                dimension: reference,
-                            });
-                            Ok(crate::formula::Quantity {
-                                expression: crate::formula::Expression::number(
-                                    computed.value * computed.unit.scale(),
-                                ),
-                                powers: computed.unit.dimension().powers(),
-                            })
+                            references.push(FormulaReference::new(symbol.to_owned(), reference));
+                            Ok(crate::formula::Quantity::from_base(
+                                crate::formula::Expression::number(computed.value * computed.unit.scale()),
+                                computed.unit,
+                            ))
                         },
                     )?;
                     evaluated.references = references;

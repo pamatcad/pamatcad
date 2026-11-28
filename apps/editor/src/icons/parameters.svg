@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" stroke-linejoin="round">
+  <rect class="icon-fill icon-edge" x="5" y="5" width="22" height="22" rx="1.5"
+        fill="#d8e6ed" stroke="#6588a3" stroke-width="1.7"/>
+  <path class="icon-solid-edge" d="M9 10h14M9 16h14M9 22h14"
+        fill="none" stroke="#65727b" stroke-width="1.7" stroke-linecap="round"/>
+  <rect class="icon-surface-fill icon-solid-edge" x="11" y="7.5" width="4" height="5" rx=".7"
+        fill="#ced3d5" stroke="#65727b" stroke-width="1.5"/>
+  <rect class="icon-handle-fill icon-handle-edge" x="18" y="13.5" width="4" height="5" rx=".7"
+        fill="#dcb58c" stroke="#815a36" stroke-width="1.5"/>
+  <rect class="icon-surface-fill icon-solid-edge" x="13" y="19.5" width="4" height="5" rx=".7"
+        fill="#ced3d5" stroke="#65727b" stroke-width="1.5"/>
+</svg>

@@ -4,7 +4,7 @@ import type { ScreenshotMode } from "./screenshot";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
+export function initMenu(actions: { graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -17,6 +17,8 @@ export function initMenu(actions: { newScene: () => void; resetUi: () => void; s
     <details>
       <summary aria-controls="tools-menu-items" aria-expanded="false">Tools</summary>
       <div class="menu-items" id="tools-menu-items">
+        <button type="button" data-action="dependency-graph">View dependency graph</button>
+        <button type="button" data-action="cache-breakdown">Cache breakdown</button>
         <details>
           <summary aria-controls="screenshot-menu-items" aria-expanded="false">Capture screenshot <span aria-hidden="true">›</span></summary>
           <div class="menu-items" id="screenshot-menu-items">
@@ -74,6 +76,8 @@ export function initMenu(actions: { newScene: () => void; resetUi: () => void; s
   const closeMenus = () => { for (const menu of menus) menu.open = false; };
   const run = (id: string) => {
     closeMenus();
+    if (id === "dependency-graph") actions.graph();
+    if (id === "cache-breakdown") actions.cache();
     if (id === "new" && !newScene.disabled) actions.newScene();
     if (id === "reset-ui" && !resetUi.disabled) actions.resetUi();
     const mode = id.slice("screenshot-".length);
