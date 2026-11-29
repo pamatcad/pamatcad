@@ -117,7 +117,8 @@ export async function testConnectedSelection(page) {
     await double([-27,-12]);assert.ok(await page.locator(".sketch-popup button").count()>=2);assert.equal((await marker()).mode,"independent","An unrelated overlapping point opens the chooser instead of toggling");
     await clear();await page.mouse.move(40,100);await page.screenshot({path:"/private/tmp/pamatcad-connected-selection.png"});
     await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
-    await page.locator("#features li").first().dblclick();await idle();
+    await page.locator("#features li").first().dblclick();
+    await page.waitForFunction(()=>window.connectedCheck.tool.active&&document.querySelector("#sketch-workspace")&&!document.querySelector("#apply").disabled);await idle();
     assert.equal((await marker()).mode,"independent");assert.equal((await marker()).corner,255);
     await double([-17,18]);assert.deepEqual(await selected(),ids(f.slot),"Reopening rebuilds connectivity from the current document");
     console.log("Spline point styles: round/aligned, square/independent, shared knots, overlapping points, unchanged size/color, theme/view/density and Finish/reopen passed");
@@ -144,6 +145,7 @@ export async function testSketchProjections(page) {
     await page.locator("#new-sketch").click();await page.evaluate(()=>chooseSketchPlane("XY"));await idle();
     await page.evaluate(async()=>{const t=window.projectionCheck.tool;await t.sketch.primitives.add("circle",{center:[-10,0],diameter:20});await t.reload();});await idle();
     await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#extrude").disabled);
+    await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();
     await page.locator("#extrude").click();await page.locator("#length").fill("8 mm");await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
     await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#features").children.length===2&&!document.querySelector("#new-sketch").disabled);
     await page.locator("#new-sketch").click();await page.evaluate(()=>chooseSketchPlane("XY"));await idle();
@@ -260,7 +262,7 @@ export async function testMoveControl(page) {
     await page.evaluate(()=>{const t=window.moveCheck.tool;t.pivot=[-25,-20];t.choose("move");});await idle();
     await control("sketch-angle").click();await angle.fill("90 deg");await idle();assert.equal((await snapshot()).error,"");
     const acceptedPivot=await snapshot();await page.locator("#sketch-pivot").click();
-    const pivotCanvas=await page.locator("#model-canvas").boundingBox();await page.mouse.click(pivotCanvas.x+100,pivotCanvas.y+100);await idle();
+    const pivotCanvas=await page.locator("#model-canvas").boundingBox();await page.mouse.click(pivotCanvas.x+pivotCanvas.width/2,pivotCanvas.y+pivotCanvas.height/2);await idle();
     assert.match((await snapshot()).error,/constraints prevent/i);assert.deepEqual((await snapshot()).origin,acceptedPivot.origin);assert.deepEqual((await snapshot()).values,acceptedPivot.values);assert.deepEqual((await snapshot()).preview,acceptedPivot.preview);
     console.log("Move: unrestricted rotation and rejected moves retain accepted handles, values and geometry");
 
@@ -342,7 +344,7 @@ export async function testSketchEditing(page) {
       const t=window.editCheck.tool,s=t.sketch;
       const a=await s.primitives.add("line",{from:[-30,20],to:[-20,20]}),b=await s.primitives.add("line",{from:[-30,10],to:[-22,10]}),c=await s.primitives.add("line",{from:[-30,0],to:[-23,0]});
       await s.constraints.add("fix",{curves:b.curves});
-      const driving=await s.dimensions.add("length",{line:a.curves[0],value:10,mode:"driving",annotation:{position:[-25,24]}}),driven=await s.dimensions.add("length",{line:b.curves[0],mode:"driven",annotation:{position:[-25,14]}}),target=await s.dimensions.add("length",{line:c.curves[0],value:7,mode:"driving",annotation:{position:[-25,4]}});
+      const driving=await s.dimensions.add("length",{line:a.curves[0],value:10,mode:"driving",annotation:{position:[-25,19]}}),driven=await s.dimensions.add("length",{line:b.curves[0],mode:"driven",annotation:{position:[-25,14]}}),target=await s.dimensions.add("length",{line:c.curves[0],value:7,mode:"driving",annotation:{position:[-25,4]}});
       const circle=await s.primitives.add("circle",{center:[5,10],diameter:12});
       const left=await s.primitives.add("line",{from:[0,-20],to:[20,-20]}),right=await s.primitives.add("line",{from:[20,-20],to:[20,-4]});
       const cross=await s.primitives.add("line",{from:[-20,-26],to:[10,-26]}),cut1=await s.primitives.add("line",{from:[-10,-28],to:[-10,-24]}),cut2=await s.primitives.add("line",{from:[0,-28],to:[0,-24]});
@@ -356,7 +358,7 @@ export async function testSketchEditing(page) {
     assert.ok((await formula.inputValue()).startsWith(formulaPrefix+"sketches["));assert.match(await formula.inputValue(),/dimension\[.+\]$/); assert.equal(await formula.evaluate(el=>document.activeElement===el),true);
     await formula.fill(`sketches[${(await state()).sketch.id}]dimension[${refs.driven.id}] / 2`); await formula.press("Enter");await idle();await error();
     assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===refs.target.id).computed.value-4)<1e-6);
-    await page.mouse.dblclick(...await screen([-25,4]));await formula.fill("");await page.mouse.click(...await screen([-25,24]));assert.match(await formula.inputValue(),new RegExp(refs.driving.id));await formula.press("Escape");await idle();
+    await page.mouse.dblclick(...await screen([-25,4]));await formula.fill("");await page.mouse.click(...await screen([-25,19]));assert.match(await formula.inputValue(),new RegExp(refs.driving.id));await formula.press("Escape");await idle();
     console.log("Formula clicks: driving/driven references, caret replacement, focus, evaluation and cancellation passed");
 
     await select(refs.circle.curves,"offset");
@@ -364,14 +366,14 @@ export async function testSketchEditing(page) {
     await page.getByRole("button",{name:"Independent",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),true);
     await page.locator(".sketch-variants").getByRole("button",{name:"Symmetric",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),false);
     await page.getByRole("button",{name:"One sided",exact:true}).click();await idle();
-    const offset=page.getByRole("combobox", { name: "Offset distance",exact:true});await offset.fill("");await page.mouse.click(...await screen([-25,24]));assert.match(await offset.inputValue(),new RegExp(refs.driving.id));
+    const offset=page.getByRole("combobox", { name: "Offset distance",exact:true});await offset.fill("");await page.mouse.click(...await screen([-25,19]));assert.match(await offset.inputValue(),new RegExp(refs.driving.id));
     await offset.press("End");await offset.pressSequentially(" / 5");await idle();await error();
     await page.screenshot({path:"/private/tmp/pamatcad-offset-interactive.png"});
     await offset.press("Enter");await idle();await error();assert.equal((await state()).entities.filter(e=>e.geometry.type==="circle").length,2);
     const linked=(await state()).offsets[0], linkedCurve=(await state()).entities.find(e=>linked.sides[0].some(r=>r.id===e.reference.id)&&e.geometry.type==="circle").reference;
     await page.keyboard.press("Escape");await idle();
     await page.mouse.dblclick(...await screen([5,2]));await offset.waitFor({state:"visible"});await idle();
-    assert.equal(await page.evaluate(()=>window.editCheck.tool.editingOffset),linked.id);assert.match(await offset.inputValue(),/\/ 5/);
+    assert.equal(await page.evaluate(()=>window.editCheck.tool.editingOffset),linked.id);await offset.focus();assert.match(await offset.inputValue(),/\/ 5/);
     await offset.fill("3 mm");await idle();await offset.press("Escape");await idle();assert.deepEqual((await state()).offsets[0],linked);
     const savedLabel=await page.evaluate(id=>{const t=window.editCheck.tool,o=t.state.offsets.find(o=>o.id===id),a=t.offsetAnchor(t.state,o.sources),d=o.distance1.computed.value;return [a.origin[0]+a.direction[0]*d/2-a.direction[1]*t.viewport.pixelLength*18,a.origin[1]+a.direction[1]*d/2+a.direction[0]*t.viewport.pixelLength*18];},linked.id);
     await page.mouse.dblclick(...await screen(savedLabel));await offset.waitFor({state:"visible"});await idle();

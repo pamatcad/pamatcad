@@ -1,3 +1,4 @@
+import axisIcon from "./icons/axis.svg?raw";
 import type { Scene, DependencyGraph, DependencyNode } from "@pamatcad/sdk";
 import { featureIcons, branchLabels } from "./timeline";
 import "./inspectors.css";
@@ -189,7 +190,7 @@ export function initInspectors(current: () => Scene | undefined, select: (id: st
                 button.setAttribute("aria-pressed", String(id === node.id));
             for (const { edge, path } of paths)
                 path.classList.toggle("related", edge.source === node.id || edge.target === node.id);
-            if (node.feature || node.kind === "parameter") {
+            if (node.feature || node.kind === "parameter" || node.kind === "axis") {
                 const related = new Set<string>(node.feature ? [node.feature] : []);
                 const affected = [...(graph.affected[node.id] ?? []), ...(node.kind === "parameter" && node.feature ? graph.affected[node.feature] ?? [] : [])];
                 for (const id of affected) {
@@ -221,7 +222,7 @@ export function initInspectors(current: () => Scene | undefined, select: (id: st
             details.append(text("p", `${graph.affected[node.id]?.length ?? 0} transitive dependents`));
             for (const diagnostic of node.diagnostics)
                 details.append(text("p", diagnostic));
-            if (node.feature && node.diagnostics.length && ["sketch", "extrude"].includes(node.kind)) {
+            if (node.feature && node.diagnostics.length && ["sketch", "extrude", "revolve"].includes(node.kind)) {
                 const edit = text("button", "Edit feature to repair") as HTMLButtonElement;
                 edit.onclick = () => { dialog.close(); repair(node.feature!); };
                 details.append(edit);
@@ -231,7 +232,7 @@ export function initInspectors(current: () => Scene | undefined, select: (id: st
             const button = document.createElement("button");
             button.className = "graph-node";
             button.dataset.node = node.id;
-            const icon = featureIcons[node.kind as keyof typeof featureIcons];
+            const icon = node.kind === "axis" ? axisIcon : featureIcons[node.kind as keyof typeof featureIcons];
             if (icon) {
                 const span = document.createElement("span");
                 span.innerHTML = icon;

@@ -40,7 +40,8 @@ export function constraintSelection(kind: ConstraintKind, entities: readonly Ske
 /** Actual selection, including owned helpers; unrelated constraint relationships do not connect curves. */
 export function connectedSelection(state: SketchState, seed: string): Set<string> {
   const text = new Set(state.texts.flatMap(t => [...t.geometry.points, ...t.geometry.curves, ...Object.values(t.frame ?? {})].map(r => r.id)));
-  const entities = new Map(state.entities.filter(e => !text.has(e.reference.id)).map(e => [e.reference.id, e]));
+  const generated = new Set(state.patterns.flatMap(p => p.instances.flatMap(i => Object.values(i.entities).map(r => r!.id))));
+  const entities = new Map(state.entities.filter(e => !text.has(e.reference.id) && !generated.has(e.reference.id)).map(e => [e.reference.id, e]));
   const splineHelpers = new Set(state.splines.flatMap(s => s.envelope.map(r => r.id)));
   const links = new Map<string, Set<string>>(), endpoints = new Set<string>();
   const link = (a: string, b: string) => {

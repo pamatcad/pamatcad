@@ -1,6 +1,6 @@
 # Scene browser
 
-Scene browser is a tabbed Navigator card fixed below the floating ribbon at the upper left of the working area, in a reserved column beside the viewport. It fits its content up to the available height, then scrolls internally. Its header contains a caption and a collapse button. The right side is resizeable, with a default and minimum width of 280 px.
+Scene browser is a tabbed Navigator card fixed below the floating ribbon at the upper left of the working area, overlaid on the full-width viewport. It fits its content up to the available height, then scrolls internally. Its header contains a caption and a collapse button. The right side is resizeable, with a default and minimum width of 280 px.
 
 ## General tab behaviour
 
@@ -10,8 +10,12 @@ Each tab displays a tree, since even flat lists (bodies) can have groups. Each i
 
 Tab state, including the state of the tree, is persisted between sessions, but can be reset via Help → Reset UI. Each document's tabs retain independent scroll positions while open, including when the Navigator is collapsed.
 
+Construction → Origin contains the three planes and the X/Y/Z axes. Axes are named scene objects with stable references, individual show/hide controls, and matching tree/viewport selection and hover. The initial axes retain their XYZ colors and start visible. Additional axes use the same scene collection and selection path. The view-cube triad remains a navigation control.
+
 ## Verification
 
+- Select each origin axis in the tree and viewport, hide/show it individually and through Origin, and verify it is accepted by Revolve's Axis picker. Editing/replay and document switching preserve the axis reference and eye state.
 - Selection, visibility, keyboard navigation, resizing, persisted expansion and Reset UI preserve model geometry.
 - With enough bodies and sketches to overflow, switching between their tabs and Construction restores each scroll position. Collapsing and reopening the Navigator preserves it too.
-- At the minimum window size, the card stays within the working area, its header and all four tabs stay visible, and its tree scrolls without overlapping the viewport or timeline.
+- At the minimum window size, the card stays within the working area, its header and all four tabs stay visible, and its tree scrolls within the card without overlapping the timeline.
+- Exposed canvas below the Navigator supports sketch drawing and selection. Collapsing or resizing the Navigator keeps the canvas bounds unchanged.

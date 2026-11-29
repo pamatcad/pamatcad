@@ -1,8 +1,13 @@
+import type { RevolveAxis, RevolveParameters, RevolveProfiles, RevolveFeature as WireRevolveFeature, RevolvePreview } from "./generated/protocol.js";
+import { Sketch } from "./sketch.js";
 import type { ExtrudeFeature as WireExtrudeFeature, ExtrudeFaceSelector, ExtrudeParameters, ExtrudePreview, LineRef, ProfileRef, Profiles, SceneUnits } from "./generated/protocol.js";
 import { Body } from "./solid.js";
 import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import { WebSocketTransport } from "./transports/websocket.js";
+
+type RevolveOptions = RevolveParameters & { targets?: Body[] };
+export type RevolveFeature = WireRevolveFeature & { readonly faces: ReturnType<typeof extrudeFaces> };
 
 type ExtrudeOptions = ExtrudeParameters & { targets?: Body[] };
 export type ExtrudeFeature = WireExtrudeFeature & { readonly faces: ReturnType<typeof extrudeFaces> };
@@ -16,12 +21,12 @@ type FeatureFor<P extends Profiles, O extends ExtrudeOptions> = Omit<ExtrudeFeat
   );
 };
 
-function extrudeFaces(transport: Transport, feature: string, twoSided: boolean) {
+function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, command: "extrude" | "revolve" = "extrude") {
   function select(profile: ProfileRef, selector: ExtrudeFaceSelector) {
     const query = { feature, profile, selector };
     return {
-      all: () => transport.request("solid.extrude.faces.all", query),
-      only: () => transport.request("solid.extrude.faces.only", query),
+      all: () => transport.request(`solid.${command}.faces.all`, query),
+      only: () => transport.request(`solid.${command}.faces.only`, query),
     };
   }
   return {
@@ -56,11 +61,25 @@ export class Core {
         targets: targets?.map(({ sceneId, id }) => ({ sceneId, id })),
       }).then(result => {
         if (!("id" in result)) return result;
+        if (result.operation.type !== "extrude") throw new Error("Expected an extrusion result");
         // Keep SDK query methods out of the serialized feature.
         return Object.defineProperty({ ...result }, "faces", { value: extrudeFaces(transport, result.id, (result.operation.parameters.type ?? "oneSide") !== "oneSide") }) as ExtrudeFeature;
       });
     }
-    this.solid = { extrude };
+    function revolve(profile: RevolveProfiles | Sketch, axis: RevolveAxis, options?: RevolveOptions, execution?: {preview?:false;editFeature?:string}): Promise<RevolveFeature>;
+    function revolve(profile: RevolveProfiles | Sketch, axis: RevolveAxis, options: RevolveOptions, execution: {preview:true;editFeature?:string}): Promise<RevolvePreview>;
+    function revolve(profile: RevolveProfiles | Sketch, axis: RevolveAxis, options: RevolveOptions = {}, execution?: {preview?:boolean;editFeature?:string}) {
+      const {targets,...parameters}=options;
+      const input=profile instanceof Sketch ? {sceneId:profile.sceneId,id:profile.id} : profile;
+      return transport.request("solid.revolve",{profile:input,axis,parameters,...execution,targets:targets?.map(({sceneId,id})=>({sceneId,id}))}).then(result=>{
+        if (!("id" in result)) return result;
+        if (result.operation.type !== "revolve") throw new Error("Expected a Revolve result");
+        const extent=result.operation.parameters.extent;
+        const two=extent?.type==="partial" && (extent.sides ?? "oneSide")!=="oneSide";
+        return Object.defineProperty({...result},"faces",{value:extrudeFaces(transport,result.id,two,"revolve")}) as RevolveFeature;
+      });
+    }
+    this.solid = { extrude, revolve };
   }
 
   static async connect(url: string): Promise<Core> {

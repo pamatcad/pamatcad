@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Shared document parameters</title>
+  <desc id="desc">A table of parameter names, expressions and values. Length is 80 millimetres,
+    width uses length divided by two to give 40 millimetres, and wall is 3 millimetres.</desc>
+  <rect x="28" y="32" width="456" height="192" rx="7" fill="#ffffff"/>
+  <path d="M35 32h442a7 7 0 0 1 7 7v35H28V39a7 7 0 0 1 7-7Z" fill="#edf3f4"/>
+  <path d="M29 124h454v50H29Z" fill="#e5f1ef"/>
+  <g fill="none" stroke="#d5e0e3" stroke-width="1.2">
+    <path d="M28 74h456M28 124h456M28 174h456M186 32v192M362 32v192"/>
+    <rect x="28" y="32" width="456" height="192" rx="7" stroke="#9aadb5"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="18" fill="#39434b">
+    <g font-weight="600" fill="#526672">
+      <text x="44" y="59">Name</text>
+      <text x="202" y="59">Expression</text>
+      <text x="378" y="59">Value</text>
+    </g>
+    <text x="44" y="106">length</text>
+    <text x="202" y="106">80 mm</text>
+    <text x="378" y="106">80 mm</text>
+    <g fill="#225b5b">
+      <text x="44" y="156">width</text>
+      <text x="202" y="156">length / 2</text>
+      <text x="378" y="156" font-weight="600">40 mm</text>
+    </g>
+    <text x="44" y="206">wall</text>
+    <text x="202" y="206">3 mm</text>
+    <text x="378" y="206">3 mm</text>
+  </g>
+  <rect x="194" y="132" width="160" height="34" rx="4" fill="none" stroke="#7daaa3" stroke-width="1.5"/>
+</svg>

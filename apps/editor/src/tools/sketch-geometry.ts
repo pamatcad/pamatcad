@@ -8,6 +8,7 @@ export const variants = {
   ellipse: ["Center, width and height", "Rectangle", "Center, side point and radius"],
   slot: ["Three points", "Center and line", "Center to center"],
   spline: ["Fit points", "Control points"], text: ["Text"],
+  gridPattern: ["Grid Pattern"], circularPattern: ["Circular Pattern"], alongLinePattern: ["Along Line Pattern"],
   dimension: ["Dimension"],
   project: ["Project"], offset: ["One sided", "Symmetric", "Independent"], rounding: ["Fillet"],
   scale: ["Scale"], move: ["Move and rotate"], split: ["Split"], remove: ["Remove"],
@@ -91,7 +92,7 @@ export function drawing(tool: SketchToolName, variant: number, points: Point[], 
         ({ center, radius } = circumcircle(a, b, c));
       }
       else if (variant >= 3) {
-        ({ center, radius } = tangentCircle(selected, state, a, f.radius, variant === 3));
+        ({ center, radius } = tangentCircle(selected, state, a, f.radius, variant === 3 ? 2 : 3, variant === 3 && !!f.radiusTyped));
       }
       return { type: "circle", parameters: { center, diameter: 2 * radius, construction } };
     }
@@ -160,10 +161,10 @@ export function drawing(tool: SketchToolName, variant: number, points: Point[], 
   }
 }
 /** Solve the signed tangency branches nearest the cursor; the core validates the resulting constraints. */
-function tangentCircle(curves: SketchEntity[], state: SketchState, seed: Point, radius: number, fixedRadius: boolean) {
-  const count = fixedRadius ? 2 : 3;
+function tangentCircle(curves: SketchEntity[], state: SketchState, seed: Point, radius: number, count: number, fixedRadius: boolean) {
+  const throughCursor = count === 2 && !fixedRadius;
   if (curves.length !== count) {
-    throw new Error(`Select ${count} lines or circles, then pick a center near the wanted solution.`);
+    throw new Error(`Select ${count} lines, circles or arcs, then ${throughCursor ? "place the circle's rim" : "pick near the wanted center"}.`);
   }
   const signedDistance = curves.map(({ geometry: g }) => {
     if (g.type === "line") {
@@ -176,6 +177,19 @@ function tangentCircle(curves: SketchEntity[], state: SketchState, seed: Point, 
     }
     throw new Error("Tangent-circle construction accepts lines, circles and arcs.");
   });
+  // Relative to the cursor, subtracting its rim equation from each circular
+  // tangency equation leaves a plane in (center.x, center.y, radius).
+  const planes = throughCursor ? curves.map(({ geometry: g }, i) => {
+    if (g.type === "line") {
+      const a = pointOf(state, g.from), b = pointOf(state, g.to), d = distance(a, b);
+      return [(b[1] - a[1]) / d, (a[0] - b[0]) / d, -1, -signedDistance[i](...seed)];
+    }
+    if (g.type === "circle" || g.type === "arc") {
+      const c = pointOf(state, g.center), x = seed[0] - c[0], y = seed[1] - c[1];
+      return [2 * x, 2 * y, -2 * g.radius, g.radius * g.radius - x * x - y * y];
+    }
+    throw new Error("Tangent-circle construction accepts lines, circles and arcs.");
+  }) : [];
   let best: {
     center: Point;
     radius: number;
@@ -183,7 +197,42 @@ function tangentCircle(curves: SketchEntity[], state: SketchState, seed: Point, 
   } | undefined;
   for (let branch = 0; branch < 1 << count; branch++) {
     let values = [seed[0], seed[1], radius];
-    const residual = (v: number[]) => signedDistance.map((d, i) => d(v[0], v[1]) - (branch & 1 << i ? 1 : -1) * v[2]);
+    const residual = (v: number[]) => [
+      ...signedDistance.map((d, i) => d(v[0], v[1]) - (branch & 1 << i ? 1 : -1) * v[2]),
+      ...(throughCursor ? [Math.hypot(v[0] - seed[0], v[1] - seed[1]) - v[2]] : []),
+    ];
+    if (throughCursor) {
+      // Intersect the two planes with x² + y² = r², then reject any roots
+      // introduced by squaring the original tangency equations.
+      const [u, v] = planes.map((p, i) => {
+        const scale = Math.hypot(p[0], p[1], p[2]);
+        return p.map((n, j) => n / scale * (j === 2 && !(branch & 1 << i) ? -1 : 1));
+      });
+      const direction = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const length = Math.hypot(...direction);
+      if (length < 1e-10) continue;
+      const origin = direction.map((_, i) => {
+        const j = (i + 1) % 3, k = (i + 2) % 3;
+        return (u[3] * (v[j] * direction[k] - v[k] * direction[j]) + v[3] * (direction[j] * u[k] - direction[k] * u[j])) / (length * length);
+      });
+      const d = direction.map(n => n / length);
+      const a = d[0] * d[0] + d[1] * d[1] - d[2] * d[2];
+      const b = 2 * (origin[0] * d[0] + origin[1] * d[1] - origin[2] * d[2]);
+      const c = origin[0] * origin[0] + origin[1] * origin[1] - origin[2] * origin[2];
+      const discriminant = b * b - 4 * a * c;
+      if (discriminant < -1e-12 * Math.max(1, b * b, Math.abs(4 * a * c))) continue;
+      const q = -.5 * (b + (b < 0 ? -1 : 1) * Math.sqrt(Math.max(0, discriminant)));
+      const roots = Math.abs(a) < 1e-12 ? Math.abs(b) > 1e-12 ? [-c / b] : [] : q === 0 ? [-b / (2 * a)] : [q / a, c / q];
+      for (const t of roots) {
+        const candidate = origin.map((n, i) => n + t * d[i]);
+        candidate[0] += seed[0]; candidate[1] += seed[1];
+        const [x, y, r] = candidate;
+        if (r > 1e-7 && candidate.every(Number.isFinite) && Math.max(...residual(candidate).map(Math.abs)) < 1e-6 && (!best || r < best.score)) {
+          best = { center: [x, y], radius: r, score: r };
+        }
+      }
+      continue;
+    }
     for (let iteration = 0; iteration < 50; iteration++) {
       const r = residual(values), n = fixedRadius ? 2 : 3;
       if (Math.max(...r.map(Math.abs)) < 1e-7) {

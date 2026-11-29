@@ -29,6 +29,7 @@ export interface ThemeDefinition {
     readonly sketchHighlight: string;
     readonly sketchProjected: string;
     readonly sketchRelated: string;
+    readonly sketchPatternOutput: string;
     readonly sketchAnnotation: string;
     readonly unconstrained: string;
     readonly partiallyConstrained: string;
@@ -101,6 +102,7 @@ export const lightTheme: ThemeDefinition = {
     sketchHighlight: "#294f6d",
     sketchProjected: "#667680",
     sketchRelated: "#c47a42",
+    sketchPatternOutput: "#0072b2",
     sketchAnnotation: "#819099",
     unconstrained: "#1565c0",
     partiallyConstrained: "#007c91",

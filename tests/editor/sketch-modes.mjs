@@ -3,6 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 export async function testSketchModes(page) {
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByText("File", { exact: true }).click();
   await page.locator("#menu-new").click();
   await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
@@ -99,11 +101,11 @@ export async function testSketchModes(page) {
 
     for (const action of ["Delete", "Backspace", "remove"]) {
       const arc = await page.evaluate(async () => {
-        const t = window.modeCheck.tool, arc = await t.sketch.primitives.add("arc", { center: [-20, 18], radius: 4, start: 0, end: 180 });
+        const t = window.modeCheck.tool, arc = await t.sketch.primitives.add("arc", { center: [-20, 8], radius: 4, start: 0, end: 180 });
         await t.reload(); return arc;
       }); await idle();
       if (action === "remove") await page.locator('[data-tool="remove"]').click();
-      await click([-20, 22]);
+      await click([-20, 12]);
       if (action !== "remove") { assert.deepEqual(await selected(), [arc.curves[0].id]); await page.keyboard.press(action); await idle(); }
       const cleaned = await page.evaluate(() => ({ state: window.modeCheck.tool.state, proxy: window.modeCheck.tool.proxy }));
       assert.deepEqual(cleaned.state.entities.map(e => e.reference.id), ["origin"], action + " removes arc endpoints and center");
@@ -305,8 +307,8 @@ export async function testSketchModes(page) {
     await page.keyboard.press("Escape");
     assert.equal((await cursor()).hidden, true); assert.equal((await cursor()).cursor, "default");
     await page.locator('[data-tool="spline"]').click();
-    await click([0, 22]); await click([5, 25]); await click([10, 22]);
-    await page.mouse.move(...await screen([15, 26])); await idle();
+    await click([0, 12]); await click([5, 15]); await click([10, 12]);
+    await page.mouse.move(...await screen([15, 16])); await idle();
     assert.equal(await page.locator("#apply").isDisabled(), true);
     await page.locator("#model-canvas").focus(); await page.keyboard.press("Enter"); await idle();
     const spline = await page.evaluate(() => window.modeCheck.tool.state.entities.find(e => e.geometry.type === "spline").geometry);
@@ -340,5 +342,6 @@ export async function testSketchModes(page) {
     console.log("Sketch modes: repeated drawing and Remove, custom tooltips, contextual constraints, fresh pairs, rapid Fix, duplicates/failures, edit persistence and cursor/navigation/tab lifecycle passed");
   } finally {
     await page.evaluate(() => { const c = window.modeCheck; c.release?.(); c.restore?.(); c.restoreTransport?.(); delete window.modeCheck; });
+    if (originalViewport) await page.setViewportSize(originalViewport);
   }
 }

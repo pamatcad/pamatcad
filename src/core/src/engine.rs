@@ -136,7 +136,7 @@ impl Engine {
                 let units = self.scene(&input.scene_id)?.data.units;
                 let result = self
                     .formula_scene(&input.scene_id)?
-                    .evaluate_formula(&input.expression, units.unit(input.expected_dimension))?;
+                    .evaluate_formula(&input.expression, units.unit(input.expected_dimension), input.sketch.as_ref())?;
                 Ok(Response::SceneEvaluateFormula(result))
             }
             Request::SceneClose(query) => {
@@ -199,7 +199,7 @@ impl Engine {
             Request::PrimitiveAdd(mut input) => {
                 if let Primitive::Text(p) = &mut input.primitive {
                     let scene = self.formula_scene(&input.sketch.scene_id)?;
-                    let evaluated = scene.evaluate_formula(&p.size, scene.data.units.length)?;
+                    let evaluated = scene.evaluate_formula(&p.size, scene.data.units.length, Some(&input.sketch))?;
                     p.size = Formula::Evaluated(evaluated);
                 }
                 let data = self.update_sketch_for(
@@ -239,7 +239,7 @@ impl Engine {
                 );
                 let scene = self.formula_scene(&input.sketch.scene_id)?;
                 parameters.size = Formula::Evaluated(
-                    scene.evaluate_formula(&parameters.size, scene.data.units.length)?,
+                    scene.evaluate_formula(&parameters.size, scene.data.units.length, Some(&input.sketch))?,
                 );
                 self.update_sketch_for(
                     session,
@@ -258,6 +258,22 @@ impl Engine {
                     .texts[&input.id]
                     .clone();
                 Ok(Response::SketchTextUpdate(text))
+            }
+            Request::SketchPatternAdd(input) => {
+                let units=self.scene(&input.sketch.scene_id)?.data.units;
+                let external=self.external_dimensions(&input.sketch)?;
+                let preview=input.preview.unwrap_or(false);
+                let id=self.update_sketch_for(session,preview,&input.sketch,|s|s.set_pattern(None,input.parameters,units,&external))?;
+                let state=self.view_sketch(session,&SketchViewQuery{sketch:input.sketch,preview:Some(preview)})?;
+                Ok(Response::SketchPatternAdd(state.patterns[&id].clone()))
+            }
+            Request::SketchPatternUpdate(input) => {
+                let units=self.scene(&input.sketch.scene_id)?.data.units;
+                let external=self.external_dimensions(&input.sketch)?;
+                let preview=input.preview.unwrap_or(false);
+                let id=self.update_sketch_for(session,preview,&input.sketch,|s|s.set_pattern(Some(input.id),input.parameters,units,&external))?;
+                let state=self.view_sketch(session,&SketchViewQuery{sketch:input.sketch,preview:Some(preview)})?;
+                Ok(Response::SketchPatternUpdate(state.patterns[&id].clone()))
             }
             Request::SketchTextExplode(input) => {
                 let geometry =
@@ -312,6 +328,7 @@ impl Engine {
             Request::SketchConstruction(input) => {
                 self.update_sketch(&input.sketch, |s| {
                     let mut entities = input.entities.clone();
+                    for id in s.selected_entities(&entities)? { s.ensure_pattern_editable(&id)?; }
                     for reference in &entities {
                         s.ensure_text_frame_editable(&reference.id)?;
                         if !input.construction {
@@ -404,6 +421,7 @@ impl Engine {
             Request::RegionOnly(input) => Ok(Response::RegionOnly(
                 self.sketch(&input.sketch)?.only_region()?,
             )),
+            Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),
             Request::SolidExtrude(input) => self
                 .execute_modeling(session, input)
                 .map(Response::SolidExtrude),
@@ -416,12 +434,12 @@ impl Engine {
             )),
             Request::ExtrudeFacesAll(input) => Ok(Response::ExtrudeFacesAll(
                 self.scene(input.profile.scene_id())?
-                    .extrude_faces_for(&input)?,
+                    .feature_faces_for(&input,false)?,
             )),
             Request::ExtrudeFaceOnly(input) => {
                 let matches = self
                     .scene(input.profile.scene_id())?
-                    .extrude_faces_for(&input)?;
+                    .feature_faces_for(&input,false)?;
                 match matches.as_slice() {
                     [face] => Ok(Response::ExtrudeFaceOnly(face.clone())),
                     [] => Err(CoreError::new(
@@ -431,6 +449,26 @@ impl Engine {
                     _ => Err(CoreError::new(
                         ErrorCode::AmbiguousFace,
                         "Multiple faces match this extrusion selector",
+                    )),
+                }
+            }
+            Request::RevolveFacesAll(input) => Ok(Response::RevolveFacesAll(
+                self.scene(input.profile.scene_id())?
+                    .feature_faces_for(&input,true)?,
+            )),
+            Request::RevolveFaceOnly(input) => {
+                let matches = self
+                    .scene(input.profile.scene_id())?
+                    .feature_faces_for(&input,true)?;
+                match matches.as_slice() {
+                    [face] => Ok(Response::RevolveFaceOnly(face.clone())),
+                    [] => Err(CoreError::new(
+                        ErrorCode::NotFound,
+                        "No surviving face matches this revolve selector",
+                    )),
+                    _ => Err(CoreError::new(
+                        ErrorCode::AmbiguousFace,
+                        "Multiple faces match this revolve selector",
                     )),
                 }
             }

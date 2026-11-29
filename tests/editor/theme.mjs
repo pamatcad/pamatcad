@@ -11,7 +11,7 @@ export async function testEditorTheme(browser) {
     root: resolve("apps/editor"),
     configFile: resolve("apps/editor/vite.config.ts"),
     mode: "web",
-    server: { host: "127.0.0.1", port: 0 },
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
     logLevel: "error",
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 840 } });

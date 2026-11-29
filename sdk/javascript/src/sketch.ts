@@ -1,5 +1,5 @@
 import type { CircleData, CircleParameters, RectangleData, RectangleParameters, SketchData, SketchRef, SketchSupport,
-  TextUpdateParameters, SketchEntityRef, Primitive, GeometryData, ConstraintKind, ConstraintParameters, DimensionKind, DimensionParameters,
+  SketchPatternParameters, TextUpdateParameters, SketchEntityRef, Primitive, GeometryData, ConstraintKind, ConstraintParameters, DimensionKind, DimensionParameters,
   UpdateDimension, SketchSettings, ProjectionSource, TransformSketchGeometry, SketchCurveEdit, SketchProxy, DragSketchPointTarget } from "./generated/protocol.js";
 import type { Transport } from "./transport.js";
 
@@ -15,6 +15,7 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
   readonly regions;
   readonly projections;
   readonly texts;
+  readonly patterns;
   readonly splines;
   readonly support;
   private readonly reference: SketchRef;
@@ -47,6 +48,16 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
       update: (id: string, parameters: TextUpdateParameters, options: { preview?: boolean } = {}) =>
         transport.request("sketch.texts.update", { sketch, id, parameters, ...options }),
       explode: (id: string) => transport.request("sketch.texts.explode", { sketch, id }),
+    };
+    this.patterns = {
+      add: (parameters: SketchPatternParameters, options: { preview?: boolean } = {}) => transport.request("sketch.patterns.add", { sketch, parameters, ...options }),
+      update: (id: string, parameters: SketchPatternParameters, options: { preview?: boolean } = {}) => transport.request("sketch.patterns.update", { sketch, id, parameters, ...options }),
+      all: async () => (await this.state()).patterns,
+      get: async (id: string) => {
+        const pattern = (await this.state()).patterns.find(p => p.id === id);
+        if (!pattern) throw new Error(`Pattern ${id} does not exist`);
+        return pattern;
+      },
     };
     this.projections = {
       add: (source: ProjectionSource) => transport.request("sketch.project", { sketch, source }),

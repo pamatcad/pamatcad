@@ -95,9 +95,10 @@ export async function testExtrudeEditor(browser, url) {
     const dragged = await page.locator("#length").inputValue();
     assert.match(dragged, / mm$/);
     assert.notEqual(parseFloat(dragged), 4);
-    assert.deepEqual(await page.locator("#length").evaluate((input) => [input.selectionStart, input.selectionEnd]), [0, dragged.length]);
+    assert.deepEqual(await page.locator("#extrude-canvas-length").evaluate((input) => [input.selectionStart, input.selectionEnd]), [0, dragged.length]);
     await page.keyboard.type("6 / 2"); await ready();
-    assert.equal(await page.locator("#length").inputValue(), "6 / 2");
+    assert.equal(await page.locator("#extrude-canvas-length").inputValue(), "6 / 2");
+    assert.equal(await page.locator("#length").inputValue(), "3 mm");
 
     // Rotation and offset controls also update fields; perspective dragging keeps the camera fixed.
     const taper = await page.locator('[data-handle="taper1"]').boundingBox();
@@ -173,7 +174,7 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator(`#document-tabs [data-document="${draftId}"]`).click(); await ready();
     assert.equal(await page.locator("#extrude-type").inputValue(), "twoSides");
     assert.equal(await page.locator("#offset").inputValue(), "-3 mm");
-    assert.equal(await page.locator("#length2").inputValue(), "3");
+    assert.equal(await page.locator("#length2").inputValue(), "3 mm");
     const restored = await page.locator("#tool-panel").boundingBox();
     assert.equal(restored.x, moved.x); assert.equal(restored.y, moved.y);
     assert.equal(restored.width, moved.width); assert.equal(restored.height, moved.height);
@@ -210,8 +211,8 @@ export async function testExtrudeEditor(browser, url) {
     assert.ok(await page.locator("#cancel").isVisible(), "Reset expands the active draft");
     await page.locator(`#document-tabs [data-document="${draftId}"]`).click(); await ready();
     assert.equal(await page.locator("#offset").inputValue(), "-3 mm");
-    assert.equal(await page.locator("#length").inputValue(), "7");
-    assert.equal(await page.locator("#length2").inputValue(), "3");
+    assert.equal(await page.locator("#length").inputValue(), "7 mm");
+    assert.equal(await page.locator("#length2").inputValue(), "3 mm");
     assert.deepEqual(await page.locator("#tool-panel").evaluate(panel => [panel.style.left, panel.style.top, panel.style.width, panel.style.height]), ["", "", "", ""]);
     assert.equal((await page.locator("#tool-panel").boundingBox()).width, 320, "Reset also clears the inactive Extrude draft layout");
     assert.equal(await page.locator(".tool-window-toggle").getAttribute("aria-expanded"), "true");
@@ -245,7 +246,8 @@ export async function testExtrudeEditor(browser, url) {
     await ready();
     assert.ok(parseFloat(await page.locator("#length").inputValue()) < 0, "Dragging past the origin must permit negative lengths");
     await page.locator("#length").fill("-4 mm"); await ready();
-    assert.equal(await page.locator('[data-handle="length"]').textContent(), "-4 mm");
+    assert.equal(await page.locator("#extrude-canvas-length").inputValue(), "-4 mm");
+    assert.equal(await page.locator(".tool-handle-label").count(), 0);
     await apply(); await volumes([400]);
     assert.deepEqual(await run(`const p = await scene.getProxyFor((await scene.bodies.all())[0]); const z = [...p.positions].filter((_,i)=>i%3===2); return [Math.min(...z), Math.max(...z)];`), [-4, 0]);
 
@@ -254,7 +256,7 @@ export async function testExtrudeEditor(browser, url) {
     await sketch(); await start(); await choose("extrude-mode", "newBody");
     await choose("extrude-type", "twoSides"); await page.locator("#length2").fill("-2");
     await choose("extent1", "throughAll"); await page.locator("#extrude-reverse").check(); await ready();
-    assert.equal(await page.locator("#length2").inputValue(), "-2");
+    assert.equal(await page.locator("#length2").inputValue(), "-2 mm");
     await choose("extent1", "length"); await page.locator("#length").fill("5"); await ready();
     assert.ok(await page.locator("#extrude-direction-field").isHidden());
     await choose("extent1", "throughAll"); await ready(); await apply(); await volumes([800, 1200]);
@@ -359,7 +361,56 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator("#length").fill("4"); await page.locator("#length2").fill("4");
     await page.locator("#taper1").fill("45 deg"); await page.locator("#taper2").fill("0"); await apply();
     assert.ok(Math.abs((await volume())[0] - Math.PI * (4 * (100 + 140 + 196) / 3 + 400)) < 1e-7);
-    console.log("Interactive Extrude: profiles, formulas, length drag, window movement, sides, starts, limits, Boolean targets, split cuts and tapers passed");
+    await fresh(base + `await scene.parameters.add({name:"height",unit:"mm",formula:"6"});
+      await scene.parameters.add({name:"draft_angle",unit:"deg",formula:"5"});`);
+    await sketch(); await start(); await ready();
+    const canvasLength = page.locator("#extrude-canvas-length"), canvasAngle = page.locator("#extrude-canvas-taper1");
+    const suggestions = page.getByRole("listbox", { name: "Parameter suggestions" });
+    assert.equal(await canvasLength.inputValue(), "15 mm");
+    assert.equal(await canvasAngle.inputValue(), "0 deg");
+    await page.locator("#length").fill("hei"); await suggestions.waitFor();
+    await page.locator("#length").press("Enter"); await ready();
+    assert.equal(await page.locator("#length").inputValue(), "height");
+    assert.equal(await canvasLength.inputValue(), "6 mm");
+    await canvasLength.focus();
+    assert.equal(await canvasLength.inputValue(), "height");
+    assert.equal(await page.locator("#length").inputValue(), "6 mm");
+    await canvasLength.fill("height * 2"); await ready();
+    assert.equal(await page.locator("#length").inputValue(), "12 mm");
+    await canvasAngle.fill("dra"); await suggestions.waitFor();
+    await canvasAngle.press("Enter"); await ready();
+    assert.equal(await canvasAngle.inputValue(), "draft_angle", "Completion must not apply the tool");
+    assert.equal(await page.locator("#taper1").inputValue(), "5 deg");
+    await canvasAngle.fill("7.25 deg"); await ready();
+    assert.equal(await page.locator("#taper1").inputValue(), "7.25 deg", "Typed angles are not snapped to drag increments");
+    await canvasLength.fill("1/0");
+    await page.waitForFunction(() => document.querySelector("#extrude-canvas-length").getAttribute("aria-invalid") === "true");
+    assert.equal(await page.locator("#length").getAttribute("aria-invalid"), "true");
+    assert.ok(await page.locator("#apply").isDisabled());
+    await canvasLength.fill("height * 3"); await ready();
+    await page.locator("#length").focus();
+    assert.equal(await page.locator("#length").inputValue(), "height * 3", "Mirrors preserve formula source");
+    const longFormula = "height" + " + 0 mm".repeat(12);
+    await canvasLength.fill(longFormula); await ready();
+    const fieldBounds = await canvasLength.boundingBox(), canvasBounds = await page.locator("#model-canvas").boundingBox();
+    assert.ok(fieldBounds.x >= canvasBounds.x && fieldBounds.x + fieldBounds.width <= canvasBounds.x + canvasBounds.width);
+    assert.ok(await canvasLength.evaluate(input => input.rows > 1));
+    await canvasLength.fill("height * 3"); await ready();
+    await choose("extrude-type", "symmetric"); await ready();
+    const opposite = page.locator("#extrude-canvas-length-side2");
+    assert.equal(await opposite.inputValue(), "18 mm");
+    await opposite.fill("height * 4"); await ready();
+    assert.equal(await canvasLength.inputValue(), "24 mm");
+    assert.equal(await page.locator("#length").inputValue(), "24 mm");
+    await choose("symmetric-length", "half"); await ready();
+    assert.match(await opposite.getAttribute("aria-label"), /half-length/);
+    await choose("extrude-type", "oneSide"); await ready();
+    assert.equal(await opposite.count(), 0);
+    await canvasAngle.fill("0 deg"); await ready();
+    await apply(); await volumes([2400]);
+    assert.equal(await page.locator(".tool-handle-input").count(), 0);
+    assert.equal(await page.locator(".tool-handle-label").count(), 0);
+    console.log("Interactive Extrude: profiles, mirrored formula inputs, autocomplete, units, dragging, window lifecycle, sides, starts, limits, Boolean targets, split cuts and tapers passed");
   } finally {
     await context.close();
   }

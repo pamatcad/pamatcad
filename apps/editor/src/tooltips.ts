@@ -71,10 +71,11 @@ export function initTooltips(roots: HTMLElement[]) {
     const anchor = menu ?? active!.closest(".ribbon .tools")?.getBoundingClientRect() ?? rect;
     const size = tooltip.getBoundingClientRect();
     const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
-    let x = Math.max(8, Math.min(rect.left + (rect.width - size.width) / 2, width - size.width - 8));
+    const leftInset = description.hidden && illustration.hidden ? 8 : 20;
+    let x = Math.max(leftInset, Math.min(rect.left + (rect.width - size.width) / 2, width - size.width - 8));
     const below = anchor.bottom + 6;
     let y = below + size.height <= height - 8 ? below : anchor.top - size.height - 6;
-    if (menu && menu.left >= size.width + 14) {
+    if (menu && menu.left >= size.width + 6 + leftInset) {
       x = menu.left - size.width - 6;
       y = rect.top;
     }

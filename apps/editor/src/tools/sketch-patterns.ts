@@ -1,0 +1,133 @@
+import type { Formula, FormulaDimension, FormulaUnit, LengthUnit, AngleUnit, Scene, Sketch, SketchEntityRef, SketchPattern, SketchPatternParameters, SketchState, PatternDirection, AxisRef } from "@pamatcad/sdk";
+import { FormulaInput } from "../formula-input";
+import { GeometrySelector } from "../geometry-selector";
+import type { SketchPick } from "../sketch-display";
+import type { SelectionItem } from "../selection";
+import type { SketchToolName } from "./sketch-geometry";
+
+export const patternTools = ["gridPattern", "circularPattern", "alongLinePattern"] as const;
+export const isPatternTool = (tool: SketchToolName) => (patternTools as readonly string[]).includes(tool);
+const toolType = { gridPattern: "grid", circularPattern: "circular", alongLinePattern: "alongLine" } as const;
+type Role = "direction0" | "direction1" | "center" | "path";
+type Reference = SketchEntityRef | AxisRef;
+const isSketch = (ref: Reference): ref is SketchEntityRef => "sketchId" in ref;
+
+export class PatternControls {
+  id?: string;
+  private type: SketchPatternParameters["type"] = "grid";
+  private role?: Role;
+  private sources: SketchEntityRef[] = [];
+  private refs: Record<Role, Reference[]> = { direction0: [], direction1: [], center: [], path: [] };
+  private selectors = new Map<Role, GeometrySelector>();
+  private formulas = new Map<string, FormulaInput>();
+  private root: HTMLElement;
+  constructor(panel: HTMLElement, private scene: Scene, sketch: () => Sketch | undefined, private changed: () => void, cancel: () => void) {
+    this.root = panel.querySelector("#sketch-pattern-controls")!;
+    for (const field of this.root.querySelectorAll<HTMLTextAreaElement>("textarea[data-pattern-dimension]")) {
+      this.formulas.set(field.id, new FormulaInput(field, field.dataset.patternDimension as FormulaDimension, scene,
+        () => { this.layout(); changed(); }, { sketch, error: panel.querySelector<HTMLElement>("#sketch-error")! }));
+    }
+    for (const field of this.root.querySelectorAll("select,input")) field.addEventListener("input", () => { this.layout(); changed(); });
+    for (const slot of ["direction0", "direction1", "center", "path"] as const) {
+      this.selectors.set(slot, new GeometrySelector(panel, "pattern-" + slot,
+        () => { this.role = this.role === slot ? undefined : slot; this.layout(); changed(); },
+        () => { this.refs[slot] = []; this.role = slot; this.layout(); changed(); }));
+    }
+    panel.querySelector<HTMLButtonElement>("#sketch-pattern-cancel")!.onclick = cancel;
+  }
+  private field(id: string) { return this.root.querySelector<HTMLInputElement | HTMLSelectElement>("#" + id)!; }
+  private checked(id: string) { return (this.field(id) as HTMLInputElement).checked; }
+  private formula<U extends FormulaUnit>(id: string) { return this.formulas.get(id)!.expression as Formula<U>; }
+  private load(id: string, formula: Formula<FormulaUnit>) { this.formulas.get(id)!.load(formula); }
+  activate(tool: SketchToolName, sources: SketchEntityRef[], pattern?: SketchPattern) {
+    this.type = toolType[tool as keyof typeof toolType]; this.id = pattern?.id; this.role = undefined;
+    this.sources = [...sources]; this.refs = { direction0: [], direction1: [], center: [], path: [] };
+    this.root.querySelector("#pattern-result")!.textContent = "";
+    if (pattern) {
+      const p = pattern.parameters; this.sources = [...p.sources];
+      if (p.type === "grid") {
+        this.field("pattern-distance-mode").value = p.mode; this.field("pattern-dimensions").value = String(p.directions.length);
+        p.directions.forEach((d, i) => {
+          this.refs[`direction${i}` as Role] = [d.line ?? d.axis!]; (this.field(`pattern-reverse-${i}`) as HTMLInputElement).checked = !!d.reverse;
+          this.field(`pattern-side-${i}`).value = d.mode;
+          for (const side of ["positive", "negative"] as const) if (d[side]) {
+            this.load(`pattern-count-${i}-${side}`, d[side]!.count); this.load(`pattern-length-${i}-${side}`, d[side]!.length);
+          }
+        });
+      } else {
+        this.load("pattern-count", p.count);
+        if (p.type === "circular") {
+          this.refs.center = [p.center]; this.field("pattern-circular-mode").value = p.mode;
+          this.load("pattern-start", p.startAngle ?? 0); this.load("pattern-end", p.endAngle ?? 90);
+        } else {
+          this.refs.path = [...p.path]; this.field("pattern-distance-mode").value = p.mode;
+          this.load("pattern-distance", p.distance); this.field("pattern-orientation").value = p.orientation;
+          (this.field("pattern-path-reverse") as HTMLInputElement).checked = !!p.reverse;
+        }
+      }
+    }
+    this.layout();
+  }
+  setSources(sources: SketchEntityRef[]) {
+    if (this.sources.length === sources.length && this.sources.every((r, i) => r.id === sources[i].id)) return false;
+    this.sources = sources; return true;
+  }
+  get picking() { return this.role !== undefined; }
+  get pickingAxis() { return !!this.role?.startsWith("direction"); }
+  get completeSelection() { return this.sources.length > 0 && (this.type === "grid" ? this.refs.direction0.length > 0 && (this.field("pattern-dimensions").value === "1" || this.refs.direction1.length > 0) : this.type === "circular" ? this.refs.center.length > 0 : this.refs.path.length > 0); }
+  get hasDraft() { return !!this.id || this.sources.length > 0 || this.references.length > 0; }
+  get directions(): Pick<PatternDirection, "line" | "axis" | "reverse">[] {
+    return this.type !== "grid" ? [] : [0, 1].slice(0, Number(this.field("pattern-dimensions").value)).flatMap(i => this.refs[`direction${i}` as Role].map(r => ({ ...(isSketch(r) ? {line: r} : {axis: r}), reverse: this.checked(`pattern-reverse-${i}`) })));
+  }
+  private get references() { return this.type === "grid" ? [...this.refs.direction0, ...(this.field("pattern-dimensions").value === "2" ? this.refs.direction1 : [])] : this.type === "circular" ? this.refs.center : this.refs.path; }
+  get inputs() { return [...this.sources, ...this.references.filter(isSketch)].map(r => r.id); }
+  pick(picks: SketchPick[], state: SketchState, item?: SelectionItem): boolean {
+    if (!this.role) return false;
+    let ref: Reference | undefined;
+    if (this.pickingAxis && item?.kind === "axis") ref = item.ref;
+    else ref = picks.flatMap(p => p.kind === "geometry" ? state.entities.filter(e => e.reference.id === p.id) : [])
+      .find(e => this.role === "center" ? e.geometry.type === "point" : this.pickingAxis ? e.geometry.type === "line" : e.geometry.type !== "point")?.reference;
+    if (!ref) return false;
+    const refs = this.refs[this.role], index = refs.findIndex(r => r.id === ref!.id);
+    if (this.role === "path") { if (index < 0) refs.push(ref); else refs.splice(index, 1); }
+    else { this.refs[this.role] = [ref]; this.role = undefined; }
+    this.layout(); this.changed(); return true;
+  }
+  parameters(): SketchPatternParameters {
+    const sources = [...this.sources]; if (!sources.length) throw new Error("Select geometry to pattern.");
+    const required = (role: Role, label: string) => { if (!this.refs[role].length) throw new Error(`Select ${label}.`); return this.refs[role][0]; };
+    const mode = this.field("pattern-distance-mode").value as "spacing" | "total";
+    if (this.type === "grid") {
+      const directions: PatternDirection[] = Array.from({ length: Number(this.field("pattern-dimensions").value) }, (_, i) => {
+        const side = (name: string) => ({ count: this.formula<FormulaUnit>(`pattern-count-${i}-${name}`), length: this.formula<LengthUnit>(`pattern-length-${i}-${name}`) });
+        const mode = this.field(`pattern-side-${i}`).value as "oneSided" | "twoSided", ref = required(`direction${i}` as Role, `direction ${i + 1}`);
+        return { ...(isSketch(ref) ? {line: ref} : {axis: ref}), reverse: this.checked(`pattern-reverse-${i}`), mode, positive: side("positive"), ...(mode === "twoSided" ? { negative: side("negative") } : {}) };
+      });
+      return { type: "grid", sources, mode, directions };
+    }
+    const count = this.formula<FormulaUnit>("pattern-count");
+    if (this.type === "circular") {
+      const mode = this.field("pattern-circular-mode").value as "full" | "partial";
+      return { type: "circular", sources, center: required("center", "a center point") as SketchEntityRef, mode, count,
+        ...(mode === "partial" ? { startAngle: this.formula<AngleUnit>("pattern-start"), ...(this.oneCount() ? {} : { endAngle: this.formula<AngleUnit>("pattern-end") }) } : {}) };
+    }
+    required("path", "a connected path");
+    return { type: "alongLine", sources, path: [...this.refs.path] as SketchEntityRef[], reverse: this.checked("pattern-path-reverse"), mode, count, distance: this.formula<LengthUnit>("pattern-distance"), orientation: this.field("pattern-orientation").value as "keep" | "tangent" };
+  }
+  result(pattern?: SketchPattern) {
+    if (pattern?.parameters.type === "circular" && typeof pattern.parameters.count === "object") (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = pattern.parameters.count.computed.value === 1;
+    this.root.querySelector("#pattern-result")!.textContent = pattern ? `${pattern.generatedCount} new ${pattern.generatedCount === 1 ? "copy" : "copies"}` : "";
+  }
+  private oneCount() { const f = this.formula<FormulaUnit>("pattern-count"); return typeof f === "object" ? f.computed.value === 1 : Number(f) === 1; }
+  private layout() {
+    for (const e of this.root.querySelectorAll<HTMLElement>("[data-pattern-type]")) e.hidden = !e.dataset.patternType!.split(" ").includes(this.type);
+    this.root.querySelector<HTMLElement>("#pattern-direction-1")!.hidden = this.field("pattern-dimensions").value !== "2";
+    if (this.role === "direction1" && this.field("pattern-dimensions").value !== "2") this.role = undefined;
+    for (let i = 0; i < 2; i++) this.root.querySelector<HTMLElement>(`#pattern-${i}-negative`)!.hidden = this.field(`pattern-side-${i}`).value !== "twoSided";
+    this.root.querySelector<HTMLElement>("#pattern-angles")!.hidden = this.type !== "circular" || this.field("pattern-circular-mode").value !== "partial";
+    (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = this.oneCount();
+    for (const e of this.root.querySelectorAll("[data-pattern-length-label]")) e.textContent = this.field("pattern-distance-mode").value === "spacing" ? "Spacing" : "Total length";
+    for (const [role, selector] of this.selectors) selector.show(this.refs[role].map(r => isSketch(r) ? r.id : this.scene.construction.axes.find(a => a.reference.id === r.id)?.name ?? r.id), this.role === role);
+    this.root.querySelector("#pattern-selection-hint")!.textContent = this.role === "path" ? "Select connected curves. Click Path again to return to source selection." : this.role === "center" ? "Select a center point." : this.pickingAxis ? "Select a sketch line or construction axis." : "Select source geometry in the sketch. Shift-click adds or removes.";
+  }
+}

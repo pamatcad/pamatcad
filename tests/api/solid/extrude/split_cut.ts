@@ -9,7 +9,9 @@ import { near, rectangle, volume } from "../../../support/extrude.js";
 
 const ambiguous = (error: unknown) => error instanceof CoreError && error.details?.code === "AMBIGUOUS_FACE";
 
-test("split cuts preserve face history through repeated splits and rejoin, repeatably", async t => {
+test("split cuts preserve face history through repeated splits and rejoin, repeatably", {
+  skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" ? "Requires native CLI command replay" : false,
+}, async t => {
   const snapshots = [];
   const commands: { jsonrpc: "2.0"; id: number; method: Method; params: Parameters<Method> }[] = [];
   const responses: unknown[] = [];

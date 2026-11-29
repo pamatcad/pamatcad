@@ -2,6 +2,88 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startCore } from "../../support/core.js";
 import { near } from "../../support/extrude.js";
+
+test("saved dimension units survive add, update, repeated solving and extrusion", async t => {
+  const { core, scene } = await startCore(t, "saved-dimension-units");
+  const inches = await core.scene.create("inch-formulas", { length: "in", angle: "rad" });
+  const saved = await inches.evaluateFormula("2", { expectedDimension: "length" });
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rectangle = await sketch.primitives.add("rectangle", { from: [0, 0], to: [50.8, 25.4] });
+  const width = await sketch.dimensions.add("length", { line: rectangle.lines[0], value: saved, mode: "driving" });
+  await sketch.dimensions.add("length", { line: rectangle.lines[1], value: 25.4, mode: "driving" });
+  near(width.computed.value, 50.8);
+  const next = await inches.evaluateFormula("3", { expectedDimension: "length" });
+  near((await sketch.dimensions.update(width.id, { value: next })).computed.value, 76.2);
+  const before = await sketch.state();
+  const wrong = await inches.evaluateFormula("1", { expectedDimension: "angle" });
+  await assert.rejects(sketch.dimensions.update(width.id, { value: wrong }), /different dimension/);
+  await assert.rejects(sketch.dimensions.update(width.id, { value: { ...saved, implicitUnit: "deg" } }), /different dimension/);
+  assert.deepEqual(await sketch.state(), before);
+  for (let i = 0; i < 3; i++) {
+    await sketch.recompute();
+    near((await sketch.dimensions.get(width.id)).computed.value, 76.2);
+    assert.deepEqual((await sketch.state()).entities, before.entities);
+  }
+  await sketch.complete();
+  const solid = await core.solid.extrude(await sketch.regions.only(), { length1: 10 });
+  near((await (await scene.bodies.get(solid.newSolids[0]!.id)).properties()).volume.value, 76.2 * 25.4 * 10);
+  const angular = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const arc = await angular.primitives.add("arc", { center: [0, 0], radius: 10, start: 0, end: 60 });
+  const radian = await inches.evaluateFormula("1", { expectedDimension: "angle" });
+  const span = await angular.dimensions.add("angle", { curve: arc.curves[0], mode: "driving", value: radian });
+  for (let i = 0; i < 3; i++) {
+    await angular.recompute();
+    near((await angular.dimensions.get(span.id)).computed.value, 180 / Math.PI);
+  }
+});
+
+test("incoming dimension bindings survive renames and reject missing and foreign references", async t => {
+  const { core, scene } = await startCore(t, "saved-dimension-bindings");
+  const parameter = await scene.parameters.add({ name: "width", unit: "mm", formula: "12 mm" });
+  const saved = await scene.evaluateFormula("width", { expectedDimension: "length" });
+  await scene.parameters.update(parameter.id, { name: "span" });
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy, { name: "profile" });
+  const a = await sketch.primitives.add("line", { from: [0, 0], to: [12, 0] });
+  const width = await sketch.dimensions.add("length", { line: a.curves[0], value: saved, name: "width", mode: "driving" });
+  near(width.computed.value, 12);
+  const local = await scene.evaluateFormula("dimension[width] / 2", { expectedDimension: "length", sketch });
+  await sketch.dimensions.update(width.id, { name: "breadth" });
+  const b = await sketch.primitives.add("line", { from: [0, 5], to: [6, 5] });
+  const half = await sketch.dimensions.add("length", { line: b.curves[0], value: local, mode: "driving" });
+  near(half.computed.value, 6);
+  await scene.parameters.update(parameter.id, { formula: "20 mm" });
+  near((await sketch.dimensions.get(width.id)).computed.value, 20);
+  near((await sketch.dimensions.get(half.id)).computed.value, 10);
+  const before = await sketch.state();
+  const foreign = await core.scene.create("foreign");
+  for (const reference of [
+    { ...local, references: local.references!.map(r => "dimension" in r ? { ...r, dimension: { ...r.dimension, sceneId: foreign.id } } : r) },
+    { ...local, references: local.references!.map(r => "dimension" in r ? { ...r, dimension: { ...r.dimension, id: "missing" } } : r) },
+  ]) {
+    await assert.rejects(sketch.dimensions.update(half.id, { value: reference }), /unavailable|removed/);
+    assert.deepEqual(await sketch.state(), before);
+  }
+  for (let i = 0; i < 3; i++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, before.entities); }
+});
+
+test("saved local measurement bindings remain symbolic in simultaneous equations", async t => {
+  const { scene } = await startCore(t, "saved-simultaneous-dimensions");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const ab = await sketch.primitives.add("line", { from: [0, 0], to: [90, 0] });
+  await sketch.constraints.add("fix", { curves: ab.curves });
+  const c = (await sketch.primitives.add("point", { position: [20, 0] })).points[0]!;
+  const d = (await sketch.primitives.add("point", { position: [70, 0] })).points[0]!;
+  for (const point of [c, d]) await sketch.constraints.add("pointOnCurve", { points: [point], curves: ab.curves });
+  const db = await sketch.dimensions.add("distance", { points: [d, ab.points[1]!], mode: "driven", name: "remaining" });
+  const saved = await scene.evaluateFormula("dimension[remaining]", { expectedDimension: "length", sketch });
+  await sketch.dimensions.update(db.id, { name: "tail" });
+  const ac = await sketch.dimensions.add("distance", { points: [ab.points[0]!, c], mode: "driving", value: saved });
+  const cd = await sketch.dimensions.add("distance", { points: [c, d], mode: "driving", value: ac.id });
+  for (let i = 0; i < 3; i++) {
+    await sketch.recompute();
+    for (const id of [db.id, ac.id, cd.id]) near((await sketch.dimensions.get(id)).computed.value, 30);
+  }
+});
 test("sketch dimensions solve a rectangle and retain independent line identities", async (t) => {
   const { core, scene } = await startCore(t, "dimensioned-rectangle");
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy, { name: "plate" });

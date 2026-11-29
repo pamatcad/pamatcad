@@ -26,3 +26,10 @@ export type { TimelineStatus, DependencyGraph, DependencyNode, DependencyEdge, C
 export type { BranchInfo, BranchState, FeatureMetadata, FeatureDiagnostic, RecomputeReport, TimelineAction, TimelineImpact, RelatedFeatures, LogEntry, LogPage } from "./generated/protocol.js";
 
 export type { DocumentParameter, ParameterDraft, ParameterChanges, ParameterTable, ParameterUsage, ParameterRef, FormulaValueRef } from "./generated/protocol.js";
+
+export type { RevolveFeature } from "./client.js";
+export type { RevolveParameters, RevolveExtent, RevolveAxis, RevolveLimit, RevolveProfiles, RevolvePreview, RevolveResult, AxisGeometry, GlobalAxis } from "./generated/protocol.js";
+
+export type { SketchPattern, SketchPatternParameters, PatternInstance, PatternDirection, PatternSide, PatternDistanceMode, PatternSideMode, PatternCircularMode, PatternOrientation } from "./generated/protocol.js";
+
+export type { AxisRef, ConstructionAxis, Axes } from "./generated/protocol.js";

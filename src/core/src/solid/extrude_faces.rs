@@ -6,17 +6,25 @@ use crate::{
 };
 
 impl Scene {
-    pub(crate) fn extrude_faces_for(&self, query: &ExtrudeFaceQuery) -> Result<Vec<FaceRef>> {
+    pub(crate) fn feature_faces_for(&self, query: &ExtrudeFaceQuery, revolve: bool) -> Result<Vec<FaceRef>> {
         let feature = self.features.get(&query.feature).ok_or_else(|| {
             CoreError::new(
                 ErrorCode::NotFound,
                 "Extrusion feature does not exist in this scene",
             )
         })?;
-        let Operation::Extrude {
-            inputs, parameters, ..
-        } = &feature.data.operation;
-        let index = match (&query.profile, &inputs.profile) {
+        let (profile,double) = match &feature.data.operation {
+            Operation::Extrude {inputs,parameters,..} if !revolve => (inputs.profile.clone(),parameters.extrusion_type()!=ExtrudeType::OneSide),
+            Operation::Revolve {inputs,parameters,..} if revolve => {
+                let regions=match &inputs.profile {
+                    RevolveProfiles::Sketch(r)=>self.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
+                    RevolveProfiles::Region(r)=>vec![r.clone()],RevolveProfiles::Regions(rs)=>rs.clone(),
+                };
+                (Profiles::Multiple(regions),matches!(parameters.extent,RevolveExtent::Partial{sides:ExtrudeType::TwoSides|ExtrudeType::Symmetric,..}))
+            },
+            _=>return Err(CoreError::new(ErrorCode::InvalidParameter,"Face selector does not match the feature type")),
+        };
+        let index = match (&query.profile, &profile) {
             (ProfileRef::Region(r), inputs) => inputs.regions().iter().position(|p| p == r),
             (ProfileRef::Face(f), Profiles::Face(input)) => (f == input).then_some(0),
             (ProfileRef::Face(f), Profiles::Faces(inputs)) => inputs.iter().position(|p| p == f),
@@ -29,7 +37,6 @@ impl Scene {
             )
         })?;
 
-        let double = parameters.extrusion_type() != ExtrudeType::OneSide;
         let second = matches!(
             query.selector,
             ExtrudeFaceSelector::EndCap2 | ExtrudeFaceSelector::SideFaces2 { .. }

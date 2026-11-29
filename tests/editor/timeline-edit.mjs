@@ -66,6 +66,7 @@ export async function testTimelineEditing(page) {
     assert.deepEqual(sizes, [30,6]);
 
     await open(1);
+    await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "10 + 5");
     assert.equal(await cursor(), "1");
     await page.locator("#length").fill("10 + 10"); await ready();
@@ -73,6 +74,7 @@ export async function testTimelineEditing(page) {
     // Switch away with an open edit, return, and cancel to the original cursor/visibility.
     await page.evaluate(() => document.querySelector("#menu-new").click()); await idle();
     await page.locator(`#document-tabs [data-document="${docId}"]`).first().click(); await ready();
+    await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "10 + 10");
     await page.locator("#cancel").click(); await idle();
     assert.equal(await cursor(), "4"); assert.deepEqual(await renderedSketches(), []);
@@ -87,6 +89,7 @@ export async function testTimelineEditing(page) {
     assert.deepEqual(await renderedSketches(), []);
     await open(2);
     assert.equal(await page.locator("#extrude-mode").inputValue(), "cut");
+    await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "2 + 1");
     await page.locator("#length").fill("7"); await ready(); await page.locator("#apply").click(); await idle();
     // This would make the later 5 mm cut a no-op; preserve the model and keep the editor open.
@@ -146,6 +149,7 @@ export async function testTimelineEditing(page) {
     assert.equal(await page.locator("#extrude-type").inputValue(), "twoSides");
     assert.equal(await page.locator("#extrude-start").inputValue(), "object");
     assert.equal(await page.locator("#target-scope").inputValue(), "selected");
+    await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "sketches[base]dimension[width] / 5");
     assert.equal(await page.locator("#length2").inputValue(), "1 mm");
     assert.equal(await page.locator("#taper1").inputValue(), "2 deg");

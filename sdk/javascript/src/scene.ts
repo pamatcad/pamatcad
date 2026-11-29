@@ -1,4 +1,4 @@
-import type { BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges } from "./generated/protocol.js";
+import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
 import type { Transport } from "./transport.js";
@@ -99,12 +99,13 @@ export class Scene {
 
   dependencies(branch: string | null = null) { return this.transport.request("scene.dependencies", { sceneId: this.id, branch }); }
 
-  evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length" }): Promise<EvaluatedFormula<LengthUnit>>;
-  evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle" }): Promise<EvaluatedFormula<AngleUnit>>;
-  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension }): Promise<EvaluatedFormula<FormulaUnit>>;
-  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension }) {
+  evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length"; sketch?: SketchRef }): Promise<EvaluatedFormula<LengthUnit>>;
+  evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle"; sketch?: SketchRef }): Promise<EvaluatedFormula<AngleUnit>>;
+  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; sketch?: SketchRef }): Promise<EvaluatedFormula<FormulaUnit>>;
+  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; sketch?: SketchRef }) {
     return this.transport.request("scene.evaluateFormula", {
-      sceneId: this.id, expression, expectedDimension: options.expectedDimension,
+      sceneId: this.id, expression, ...options,
+      ...(options.sketch ? { sketch: { sceneId: options.sketch.sceneId, id: options.sketch.id } } : {}),
     });
   }
 

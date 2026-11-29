@@ -100,12 +100,19 @@ async function testDocumentEditor() {
     find("apply").click();
     await wait(() => find("features").children.length === 1 && !find("extrude").disabled,
       "Commit second document's sketch");
+    find("sketches-tab").click();
+    const secondSketch = [...document.querySelectorAll("#object-list .object-row")].find(row => row.textContent.trim() === "Sketch 1");
+    check(secondSketch.getAttribute("aria-pressed") === "false", "Finish must clear the second document's sketch selection");
+    secondSketch.click();
     find("extrude").click();
     change("length", "9 / 3");
     await wait(() => find("apply") && !find("apply").disabled, "Preview second document's extrusion");
 
     await activate(first);
-    check(find("width")?.value === "12" && find("height")?.value === "8",
+    find("width").focus();
+    const restoredWidth = find("width").value;
+    find("height").focus();
+    check(restoredWidth === "12" && find("height")?.value === "8",
       "Restore first document's sketch draft");
     check(find("features").children.length === 0, "Sketch draft should not commit when switching tabs");
     check(find("js").value === "unfinished first-document input" &&
@@ -118,6 +125,7 @@ async function testDocumentEditor() {
     change("width", "0");
     await activate(second);
     await activate(first);
+    find("width").focus();
     check(find("width").value === "0" && find("apply").disabled,
       "Returning to an invalid sketch draft must keep Finish disabled");
     change("width", "12");
@@ -125,6 +133,10 @@ async function testDocumentEditor() {
     await wait(() => !find("apply").disabled, "Commit first rectangle");
     find("apply").click();
     await wait(() => !find("extrude").disabled, "Commit first document's sketch");
+    find("sketches-tab").click();
+    const firstSketch = [...document.querySelectorAll("#object-list .object-row")].find(row => row.textContent.trim() === "Sketch 1");
+    check(firstSketch.getAttribute("aria-pressed") === "false", "Finish must clear the first document's sketch selection");
+    firstSketch.click();
     find("extrude").click();
     change("length", "4");
     await wait(() => !find("apply").disabled, "Preview first document's extrusion");
@@ -133,6 +145,7 @@ async function testDocumentEditor() {
       "Commit first document's extrusion");
 
     await activate(second);
+    find("length").focus();
     check(find("length")?.value === "9 / 3" && find("features").children.length === 1,
       "Restore second document's uncommitted extrusion");
     check(find("js").value === "unfinished second-document input" &&

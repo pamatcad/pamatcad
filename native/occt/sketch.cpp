@@ -6,6 +6,7 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
@@ -15,9 +16,13 @@
 #include <BRepTools_WireExplorer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <Geom2dAPI_InterCurveCurve.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -35,7 +40,7 @@
 #include <limits>
 
 struct PamatSketchCurve { int32_t kind; size_t start, count; };
-using RegionSink = void (*)(void*, PamatShape*, const size_t*, const int32_t*, size_t);
+using RegionSink = void (*)(void*, PamatShape*, const size_t*, const size_t*, const size_t*, const int32_t*, size_t);
 namespace {
 struct SketchTiming {
     using Clock = std::chrono::steady_clock;
@@ -143,18 +148,78 @@ static std::vector<std::vector<size_t>> sketch_groups(const std::vector<TopoDS_E
 static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Edge>& original,RegionSink sink,void* context) {
     const size_t count=original.size();if(!count)return;
     SketchTiming timing("regions",count);
-    NCollection_List<TopoDS_Shape> arguments;for(const auto& edge:original)arguments.Append(edge);
     auto plane=BRepBuilderAPI_MakeFace(gp_Pln(gp_Ax3(gp_Pnt(frame[0],frame[1],frame[2]),gp_Dir(frame[9],frame[10],frame[11]),gp_Dir(frame[3],frame[4],frame[5])))).Face();
+    // Boolean intersection compares separate edges, not two parameters of one
+    // edge. Cut self-crossing splines first without changing sketch entities.
+    std::vector<TopoDS_Edge> pieces;
+    std::vector<size_t> piece_sources,piece_fragments;
+    NCollection_List<TopoDS_Shape> arguments;
+    for(size_t source=0;source<count;++source){
+        const auto& edge=original[source];
+        double first,last;auto curve=BRep_Tool::Curve(edge,first,last);
+        std::vector<double> cuts{first,last};
+        if(BRepAdaptor_Curve(edge).GetType()==GeomAbs_BSplineCurve){
+            double from,to;auto curve2d=BRep_Tool::CurveOnSurface(edge,plane,from,to);
+            if(curve2d.IsNull())throw std::runtime_error("Could not intersect sketch spline");
+            Handle(Geom2d_Curve) trimmed=new Geom2d_TrimmedCurve(curve2d,first,last);
+            Geom2dAdaptor_Curve adaptor(trimmed);
+            NCollection_Array1<double> intervals(1,adaptor.NbIntervals(GeomAbs_C1)+1);
+            adaptor.Intervals(intervals,GeomAbs_C1);
+            std::vector<Handle(Geom2d_Curve)> spans;
+            const auto collect=[&](const Geom2dAPI_InterCurveCurve& crossing){
+                if(!crossing.Intersector().IsDone())throw std::runtime_error("Could not intersect sketch spline");
+                for(int i=1;i<=crossing.NbPoints();++i){
+                    const auto& point=crossing.Intersector().Point(i);
+                    const double a=point.ParamOnFirst(),b=point.ParamOnSecond();
+                    if(std::abs(a-b)<=Precision::PConfusion())continue;
+                    for(double at:{a,b})if(at>first+Precision::PConfusion()&&at<last-Precision::PConfusion())cuts.push_back(at);
+                }
+            };
+            // Intersect continuous spans separately: the self-intersector can
+            // miss crossings across sharp knots in a piecewise spline.
+            for(int i=1;i<intervals.Upper();++i){
+                Handle(Geom2d_Curve) span=new Geom2d_TrimmedCurve(curve2d,intervals(i),intervals(i+1));
+                collect(Geom2dAPI_InterCurveCurve(span,1e-7));
+                for(const auto& previous:spans)collect(Geom2dAPI_InterCurveCurve(span,previous,1e-7));
+                spans.push_back(span);
+            }
+            // Keep corners explicit in the resulting faces too, so integration
+            // of low-degree spline boundaries does not straddle a sharp knot.
+            if(cuts.size()>2)for(int i=2;i<intervals.Upper();++i)cuts.push_back(intervals(i));
+        }
+        std::sort(cuts.begin(),cuts.end());
+        cuts.erase(std::unique(cuts.begin(),cuts.end(),[](double a,double b){return std::abs(a-b)<=Precision::PConfusion();}),cuts.end());
+        for(size_t i=1;i<cuts.size();++i){
+            auto piece=edge;
+            if(cuts.size()>2){
+                piece=BRepBuilderAPI_MakeEdge(curve,cuts[i-1],cuts[i]).Edge();
+                piece.Orientation(edge.Orientation());
+            }
+            pieces.push_back(piece);arguments.Append(piece);piece_sources.push_back(source);
+            // Parameter order is invariant under affine edits; retain legacy
+            // signatures for curves that did not need self-intersection cuts.
+            piece_fragments.push_back(cuts.size()>2?i:0);
+        }
+    }
     BOPAlgo_Builder split;
     split.SetArguments(arguments);split.SetFuzzyValue(1e-7);split.SetNonDestructive(true);
     TopTools_IndexedMapOfShape edges;
-    if(count>1){split.Perform();if(split.HasErrors())throw std::runtime_error("Could not intersect sketch curves");TopExp::MapShapes(split.Shape(),TopAbs_EDGE,edges);}
-    else edges.Add(original[0]);
+    if(pieces.size()>1){split.Perform();if(split.HasErrors())throw std::runtime_error("Could not intersect sketch curves");TopExp::MapShapes(split.Shape(),TopAbs_EDGE,edges);}
+    else edges.Add(pieces[0]);
     timing.mark("intersect");
     std::vector<size_t> sources(edges.Extent(),static_cast<size_t>(-1));
-    for(size_t i=0;i<count;++i){
-        const auto mark=[&](const TopoDS_Shape& e){int index=edges.FindIndex(e);if(index&&sources[index-1]==static_cast<size_t>(-1))sources[index-1]=i;};
-        mark(original[i]);if(count>1)for(const auto& e:split.Modified(original[i]))mark(e);
+    std::vector<size_t> fragments(edges.Extent(),0),segments(edges.Extent(),0);
+    for(size_t i=0;i<pieces.size();++i){
+        std::vector<int> descendants;
+        const auto collect=[&](const TopoDS_Shape& e){int index=edges.FindIndex(e);if(index&&sources[index-1]==static_cast<size_t>(-1))descendants.push_back(index);};
+        collect(pieces[i]);if(pieces.size()>1)for(const auto& e:split.Modified(pieces[i]))collect(e);
+        std::sort(descendants.begin(),descendants.end());
+        descendants.erase(std::unique(descendants.begin(),descendants.end()),descendants.end());
+        // Boolean splits retain the source curve's parameterization. Its ordered
+        // intervals distinguish regions bounded by different arcs of the same curves.
+        const auto range=[&](int index){double first,last;BRep_Tool::Curve(TopoDS::Edge(edges(index)),first,last);return std::make_pair(first,last);};
+        std::sort(descendants.begin(),descendants.end(),[&](int a,int b){return range(a)<range(b);});
+        for(size_t j=0;j<descendants.size();++j){const auto index=descendants[j]-1;sources[index]=piece_sources[i];fragments[index]=piece_fragments[i];segments[index]=j+1;}
     }
     NCollection_List<TopoDS_Shape> oriented;
     for(const auto& item:edges){auto edge=TopoDS::Edge(item);BRepLib::BuildPCurveForEdgeOnPlane(edge,plane);oriented.Append(edge.Oriented(TopAbs_FORWARD));oriented.Append(edge.Oriented(TopAbs_REVERSED));}
@@ -166,10 +231,10 @@ static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Ed
         GProp_GProps properties;BRepGProp::SurfaceProperties(face,properties);
         if(!std::isfinite(properties.Mass())||properties.Mass()<1e-12||properties.Mass()>1e90)continue;
         TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(face,TopAbs_EDGE,boundary);
-        std::vector<size_t> source;std::vector<int32_t> orientation;
-        for(const auto& edge:boundary){const auto index=edges.FindIndex(edge);if(!index||sources[index-1]==static_cast<size_t>(-1))throw std::runtime_error("Lost sketch boundary source");source.push_back(sources[index-1]);orientation.push_back(edge.Orientation()==TopAbs_REVERSED?-1:1);}
+        std::vector<size_t> source,fragment,segment;std::vector<int32_t> orientation;
+        for(const auto& edge:boundary){const auto index=edges.FindIndex(edge);if(!index||sources[index-1]==static_cast<size_t>(-1))throw std::runtime_error("Lost sketch boundary source");source.push_back(sources[index-1]);fragment.push_back(fragments[index-1]);segment.push_back(segments[index-1]);orientation.push_back(edge.Orientation()==TopAbs_REVERSED?-1:1);}
         auto shape=std::make_unique<PamatShape>();shape->value=face;shape->named_faces.resize(1);shape->named_faces[0].Add(face);shape->index_faces();
-        sink(context,shape.release(),source.data(),orientation.data(),source.size());
+        sink(context,shape.release(),source.data(),fragment.data(),segment.data(),orientation.data(),source.size());
     }
     timing.mark("profiles");
 }
@@ -255,6 +320,92 @@ extern "C" int pamat_sketch_curve_proxy(const double* frame,const PamatSketchCur
     return checked([&]{auto edges=make_sketch_edges(frame,curve,1,data);BRepAdaptor_Curve adaptor(edges[0]);
         GCPnts_QuasiUniformDeflection sampling(adaptor,0.01);if(!sampling.IsDone())throw std::runtime_error("Could not sample sketch curve");
         std::vector<double> points;for(int i=1;i<=sampling.NbPoints();++i){auto p=sampling.Value(i);points.insert(points.end(),{p.X(),p.Y(),p.Z()});}sink(context,points.data(),points.size()/3);
+    },error,error_size);
+}
+
+// The curve encoding already supplies exact conics and rational/fit splines.
+// Work in sketch coordinates so the returned poses are independent of support plane.
+extern "C" int pamat_sketch_path(const PamatSketchCurve* curves,size_t count,const double* data,
+    bool reverse,bool tangent,const double* distances,size_t samples,double* poses,double* length,
+    bool* closed,char* error,size_t error_size) {
+    return checked([&] {
+        const double frame[]={0,0,0,1,0,0,0,1,0,0,0,1};
+        const auto edges=make_sketch_edges(frame,curves,count,data);
+        if(edges.empty())throw std::invalid_argument("Select a connected path");
+        constexpr double tolerance=1e-7;
+        std::vector<gp_Pnt> vertices;
+        std::vector<std::pair<size_t,size_t>> ends;
+        std::vector<double> lengths;
+        const auto vertex=[&](const gp_Pnt& p) {
+            for(size_t i=0;i<vertices.size();++i)if(vertices[i].Distance(p)<=tolerance)return i;
+            vertices.push_back(p);return vertices.size()-1;
+        };
+        for(const auto& edge:edges) {
+            BRepAdaptor_Curve c(edge);
+            auto a=c.Value(c.FirstParameter()),b=c.Value(c.LastParameter());
+            if(edge.Orientation()==TopAbs_REVERSED)std::swap(a,b);
+            ends.emplace_back(vertex(a),vertex(b));
+            const double size=GCPnts_AbscissaPoint::Length(c,tolerance);
+            if(!std::isfinite(size)||size<=tolerance)throw std::invalid_argument("Path curves must have positive length");
+            lengths.push_back(size);
+        }
+        std::vector<std::vector<size_t>> incident(vertices.size());
+        for(size_t i=0;i<ends.size();++i){incident[ends[i].first].push_back(i);incident[ends[i].second].push_back(i);}
+        std::vector<size_t> terminals;
+        for(size_t i=0;i<incident.size();++i) {
+            if(incident[i].size()>2)throw std::invalid_argument("Path branches are not supported");
+            if(incident[i].size()==1)terminals.push_back(i);
+        }
+        if(!terminals.empty()&&terminals.size()!=2)throw std::invalid_argument("Path must be connected");
+        *closed=terminals.empty();
+        size_t cursor=*closed?ends[0].first:terminals[0];
+        std::vector<bool> used(count,false);
+        std::vector<std::pair<size_t,bool>> ordered;
+        for(size_t n=0;n<count;++n) {
+            size_t edge=count;
+            for(auto candidate:incident[cursor])if(!used[candidate]){edge=candidate;break;}
+            if(edge==count)throw std::invalid_argument("Path must be connected");
+            const bool backwards=ends[edge].first!=cursor;
+            ordered.emplace_back(edge,backwards);used[edge]=true;
+            cursor=backwards?ends[edge].first:ends[edge].second;
+        }
+        bool firstBackwards=false;
+        for(const auto& segment:ordered)if(segment.first==0)firstBackwards=segment.second;
+        if((!*closed&&firstBackwards)!=reverse) {
+            std::reverse(ordered.begin(),ordered.end());
+            for(auto& segment:ordered)segment.second=!segment.second;
+        }
+        *length=0;for(double size:lengths)*length+=size;
+        for(size_t i=0;i<samples;++i) {
+            if(!std::isfinite(distances[i])||distances[i]<0||distances[i]>*length+tolerance)
+                throw std::invalid_argument("Pattern distance exceeds the path length");
+            double remaining=std::min(distances[i],*length);
+            if(*closed&&std::abs(remaining-*length)<=tolerance)remaining=0;
+            size_t segment=0;
+            while(segment+1<ordered.size()&&remaining>=lengths[ordered[segment].first]-tolerance) {
+                remaining=std::max(0.,remaining-lengths[ordered[segment].first]);++segment;
+            }
+            const auto [index,backwards]=ordered[segment];
+            BRepAdaptor_Curve c(edges[index]);
+            const bool decreasing=backwards!=(edges[index].Orientation()==TopAbs_REVERSED);
+            const double start=decreasing?c.LastParameter():c.FirstParameter();
+            const double end=decreasing?c.FirstParameter():c.LastParameter();
+            double parameter=start;
+            if(remaining>=lengths[index]-tolerance)parameter=end;
+            else if(remaining>tolerance) {
+                GCPnts_AbscissaPoint point(tolerance,c,decreasing?-remaining:remaining,start);
+                if(!point.IsDone())throw std::runtime_error("Could not evaluate path distance");
+                parameter=point.Parameter();
+            }
+            gp_Pnt p=c.Value(parameter);double angle=0;
+            if(tangent) {
+                gp_Vec direction;c.D1(parameter,p,direction);
+                if(direction.Magnitude()<=1e-12)throw std::invalid_argument("Path tangent is undefined; use Keep orientation");
+                if(decreasing)direction.Reverse();
+                angle=std::atan2(direction.Y(),direction.X());
+            }
+            poses[3*i]=p.X();poses[3*i+1]=p.Y();poses[3*i+2]=angle;
+        }
     },error,error_size);
 }
 
@@ -398,7 +549,7 @@ extern "C" int pamat_sketch_modify(const double* frame,const PamatSketchCurve* c
                 std::vector<TopoDS_Edge> selected;for(size_t i:group)selected.push_back(edges[i]);
                 SketchTiming timing("normalize",selected.size());
                 struct Cells{std::vector<std::unique_ptr<PamatShape>> faces;};Cells cells;
-                const auto receive=[](void* c,PamatShape* face,const size_t*,const int32_t*,size_t){static_cast<Cells*>(c)->faces.emplace_back(face);};
+                const auto receive=[](void* c,PamatShape* face,const size_t*,const size_t*,const size_t*,const int32_t*,size_t){static_cast<Cells*>(c)->faces.emplace_back(face);};
                 build_sketch_regions(frame,selected,receive,&cells);
                 timing.mark("regions");
                 std::vector<std::pair<gp_Pnt,gp_Pnt>> segments;
@@ -421,5 +572,92 @@ extern "C" int pamat_sketch_modify(const double* frame,const PamatSketchCurve* c
                 ShapeUpgrade_UnifySameDomain unified(result,true,true,false);unified.Build();emit(unified.Shape(),count);timing.mark("emit");
             }
         }else throw std::invalid_argument("Unknown sketch edit");
+    },error,error_size);
+}
+
+extern "C" int pamat_revolve_validate_curves(const double* frame,const PamatSketchCurve* curves,size_t count,
+    const double* data,const uint8_t* selected,const PamatShape* const* profiles,size_t profile_count,
+    char* error,size_t error_size) {
+    return checked([&]{
+        const auto edges=make_sketch_edges(frame,curves,count,data);
+        const auto plane=BRepBuilderAPI_MakeFace(gp_Pln(gp_Ax3(gp_Pnt(frame[0],frame[1],frame[2]),gp_Dir(frame[9],frame[10],frame[11]),gp_Dir(frame[3],frame[4],frame[5])))).Face();
+        const auto trimmed_curve=[](const TopoDS_Edge& edge,const TopoDS_Face& face)->Handle(Geom2d_Curve) {
+            double first,last;auto curve=BRep_Tool::CurveOnSurface(edge,face,first,last);
+            if(curve.IsNull())throw std::invalid_argument("Could not validate revolve contour");
+            return new Geom2d_TrimmedCurve(curve,first,last);
+        };
+        const auto validate=[](const std::vector<Handle(Geom2d_Curve)>& contour) {
+            for(size_t index=0;index<contour.size();++index){
+                const auto& trimmed=contour[index];
+                const double first=trimmed->FirstParameter(),last=trimmed->LastParameter();
+                Geom2dAPI_InterCurveCurve self(trimmed,1e-7);
+                if(self.NbSegments())throw std::invalid_argument("Self-crossing profiles are not supported by Revolve");
+                for(int i=1;i<=self.NbPoints();++i){
+                    const auto& point=self.Intersector().Point(i);
+                    const auto at=[&](double value,double end){return std::abs(value-end)<=Precision::PConfusion();};
+                    // A closed spline's start/end seam is one vertex, not a crossing.
+                    const bool seam=trimmed->Value(first).Distance(trimmed->Value(last))<=1e-7&&
+                        ((at(point.ParamOnFirst(),first)&&at(point.ParamOnSecond(),last))||
+                         (at(point.ParamOnFirst(),last)&&at(point.ParamOnSecond(),first)));
+                    if(!seam)throw std::invalid_argument("Self-crossing profiles are not supported by Revolve");
+                }
+                for(size_t prior=0;prior<index;++prior){
+                    const auto& previous=contour[prior];
+                    Geom2dAPI_InterCurveCurve crossing(trimmed,previous,1e-7);
+                    if(crossing.NbSegments())throw std::invalid_argument("Overlapping profile curves are not supported by Revolve");
+                    for(int i=1;i<=crossing.NbPoints();++i){auto p=crossing.Point(i);
+                        auto endpoint=[&](const Handle(Geom2d_Curve)& c){return p.Distance(c->Value(c->FirstParameter()))<=1e-7||p.Distance(c->Value(c->LastParameter()))<=1e-7;};
+                        if(!endpoint(trimmed)||!endpoint(previous))throw std::invalid_argument("Self-crossing profiles are not supported by Revolve");
+                    }
+                }
+            }
+        };
+
+        // Region boundaries already contain the intersection vertices. Source
+        // extensions outside those trimmed edges do not belong to the profile.
+        for(size_t i=0;i<profile_count;++i){
+            if(!profiles[i]||profiles[i]->value.ShapeType()!=TopAbs_FACE||!BRepCheck_Analyzer(profiles[i]->value).IsValid())
+                throw std::invalid_argument("Revolve needs a valid closed planar profile");
+            const auto face=TopoDS::Face(profiles[i]->value);
+            TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(face,TopAbs_EDGE,boundary);
+            std::vector<Handle(Geom2d_Curve)> contour;
+            for(const auto& edge:boundary)contour.push_back(trimmed_curve(TopoDS::Edge(edge),face));
+            validate(contour);
+        }
+
+        // Keep the source-contour guard: splitting a bow-tie into faces must not
+        // silently repair it. Match only original endpoints, not intersections.
+        std::vector<Handle(Geom2d_Curve)> curves2d;
+        std::vector<gp_Pnt2d> vertices;
+        std::vector<std::pair<size_t,size_t>> ends;
+        const auto vertex=[&](const gp_Pnt2d& p){
+            for(size_t i=0;i<vertices.size();++i)if(vertices[i].Distance(p)<=1e-7)return i;
+            vertices.push_back(p);return vertices.size()-1;
+        };
+        for(size_t i=0;i<edges.size();++i){
+            auto curve=trimmed_curve(edges[i],plane);
+            if(selected[i])validate({curve});
+            ends.emplace_back(vertex(curve->Value(curve->FirstParameter())),vertex(curve->Value(curve->LastParameter())));
+            curves2d.push_back(curve);
+        }
+        std::vector<std::vector<size_t>> incident(vertices.size());
+        for(size_t i=0;i<ends.size();++i){incident[ends[i].first].push_back(i);incident[ends[i].second].push_back(i);}
+        std::vector<bool> visited(edges.size(),false);
+        const auto walk=[&](size_t start,size_t edge){
+            std::vector<Handle(Geom2d_Curve)> contour;
+            bool relevant=false;size_t cursor=start;
+            while(!visited[edge]){
+                visited[edge]=true;relevant=relevant||selected[edge];contour.push_back(curves2d[edge]);
+                cursor=ends[edge].first==cursor?ends[edge].second:ends[edge].first;
+                if(cursor==start){if(relevant)validate(contour);return;}
+                if(incident[cursor].size()!=2)return;
+                edge=incident[cursor][0]==edge?incident[cursor][1]:incident[cursor][0];
+            }
+        };
+        // Start at junctions so an attached open divider does not break an
+        // otherwise closed contour. Remaining edges form standalone cycles.
+        for(size_t v=0;v<incident.size();++v)if(incident[v].size()!=2)
+            for(auto edge:incident[v])if(!visited[edge])walk(v,edge);
+        for(size_t edge=0;edge<edges.size();++edge)if(!visited[edge])walk(ends[edge].first,edge);
     },error,error_size);
 }

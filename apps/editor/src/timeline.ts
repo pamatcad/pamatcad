@@ -2,7 +2,8 @@ import type { TimelineEntry, TimelineStatus, BranchInfo, TimelineAction, Timelin
 import sketchIcon from "./icons/sketch.svg?raw";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import branchIcon from "./icons/branch.svg?raw";
-export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, branch: branchIcon };
+import revolveIcon from "./icons/revolve.svg?raw";
+export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, branch: branchIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     seek(after: number): void;
@@ -245,7 +246,7 @@ export function initTimeline(actions: Actions) {
         b.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
         b.querySelector("svg")?.removeAttribute("aria-labelledby");
         b.querySelector("svg")?.setAttribute("aria-hidden", "true");
-        const base = entry.type === "branch" ? (status?.branches.find(br => br.id === entry.id)?.name ?? "Branch") : `${entry.type === "sketch" ? "Sketch" : "Extrude"} ${index}`;
+        const base = entry.type === "branch" ? (status?.branches.find(br => br.id === entry.id)?.name ?? "Branch") : `${entry.type === "sketch" ? "Sketch" : entry.type === "revolve" ? "Revolve" : "Extrude"} ${index}`;
         const name = status?.metadata[entry.id]?.name ?? base;
         b.dataset.tooltip = `${name} · ${entry.id}${active ? " · Right-click for actions" : " · Activate branch to edit"}`;
         b.setAttribute("aria-label", `${name} timeline feature`);
@@ -321,7 +322,7 @@ export function initTimeline(actions: Actions) {
                 notice.append(fix);
             }
         }
-        const counts = { sketch: 0, extrude: 0, branch: 0 };
+        const counts = { sketch: 0, extrude: 0, revolve: 0, branch: 0 };
         list.replaceChildren(...entries.map((entry, i) => { const li = document.createElement("li"); li.dataset.feature = entry.id; li.classList.toggle("timeline-future", i >= (status?.cursor ?? entries.length)); const c = document.createElement("button"); boundary(c, i); li.append(c, iconButton(entry, branch, ++counts[entry.type], true)); return li; }));
         boundary(end, entries.length);
         drop(end, null);
@@ -340,7 +341,7 @@ export function initTimeline(actions: Actions) {
                 lane.append(label);
                 const icons = document.createElement("div");
                 icons.className = "timeline-lane-icons";
-                const numbers = { sketch: 0, extrude: 0, branch: 0 };
+                const numbers = { sketch: 0, extrude: 0, revolve: 0, branch: 0 };
                 for (const e of other.entries) {
                     const slot = document.createElement("span");
                     slot.append(iconButton(e, other, ++numbers[e.type], false));

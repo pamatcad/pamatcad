@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export async function testSketchPatterns(page) {
+  await page.getByText("File",{exact:true}).click();await page.locator("#menu-new").click();
+  await page.waitForFunction(() => document.querySelector("#new-sketch") && !document.querySelector("#new-sketch").disabled);
+  await page.evaluate(async () => {
+    const { SketchTool } = await import("/src/tools/sketch.ts"), start = SketchTool.prototype.start;
+    const lifetime=new AbortController();
+    window.patternCheck = { events: [], restore: () => { SketchTool.prototype.start = start; lifetime.abort(); } };
+    document.querySelector("#model-canvas").addEventListener("dblclick",e=> { const t=window.patternCheck.tool;window.patternCheck.events.push({picks:t.viewport.sketchPicks(e),blocking:t.blocking,pending:t.pending,tool:t.tool}); },{capture:true,signal:lifetime.signal});
+    SketchTool.prototype.start = function (...args) { window.patternCheck.tool = this; return start.apply(this, args); };
+  });
+  const idle = () => page.waitForFunction(() => { const t = window.patternCheck.tool; return t?.state && !t.pending && !t.updateRunning && !t.previewQueued && !t.creating && !t.viewport.renderPending; });
+  const screen = xy => page.evaluate(xy => {
+    const t = window.patternCheck.tool, v = t.viewport, f = t.state.frame, r = document.querySelector("#model-canvas").getBoundingClientRect(); v.renderFrame();
+    const p = v.camera.position.clone().fromArray(f.origin).addScaledVector(v.camera.position.clone().fromArray(f.u), xy[0]).addScaledVector(v.camera.position.clone().fromArray(f.v), xy[1]).project(v.camera);
+    return [r.x + (p.x + 1) * r.width / 2, r.y + (1 - p.y) * r.height / 2];
+  }, xy);
+  const click = async xy => { await page.mouse.click(...await screen(xy)); await idle(); };
+  const icon = () => page.evaluate(() => {
+    const t = window.patternCheck.tool, v = t.viewport; v.renderFrame();
+    const sprite = v.sketchDisplay.children.find(o => o.userData.pick?.kind === "pattern"), p = sprite.position.clone().project(v.camera), r = document.querySelector("#model-canvas").getBoundingClientRect();
+    return [r.x + (p.x + 1) * r.width / 2, r.y + (1 - p.y) * r.height / 2];
+  });
+  try {
+    await page.locator("#new-sketch").click();
+    await page.evaluate(async () => { const t = window.patternCheck.tool; await t.setSupport(t.scene.construction.builtin.planes.xy); }); await idle();
+    await page.evaluate(async () => {
+      const t = window.patternCheck.tool, s = t.sketch;
+      window.patternCheck.seed = await s.primitives.add("line", { from: [0,0], to: [4,0] });
+      window.patternCheck.direction = await s.primitives.add("line", { from: [-5,-5], to: [5,-5], construction: true });
+      window.patternCheck.extra = await s.primitives.add("line", { from: [0,4], to: [4,4] });
+      window.patternCheck.rectangle = await s.primitives.add("rectangle", { from: [-12,5], to: [-8,9] });
+      await t.reload();
+    }); await idle();
+    for (const tool of ["gridPattern", "circularPattern", "alongLinePattern"]) {
+      assert.equal(await page.locator(`#sketch-ribbon [data-tool="${tool}"]`).count(), 1);
+      await page.locator(`#sketch-ribbon [data-tool="${tool}"]`).click();
+      assert.ok(await page.locator("#sketch-tool-icon svg").isVisible());
+      await page.locator("#sketch-pattern-cancel").click(); await idle();
+    }
+    await click([2,0]);await page.locator('[data-tool="gridPattern"]').click();
+    assert.equal(await page.locator('[data-pattern-pick="sources"]').count(),0);
+    await page.keyboard.down("Shift");await click([2,4]);await page.keyboard.up("Shift");
+    assert.equal(await page.evaluate(()=>window.patternCheck.tool.patternControls.sources.length),2);
+    await click([2,4]);assert.equal(await page.evaluate(()=>window.patternCheck.tool.patternControls.sources.length),1);
+    await page.mouse.dblclick(...await screen([-10,5]));await idle();
+    const connected=await page.evaluate(async()=>{const t=window.patternCheck.tool,{connectedSelection}=await import("/src/tools/sketch-constraints.ts");return [[...t.selected].sort(),[...connectedSelection(t.state,window.patternCheck.rectangle.lines[0].id)].sort()];});
+    assert.deepEqual(connected[0],connected[1]);
+    await click([2,0]);
+    await page.locator('#pick-pattern-direction0').click();await click([8,0]);
+    assert.equal(await page.evaluate(()=>window.patternCheck.tool.patternControls.parameters().directions[0].axis.id),await page.evaluate(()=>window.patternCheck.tool.scene.construction.builtin.axes.x.id));
+    // The same shared selector also accepts navigator axes and sketch lines.
+    await page.locator('#pick-pattern-direction0').click();await click([0,-5]);
+    assert.equal(await page.evaluate(()=>window.patternCheck.tool.patternControls.parameters().directions[0].line.id),await page.evaluate(()=>window.patternCheck.direction.id));
+    await page.locator('#pick-pattern-direction0').click();await page.locator('#construction-tab').click();
+    const origin=page.locator('#object-list [role="treeitem"][aria-label="Origin"]');
+    if(await origin.getAttribute('aria-expanded')==='false')await origin.locator(':scope > .scene-tree-row > .tree-expand').click();
+    await page.locator('#object-list [role="treeitem"][aria-label="X axis"] .object-row').click();await idle();
+    assert.equal(await page.locator('#pick-pattern-direction0 .extrude-pick-label').textContent(),'X axis');
+    assert.equal(await page.locator("#pattern-result").textContent(), "3 new copies");
+    assert.ok(await page.locator("#apply").isDisabled(), "Finish cannot commit an unfinished pattern");
+    await page.locator("#sketch-action").click();await idle();
+    await page.locator("#sketch-pattern-cancel").click();await idle();
+    assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length), 1);
+    await click([12,0]);
+    const selected = await page.evaluate(() => { const t = window.patternCheck.tool; return { selected: [...t.selected], id: t.state.patterns[0].id, highlight: t.options.patternHighlight }; });
+    assert.deepEqual(selected.selected,[selected.id]);assert.equal(selected.highlight,undefined);
+    const before = await page.evaluate(() => window.patternCheck.tool.state.entities);
+    const out = await screen([12,0]);await page.mouse.move(...out);await page.mouse.down();await page.mouse.move(out[0]+25,out[1]+20,{steps:3});await page.mouse.up();await idle();
+    assert.deepEqual(await page.evaluate(() => window.patternCheck.tool.state.entities),before);
+    await page.mouse.dblclick(...await screen([12,0]));await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.tool),"select");
+    await page.mouse.click(...await icon());await idle();
+    const colors = await page.evaluate(async () => {
+      const t=window.patternCheck.tool, {editorTheme}=await import("/src/theme.ts");
+      const input=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.id===window.patternCheck.seed.id);
+      const output=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.kind==="patternOutput");
+      return {input:input.material.color.getHexString(),output:output.material.color.getHexString(),highlight:t.options.patternHighlight};
+    });assert.equal(colors.highlight,selected.id);assert.equal(colors.input,"d55e00");assert.equal(colors.output,"0072b2");
+    const hidden=await page.evaluate(()=>{
+      const t=window.patternCheck.tool;t.options.lines=false;t.options.points=false;t.options.constraints=false;t.display();
+      const children=t.viewport.sketchDisplay.children;
+      return {icon:children.some(o=>o.userData.pick?.kind==="pattern"),input:children.some(o=>o.isPoints&&o.userData.pick?.id===window.patternCheck.seed.points[1].id),output:children.some(o=>o.isPoints&&o.userData.pick?.kind==="patternOutput")};
+    });assert.deepEqual(hidden,{icon:true,input:true,output:true});
+    await click([14,0]);assert.deepEqual(await page.evaluate(()=>{const t=window.patternCheck.tool;return {selected:[...t.selected],highlight:t.options.patternHighlight,geometry:t.viewport.sketchDisplay.children.some(o=>o.userData.pick?.kind==="geometry"||o.userData.pick?.kind==="patternOutput")};}),{selected:[selected.id],highlight:undefined,geometry:false});
+    await page.evaluate(()=>{const t=window.patternCheck.tool;t.options.lines=true;t.options.points=true;t.options.constraints=true;t.display();});await idle();
+    await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.tool),"gridPattern",JSON.stringify(await page.evaluate(()=>window.patternCheck.events)));
+    await page.locator("#pattern-count-0-positive").fill("2");await idle();assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
+    assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
+    await page.locator("#sketch-pattern-cancel").click();await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
+    await page.mouse.dblclick(...await icon());await idle();await page.locator("#pattern-count-0-positive").fill("2");await idle();await page.locator("#sketch-action").click();await idle();
+    assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),2);
+    await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length),0);
+    await page.locator('[data-tool="circularPattern"]').click();await click([2,0]);
+    await page.locator('#pick-pattern-center').click();await click([0,0]);
+    await page.locator("#pattern-circular-mode").selectOption("partial");await page.locator("#pattern-count").fill("3");await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
+    await page.locator("#sketch-action").click();await idle();await page.locator("#sketch-pattern-cancel").click();await idle();
+    await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.locator("#pattern-circular-mode").inputValue(),"partial");
+    await page.locator("#pattern-count").fill("1");await idle();assert.ok(await page.locator("#pattern-end").isDisabled());
+    await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
+    await page.locator('[data-tool="alongLinePattern"]').click();await click([2,0]);
+    await page.locator('#pick-pattern-path').click();await click([0,-5]);
+    await page.locator("#pattern-count").fill("2");await page.locator("#pattern-distance").fill("4");await page.locator("#pattern-orientation").selectOption("tangent");await page.locator("#pattern-path-reverse").check();await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");await page.locator("#sketch-action").click();await idle();
+    const path=await page.evaluate(()=>window.patternCheck.tool.state.patterns[0].parameters);assert.equal(path.type,"alongLine");assert.equal(path.orientation,"tangent");assert.equal(path.reverse,true);
+    await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
+    // Narrow panels retain all controls without horizontal scrolling.
+    await page.setViewportSize({width:1280,height:840});
+    await page.locator('[data-tool="gridPattern"]').click();await click([2,0]);
+    await page.locator("#pattern-dimensions").selectOption("2");
+    for(const [i,axis] of [[0,"X"],[1,"Y"]]){
+      await page.locator(`#pick-pattern-direction${i}`).click();
+      await page.locator(`#object-list [role="treeitem"][aria-label="${axis} axis"] .object-row`).click();await idle();
+      await page.locator(`#pattern-side-${i}`).selectOption("twoSided");
+      for(const side of ["positive","negative"])await page.locator(`#pattern-count-${i}-${side}`).fill("1");
+    }
+    await page.evaluate(()=>window.patternCheck.tool.scene.parameters.add({name:"pattern_pitch",unit:"mm",formula:"20"}));
+    const spacing=page.locator('#pattern-length-1-negative');await spacing.fill('pattern_pitch / 2');await idle();await spacing.press('Enter');await idle();
+    assert.equal(await page.locator('#pattern-result').textContent(),'8 new copies');
+    await spacing.focus();assert.equal(await spacing.inputValue(),'pattern_pitch / 2');
+    assert.ok(await page.locator("#sketch-pattern-controls").evaluate(e => e.scrollWidth <= e.clientWidth));
+    assert.ok(await page.locator('#sketch-pattern-controls').evaluate(e=>[...e.querySelectorAll('textarea')].filter(f=>f.getClientRects().length).every(f=>{const a=f.getBoundingClientRect(),b=f.parentElement.getBoundingClientRect();return a.left>=b.left&&a.right<=b.right+.5&&a.height>=30;})));
+    const actions=await page.locator('#sketch-pattern-actions').evaluate(e=>{const r=e.getBoundingClientRect();return {visible:r.top>=0&&r.bottom<=innerHeight,buttons:[...e.querySelectorAll('button')].map(b=>({h:b.getBoundingClientRect().height,border:getComputedStyle(b).borderTopStyle}))};});
+    assert.equal(actions.visible,true);assert.ok(actions.buttons.every(b=>b.h>=32&&b.border==='solid'));
+    await page.locator('#pattern-direction-0').scrollIntoViewIfNeeded();
+    if(process.env.PAMATCAD_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_SCREENSHOT.replace('.png','-first.png')});
+    await spacing.scrollIntoViewIfNeeded();
+    if(process.env.PAMATCAD_SCREENSHOT) await page.screenshot({path:process.env.PAMATCAD_SCREENSHOT});
+    await page.locator("#sketch-pattern-cancel").click();await idle();
+    console.log("Sketch pattern panels, previews, icon-only editing, ownership, distinct highlights and deletion passed");
+  } finally { await page.evaluate(() => window.patternCheck.restore()); }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const require = createRequire(new URL("../../apps/editor/package.json", import.meta.url));
+  const { createServer } = await import(require.resolve("vite")), { chromium } = await import("playwright-core");
+  const server = await createServer({ root: resolve("apps/editor"), configFile: resolve("apps/editor/vite.config.ts"), mode: "web", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, logLevel: "error" });
+  await server.listen(); let browser;
+  try {
+    browser = await chromium.launch({ channel: process.env.CHROME_BIN ? undefined : "chrome", executablePath: process.env.CHROME_BIN, args: ["--enable-unsafe-swiftshader"] });
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    await page.goto(server.resolvedUrls.local[0]);await testSketchPatterns(page);assert.deepEqual(errors,[]);
+  } finally { await browser?.close(); await server.close(); }
+}

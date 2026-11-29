@@ -130,9 +130,13 @@ export async function testSketchDimensions(page) {
       return { dimension: t.state.dimensions[0], entities: t.state.entities, revision: String(t.state.revision), updates: window.dimensionCheck.annotations.length };
     });
     await page.mouse.dblclick(...await screen(after.position));
-    assert.equal(await formula.inputValue(), "12.3457 mm");
+    assert.equal(await formula.inputValue(), "12.345678901 mm", "Focus restores the full source");
+    await formula.evaluate(input => input.blur());
+    await page.waitForFunction(() => document.querySelector(".sketch-dimension-input").value === "12.3457 mm");
+    await formula.focus();
+    assert.equal(await formula.inputValue(), "12.345678901 mm");
     const fieldStyle = await formula.evaluate(input => ({ height: input.getBoundingClientRect().height, width: input.getBoundingClientRect().width, fontSize: getComputedStyle(input).fontSize, outline: getComputedStyle(input).outlineStyle, color: getComputedStyle(input).color }));
-    assert.equal(fieldStyle.height, 24); assert.ok(fieldStyle.width < 120); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
+    assert.equal(fieldStyle.height, 24); assert.ok(fieldStyle.width < 240); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
     assert.equal(await page.locator(".sketch-popup").count(), 0, "Dimension editing has no popup shell");
     await idle();
     bounds = await formula.boundingBox();
@@ -144,7 +148,7 @@ export async function testSketchDimensions(page) {
     const transformed = await formula.boundingBox();
     assert.notEqual(transformed.x, bounds.x, "Dimension input follows view movement");
     near([transformed.x + transformed.width / 2, transformed.y + transformed.height / 2], await screen(after.position), 1);
-    assert.equal(await formula.inputValue(), "12.3457 mm");
+    assert.equal(await formula.inputValue(), "12.345678901 mm");
     await page.evaluate(view => window.dimensionCheck.viewport.restoreView(view), view); await idle();
     await page.screenshot({ path: "/private/tmp/pamatcad-dimension-edit.png" });
     await formula.press("Enter"); await idle();
@@ -153,6 +157,9 @@ export async function testSketchDimensions(page) {
       return { dimension: t.state.dimensions[0], entities: t.state.entities, revision: String(t.state.revision), updates: window.dimensionCheck.annotations.length };
     });
     assert.deepEqual(unchanged, precise, "Accepting a rounded field must not update the formula or geometry");
+    await page.mouse.dblclick(...await screen(after.position));
+    await formula.fill(""); await formula.press("Escape"); await idle();
+    assert.equal(await page.locator("#sketch-error").textContent(), "", "Cancelling an empty formula does not leave a stale validation error");
     await page.mouse.dblclick(...await screen(after.position));
     await formula.fill("99 mm"); await formula.press("Escape"); await idle();
     assert.equal(await formula.count(), 0);

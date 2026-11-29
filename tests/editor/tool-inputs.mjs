@@ -15,6 +15,7 @@ import { testSketchDimensions } from "./sketch-dimensions.mjs";
 import { testSketchAppearance, testConstraintMarkers, testConstraintRelations } from "./sketch-appearance.mjs";
 import { testSketchPanel } from "./sketch-panel.mjs";
 import { testSketchModes } from "./sketch-modes.mjs";
+import { testSketchPatterns } from "./sketch-patterns.mjs";
 import { testSketchText } from "./sketch-text.mjs";
 import { testSketchSplines, testSplineCurveDragging } from "./sketch-splines.mjs";
 
@@ -23,7 +24,7 @@ const { createServer } = await import(require.resolve("vite"));
 
 export async function testToolInputs(browser) {
   const server = await createServer({ root: resolve("apps/editor"), configFile: resolve("apps/editor/vite.config.ts"),
-    mode: "web", server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+    mode: "web", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, logLevel: "error" });
   const page = await browser.newPage();
   try {
     await server.listen();
@@ -68,6 +69,7 @@ export async function testToolInputs(browser) {
     assert.ok(Math.abs(result.degrees - 5) < 1e-10);
     assert.deepEqual(result.steps, [2, 0.02, 25.4 / 8, 25.4 / 16, 25.4 * 2.5]);
     console.log("Formula fields: inch/radian evaluation, explicit-unit drag values, selection, and scale-dependent snapping passed");
+    await testFormulaConsistency(page);
     await testTimeline(page);
     await testTimelineEditing(page);
     await testBranches(page);
@@ -93,5 +95,66 @@ export async function testToolInputs(browser) {
     await testConstraintRelations(page);
     await testSketchModes(page);
     await testSketchText(page);
+    await testSketchPatterns(page);
   } finally { await page.close(); await server.close(); }
+}
+
+export async function testFormulaConsistency(page) {
+  const result = await page.evaluate(async sdk => {
+    const { Core } = await import(sdk);
+    const { editorTransport } = await import("/src/runtime/transport.ts");
+    const { FormulaInput } = await import("/src/formula-input.ts");
+    const core = new Core(editorTransport(() => {}));
+    const scene = await core.scene.create("Shared formula fields");
+    const container = document.createElement("div");
+    container.style.cssText = "position:fixed;top:0;left:0;z-index:10000;background:white";
+    document.body.append(container);
+    const input = document.createElement("textarea"), mirror = document.createElement("textarea");
+    input.id = "consistency-formula"; container.append(input, mirror);
+    const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+    const line = await sketch.primitives.add("line", { from: [0, 0], to: [10, 0] });
+    await sketch.dimensions.add("length", { line: line.curves[0], name: "width", value: 10, mode: "driving" });
+    input.value = "dimension[width] / 3";
+    const field = new FormulaInput(input, "length", scene, () => {}, { sketch: () => sketch });
+    try {
+      await field.evaluate();
+      const unfocused = input.value;
+      input.focus(); const focused = input.value;
+      field.bind(mirror, () => {});
+      const mirrored = mirror.value;
+      mirror.focus(); const mirrorSource = mirror.value;
+      mirror.value = "2 deg"; mirror.dispatchEvent(new Event("input", { bubbles: true }));
+      await field.evaluate().catch(() => {});
+      const errors = [input, mirror].map(el => el.getAttribute("aria-invalid"));
+      mirror.value = "1 mm / 3"; mirror.dispatchEvent(new Event("input", { bubbles: true }));
+      await field.evaluate(); mirror.blur();
+      const corrected = { input: input.value, mirror: mirror.value, value: field.value, expression: field.expression };
+      const root = document.documentElement, shadow = root.style.getPropertyValue("--shadow"), opacity = root.style.getPropertyValue("--backdrop-opacity");
+      const standard = document.createElement("dialog"); document.body.append(standard);
+      let dialogs;
+      try {
+        root.style.setProperty("--shadow", "#ff0000"); root.style.setProperty("--backdrop-opacity", "0.9");
+        const timeline = document.createElement("dialog"); timeline.className = "timeline-dialog"; document.body.append(timeline);
+        dialogs = [standard, document.querySelector("#parameters-dialog"), document.querySelector("#scene-inspector"), timeline]
+          .map(el => ({ backdrop: getComputedStyle(el, "::backdrop").backgroundColor, radius: getComputedStyle(el).borderRadius }));
+        timeline.remove();
+      } finally {
+        standard.remove();
+        if (shadow) root.style.setProperty("--shadow", shadow); else root.style.removeProperty("--shadow");
+        if (opacity) root.style.setProperty("--backdrop-opacity", opacity); else root.style.removeProperty("--backdrop-opacity");
+      }
+      return { unfocused, focused, mirrored, mirrorSource, errors, corrected, dialogs };
+    } finally { field.invalidate(); container.remove(); await scene.close(); core.close(); }
+  }, "/@fs" + resolve("sdk/javascript/dist/index.js"));
+  assert.equal(result.unfocused, "3.3333 mm");
+  assert.equal(result.focused, "dimension[width] / 3");
+  assert.equal(result.mirrored, "3.3333 mm");
+  assert.equal(result.mirrorSource, result.focused);
+  assert.deepEqual(result.errors, ["true", "true"]);
+  assert.equal(result.corrected.input, "0.3333 mm");
+  assert.equal(result.corrected.mirror, result.corrected.input);
+  assert.equal(result.corrected.expression, "1 mm / 3");
+  assert.ok(Math.abs(result.corrected.value - 1 / 3) < 1e-12);
+  for (const dialog of result.dialogs) assert.deepEqual(dialog, result.dialogs[0]);
+  console.log("Shared formula fields: local references, focus/blur, full precision, mirrored errors and themed dialogs passed");
 }

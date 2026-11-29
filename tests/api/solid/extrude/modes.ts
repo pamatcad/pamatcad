@@ -7,7 +7,9 @@ import { Core, CoreError, WebSocketTransport, type Transport, type Method, type 
 import { startCore } from "../../../support/core.js";
 import { circle, near, rectangle, volume } from "../../../support/extrude.js";
 
-test("Auto detects material and face contact; Intersect retains the union of overlaps, repeatably", async t => {
+test("Auto detects material and face contact; Intersect retains the union of overlaps, repeatably", {
+  skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" ? "Requires native CLI command replay" : false,
+}, async t => {
   const commands: { jsonrpc: "2.0"; id: number; method: Method; params: Parameters<Method> }[] = [];
   const responses: unknown[] = [];
   const { url } = await startCore(t, "extrude-modes-replay");

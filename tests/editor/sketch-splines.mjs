@@ -18,11 +18,14 @@ export async function testSketchSplines(page) {
     const p=v.camera.position.clone().fromArray(f.origin).addScaledVector(v.camera.position.clone().fromArray(f.u),xy[0]).addScaledVector(v.camera.position.clone().fromArray(f.v),xy[1]).project(v.camera);
     return [r.x+(p.x+1)*r.width/2,r.y+(1-p.y)*r.height/2];
   },xy);
-  const click=async xy=>{await page.mouse.click(...await screen(xy));await idle();};
+  const click=async xy=>{const p=await screen(xy);assert.equal(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.id,p),"model-canvas",`Canvas target ${xy}`);await page.mouse.click(...p);await idle();};
   const choose=async(mode="Fit points")=>{await page.keyboard.press("Escape");await idle();await page.locator('[data-tool="spline"]').click();await page.getByRole("button",{name:mode,exact:true}).click();await idle();};
   const finish=async()=>{await page.locator("#model-canvas").press("Enter");await idle();};
   try {
-    await idle(); await choose(); assert.equal(await page.getByLabel("Closed",{exact:true}).count(),0);
+    await idle();
+    // Keep the spline fixtures clear of the floating ribbon and navigator.
+    await page.evaluate(()=>{window.splineCheck.viewport.span=90;window.splineCheck.viewport.resize();});
+    await choose(); assert.equal(await page.getByLabel("Closed",{exact:true}).count(),0);
     await click([-28,-12]);await click([-18,0]);await click([-8,-12]);await finish();
     let s=await state();assert.equal(s.splines.length,1);const first=s.splines[0],node=first.fitPoints[1];
     assert.equal(first.envelope.length,4);assert.equal(node.mode,"aligned");

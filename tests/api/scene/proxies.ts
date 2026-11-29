@@ -90,7 +90,9 @@ test("cylinder triangles and polylines resolve to actual faces and edges", async
   }
 });
 
-test("explicit preview proxy lookup is session-scoped and expires on replacement, cancel and commit", async (t) => {
+test("explicit preview proxy lookup is session-scoped and expires on replacement, cancel and commit", {
+  skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" ? "Requires native WebSocket sessions" : false,
+}, async (t) => {
   const { core, scene, url } = await startCore(t, "preview-overlay");
   const { profile } = await rectangle(scene);
   const foreign = await WebSocketTransport.connect(url);

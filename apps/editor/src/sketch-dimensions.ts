@@ -2,13 +2,6 @@ import type { DimensionKind, DimensionParameters, SketchDimension, SketchEntityR
 import { pointOf, distance } from "./tools/sketch-geometry";
 import type { Point } from "./viewport";
 
-/** Round numeric presentation only; expressions and stored values retain their precision. */
-export function formatDimension(value: number | string): string {
-  if (typeof value === "number") return String(Number(value.toFixed(4)));
-  const literal = value.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(\s*(?:mm|cm|m|in|deg|rad))?$/i);
-  return literal ? formatDimension(Number(literal[1])) + (literal[2] ?? "") : value;
-}
-
 const add = (a: Point, b: Point): Point => [a[0] + b[0], a[1] + b[1]];
 const sub = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
 const mul = (a: Point, n: number): Point => [a[0] * n, a[1] * n];

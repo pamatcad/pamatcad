@@ -36,7 +36,7 @@ function spec(file) {
 for (const file of globSync("**/spec.md", { cwd: commandDir }).sort()) {
   const parts = dirname(file).split(sep);
   const id = parts.join(".");
-  if (!model.byId.has("command/" + id)) throw new Error("Unknown command " + id);
+  if (!model.byId.has("command/" + id) && ![...model.byId.keys()].some(key => key.startsWith("command/" + id + "."))) throw new Error("Unknown command " + id);
   const source = resolve(commandDir, file);
   const url = [...parts, "index.html"].join("/");
   const operation = { source, url, area: parts[0], ...spec(source) };

@@ -4,6 +4,115 @@ fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
 }
 impl Sketch {
+    pub(super) fn transformed_entities(
+        &self,
+        remap: &BTreeMap<String, String>,
+        pivot: [f64; 2],
+        translation: [f64; 2],
+        angle: f64,
+        scale: f64,
+        copy: bool,
+    ) -> Vec<SketchEntity> {
+        let (c, s) = (angle.cos(), angle.sin());
+        let mut entities = vec![];
+        for id in remap.keys() {
+            let mut entity = self.entities[id].clone();
+            entity.reference = self.entity_ref(&remap[id]);
+            if copy {
+                entity.projected = false;
+            }
+            match &mut entity.geometry {
+                SketchGeometry::Point { position } => {
+                    let [x, y] = [
+                        (position[0] - pivot[0]) * scale,
+                        (position[1] - pivot[1]) * scale,
+                    ];
+                    *position = [
+                        pivot[0] + x * c - y * s + translation[0],
+                        pivot[1] + x * s + y * c + translation[1],
+                    ];
+                }
+                SketchGeometry::Line { from, to } => {
+                    *from = remap[from].clone();
+                    *to = remap[to].clone();
+                }
+                SketchGeometry::Circle { center, radius } => {
+                    *center = remap[center].clone();
+                    *radius *= scale;
+                }
+                SketchGeometry::Arc {
+                    center,
+                    from,
+                    to,
+                    radius,
+                    start,
+                    end,
+                } => {
+                    *center = remap[center].clone();
+                    *from = remap[from].clone();
+                    *to = remap[to].clone();
+                    *radius *= scale;
+                    *start += angle;
+                    *end += angle;
+                }
+                SketchGeometry::Ellipse {
+                    center,
+                    major,
+                    minor,
+                    angle: a,
+                } => {
+                    *center = remap[center].clone();
+                    *major *= scale;
+                    *minor *= scale;
+                    *a += angle;
+                }
+                SketchGeometry::Spline { points, .. } => {
+                    for p in points {
+                        *p = remap[p].clone();
+                    }
+                }
+            }
+            entities.push(entity);
+        }
+        entities
+    }
+    pub(super) fn copy_geometry_helpers(&mut self, remap: &BTreeMap<String, String>) {
+        let copies = self
+            .splines
+            .values()
+            .filter(|s| remap.contains_key(&s.curve.id))
+            .cloned()
+            .map(|mut s| {
+                s.curve.id = remap[&s.curve.id].clone();
+                for r in &mut s.envelope {
+                    r.id = remap[&r.id].clone();
+                }
+                for node in &mut s.fit_points {
+                    for r in std::iter::once(&mut node.point)
+                        .chain(&mut node.incoming)
+                        .chain(&mut node.outgoing)
+                    {
+                        r.id = remap[&r.id].clone();
+                    }
+                }
+                (s.curve.id.clone(), s)
+            })
+            .collect::<Vec<_>>();
+        self.splines.extend(copies);
+        let axes = self
+            .ellipse_axes
+            .iter()
+            .filter(|(id, _)| remap.contains_key(*id))
+            .map(|(id, axes)| {
+                (
+                    remap[id].clone(),
+                    axes.each_ref()
+                        .map(|axis| axis.as_ref().and_then(|id| remap.get(id)).cloned()),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.ellipse_axes.extend(axes);
+    }
     pub fn validate_transform(&self, requested: &Self, refs: &[SketchEntityRef]) -> Result<()> {
         if !self.auto_recompute {
             return Ok(());
@@ -89,6 +198,7 @@ impl Sketch {
             self.ensure_text_outline_editable(&reference.id)?;
             self.ensure_text_frame_editable(&reference.id)?;
             self.ensure_offset_editable(&reference.id)?;
+            self.ensure_pattern_editable(&reference.id)?;
         }
         let mut references = input.entities.clone();
         for reference in &input.entities {
@@ -97,6 +207,7 @@ impl Sketch {
             }
         }
         let ids = self.selected_entities(&references)?;
+        for id in &ids {self.ensure_pattern_editable(id)?;}
         if !input.copy
             && ids
                 .iter()
@@ -116,66 +227,7 @@ impl Sketch {
             );
         }
         let (c, s) = (angle.cos(), angle.sin());
-        let mut entities = vec![];
-        for id in &ids {
-            let mut entity = self.entities[id].clone();
-            entity.reference = self.entity_ref(&remap[id]);
-            if input.copy {
-                entity.projected = false;
-            }
-            match &mut entity.geometry {
-                SketchGeometry::Point { position } => {
-                    let [x, y] = [
-                        (position[0] - input.pivot[0]) * scale,
-                        (position[1] - input.pivot[1]) * scale,
-                    ];
-                    *position = [
-                        input.pivot[0] + x * c - y * s + input.translation[0],
-                        input.pivot[1] + x * s + y * c + input.translation[1],
-                    ];
-                }
-                SketchGeometry::Line { from, to } => {
-                    *from = remap[from].clone();
-                    *to = remap[to].clone();
-                }
-                SketchGeometry::Circle { center, radius } => {
-                    *center = remap[center].clone();
-                    *radius *= scale;
-                }
-                SketchGeometry::Arc {
-                    center,
-                    from,
-                    to,
-                    radius,
-                    start,
-                    end,
-                } => {
-                    *center = remap[center].clone();
-                    *from = remap[from].clone();
-                    *to = remap[to].clone();
-                    *radius *= scale;
-                    *start += angle;
-                    *end += angle;
-                }
-                SketchGeometry::Ellipse {
-                    center,
-                    major,
-                    minor,
-                    angle: a,
-                } => {
-                    *center = remap[center].clone();
-                    *major *= scale;
-                    *minor *= scale;
-                    *a += angle;
-                }
-                SketchGeometry::Spline { points, .. } => {
-                    for p in points {
-                        *p = remap[p].clone();
-                    }
-                }
-            }
-            entities.push(entity);
-        }
+        let entities = self.transformed_entities(&remap, input.pivot, input.translation, angle, scale, input.copy);
         let constraints = self
             .constraints
             .values()
@@ -191,43 +243,7 @@ impl Sketch {
         for entity in entities {
             self.entities.insert(entity.reference.id.clone(), entity);
         }
-        if input.copy {
-            let copies = self
-                .splines
-                .values()
-                .filter(|s| remap.contains_key(&s.curve.id))
-                .cloned()
-                .map(|mut s| {
-                    s.curve.id = remap[&s.curve.id].clone();
-                    for r in &mut s.envelope {
-                        r.id = remap[&r.id].clone();
-                    }
-                    for node in &mut s.fit_points {
-                        for r in std::iter::once(&mut node.point)
-                            .chain(&mut node.incoming)
-                            .chain(&mut node.outgoing)
-                        {
-                            r.id = remap[&r.id].clone();
-                        }
-                    }
-                    (s.curve.id.clone(), s)
-                })
-                .collect::<Vec<_>>();
-            self.splines.extend(copies);
-            let axes = self
-                .ellipse_axes
-                .iter()
-                .filter(|(id, _)| remap.contains_key(*id))
-                .map(|(id, axes)| {
-                    (
-                        remap[id].clone(),
-                        axes.each_ref()
-                            .map(|axis| axis.as_ref().and_then(|id| remap.get(id)).cloned()),
-                    )
-                })
-                .collect::<Vec<_>>();
-            self.ellipse_axes.extend(axes);
-        }
+        if input.copy { self.copy_geometry_helpers(&remap); }
         if !input.copy {
             for c in &constraints {
                 if c.kind == ConstraintKind::Fix {
@@ -420,6 +436,8 @@ impl Sketch {
             self.ensure_text_outline_editable(&r.id)?;
             self.ensure_text_frame_editable(&r.id)?;
             self.ensure_offset_editable(&r.id)?;
+            self.ensure_pattern_editable(&r.id)?;
+            self.ensure_pattern_inputs_survive(&BTreeSet::from([r.id.clone()]))?;
             if self.offsets.values().any(|o| o.sources.contains(r)) {
                 return Err(invalid("Remove dependent offsets before replacing their source curves"));
             }

@@ -54,10 +54,12 @@ export async function testSceneBrowser(browser, url) {
 
     await tab("Construction");
     const origin = tree.getByRole("treeitem", { name: "Origin", exact: true });
-    assert.equal(await origin.locator(":scope > ul[role=group] > li").count(), 3);
+    assert.equal(await origin.locator(":scope > ul[role=group] > li").count(), 6);
     const originBounds = await row("Origin").boundingBox();
     const planeBounds = await row("XY plane").boundingBox();
     assert.ok(planeBounds.x > originBounds.x, "Construction planes must be visibly nested under Origin");
+    // Origin now includes individually visible scene axes as well as planes.
+    await row("Hide Origin").click();
     const withoutPlanes = await canvas.screenshot();
     await row("Show Origin").click();
     for (const name of ["XY plane", "XZ plane", "YZ plane"]) {
@@ -165,7 +167,12 @@ export async function testSceneBrowser(browser, url) {
     const workArea = await page.locator("main").boundingBox();
     const viewport = await page.locator("#viewport").boundingBox();
     assert.ok(card.x >= workArea.x && card.y > workArea.y && card.y + card.height <= workArea.y + workArea.height);
-    assert.ok(card.x + card.width < viewport.x, "Navigator reserves space beside the viewport");
+    assert.equal(viewport.x, workArea.x, "Viewport starts at the working area's left edge");
+    assert.equal(viewport.width, workArea.width, "Viewport extends beneath the Navigator");
+    assert.ok(await page.locator("#scene-browser").evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + 20));
+    }), "Navigator remains interactive above the viewport");
     for (const name of ["Components", "Construction", "Bodies", "Sketches"]) {
       const label = page.locator("#" + name.toLowerCase() + "-tab span");
       assert.ok(await label.isVisible(), `${name} label remains visible`);
@@ -176,8 +183,34 @@ export async function testSceneBrowser(browser, url) {
     await page.keyboard.press("Home");
     await page.keyboard.press("End");
     assert.equal(await page.locator(":focus").getAttribute("title"), "Sketch 25", "Keyboard navigation reaches the last sketch");
+
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.getByText("File", { exact: true }).click(); await page.locator("#menu-new").click();
+    await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled && !document.querySelector("#features").children.length);
+    await page.locator("#new-sketch").click();
+    await page.evaluate(() => chooseSketchPlane("XY"));
+    await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+    const expandedCanvas = await canvas.boundingBox();
+    await page.locator("#toggle-browser").click();
+    assert.deepEqual(await canvas.boundingBox(), expandedCanvas, "Collapsing the Navigator does not shift the canvas");
+    await page.locator("#toggle-browser").click();
+    await resize.focus(); await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await canvas.boundingBox(), expandedCanvas, "Resizing the Navigator does not shift the canvas");
+    const navigator = await page.locator("#scene-browser").boundingBox();
+    const below = { x: navigator.x + navigator.width / 2, y: navigator.y + navigator.height + 60 };
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, below), "model-canvas", "The area below the Navigator belongs to the canvas");
+    await page.locator('#sketch-ribbon [data-tool="line"]').click();
+    await page.mouse.click(below.x - 40, below.y);
+    await page.mouse.click(below.x + 40, below.y + 40);
+    await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-dof").textContent === "4 DOF");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+    await page.mouse.click(below.x, below.y + 20);
+    await page.waitForFunction(() => document.querySelector("#sketch-status-label").textContent === "Line");
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
     assert.deepEqual(errors, []);
-    console.log("Navigator nesting, visibility, viewport picking, persisted layout, independent tab scrolling, compact layout, and Reset UI preservation passed");
+    console.log("Navigator nesting, visibility, viewport picking, persisted layout, independent tab scrolling, compact layout, Reset UI preservation, and sketch interaction below the card passed");
   } finally {
     await context.close();
   }

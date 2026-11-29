@@ -137,20 +137,23 @@ fn main() {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
                 let dock = include_str!("../../../../tests/editor/output.js");
                 let documents = include_str!("../../../../tests/editor/documents.js");
+                let revolve = include_str!("../../../../tests/editor/revolve.js");
                 let screenshots = include_str!("../../../../tests/editor/screenshots.js");
+                let revolve_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("revolve");
                 webview.eval(format!(r#"{fixture}
                     {dock}
                     {documents}
                     {screenshots}
-                    testRectangleEditor().then(async result => {{
+                    {revolve}
+                    ({revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
                       const screenshots = await testScreenshotEditor();
                       await testOutputDock();
                       const fonts = await window.__TAURI_INTERNALS__.invoke('list_fonts');
                       if (!fonts.length) throw new Error('No native fonts were listed');
                       const font = await window.__TAURI_INTERNALS__.invoke('load_font', {{id: fonts[0].id}});
                       if (!font.fontBase64 || !Number.isInteger(font.fontIndex)) throw new Error('Native font bytes/face index missing');
-                      return {{...result, ...(await testDocumentEditor()), screenshots, installedFonts: fonts.length}};
-                    }}).then(
+                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), screenshots, installedFonts: fonts.length}};
+                    }})).then(
                       result => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:true, report:JSON.stringify(result)}}),
                       error => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false, report:String(error)}})
                     );"#)).expect("Could not start editor smoke test");

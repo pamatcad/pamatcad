@@ -10,7 +10,7 @@ The [UI specification](../ui/sketches.md), [command contract](../api/command/ske
 - `native/occt/sketch.cpp`: exact conic/B-spline edges, splitting, planar regions, projection, offsets, fillets, and text-contour normalization. Tessellation occurs only for explicit display requests. Regions retain source-edge provenance; multiple fragments of one source edge contribute to its extrusion face query.
 - `apps/editor/src/tools/sketch.ts`: the working sketch controller. `sketch-geometry.ts` resolves interactive construction points into primitive parameters; geometric constraints remain in the core. Templates and SVG icons are separate assets. The viewport owns picking and display, using semantic theme colors.
 
-Entity IDs increase monotonically within a sketch; deleted IDs are not reused. Region keys derive from oriented source boundaries. Indistinguishable regions report ambiguity instead of choosing by position. Display indices are never used as persistent sketch IDs.
+Entity IDs increase monotonically within a sketch; deleted IDs are not reused. Region keys derive from oriented source boundaries, with intersection-fragment detail added only to distinguish otherwise identical keys. Indistinguishable regions report ambiguity instead of choosing by position. Display indices are never used as persistent sketch IDs.
 
 Straight-text frames use five shared points and six construction lines. Shaped advances define horizontal bounds; font ascender/descender and line spacing define vertical bounds. Seven intrinsic equations fix size and rectangular shape, leaving translation and rotation free. After solving, the rigid frame pose transforms exact glyph control points and refreshes their internal fixed values. Content rebuilds replace glyphs while retaining frame references; conversion removes ownership and intrinsic equations. Empty text has zero width; its collapsed construction edges are sampled directly and remain valid after conversion. Ordinary geometry retains its degeneracy checks.
 
@@ -70,3 +70,5 @@ npm run test:editor:desktop
 ```
 
 The same sketch scenarios exercise native and WASM dispatchers. The browser workflow checks plane selection, formula inputs, geometry creation, display controls, camera restoration, reopening/cancellation, and downstream extrusion. `PAMATCAD_EDITOR_TEST=sketch npm run test:editor:web` runs that editor workflow alone.
+
+`sketch/patterns.rs` retains pattern definitions and source/instance entity mappings. Patterns and offsets regenerate in dependency order using shared formula binding; pattern copies reuse geometry transforms and helper remapping without duplicating driving relations. Exact path length/pose evaluation lives in the OCCT sketch bridge. See the [pattern contract](../api/command/sketch/patterns/spec.md).

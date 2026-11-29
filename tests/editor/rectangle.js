@@ -67,6 +67,9 @@ async function testRectangleEditor() {
   click("apply");
   await wait(() => !find("extrude").disabled, "Finish sketch");
   if (find("workbench").value !== "solid" || find("solid-ribbon").hidden) throw new Error("Expected the Solid ribbon");
+  if ([...document.querySelectorAll("#object-list .object-row")].some(row => row.getAttribute("aria-pressed") === "true")) throw new Error("Finish must leave sketch regions unselected");
+  click("sketches-tab");
+  [...document.querySelectorAll("#object-list .object-row")].find(row => row.textContent.trim() === "Sketch 1").click();
   click("extrude");
   change("length", "6 + 4");
   await wait(() => !find("apply").disabled, "Preview formula");

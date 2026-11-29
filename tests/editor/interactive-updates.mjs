@@ -42,6 +42,8 @@ export async function testInteractiveUpdates(page, sdk) {
       const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await sketch.primitives.add("rectangle", { from: [0, 0], to: [10, 10] });
       await sketch.primitives.add("rectangle", { from: [20, 0], to: [30, 10] });
+      const construction = await sketch.primitives.add("line", {from:[0,15],to:[12,15]});
+      await sketch.construction(construction.curves,true);
       await sketch.complete();
       const regions = await sketch.regions.all();
       const region = regions[0];
@@ -142,6 +144,83 @@ export async function testInteractiveUpdates(page, sdk) {
       canvas.dispatchEvent(new PointerEvent("pointerleave")); frame();
       viewport.pick = originalPick;
 
+      // Region and axis display share selection priority and screen-space strokes.
+      viewport.setBodies(new Map());
+      viewport.setSketches(new Map([[sketch.id, sketchProxy]]));
+      viewport.setConstruction([],scene.construction.axes);
+      viewport.restoreView({mode:"orthographic",position:[40,-35,40],target:[15,5,0],span:45,zoom:1});
+      viewport.setSelection([],"regions"); frame();
+      const profile=viewport.sketches.children.find(p=>p.userData.region.id===region.id),boundary=profile.children[0];
+      const baseFill=profile.material.color.getHex();
+      move([5,5,0]); frame();
+      check(viewport.hover?.kind==="region" && profile.userData.hovered,"Pointer hover must reach sketch regions");
+      check(profile.material.color.getHex()!==baseFill && profile.material.opacity===.25 && boundary.visible && boundary.material.linewidth===1.5,"Region hover needs a distinct fill and boundary");
+      const regionPick=pick([5,5,0]);viewport.setSelection([regionPick]);frame();
+      check(profile.material.opacity===.55 && boundary.material.linewidth===2,"Selected region must win over hover");
+      viewport.setTheme(alternateTheme);frame();
+      check(profile.material.opacity===.55 && boundary.material.color.getHexString()==="294f6d","Theme changes must preserve the selected region");
+      viewport.setSelection([]);move([35,20,0]);frame();
+      check(!boundary.visible && profile.material.color.getHex()===baseFill,"Leaving and deselecting restores the ordinary region");
+      move([5,5,0]);frame();viewport.setSelection([],"axis");frame();
+      check(!profile.userData.hovered && !boundary.visible,"Axis-only picking must clear region hover");
+      const axis=viewport.axes.children[1],stroke=axis.children[0],label=axis.children[1];
+      check(stroke.material.linewidth===2 && label.userData.axisLabel==="Y axis","Axes need a readable default stroke and name");
+      move([0,12,0]);frame();
+      check(viewport.hover?.kind==="axis" && stroke.material.linewidth===3,"Actual axis hover must widen its stroke");
+      const axisPick=pick([0,12,0]);viewport.setSelection([axisPick]);frame();
+      check(stroke.material.linewidth===4 && stroke.material.color.getHexString()==="487561","Selected axis wins over hover");
+      const geometry=stroke.geometry,material=stroke.material;
+      for(const zoom of [.75,2]){
+        viewport.restoreView({...viewport.captureView(),zoom});frame();
+        check(stroke.material.linewidth===4 && !stroke.material.worldUnits && !boundary.material.worldUnits,"Emphasis widths must stay in pixels while zooming");
+        check(Math.abs(label.scale.y/viewport.pixelLength-20)<1e-6,"Axis labels must retain their pixel height");
+      }
+      viewport.restoreView({...viewport.captureView(),zoom:1});viewport.setSelection([]);move([0,12,0]);frame();
+      viewport.setVisibility(new Set([axis.userData.axis.id,sketch.id]));frame();
+      check(!viewport.hover && !axis.visible && !profile.visible,"Hidden geometry must clear hover");
+      viewport.setVisibility(new Set());frame();check(stroke.material.linewidth===3,"Showing an axis under the pointer restores hover");
+      canvas.dispatchEvent(new PointerEvent("pointerleave"));frame();
+      check(stroke.material.linewidth===2 && stroke.geometry===geometry && stroke.material===material,"Clearing hover must reuse stroke resources");
+      viewport.setSelection([regionPick],"regions");move([25,5,0]);frame();
+      window.selectionComparison=viewport.captureScreenshot({includeUi:false}).toDataURL();
+      canvas.dispatchEvent(new PointerEvent("pointerleave"));viewport.setConstruction([]);viewport.setSelection([],"all");
+
+      move([5,0,0]);frame();
+      check(viewport.hover?.kind==="sketchCurve","Normal 3D hovering must recognize a sketch boundary curve");
+      const curvePick=pick([5,0,0]);viewport.setSelection([curvePick]);move([5,0,0]);frame();
+      const curve=viewport.sketchCurves.children.find(line=>line.userData.entity.id===curvePick.ref.id),curveStroke=curve.children[0];
+      check(curveStroke.visible && curveStroke.material.linewidth===3 && !curve.material.visible,"A selected sketch curve must replace its thin display with a wide stroke");
+      check(curveStroke.material.color.getHexString()==="294f6d","Curve selection must win over hover");
+      const curveGeometry=curveStroke.geometry,curveMaterial=curveStroke.material;
+      viewport.setSelection([]);move([5,0,0]);frame();
+      check(curveStroke.visible && !curveStroke.material.color.equals(curve.material.color) && curveStroke.material.color.getHexString()!=="294f6d","Curve hover must use the intermediate blue");
+      for(const filter of ["profiles","regions"]){
+        viewport.setSelection([],filter);move([5,.1,0]);frame();
+        check(viewport.hover?.kind==="region" && !curveStroke.visible,"Profile pickers must advertise regions instead of sketch curves");
+      }
+      viewport.setSelection([],"axis");move([5,0,0]);frame();
+      check(viewport.hover?.kind==="sketchCurve" && curveStroke.visible,"Axis picking keeps the same curve highlight");
+      viewport.setSelection([curvePick],"all");
+      viewport.setTheme({...lightTheme,colors:{...lightTheme.colors,sketchHighlight:"#102030"}});frame();
+      check(curveStroke.material.color.getHexString()==="102030","Curve selection must follow theme changes");
+      for(const mode of ["orthographic","perspective"])for(const zoom of [.75,2]){
+        viewport.restoreView({...viewport.captureView(),mode,zoom});frame();
+        check(curveStroke.visible && curveStroke.material.linewidth===3 && !curveStroke.material.worldUnits,"Selected curves retain their pixel width in both camera modes");
+      }
+      viewport.restoreView({mode:"orthographic",position:[40,-35,40],target:[15,5,0],span:45,zoom:1});
+      viewport.setTheme(lightTheme);viewport.setSelection([]);move([5,15,0]);frame();
+      const constructionLine=viewport.sketchCurves.children.find(line=>line.userData.entity.id===construction.curves[0].id),constructionStroke=constructionLine.children[0];
+      check(viewport.hover?.kind==="sketchCurve" && viewport.hover.ref.id===construction.curves[0].id && constructionStroke?.visible && constructionStroke.material.dashed,"Open construction lines must highlight without losing their dashes");
+      const constructionPick=pick([5,15,0]);viewport.setSelection([constructionPick]);frame();
+      check(constructionStroke.material.dashed && constructionStroke.material.color.getHexString()==="294f6d","Selected construction lines stay dashed");
+      viewport.setSelection([]);move([5,15,0]);frame();viewport.setVisibility(new Set([sketch.id]));frame();
+      check(!viewport.hover && !constructionLine.visible,"Hidden sketch curves must stop receiving hover");
+      viewport.setVisibility(new Set());frame();check(constructionStroke.visible,"Visibility changes must refresh hover beneath a stationary pointer");
+      viewport.setSelection([],"faces");frame();check(!constructionStroke.visible,"Face-only pickers must suppress curve hover");
+      viewport.setSelection([],"all");move([5,0,0]);frame();canvas.dispatchEvent(new PointerEvent("pointerleave"));frame();
+      check(!curveStroke.visible && curve.material.visible && curveStroke.geometry===curveGeometry && curveStroke.material===curveMaterial,"Leaving a curve restores its thin line and reuses highlight resources");
+      viewport.setTheme(lightTheme);viewport.setBodies(new Map([[proxy.body.id,proxy]]));frame();
+
       // Solid topology takes precedence over an overlapping sketch after Apply.
       viewport.setSketches(new Map([[sketch.id, sketchProxy]]));
       for (const mode of ["orthographic", "perspective"]) {
@@ -169,18 +248,30 @@ export async function testInteractiveUpdates(page, sdk) {
         viewport.restoreView({ mode, position: [5, -45, 35], target: [5, 5, 5], span: 40, zoom: 1 }); frame();
         check(pick([5, 0, 0])?.kind === "edge", `${mode}: circular edge must beat sketch fill`);
       }
+      viewport.setBodies(new Map());move([5,0,0]);frame();
+      const circularPick=pick([5,0,0]);check(circularPick?.kind==="sketchCurve","Curved sketch geometry must also be selectable in 3D");
+      viewport.setSelection([circularPick]);frame();
+      check(viewport.sketchCurves.children[0].children[0]?.visible,"A circle must receive the same wide selection stroke");
+      canvas.dispatchEvent(new PointerEvent("pointerleave"));
       viewport.setBodies(new Map([[proxy.body.id, proxy]]));
       viewport.setSelection([], "all");
       viewport.setSketches(new Map());
       viewport.restoreView({ mode: "orthographic", position: [5, -45, 35], target: [5, 5, 5], span: 40, zoom: 1 });
       frame();
+      const lengthInput = document.createElement("textarea"), angleInput = document.createElement("textarea");
+      lengthInput.className = angleInput.className = "tool-handle-input";
+      lengthInput.value = "length_parameter / 2"; angleInput.value = "5 deg";
       const handle = { id: "length", label: "Length", kind: "length", origin: [0, 0, 0], direction: [0, 0, 1],
-        tangent: [1, 0, 0], value: 10, unit: "mm", change() {} };
-      const angle = { ...handle, id: "angle", label: "Angle", kind: "angle", unit: "deg", value: 0 };
+        tangent: [1, 0, 0], value: 10, unit: "mm", inputs: [{element:lengthInput,offset:[80,0]}], change() {} };
+      const angle = { ...handle, id: "angle", label: "Angle", kind: "angle", unit: "deg", value: 0, inputs: [{element:angleInput,offset:[0,58]}] };
       viewport.setHandles([handle, angle]);
       frame();
-      check(host.querySelector('[data-handle="length"]').textContent === "10 mm", "Length annotation must display its value and unit");
-      check(host.querySelector('[data-handle="angle"]').textContent === "0 deg", "Angle annotation must display its value and unit");
+      check(host.contains(lengthInput) && host.contains(angleInput), "Handles must position their supplied formula inputs");
+      check(!host.querySelector(".tool-handle-label"), "Handles must not recreate read-only value labels");
+      const taper = viewport.handles.group.children.find(group => group.userData.handle.id === "angle");
+      const projected = viewport.camera.position.clone().set(0,0,0).project(viewport.camera);
+      viewport.handles.ray.setFromCamera(projected, viewport.camera);
+      check(viewport.handles.ray.intersectObject(taper, true).length === 0, "The open taper center must not intercept model picking");
       const resources = viewport.handles.group.children.flatMap((group) => group.children.map((mesh) => [mesh.geometry, mesh.material]));
       const resourceCount = resources.flat().length;
       const lengthResources = viewport.handles.group.children[0].children.length * 2;
@@ -212,12 +303,12 @@ export async function testInteractiveUpdates(page, sdk) {
       viewport.restoreView({ ...viewport.captureView(), zoom: 2 }); frame();
       check(Math.abs(lengthGroup.scale.x * 2 - scale) < 1e-10, "Handle world scale must follow zoom to preserve screen size");
       viewport.setHandles([{ ...handle, value: 6.35, unit: "in" }, { ...angle, value: 90, unit: "rad" }]); frame();
-      check(host.querySelector('[data-handle="length"]').textContent === "0.25 in", "Length annotation must convert millimetres to scene units");
-      check(host.querySelector('[data-handle="angle"]').textContent === "1.5708 rad", "Angle annotation must convert degrees to scene units");
+      check(lengthInput.value === "length_parameter / 2" && angleInput.value === "5 deg", "Rendering handles must preserve their formula inputs");
       viewport.setHandles([angle]); frame();
       check(released === lengthResources, "Removing one handle must release only its own resources");
       viewport.setHandles([]); frame();
       check(released === resourceCount, "Removing all handles must release their retained resources");
+      check(!host.contains(lengthInput) && !host.contains(angleInput), "Removing handles must also detach their inputs");
       window.requestAnimationFrame = originalFrame;
 
       const createTool = () => {
@@ -370,6 +461,13 @@ export async function testInteractiveUpdates(page, sdk) {
     document.querySelector("#apply").click();
     await until(() => !document.querySelector("#extrude").disabled);
     check(restoredView(), "Finish sketch must restore the pre-sketch camera");
+    check(editor.selection.length===0 && editor.sketches.children.every(profile=>profile.visible && !profile.userData.selected),"Finishing a new sketch must keep its regions visible and unselected");
+    document.querySelector(".timeline-feature").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:300,clientY:500}));
+    [...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==="Edit").click();
+    await until(()=>document.querySelector("#sketch-workspace") && !document.querySelector("#apply").disabled && document.querySelector("#progress").hidden);
+    document.querySelector("#apply").click();await until(()=>!document.querySelector("#extrude").disabled);
+    check(editor.selection.length===0 && editor.sketches.children.every(profile=>profile.visible && !profile.userData.selected),"Finishing a timeline sketch edit must also clear selection");
+    check(restoredView(),"Finishing a sketch edit must preserve the restored camera");
     for (const mode of ["orthographic", "perspective"]) {
       document.querySelector("#sketches-tab").click();
       // The sketch row is exposed through its accessible text rather than a private selector.

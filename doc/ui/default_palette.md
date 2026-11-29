@@ -33,12 +33,13 @@ Use pastel fills with darker companions for outlines, symbols and labels. Keep r
 
 - Geometry uses neutral lighting and restrained shading that preserves edges, holes and changes in surface direction.
 - Active geometry identifies the editing context; a face on it can independently be selected.
-- Sketch profiles use a pale blue fill at 38% opacity and a blue boundary. Selected profiles and live drawing previews use a stronger fill and boundary `#294F6D`; solid selection remains sage.
+- Sketch profiles use pale blue `#D8E6ED` at 38% opacity. Hover uses `#6588A3` at 25% with a 1.5px blue boundary; selection uses that fill at 55% with a 2px `#294F6D` boundary and takes priority over hover. Live drawing previews retain their stronger fill and dark blue boundary; solid selection remains sage.
+- Sketch curves outside sketch editing retain their thin blue lines. Hover uses a 3px stroke blended halfway from `sketchEdge` to `sketchHighlight`; selection uses 3px `sketchHighlight` and takes priority. Use the solid-edge screen-space stroke renderer, preserve construction dashes and solid occlusion, and reuse strokes while hovering or selecting.
 - Selection combines a sage face tint with a stronger boundary. Selected tree rows use `#E7F0EB` with text `#315C48`.
 - Hover uses a thin outline or subtle background change; persistent selection has a stronger treatment.
 - Manipulation uses copper. Direction controls may repeat it in arrow symbols and selected backgrounds.
 - Construction planes have faint fills, dashed boundaries and outlined points. Keep essential boundaries and points visible even when fills are translucent.
-- Viewport axes use subdued red X (`#A4555D`), green Y (`#557B62`) and blue Z (`#6588A3`) with letter labels. The Construction icon is three plain axis lines, without a plane, arrows or letters.
+- Viewport axes use subdued red X (`#A4555D`), green Y (`#557B62`) and blue Z (`#6588A3`) with small name labels. Strokes stay 2px normally, 3px on hover and 4px in dark selection color when selected, independent of zoom. The Construction icon is three plain axis lines, without a plane, arrows or letters.
 - Errors and success pair color with symbols and text. Faulty geometry can use an error outline or hatch; success belongs in status feedback.
 
 ## Buttons and interactive states
@@ -116,11 +117,16 @@ These guidelines define appearance for supported states; they do not introduce n
 
 ## Verification
 
+- Parameters, scene inspectors and timeline dialogs inherit shared shell, heading and backdrop styling; retain content-specific sizing and documented control dimensions. Verify theme changes affect every backdrop.
+
 - Check the default palette, startup screen, menus, tool panels, status bar and detached console on white backgrounds.
 - Confirm sage selection, steel previews and copper handles remain distinct from blue actions, including after a live theme round trip.
 - Confirm sketch profiles have blue fills and boundaries, retain selection after theme changes, and inactive toolbar tools have no background or border.
+- Use actual pointer hover and selection to verify region/axis contrast, selection priority, clearing, visibility and filter changes. Check constant stroke widths and legible axis names at multiple zoom levels; inspect a rendered comparison of normal, hovered and selected regions.
 - Inspect New Sketch and Construction at their actual toolbar and tree sizes.
 - Verify text and controls fit at supported desktop sizes, with no clipped fields or overlapping controls.
 - Verify projected and related sketch geometry against white, construction dot spacing at multiple zoom levels and pixel ratios, dimension selection colors, and 12px/24px live and dimension-edit fields.
 - Preserve sketching, extrusion, selection, camera controls, document tabs, panel dragging and console docking.
 - Target [4.5:1 text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [3:1 for essential control and state indicators](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html). Verify actual rendering, including transparency and shading.
+
+Pattern input emphasis uses `geometrySelected`; generated-output emphasis uses `sketchPatternOutput` (`#0072b2`). Clicking an output emphasizes only its owner icon.

@@ -3,8 +3,10 @@
   <div id="sketch-support"><p>Choose a construction plane or a planar solid face</p></div>
   <div id="sketch-workspace" hidden>
     <div class="sketch-state">
-      <div class="sketch-geometry-mode"><span>Geometry</span><div class="sketch-icon-options" id="sketch-construction" role="group" aria-label="Geometry mode"></div></div>
-      <output id="sketch-status" aria-live="polite"></output>
+      <div class="sketch-geometry-mode">
+        <div><span>Line type</span><div class="sketch-icon-options" id="sketch-construction" role="group" aria-label="Line type"></div></div>
+        <div><span>Snap</span><div class="sketch-icon-options" id="sketch-snap-options" role="group" aria-label="Snap"></div></div>
+      </div>
       <label class="check"><input id="sketch-auto" data-tooltip="Recompute automatically" type="checkbox" checked /> Recompute automatically</label>
       <button id="sketch-recompute" data-tooltip="Recompute" type="button" hidden>Recompute</button>
     </div>
@@ -17,27 +19,58 @@
       <label data-tools="move" class="check"><input id="sketch-copy" data-tooltip="Copy" type="checkbox" /> Copy</label>
       <div data-tools="move scale" class="sketch-icon-options"><button id="sketch-pivot" data-tooltip="Pick pivot" aria-label="Pick pivot" aria-pressed="false" type="button"></button></div>
       <div data-tools="text" class="sketch-text-controls">
-        <label>Content <textarea id="sketch-text" data-tooltip="Content" rows="3" spellcheck="false">Text</textarea></label>
-        <div class="sketch-font-heading"><label for="sketch-font-family">Font</label><button id="sketch-font-import" data-tooltip="Import an OpenType/TrueType font" type="button">Import</button><input id="sketch-font" type="file" accept=".ttf,.otf,.ttc,.otc" hidden /></div>
-        <select id="sketch-font-family" data-tooltip="Font family" aria-label="Font family"></select>
-        <div id="sketch-font-access" role="status" hidden><span id="sketch-font-message"></span> <button id="sketch-local-fonts" data-tooltip="Load system fonts" type="button" hidden>Allow now</button></div>
+        <label>Content <textarea id="sketch-text" data-tooltip="Content" rows="2" spellcheck="false">Text</textarea></label>
+        <div class="sketch-text-font">
+          <div class="sketch-font-heading"><label for="sketch-font-family">Font</label><button id="sketch-font-import" data-tooltip="Import an OpenType/TrueType font" type="button">Import</button><input id="sketch-font" type="file" accept=".ttf,.otf,.ttc,.otc" hidden /></div>
+          <select id="sketch-font-family" data-tooltip="Font family" aria-label="Font family"></select>
+          <div id="sketch-font-access" role="status" hidden><span id="sketch-font-message"></span> <button id="sketch-local-fonts" data-tooltip="Load system fonts" type="button" hidden>Allow now</button></div>
+        </div>
         <div class="sketch-text-typography">
-          <div class="sketch-text-weight"><label for="sketch-weight">Weight</label><div class="sketch-font-style"><select id="sketch-weight" data-tooltip="Weight"></select><div class="sketch-icon-options" id="sketch-font-styles" role="group" aria-label="Font style"></div></div></div>
+          <div class="sketch-text-weight"><label for="sketch-weight">Style</label><div class="sketch-font-style"><select id="sketch-weight" data-tooltip="Weight"></select><div class="sketch-icon-options" id="sketch-font-styles" role="group" aria-label="Font style"></div></div></div>
           <label class="sketch-text-size">Size <textarea id="sketch-size" data-tooltip="Size" data-dimension="length" autocomplete="off" spellcheck="false" rows="1">10</textarea></label>
         </div>
         <div class="sketch-text-align"><div><span>Horizontal</span><div class="sketch-icon-options" id="sketch-horizontal" role="group" aria-label="Horizontal alignment"></div></div><div><span>Vertical</span><div class="sketch-icon-options" id="sketch-vertical" role="group" aria-label="Vertical alignment"></div></div></div>
-        <div id="sketch-text-edit-actions" class="actions" hidden><button id="sketch-text-cancel" data-tooltip="Cancel edit" type="button">Cancel edit</button><button id="sketch-text-done" data-tooltip="Done" type="button">Done</button></div>
       </div>
-      <button id="sketch-action" data-tooltip="Apply" type="button" hidden>Apply</button>
+      <div id="sketch-pattern-controls" data-tools="gridPattern circularPattern alongLinePattern">
+        <p id="pattern-selection-hint" class="hint">Select source geometry in the sketch. Shift-click adds or removes.</p>
+        <label data-pattern-type="grid alongLine">Mode <select id="pattern-distance-mode"><option value="spacing">Spacing</option><option value="total">Total</option></select></label>
+        <div data-pattern-type="grid"><label>Directions <select id="pattern-dimensions"><option value="1">One direction</option><option value="2">Two directions</option></select></label>
+          <fieldset id="pattern-direction-0"><legend>Direction 1</legend>
+            <div class="extrude-pick-group"><button id="pick-pattern-direction0" class="extrude-pick" type="button" aria-label="Direction 1"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select direction…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-pattern-direction0" class="extrude-clear" type="button" aria-label="Clear direction 1">×</button></div><label class="check"><input type="checkbox" id="pattern-reverse-0"> Reverse</label>
+            <label>Sides <select id="pattern-side-0"><option value="oneSided">One side</option><option value="twoSided">Two sides</option></select></label>
+            <div id="pattern-0-positive" class="pattern-side"><span>Positive side</span><div class="pattern-fields"><label>Count<textarea id="pattern-count-0-positive" data-pattern-dimension="scalar" rows="1">3</textarea></label><label><span data-pattern-length-label>Spacing</span><textarea id="pattern-length-0-positive" data-pattern-dimension="length" rows="1">10</textarea></label></div></div>
+            <div id="pattern-0-negative" class="pattern-side"><span>Negative side</span><div class="pattern-fields"><label>Count<textarea id="pattern-count-0-negative" data-pattern-dimension="scalar" rows="1">3</textarea></label><label><span data-pattern-length-label>Spacing</span><textarea id="pattern-length-0-negative" data-pattern-dimension="length" rows="1">10</textarea></label></div></div>
+          </fieldset>
+          <fieldset id="pattern-direction-1"><legend>Direction 2</legend>
+            <div class="extrude-pick-group"><button id="pick-pattern-direction1" class="extrude-pick" type="button" aria-label="Direction 2"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select direction…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-pattern-direction1" class="extrude-clear" type="button" aria-label="Clear direction 2">×</button></div><label class="check"><input type="checkbox" id="pattern-reverse-1"> Reverse</label>
+            <label>Sides <select id="pattern-side-1"><option value="oneSided">One side</option><option value="twoSided">Two sides</option></select></label>
+            <div id="pattern-1-positive" class="pattern-side"><span>Positive side</span><div class="pattern-fields"><label>Count<textarea id="pattern-count-1-positive" data-pattern-dimension="scalar" rows="1">3</textarea></label><label><span data-pattern-length-label>Spacing</span><textarea id="pattern-length-1-positive" data-pattern-dimension="length" rows="1">10</textarea></label></div></div>
+            <div id="pattern-1-negative" class="pattern-side"><span>Negative side</span><div class="pattern-fields"><label>Count<textarea id="pattern-count-1-negative" data-pattern-dimension="scalar" rows="1">3</textarea></label><label><span data-pattern-length-label>Spacing</span><textarea id="pattern-length-1-negative" data-pattern-dimension="length" rows="1">10</textarea></label></div></div>
+          </fieldset>
+        </div>
+        <div data-pattern-type="circular">
+          <div class="extrude-pick-group"><button id="pick-pattern-center" class="extrude-pick" type="button" aria-label="Center"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select center point…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-pattern-center" class="extrude-clear" type="button" aria-label="Clear center">×</button></div>
+          <label>Mode <select id="pattern-circular-mode"><option value="full">Full</option><option value="partial">Partial</option></select></label>
+        </div>
+        <div data-pattern-type="alongLine">
+          <div class="extrude-pick-group"><button id="pick-pattern-path" class="extrude-pick" type="button" aria-label="Path"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select connected curves…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-pattern-path" class="extrude-clear" type="button" aria-label="Clear path">×</button></div>
+          <label class="check"><input id="pattern-path-reverse" type="checkbox"> Reverse path</label>
+          <label>Orientation <select id="pattern-orientation"><option value="keep">Keep orientation</option><option value="tangent">Follow tangent</option></select></label>
+        </div>
+        <label data-pattern-type="circular alongLine">Count<textarea id="pattern-count" data-pattern-dimension="scalar" rows="1">3</textarea></label>
+        <div id="pattern-angles" class="pattern-fields"><label>Start angle<textarea id="pattern-start" data-pattern-dimension="angle" rows="1">0</textarea></label><label>End angle<textarea id="pattern-end" data-pattern-dimension="angle" rows="1">90</textarea></label></div>
+        <label data-pattern-type="alongLine"><span data-pattern-length-label>Spacing</span><textarea id="pattern-distance" data-pattern-dimension="length" rows="1">10</textarea></label>
+        <output id="pattern-result" aria-live="polite"></output>
+
+      </div>
+      <div id="sketch-action-home"><button id="sketch-action" data-tooltip="Apply" type="button" hidden>Apply</button></div>
     </section>
     <div class="sketch-view-options">
-      <div class="sketch-option-section"><span>Highlight</span><div class="sketch-icon-options" id="sketch-highlight" role="group" aria-label="Highlight"></div></div>
+      <details class="sketch-option-section"><summary>Highlight</summary><div class="sketch-icon-options" id="sketch-highlight" role="group" aria-label="Highlight"></div></details>
       <div hidden><button id="sketch-repair-support" data-tooltip="Change sketch plane" type="button">Change sketch plane</button><div id="sketch-projections"></div></div>
-      <div class="sketch-option-section"><span>Display</span><div class="sketch-icon-options" id="sketch-display-options" role="group" aria-label="Display"></div></div>
-      <div class="sketch-option-section"><span>Snap</span><div class="sketch-icon-options" id="sketch-snap-options" role="group" aria-label="Snap"></div></div>
+      <details class="sketch-option-section"><summary>Display</summary><div class="sketch-icon-options" id="sketch-display-options" role="group" aria-label="Display"></div></details>
     </div>
   </div>
-  <p class="field-error" id="sketch-error" role="alert" hidden></p>
 </div>
 <div class="sketch-live-dimensions" hidden>
   <label class="sketch-move-field" data-tools="move" data-move-field="sketch-move-x" hidden><span>X</span><textarea id="sketch-move-x" data-tools="move" data-dimension="length" aria-label="Move X" autocomplete="off" spellcheck="false" rows="1">0</textarea></label>
@@ -51,4 +84,12 @@
   <textarea id="sketch-radius" data-tooltip="Radius" data-tools="circle arc slot rounding" data-dimension="length" aria-label="Radius" autocomplete="off" spellcheck="false" rows="1">5</textarea>
   <textarea id="sketch-angle" data-tooltip="Angle" data-tools="arc move" data-dimension="angle" aria-label="Angle" autocomplete="off" spellcheck="false" rows="1">90</textarea>
 </div>
-<div class="actions"><button id="cancel" data-tooltip="Cancel">Cancel</button><button id="apply" data-tooltip="Finish sketch" disabled>Finish sketch</button></div>
+<div id="sketch-feedback">
+  <output id="sketch-status" aria-live="polite" hidden><span id="sketch-status-label"></span> <span id="sketch-dof"></span></output>
+  <p class="field-error" id="sketch-error" role="alert" hidden></p>
+</div>
+<div class="actions">
+  <button id="cancel" data-tooltip="Cancel">Cancel</button><button id="apply" data-tooltip="Finish sketch" disabled>Finish sketch</button>
+  <div id="sketch-pattern-actions" hidden><button id="sketch-pattern-cancel" type="button">Cancel pattern</button></div>
+  <div id="sketch-text-edit-actions" hidden><button id="sketch-text-cancel" data-tooltip="Cancel text" type="button">Cancel text</button><button id="sketch-text-done" data-tooltip="Done" type="button">Done</button></div>
+</div>

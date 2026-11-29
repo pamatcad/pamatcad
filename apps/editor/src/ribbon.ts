@@ -10,7 +10,7 @@ export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
-const editing: SketchToolName[] = ["dimension", "project", "offset", "split", "rounding", "scale", "move", "remove"];
+const editing: SketchToolName[] = ["dimension", "project", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
 const title = (name: string) => (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
@@ -120,7 +120,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     const group = document.createElement("div");
     group.className = "tool-group";
     const tools = document.createElement("div");
-    tools.className = "tools sketch-ribbon-tools";
+    tools.className = "tools ribbon-icon-tools sketch-ribbon-tools";
     tools.setAttribute("role", "toolbar");
     tools.setAttribute("aria-label", label);
     for (const name of names) {
@@ -128,7 +128,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       button.type = "button";
       button.dataset.tooltip = title(name);
       button.setAttribute("aria-label", button.dataset.tooltip);
-      const iconName = label === "Constraints" ? "constraint-" + name.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) : name;
+      const iconName = label === "Constraints" ? "constraint-" + name.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
       button.innerHTML = icons[`./icons/sketch-${iconName}.svg`];
       button.querySelector("svg")!.setAttribute("aria-hidden", "true");
       if (label === "Constraints") {
@@ -170,7 +170,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       command.append(label);
     }
     return { element, host: element.parentElement!, tools, commands, caption,
-      columns: tools.classList.contains("sketch-ribbon-tools") ? Math.ceil(commands.length / 2) : 0,
+      columns: tools.classList.contains("ribbon-icon-tools") ? Math.ceil(commands.length / 2) : 0,
       visibleCount: commands.length };
   });
   let popupTrigger: HTMLButtonElement | undefined;
@@ -278,6 +278,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     for (const section of sections) {
       section.element.hidden = false;
       section.visibleCount = section.commands.length;
+      if (section.columns) section.tools.style.setProperty("--ribbon-columns", String(section.columns));
       section.commands.forEach(command => command.hidden = false);
     }
     updateOverflowState();
@@ -287,6 +288,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       for (const section of active) {
         if (!section.columns) continue;
         section.visibleCount = Math.min(section.commands.length, columns * 2);
+        section.tools.style.setProperty("--ribbon-columns", String(Math.min(section.columns, columns)));
         section.commands.forEach((command, index) => command.hidden = index >= section.visibleCount);
       }
       updateOverflowState();

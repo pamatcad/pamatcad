@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+<title id="title">Revolving a sketch around an axis</title>
+<desc id="desc">A stepped closed sketch profile beside a vertical dashed axis rotates to create a stepped cylindrical solid. A thin curved arrow shows the rotation.</desc>
+<g stroke-linejoin="round" stroke-linecap="round">
+<path d="M28 202 122 236 204 204 110 170Z" fill="#f2f6f7" stroke="#d5e0e3"/>
+<path d="M92 203V75h35v53h35v75Z" fill="#c0d8cc" stroke="#487561" stroke-width="2.5"/>
+<path d="M92 227V44" fill="none" stroke="#65727b" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M217 138h40m-9-7 9 7-9 7" fill="none" stroke="#70858c" stroke-width="2"/>
+<g stroke="#65727b" stroke-width="2">
+<path d="M296 145v57c0 35 178 35 178 0v-57Z" fill="#ced3d5"/>
+<path d="M385 171v57c50 0 89-12 89-26v-57Z" fill="#aebec3" stroke="none"/>
+<ellipse cx="385" cy="145" rx="89" ry="26" fill="#dce3e4"/>
+<path d="M342 82v61c0 21 86 21 86 0V82Z" fill="#ced3d5"/>
+<path d="M385 96v63c24 0 43-7 43-16V82Z" fill="#aebec3" stroke="none"/>
+<ellipse cx="385" cy="82" rx="43" ry="14" fill="#c0d8cc" stroke="#487561"/>
+</g>
+<path d="M385 242V37" fill="none" stroke="#65727b" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M328 57c0-34 138-34 138 1 0 10-14 18-34 22m5-13-5 13 15-1" fill="none" stroke="#815a36" stroke-width="3"/>
+</g>
+</svg>

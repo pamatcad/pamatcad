@@ -747,77 +747,34 @@ pub(super) fn solve(
                 .value
                 .as_ref()
                 .ok_or_else(|| invalid("Driving dimension requires a formula"))?;
-            let expression = match value {
-                Formula::Number(n) => constant(*n),
-                Formula::Expression(source)
-                | Formula::Evaluated(EvaluatedFormula {
-                    expression: source, ..
-                }) => {
-                    let bindings = bound.entry(dim.id.clone()).or_default();
-                    let quantity = formula::parse(source, &mut |token| {
-                        if !bindings.contains_key(token)
-                            && external.get(token).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_)))
-                            && sketch.dimensions.values().any(|d| d.id == token || d.parameters.name.as_deref() == Some(token)) {
-                            return Err(invalid(format!("Ambiguous name {token}: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter")));
-                        }
-                        let reference = bindings
-                            .get(token)
-                            .cloned()
-                            .or_else(|| {
-                                sketch
-                                    .dimensions
-                                    .values()
-                                    .find(|d| {
-                                        d.id == token
-                                            || std::iter::once(sketch.data.id.as_str()).chain(sketch.data.name.as_deref()).any(|name| {
-                                                std::iter::once(d.id.as_str()).chain(d.parameters.name.as_deref()).any(|dimension| format!("sketches[{name}]dimension[{dimension}]") == token)
-                                            })
-                                            || format!(
-                                                "dimension[{}]",
-                                                d.parameters.name.as_deref().unwrap_or("")
-                                            ) == token
-                                            || d.parameters.name.as_deref() == Some(token)
-                                    })
-                                    .map(|d| FormulaValueRef::from(sketch.entity_ref(&d.id)))
-                            })
-                            .or_else(|| external.get(token).map(|v| v.0.clone()))
-                            .ok_or_else(|| invalid(format!("Unknown dimension {token}")))?;
-                        bindings.insert(token.to_owned(), reference.clone());
-                        refs.push(reference.clone());
-                        if let Some(reference) = reference.dimension().filter(|r| r.sketch_id == sketch.data.id) {
-                            let referenced = sketch
-                                .dimensions
-                                .get(&reference.id)
-                                .ok_or_else(|| invalid("Referenced dimension was removed"))?;
-                            Ok(Quantity::from_base(
-                                system.measurement(referenced)?,
-                                units.unit(if referenced.kind == DimensionKind::Angle {
-                                    FormulaDimension::Angle
-                                } else {
-                                    FormulaDimension::Length
-                                }),
-                            ))
-                        } else {
-                            let (_, quantity) = external
-                                .values()
-                                .find(|(r, _)| r == &reference)
-                                .ok_or_else(|| {
-                                    invalid("Referenced sketch dimension is unavailable")
-                                })?;
-                            Ok(Quantity::from_base(
-                                constant(quantity.value * quantity.unit.scale()), quantity.unit,
-                            ))
-                        }
-                    })?;
-                    if quantity.powers == [0, 0] {
-                        quantity.expression.scale(units.unit(dimension).scale())
-                    } else if quantity.powers == dimension.powers() {
-                        quantity.expression
-                    } else {
-                        return Err(invalid("Dimension formula has incompatible units"));
-                    }
+            let bindings = bound.entry(dim.id.clone()).or_default();
+            if let Formula::Evaluated(saved) = value {
+                bindings.extend(saved.references.iter().map(|r| (r.symbol().to_owned(), r.reference())));
+            }
+            let (_, expression, _) = formula::FormulaEvaluator::expression_with(value, units.unit(dimension), &mut |token| {
+                let local = sketch.formula_dimension(token);
+                if !bindings.contains_key(token) && local.is_some()
+                    && external.get(token).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_))) {
+                    return Err(invalid(format!("Ambiguous name {token}: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter")));
                 }
-            };
+                let reference = bindings.get(token).cloned()
+                    .or_else(|| local.map(|d| FormulaValueRef::from(sketch.entity_ref(&d.id))))
+                    .or_else(|| external.get(token).map(|v| v.0.clone()))
+                    .ok_or_else(|| invalid(format!("Unknown dimension {token}")))?;
+                bindings.insert(token.to_owned(), reference.clone());
+                refs.push(reference.clone());
+                if let Some(reference) = reference.dimension().filter(|r| r.sketch_id == sketch.data.id && r.scene_id == sketch.data.scene_id) {
+                    let referenced = sketch.dimensions.get(&reference.id)
+                        .ok_or_else(|| invalid("Referenced dimension was removed"))?;
+                    Ok(Quantity::from_base(system.measurement(referenced)?, units.unit(
+                        if referenced.kind == DimensionKind::Angle { FormulaDimension::Angle } else { FormulaDimension::Length }
+                    )))
+                } else {
+                    let (_, quantity) = external.values().find(|(r, _)| r == &reference)
+                        .ok_or_else(|| invalid("Referenced sketch dimension is unavailable"))?;
+                    Ok(Quantity::from_base(constant(quantity.value * quantity.unit.scale()), quantity.unit))
+                }
+            })?;
             dimension.validate_magnitude(expression.evaluate(&system.values)?, "Dimension value")?;
             residuals.push((
                 (sketch.constraints.len() + index + 1) as i32,

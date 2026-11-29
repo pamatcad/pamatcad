@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const require = createRequire(resolve("apps/editor/package.json"));
+const { createServer } = await import(require.resolve("vite"));
+
+// Development-server integration test: observe the camera to target actual canvas
+// picks, while all selection and edits still go through the normal pointer UI.
+export async function testRevolvePicking(browser,url) {
+  const server=url?undefined:await createServer({root:resolve("apps/editor"),configFile:resolve("apps/editor/vite.config.ts"),mode:"web",server:{host:"127.0.0.1",port:0,watch:null,hmr:false},logLevel:"error"});
+  await server?.listen();
+  url??="http://127.0.0.1:"+server.httpServer.address().port;
+  const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
+  try {
+    await page.goto(url);await page.waitForFunction(()=>document.querySelector("#revolve")&&!document.querySelector("#revolve").disabled);
+    await page.evaluate(async()=>{
+      const {Viewport}=await import("/src/viewport.ts"),original=Viewport.prototype.setSketches;
+      Viewport.prototype.setSketches=function(...args){window.revolveViewport=this;return original.apply(this,args);};
+      window.restoreRevolvePicking=()=>{Viewport.prototype.setSketches=original;};
+    });
+    await page.locator("#toggle-output").click();let serial=0;
+    const run=async source=>{
+      const marker="pick-check-"+(++serial);await page.locator("#js").fill(`return {marker:${JSON.stringify(marker)},value:await(async()=>{${source}})()};`);await page.locator("#js").press("Enter");
+      await page.waitForFunction(marker=>!document.querySelector("#js").disabled&&document.querySelector("#console-output").lastElementChild?.textContent.includes(marker),marker);
+      return JSON.parse(await page.locator("#console-output > :last-child").textContent()).value;
+    };
+    const idle=()=>page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    const ready=async()=>{try{await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden);}catch(error){throw new Error(await page.locator("#status").textContent(),{cause:error});}};
+    const pick=async point=>{
+      const p=await page.evaluate(async point=>{const viewport=window.revolveViewport;const p=viewport.camera.position.clone().set(...point).project(viewport.camera),r=document.querySelector("#model-canvas").getBoundingClientRect();return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};},point);
+      await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);
+    };
+    await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[2,0],to:[5,10]});const a=await s.primitives.add("line",{from:[0,-5],to:[0,18]});await s.construction(a.curves,true);await s.primitives.add("line",{from:[-5,15],to:[-2,18]});await s.complete();');
+    const curves = await page.evaluate(() => {
+      const v=window.revolveViewport;
+      return {filter:v.filter,visible:v.sketchCurves.visible,curves:v.sketchCurves.children.map(line=>({visible:line.visible,dashed:line.material.isLineDashedMaterial})),outlines:v.sketches.children.flatMap(profile=>profile.children.map(line=>line.visible))};
+    });
+    assert.equal(curves.filter,"all");assert.ok(curves.visible);
+    assert.equal(curves.curves.length,6);assert.ok(curves.curves.every(line=>line.visible));
+    assert.equal(curves.curves.filter(line=>line.dashed).length,1);
+    assert.ok(curves.outlines.every(visible=>!visible),"Unselected region outlines must not duplicate sketch curves");
+    await page.locator("#sketches-tab").click();
+    await page.locator("#object-list").getByRole("button",{name:"Hide Sketch 1",exact:true}).click();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.sketchCurves.children.every(line=>!line.visible)));
+    await page.locator("#object-list").getByRole("button",{name:"Show Sketch 1",exact:true}).click();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.sketchCurves.children.every(line=>line.visible)));
+    await page.locator(".timeline-feature").last().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await idle();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.sketchCurves.children.every(line=>!line.visible)),"The active sketch must not draw a second copy of its curves");
+    await page.locator("#cancel").click();await idle();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.sketchCurves.children.every(line=>line.visible)));
+    await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();await page.locator("#revolve").click();await idle();
+    assert.ok(await page.locator("#apply").isDisabled());await page.locator("#pick-axis").click();await idle();await pick([0,15,0]);await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Line/);
+    await page.locator("#clear-axis").click();await idle();assert.ok(await page.locator("#apply").isDisabled());
+    await pick([0,15,0]);await ready();
+    await page.locator('[data-revolve-extent="partial"]').click();await ready();
+    // Observe the shared grip and project a real pointer path through a full turn.
+    await page.locator("#angle1").fill("10deg");await ready();
+    const track=await page.evaluate(()=>{
+      const v=window.revolveViewport,g=v.handles.group.children.find(g=>g.userData.handle.id==="revolve-angle-1"),h=g.userData.handle;
+      const r=document.querySelector("#model-canvas").getBoundingClientRect(),o=v.camera.position.clone().set(...h.origin);
+      const point=a=>{
+        const p=o.clone().addScaledVector(o.clone().set(...h.direction),Math.cos(a)*g.scale.x*28).addScaledVector(o.clone().set(...h.tangent),Math.sin(a)*g.scale.x*28).project(v.camera);
+        return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};
+      };
+      return {shared:!!g.userData.arcs&&!!g.userData.angleRay,points:Array.from({length:36},(_,i)=>point((10+i*10)*Math.PI/180)),negative:Array.from({length:10},(_,i)=>point(-i*10*Math.PI/180))};
+    });
+    assert.ok(track.shared,"Revolve must use Extrude's open arc and zero guide");
+    const grip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
+    await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
+    for (const p of track.points.slice(1)) await page.mouse.move(p.x,p.y);
+    await page.mouse.up();await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),360,"Angular dragging must not wrap at 180 degrees");
+    await page.locator("#angle1").fill("10deg");await ready();
+    const signedGrip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
+    await page.mouse.move(signedGrip.x+signedGrip.width/2,signedGrip.y+signedGrip.height/2);await page.mouse.down();
+    for(const p of track.negative)await page.mouse.move(p.x,p.y);
+    await page.mouse.up();await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),-90,"Dragging must cross zero into negative angles");
+    assert.ok(await page.evaluate(()=>window.revolveViewport.preview.children[0].proxy.positions.every((n,i)=>i%3!==2||n>=-1e-6)),"A negative sweep must appear on the positive-Z side of the profile");
+    const reverseGrip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
+    await page.mouse.move(reverseGrip.x+reverseGrip.width/2,reverseGrip.y+reverseGrip.height/2);await page.mouse.down();
+    for(const p of [...track.negative].reverse().concat(track.points.slice(0,9)))await page.mouse.move(p.x,p.y);
+    await page.mouse.up();await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),90,"Dragging back across zero must keep the original axis direction");
+    await page.locator('[data-revolve-sides="symmetric"]').click();await page.locator("#angle1").fill("90deg");await ready();
+    let angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));
+    assert.deepEqual(angles,[45]);
+    assert.equal(await page.locator('[data-handle="revolve-angle-2"]').count(),0);
+    assert.equal(await page.locator('#revolve-canvas-angle1-side2, #revolve-canvas-angle2').count(),0);
+    await page.locator("#symmetric-angle").selectOption("half");await ready();
+    angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));assert.deepEqual(angles,[90]);
+    await page.locator('[data-revolve-sides="twoSides"]').click();await page.locator("#angle1").fill("30deg");await page.locator("#angle2").fill("60deg");await ready();
+    angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));assert.deepEqual(angles,[30,60]);
+    const tangents=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.tangent));
+    await page.locator("#angle1").fill("-30deg");await page.locator("#angle2").fill("-60deg");await ready();
+    const flipped=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.tangent));
+    assert.deepEqual(flipped,tangents,"Signed handles must keep the picked axis orientation");
+    assert.deepEqual(await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value)),[-30,-60]);
+    await page.locator('[data-revolve-extent="fullCircle"]').click();await ready();
+    await page.locator("#apply").click();await idle();
+    assert.equal(await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.inputs.axis.type;'),"sketchLine");
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xz);await s.primitives.add("rectangle",{from:[-1,-5],to:[0,-2]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:-10});const p=await scene.sketches.create(scene.construction.builtin.planes.xy);await p.primitives.add("rectangle",{from:[2,0],to:[5,10]});const a=await p.primitives.add("line",{from:[0,-5],to:[0,18]});await p.construction(a.curves,true);await p.complete();');
+    await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 2",exact:true}).click();await page.locator("#revolve").click();await idle();
+    await page.locator("#pick-axis").click();await pick([0,15,0]);await ready();
+    await page.locator('[data-revolve-extent="toObject"]').click();await idle();await page.locator("#limit-kind").selectOption("face");await page.locator("#pick-limit").click();await pick([0,5,-3.5]);await ready();
+    assert.match(await page.locator("#pick-limit").textContent(),/Face/);
+    await page.locator("#revolve-mode").selectOption("newBody");await ready();await page.locator("#apply").click();await idle();
+    const extent=await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.parameters.extent;');assert.equal(extent.type,"toObject");assert.ok("bodyId" in extent.object);
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    const axes=await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[2,0],to:[5,10]});await s.complete();return scene.construction.axes;');
+    await page.locator("#construction-tab").click();
+    for (const [index,point] of [[0,[10,0,0]],[1,[0,10,0]],[2,[0,0,10]]]) {
+      const axis=axes[index],row=page.locator("#object-list").getByRole("button",{name:axis.name,exact:true});
+      await row.click();
+      assert.equal(await row.getAttribute("aria-pressed"),"true");
+      const selectedColor=await page.evaluate(id=>window.revolveViewport.axes.children.find(node=>node.userData.axis.id===id).material.color.getHex(),axis.reference.id);
+      await pick([30,30,30]);
+      const baseColor=await page.evaluate(id=>window.revolveViewport.axes.children.find(node=>node.userData.axis.id===id).material.color.getHex(),axis.reference.id);
+      assert.notEqual(selectedColor,baseColor,"Tree selection must highlight the axis");
+      await pick(point);
+      assert.equal(await row.getAttribute("aria-pressed"),"true","Canvas picks select the corresponding axis row");
+      await page.locator("#object-list").getByRole("button",{name:"Hide "+axis.name,exact:true}).click();
+      await pick(point);assert.equal(await row.getAttribute("aria-pressed"),"false","Hidden axes must not be pickable");
+      await page.locator("#object-list").getByRole("button",{name:"Show "+axis.name,exact:true}).click();
+    }
+    await page.locator("#object-list").getByRole("button",{name:"Hide Origin",exact:true}).click();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.axes.children.every(axis=>!axis.visible)));
+    await page.locator("#object-list").getByRole("button",{name:"Show Origin",exact:true}).click();
+    assert.ok(await page.evaluate(()=>window.revolveViewport.axes.children.every(axis=>axis.visible)));
+    // Hide the planes again so their patches cannot obscure the axis pick.
+    for(const name of ["XY plane","XZ plane","YZ plane"]) await page.locator("#object-list").getByRole("button",{name:"Hide "+name,exact:true}).click();
+    await page.locator("#revolve").click();await idle();
+    await pick([0,10,0]);assert.ok(await page.locator("#apply").isDisabled());
+    assert.ok(await page.locator("#clear-profiles").isDisabled(),"Profile picking must ignore construction axes");
+    await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();await idle();
+    await page.locator("#pick-axis").click();await pick([0,10,0]);await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Y axis/);
+    await page.locator('[data-revolve-extent="partial"]').click();await page.locator('[data-revolve-sides="symmetric"]').click();await ready();
+    await page.locator('[data-handle="revolve-angle-1"]').waitFor({state:"visible"});
+    assert.equal(await page.locator('[data-handle^="revolve-angle-"]').count(),1);
+    const doc=await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await page.locator(`#document-tabs [data-document="${doc}"]`).click();await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Y axis/);
+    await page.locator('[data-handle="revolve-angle-1"]').waitFor({state:"visible"});
+    assert.equal(await page.locator('[data-handle^="revolve-angle-"]').count(),1);
+    await page.locator("#apply").click();await idle();
+    assert.deepEqual(await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.inputs.axis;'),{type:"construction",axis:axes[1].reference});
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Y axis/);
+    await page.locator('[data-handle="revolve-angle-1"]').waitFor({state:"visible"});
+    assert.equal(await page.locator('[data-handle^="revolve-angle-"]').count(),1);
+    await page.locator("#cancel").click();await idle();
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[2,0],to:[8,10]});await s.primitives.add("line",{from:[5,-3],to:[5,13]});await s.complete();');
+    await page.locator("#revolve").click();await idle();await pick([3,5,0]);
+    await page.locator("#pick-axis").click();await pick([5,12,0]);await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Line/);
+    await page.locator("#apply").click();await idle();
+    const dividerResult=await run('const f=await scene.features.get((await scene.timeline.list()).at(-1).id);return {inputs:f.operation.inputs,volume:(await(await scene.bodies.get(f.newSolids[0].id)).properties()).volume.value};');
+    assert.equal(dividerResult.inputs.profile.length,1);assert.equal(dividerResult.inputs.axis.type,"sketchLine");
+    assert.ok(Math.abs(dividerResult.volume-90*Math.PI)<1e-6,"A selected region cut by the axis line must revolve without a false self-crossing error");
+    const parity=await page.evaluate(async sdk=>{
+      const {Core}=await import(sdk),{editorTransport}=await import("/src/runtime/transport.ts");
+      const {ExtrudeTool}=await import("/src/tools/extrude.ts"),{RevolveTool}=await import("/src/tools/revolve.ts");
+      const transport=editorTransport(()=>{}),core=new Core(transport),scene=await core.scene.create("Selector parity");
+      const panels=[],tools=[],results=[];
+      try {
+        const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+        await sketch.primitives.add("rectangle",{from:[0,0],to:[2,2]});await sketch.complete();
+        const profile=await sketch.regions.only();
+        const a=(await core.solid.extrude(profile,{length1:2})).newSolids[0];
+        const b=(await core.solid.extrude(profile,{start:{type:"offset",offset:4},length1:2,mode:"newBody"})).newSolids[0];
+        const bodies=new Map(await Promise.all([a,b].map(async b=>[b.id,await scene.getProxyFor(b)])));
+        for(const [name,Tool] of [["extrude",ExtrudeTool],["revolve",RevolveTool]]) {
+          const panel=document.createElement("div");panel.hidden=true;panel.append(document.querySelector("#"+name+"-fields").content.cloneNode(true));document.body.append(panel);panels.push(panel);
+          const tool=new Tool(panel,scene,transport,new Map(),bodies,{changed(){},preview(){},handles(){},status(){}});tools.push(tool);tool.suspend();
+          const click=id=>panel.querySelector("#"+id).click();
+          const choose=(id,value)=>{const input=panel.querySelector("#"+id);input.value=value;input.dispatchEvent(new Event("change"));};
+          choose("target-scope","selected");click("pick-targets");
+          const first={kind:"body",id:a.id},second={kind:"body",id:b.id};
+          await tool.select(first,false);await tool.select(second,true);
+          const multi=panel.querySelector("#pick-targets .extrude-pick-label").textContent;
+          await tool.select(first,true);const toggled=tool.selection.map(i=>i.id);
+          click("clear-targets");const cleared=tool.selection.length;
+          if(name==="extrude")choose("extent1","toObject");else panel.querySelector('[data-revolve-extent="toObject"]').click();
+          const slot=name==="extrude"?"limit1":"limit";click("pick-"+slot);
+          await tool.select(first,false);await tool.select(second,true);
+          const replaced=tool.selection.map(i=>i.id),label=panel.querySelector("#pick-"+slot+" .extrude-pick-label").textContent;
+          await tool.select({kind:"sketch",id:sketch.id},false);const rejected=tool.selection.map(i=>i.id);
+          await tool.select(undefined,false);const empty=tool.selection.length;
+          results.push({multi,toggled,cleared,replaced,label,rejected,empty});
+        }
+        return {results,second:b.id};
+      } finally {for(const tool of tools)tool.close(false);for(const panel of panels)panel.remove();await scene.close();core.close();}
+    },"/@fs"+resolve("sdk/javascript/dist/index.js"));
+    assert.deepEqual(parity.results[0],parity.results[1]);
+    assert.deepEqual(parity.results[0],{multi:"2 bodies selected",toggled:[parity.second],cleared:0,replaced:[parity.second],label:"Body 2",rejected:[parity.second],empty:0});
+    console.log("Revolve viewport: visible/hidden/editing curves, real axis/face picks, shared angles through 360°, construction-axis selection/visibility/history, single symmetric handle, and Extrude selector parity passed");
+  }catch(error){await page.screenshot({path:"/private/tmp/pamat-revolve-picking-failure.png"});throw error;}finally{await page.evaluate(()=>window.restoreRevolvePicking?.()).catch(()=>{});await context.close();await server?.close();}
+}

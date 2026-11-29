@@ -208,6 +208,103 @@ pub struct SketchState {
     pub texts: Vec<SketchText>,
     pub splines: Vec<SketchSpline>,
     pub offsets: Vec<SketchOffset>,
+    pub patterns: Vec<SketchPattern>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PatternDistanceMode { Spacing, Total }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PatternSideMode { OneSided, TwoSided }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PatternCircularMode { Full, Partial }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PatternOrientation { Keep, Tangent }
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PatternSide {
+    pub count: Formula<FormulaUnit>,
+    pub length: Formula<LengthUnit>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PatternDirection {
+    #[ts(optional)]
+    pub line: Option<SketchEntityRef>,
+    #[ts(optional)]
+    pub axis: Option<AxisRef>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub reverse: bool,
+    pub mode: PatternSideMode,
+    pub positive: PatternSide,
+    #[ts(optional)]
+    pub negative: Option<PatternSide>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum SketchPatternParameters {
+    Grid {
+        sources: Vec<SketchEntityRef>,
+        mode: PatternDistanceMode,
+        directions: Vec<PatternDirection>,
+    },
+    Circular {
+        sources: Vec<SketchEntityRef>,
+        center: SketchEntityRef,
+        mode: PatternCircularMode,
+        count: Formula<FormulaUnit>,
+        #[ts(optional)]
+        start_angle: Option<Formula<AngleUnit>>,
+        #[ts(optional)]
+        end_angle: Option<Formula<AngleUnit>>,
+    },
+    AlongLine {
+        sources: Vec<SketchEntityRef>,
+        path: Vec<SketchEntityRef>,
+        #[serde(default)]
+        #[ts(optional, as = "Option<_>")]
+        reverse: bool,
+        mode: PatternDistanceMode,
+        count: Formula<FormulaUnit>,
+        distance: Formula<LengthUnit>,
+        orientation: PatternOrientation,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PatternInstance {
+    pub key: String,
+    // Source entity ID to generated reference, including defining points/helpers.
+    pub entities: std::collections::BTreeMap<String, SketchEntityRef>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SketchPattern {
+    pub id: String,
+    pub parameters: SketchPatternParameters,
+    pub instances: Vec<PatternInstance>,
+    pub generated_count: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AddSketchPattern {
+    pub sketch: SketchRef,
+    pub parameters: SketchPatternParameters,
+    #[ts(optional)]
+    pub preview: Option<bool>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSketchPattern {
+    pub sketch: SketchRef,
+    pub id: String,
+    pub parameters: SketchPatternParameters,
+    #[ts(optional)]
+    pub preview: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -727,6 +824,17 @@ pub fn declarations() -> Vec<String> {
         SketchState::decl(),
         SketchOffset::decl(),
         SketchOffsetMode::decl(),
+        PatternDistanceMode::decl(),
+        PatternSideMode::decl(),
+        PatternCircularMode::decl(),
+        PatternOrientation::decl(),
+        PatternSide::decl(),
+        PatternDirection::decl(),
+        SketchPatternParameters::decl(),
+        PatternInstance::decl(),
+        SketchPattern::decl(),
+        AddSketchPattern::decl(),
+        UpdateSketchPattern::decl(),
         SplineHandleMode::decl(),
         SplineFitPoint::decl(),
         SketchSpline::decl(),

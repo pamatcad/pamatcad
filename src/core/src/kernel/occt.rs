@@ -1,3 +1,4 @@
+mod revolve;
 use crate::error::{CoreError, ErrorCode, Result};
 use crate::{
     protocol::{

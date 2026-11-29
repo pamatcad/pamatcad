@@ -9,6 +9,8 @@ import { testEditorTheme } from "./theme.mjs";
 import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
+import { testRevolveEditor } from "./revolve.mjs";
+import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testScreenshots } from "./screenshots.mjs";
@@ -41,7 +43,12 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if (process.env.PAMATCAD_EDITOR_TEST === "screenshots") {
+  if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
+    await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "revolve") {
+    await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
+    await testRevolvePicking(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "screenshots") {
     await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sketch") {
     await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
@@ -197,14 +204,15 @@ try {
   const distance = span / (2 * Math.tan(Math.PI / 8));
   const orthoRadius = (view.height * 5) / span;
   const perspectiveRadius = orthoRadius * distance / (distance - 5);
+  // Pick diagonally so empty space outside the cylinder does not hit an origin axis.
   await chooseProjection("Perspective");
   await page.mouse.click(view.x + view.width - 60, view.y + 38);
-  await page.mouse.click(centerX + perspectiveRadius, centerY);
+  await page.mouse.click(centerX + perspectiveRadius / Math.sqrt(2), centerY + perspectiveRadius / Math.sqrt(2));
   assert.equal(await page.locator("#status").textContent(), "Edge selected", "Pick the perspective rim");
   await chooseProjection("Orthographic");
-  await page.mouse.click(centerX + perspectiveRadius, centerY);
+  await page.mouse.click(centerX + perspectiveRadius / Math.sqrt(2), centerY + perspectiveRadius / Math.sqrt(2));
   assert.equal(await page.locator("#status").textContent(), "Ready", "Beyond the orthographic silhouette");
-  await page.mouse.click(centerX + orthoRadius, centerY);
+  await page.mouse.click(centerX + orthoRadius / Math.sqrt(2), centerY + orthoRadius / Math.sqrt(2));
   assert.equal(await page.locator("#status").textContent(), "Edge selected", "Pick the orthographic rim");
 
   // A round trip from a panned and zoomed view must reproduce the same rendering.
@@ -224,6 +232,8 @@ try {
   await testSceneBrowser(browser, "http://127.0.0.1:" + server.address().port);
   await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);
   await testDocumentTabs(browser, "http://127.0.0.1:" + server.address().port);
+  await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
+  await testRevolvePicking(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testToolInputs(browser);
   await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);

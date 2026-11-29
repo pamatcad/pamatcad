@@ -7,7 +7,7 @@ import moveAxis from "./icons/handle-move-axis.svg?raw";
 import moveRotate from "./icons/handle-move-rotate.svg?raw";
 import movePlane from "./icons/handle-move-plane.svg?raw";
 import type { FormulaUnit } from "@pamatcad/sdk";
-import { lengthStep, unitScale } from "./formula-input";
+import { lengthStep } from "./formula-input";
 
 type XYZ = [number, number, number];
 export type ToolHandle = {
@@ -37,7 +37,6 @@ export type ToolHandle = {
     move(event: PointerEvent): void;
     finish(cancelled: boolean): void;
   };
-  showLabel?: boolean;
 };
 
 /** Screen-sized 3D controls. Pointer capture takes precedence over camera orbit. */
@@ -45,7 +44,7 @@ export class ToolHandles {
   readonly group = new T.Group();
   private items: ToolHandle[] = [];
   private drag?: { handle: ToolHandle; pointer: number; start: T.Vector2; axis: T.Vector2; scale: number; step: number; value: number;
-    reposition?: boolean; requested?: number; requested2?: number; second?: number; plane?: { plane: T.Plane; start: T.Vector3 }; angular?: { center: T.Vector2; a: T.Vector2; b: T.Vector2; start: number; last: number; total: number } };
+    reposition?: boolean; requested?: number; requested2?: number; second?: number; plane?: { plane: T.Plane; start: T.Vector3 }; angular?: { center: T.Vector2; a: T.Vector2; b: T.Vector2; last: number; total: number } };
   private ray = new T.Raycaster();
   private labels = new Map<string, HTMLButtonElement>();
 
@@ -135,7 +134,7 @@ export class ToolHandles {
       const b = this.project(origin.clone().addScaledVector(new T.Vector3(...handle.tangent), mm * 42)).sub(this.project(origin));
       if (Math.abs(a.cross(b)) > 20) {
         const start = this.angle(new T.Vector2(event.clientX, event.clientY).sub(center), a, b);
-        this.drag.angular = { center, a, b, start, last: start, total: 0 };
+        this.drag.angular = { center, a, b, last: start, total: 0 };
       }
     }
     this.orbit(false);
@@ -165,12 +164,10 @@ export class ToolHandles {
     }
     let delta = new T.Vector2(event.clientX, event.clientY).sub(drag.start).dot(drag.axis) * drag.scale;
     if (drag.angular) {
-      const { center, a, b, start } = drag.angular;
+      const { center, a, b } = drag.angular;
       const angle = this.angle(new T.Vector2(event.clientX, event.clientY).sub(center), a, b);
-      if (drag.handle.style === "move") {
-        drag.angular.total += Math.atan2(Math.sin(angle-drag.angular.last),Math.cos(angle-drag.angular.last));
-        drag.angular.last = angle; delta = T.MathUtils.radToDeg(drag.angular.total);
-      } else delta = T.MathUtils.radToDeg(Math.atan2(Math.sin(angle-start), Math.cos(angle-start)));
+      drag.angular.total += Math.atan2(Math.sin(angle-drag.angular.last),Math.cos(angle-drag.angular.last));
+      drag.angular.last = angle; delta = T.MathUtils.radToDeg(drag.angular.total);
     }
     let value = drag.handle.style === "move" ? drag.value + Math.round(delta / drag.step) * drag.step : Math.round((drag.value + delta * (drag.handle.dragSign ?? 1)) / drag.step) * drag.step;
     if (drag.handle.kind === "angle" && drag.handle.style !== "move") value = Math.max(drag.handle.min ?? -85, Math.min(drag.handle.max ?? 85, value));
@@ -250,11 +247,17 @@ export class ToolHandles {
   }
 
   set(items: ToolHandle[]) {
+    const previousItems = this.items;
+    this.items = items;
+    const fields = new Set(items.flatMap(item => item.inputs?.filter(input => item.style !== "move" || input.element.classList.contains("tool-handle-input")).map(input => input.element) ?? []));
+    for (const item of previousItems) {
+      for (const { element } of item.inputs ?? []) if ((item.style !== "move" || element.classList.contains("tool-handle-input")) && !fields.has(element)) element.remove();
+    }
+    for (const element of fields) if (element.parentElement !== this.host) this.host.append(element);
     if (this.drag && !items.some((item) => item.id === this.drag!.handle.id)) {
       this.drag = undefined;
       this.orbit(true);
     }
-    this.items = items;
     for (const group of [...this.group.children]) {
       const previous = group.userData.handle as ToolHandle;
       if (items.some((item) => item.id === previous.id && item.kind === previous.kind && item.style === previous.style)) continue;
@@ -282,45 +285,64 @@ export class ToolHandles {
         // Geometry stays in pixel-sized units; the group supplies its world scale.
         const material = new T.MeshBasicMaterial({ color: this.color, depthTest: false, depthWrite: false, side: T.DoubleSide, transparent: true });
         if (item.kind === "length") {
-          const path = new SVGLoader().parse(lengthArrow).paths[0];
-          const fill = new T.ShapeGeometry(SVGLoader.createShapes(path)).scale(1, -1, 1);
-          // The existing broad arrow remains an invisible pick target for thin arrows.
-          if (item.style === "thin") material.opacity = 0;
-          group.add(new T.Mesh(fill, material));
-          const stroke = item.style === "thin" ? new SVGLoader().parse(sketchArrow).paths[0] : path;
-          const parts = stroke.subPaths.map(p => SVGLoader.pointsToStroke(p.getPoints(), stroke.userData!.style as StrokeStyle));
-          const outline = mergeGeometries(parts)!.scale(1, -1, 1);
-          parts.forEach(p => p.dispose());
-          const ink = material.clone(); ink.opacity = 1;
-          group.add(new T.Mesh(outline, ink));
+          const paths = new SVGLoader().parse(lengthArrow).paths;
+          // Sketch arrows retain their original broad invisible pick target.
+          const artwork = item.style === "thin" ? [paths[0], ...new SVGLoader().parse(sketchArrow).paths] : paths;
+          for (const path of artwork) {
+            const style = path.userData!.style as StrokeStyle & { fill?: string; fillOpacity?: number; stroke?: string };
+            if (style.fill && style.fill !== "none") {
+              const paint = material.clone(); paint.opacity = style.fillOpacity ?? 1;
+              paint.userData.role = paint.opacity === 0 ? "pick" : "fill";
+              group.add(new T.Mesh(new T.ShapeGeometry(SVGLoader.createShapes(path)).scale(1, -1, 1), paint));
+            }
+            if (style.stroke && style.stroke !== "none") {
+              const parts = path.subPaths.map(p => SVGLoader.pointsToStroke(p.getPoints(), style as StrokeStyle));
+              const outline = mergeGeometries(parts)!.scale(1, -1, 1);
+              parts.forEach(p => p.dispose());
+              const ink = material.clone(); ink.userData.role = "ink";
+              group.add(new T.Mesh(outline, ink));
+            }
+          }
           const connector = new T.BufferGeometry();
           connector.setAttribute("position", new T.Float32BufferAttribute(new Float32Array(6), 3));
           connector.setAttribute("lineDistance", new T.Float32BufferAttribute([0, 0], 1));
           const line = new T.Line(connector, new T.LineDashedMaterial({ color: this.edgeColor, dashSize: 2, gapSize: 4, depthTest: false, depthWrite: false }));
           line.raycast = () => {};
           group.add(line);
+          group.userData.connector = line;
         } else {
-          const translucent = material.clone();
-          translucent.transparent = true;
-          translucent.opacity = 0.45;
-          group.add(new T.Mesh(new T.CircleGeometry(28, 64), translucent));
-          const sector = new T.CircleGeometry(28, 64);
-          // Keep the full disk bounds as the sweep changes, including across zero.
-          sector.computeBoundingSphere();
-          (sector.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
-          group.add(new T.Mesh(sector, material));
-          group.add(new T.Mesh(new T.RingGeometry(27, 28.5, 64), material.clone()));
-          group.add(new T.Mesh(new T.CircleGeometry(5.5, 24), material.clone()));
-          group.add(new T.Mesh(new T.RingGeometry(4.5, 5.5, 24), material.clone()));
+          const arcs: T.Mesh<T.RingGeometry>[] = [];
+          for (const [inner, outer, opacity] of [[27.6, 28.4, 1], [24, 32, 0]]) {
+            const geometry = new T.RingGeometry(inner, outer, 64, 1, -Math.PI / 4, Math.PI / 2);
+            geometry.boundingSphere = new T.Sphere(new T.Vector3(), outer);
+            (geometry.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+            const ink = material.clone(); ink.opacity = opacity; ink.userData.role = opacity ? "ink" : "pick";
+            const arc = new T.Mesh(geometry, ink); arcs.push(arc); group.add(arc);
+          }
+          group.userData.arcs = arcs;
+          const zero = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(36, 0, 0)]),
+            new T.LineDashedMaterial({ color: this.edgeColor, dashSize: 2, gapSize: 2.5, depthTest: false, depthWrite: false }));
+          zero.computeLineDistances(); zero.raycast = () => {}; group.add(zero);
+          const ray = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(28, 0, 0)]),
+            new T.LineBasicMaterial({ color: this.edgeColor, depthTest: false, depthWrite: false }));
+          (ray.geometry.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+          ray.geometry.boundingSphere = new T.Sphere(new T.Vector3(), 28);
+          ray.raycast = () => {}; group.add(ray); group.userData.angleRay = ray;
+          for (const [index, geometry] of [new T.CircleGeometry(3.5, 24), new T.RingGeometry(2.9, 3.8, 24),
+            new T.CircleGeometry(1, 16), new T.CircleGeometry(9, 24)].entries()) {
+            const paint = material.clone(); paint.opacity = index === 3 ? 0 : 1;
+            paint.userData.role = index === 0 ? "fill" : index === 3 ? "pick" : "ink";
+            const knob = new T.Mesh(geometry, paint); knob.userData.grip = true; group.add(knob);
+          }
         }
+        material.dispose();
         group.children.forEach((node, index) => { node.renderOrder = 10 + index; });
         this.group.add(group);
       }
       group.userData.handle = item;
       group.scale.setScalar(mm * (item.kind === "angle" ? 1.5 : 1));
-      for (const [index, child] of group.children.entries()) if (child instanceof T.Mesh || child instanceof T.Line) {
-        const filled = item.kind === "length" ? index === 0 : index === 0 || index === 1 || index === 3;
-        child.material.color.set(filled ? this.color : this.edgeColor);
+      for (const child of group.children) if (child instanceof T.Mesh || child instanceof T.Line) {
+        child.material.color.set(child.material.userData.role === "fill" ? this.color : this.edgeColor);
       }
       if (item.kind === "length") {
         group.position.copy(tip);
@@ -329,7 +351,7 @@ export class ToolHandles {
         group.quaternion.copy(this.camera().quaternion).multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), rotation));
         group.updateMatrix();
         const start = origin.clone().applyMatrix4(group.matrix.clone().invert());
-        const line = group.children[2] as T.Line<T.BufferGeometry, T.LineDashedMaterial>;
+        const line = group.userData.connector as T.Line<T.BufferGeometry, T.LineDashedMaterial>;
         line.geometry.attributes.position.setXYZ(0, start.x, start.y, start.z);
         line.geometry.attributes.position.needsUpdate = true;
         line.geometry.attributes.lineDistance.setX(1, start.length());
@@ -341,43 +363,64 @@ export class ToolHandles {
         group.position.copy(origin);
         group.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(direction, tangent, normal));
         const angle = T.MathUtils.degToRad(item.value);
-        const sector = group.children[1] as T.Mesh<T.CircleGeometry>;
-        sector.visible = angle !== 0;
-        const points = sector.geometry.attributes.position;
-        for (let i = 1; i < points.count; i++) {
-          const theta = angle * (i - 1) / (points.count - 2);
-          points.setXYZ(i, Math.cos(theta) * 28, Math.sin(theta) * 28, 0);
+        // Open at rest, extending the track when an exact angle exceeds 45°.
+        const limit = Math.min(Math.PI * 2, Math.max(Math.PI / 4, Math.abs(angle)));
+        const start = item.min !== undefined && item.min >= 0 ? 0 : -limit;
+        for (const arc of group.userData.arcs as T.Mesh<T.RingGeometry>[]) {
+          const points = arc.geometry.attributes.position;
+          for (let i = 0; i < points.count; i++) {
+            const theta = start + (limit - start) * (i % 65) / 64;
+            const radius = i < 65 ? arc.geometry.parameters.innerRadius : arc.geometry.parameters.outerRadius;
+            points.setXYZ(i, Math.cos(theta) * radius, Math.sin(theta) * radius, 0);
+          }
+          points.needsUpdate = true;
         }
-        points.needsUpdate = true;
-        for (const knob of group.children.slice(3)) knob.position.set(Math.cos(angle) * 28, Math.sin(angle) * 28, 0);
+        const ray = group.userData.angleRay as T.Line;
+        ray.visible = angle !== 0;
+        ray.geometry.attributes.position.setXYZ(1, Math.cos(angle) * 28, Math.sin(angle) * 28, 0);
+        ray.geometry.attributes.position.needsUpdate = true;
+        for (const knob of group.children) if (knob.userData.grip) knob.position.set(Math.cos(angle) * 28, Math.sin(angle) * 28, 0);
       }
-      let label = this.labels.get(item.id);
-      if (!label) {
-        label = document.createElement("button");
-        label.type = "button";
-        label.className = "tool-handle-label";
-        label.dataset.handle = item.id;
-        label.onpointerdown = (event) => { const current = this.items.find((h) => h.id === item.id); if (current) this.start(event, current); };
-        label.onkeydown = (event) => {
+      if (!item.inputs?.length) continue;
+      let control = this.labels.get(item.id);
+      if (!control) {
+        control = document.createElement("button");
+        control.type = "button";
+        control.className = "tool-move-access";
+        control.dataset.handle = item.id;
+        control.onpointerdown = (event) => { const current = this.items.find((h) => h.id === item.id); if (current) this.start(event, current); };
+        control.onkeydown = (event) => {
           const current = this.items.find((h) => h.id === item.id);
+          if (current && ["Enter", " "].includes(event.key)) {
+            event.preventDefault(); event.stopPropagation();
+            const field = current.inputs?.[0]?.element;
+            field?.focus();
+            if (field instanceof HTMLTextAreaElement) field.select();
+            return;
+          }
           if (!current || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
           event.preventDefault();
           const step = current.kind === "angle" ? 5 : lengthStep(this.mmPerPixel(new T.Vector3(...current.origin)), this.canvas.clientHeight, current.unit, current.value);
           current.change(current.value + (["ArrowUp", "ArrowRight"].includes(event.key) ? step : -step));
         };
-        this.labels.set(item.id, label);
-        this.host.append(label);
+        this.labels.set(item.id, control);
+        this.host.append(control);
       }
-      const text = `${Number((item.value / unitScale[item.unit]).toPrecision(6))}${item.unit === "scalar" ? "×" : " " + item.unit}`;
-      if (label.textContent !== text) label.textContent = text;
-      label.title = item.label;
-      label.dataset.kind = item.kind;
-      label.setAttribute("aria-label", "Drag " + item.label);
-      const p = this.project(item.kind === "length" ? origin.clone().lerp(tip, 0.5) : origin);
-      const halfWidth = label.offsetWidth / 2, halfHeight = label.offsetHeight / 2;
-      label.style.left = Math.max(halfWidth, Math.min(this.canvas.clientWidth - halfWidth, p.x)) + "px";
-      label.style.top = Math.max(halfHeight, Math.min(this.canvas.clientHeight - halfHeight, p.y)) + "px";
-      label.hidden = item.showLabel === false || tip.clone().project(this.camera()).z > 1;
+      control.dataset.tooltip = item.label;
+      control.setAttribute("aria-label", "Drag " + item.label);
+      group.updateMatrix();
+      const angle = T.MathUtils.degToRad(item.value);
+      const anchor = (item.kind === "length" ? new T.Vector3(0, 34, 0) : new T.Vector3(Math.cos(angle) * 28, Math.sin(angle) * 28, 0)).applyMatrix4(group.matrix);
+      const p = this.project(anchor), hidden = anchor.clone().project(this.camera()).z > 1;
+      control.style.left = p.x + "px"; control.style.top = p.y + "px"; control.hidden = hidden;
+      const inputAnchor = item.kind === "angle" ? this.project(origin) : p;
+      if (item.kind === "angle") inputAnchor.y = this.project(origin.clone().addScaledVector(direction, mm * 42)).y + 16;
+      for (const { element, offset } of item.inputs) {
+        element.hidden = hidden;
+        const x = Math.max(element.offsetWidth / 2 + 4, Math.min(this.canvas.clientWidth - element.offsetWidth / 2 - 4, inputAnchor.x + offset[0]));
+        const y = Math.max(element.offsetHeight / 2 + 4, Math.min(this.canvas.clientHeight - element.offsetHeight / 2 - 4, inputAnchor.y + offset[1]));
+        element.style.left = x + "px"; element.style.top = y + "px";
+      }
     }
   }
 }

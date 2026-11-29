@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Creating a sketch on a plane</title>
+  <desc id="desc">A selected planar support at left becomes a sketch at right with a closed
+    blue profile, an inner circle and a horizontal dimension. Both views share the same plane.</desc>
+  <defs>
+    <g id="plane" stroke-linejoin="round">
+      <rect x="-64" y="-52" width="128" height="104" fill="#f2f6f7" stroke="#9aadb5"/>
+      <path d="M-48-52V52 M-32-52V52 M-16-52V52 M0-52V52 M16-52V52 M32-52V52 M48-52V52
+               M-64-36H64 M-64-20H64 M-64-4H64 M-64 12H64 M-64 28H64 M-64 44H64"
+            fill="none" stroke="#d5e0e3" stroke-width=".8"/>
+    </g>
+  </defs>
+  <g transform="matrix(1 .42 -.75 .6 116 132)">
+    <use xlink:href="#plane"/>
+    <rect x="-64" y="-52" width="128" height="104" fill="#d0e9e6" fill-opacity=".55"
+          stroke="#24716d" stroke-width="2" vector-effect="non-scaling-stroke"/>
+  </g>
+  <path d="M234 132h34m-8-7 8 7-8 7" fill="none" stroke="#70858c"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="matrix(1 .42 -.75 .6 386 132)" stroke-linejoin="round">
+    <use xlink:href="#plane"/>
+    <path d="M-43-28H18L43-3V30H-43Z" fill="#e3eefb" stroke="#1565c0"
+          stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <circle cx="-12" cy="1" r="14" fill="#f2f6f7" stroke="#1565c0"
+            stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <g fill="none" stroke="#526672" stroke-width="1" vector-effect="non-scaling-stroke">
+      <path d="M-43-33V-56 M18-33V-56 M-43-49H18"/>
+      <path d="m-36-52-7 3 7 3m47-6 7 3-7 3"/>
+    </g>
+  </g>
+</svg>

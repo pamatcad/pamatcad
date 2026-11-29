@@ -1,0 +1,55 @@
+import type { BodyProxy, SketchProxy } from "@pamatcad/sdk";
+import { changeSelection, selectionKey, type SelectionItem } from "./selection";
+
+/** Shared pick/clear row for modeling tools. Geometry validation stays with the tool. */
+export class GeometrySelector {
+  private pick: HTMLButtonElement;
+  private clear: HTMLButtonElement;
+  private empty: string;
+
+  constructor(panel: HTMLElement, slot: string, activate: () => void, clear: () => void, private label?: (item: SelectionItem) => string | undefined) {
+    this.pick = panel.querySelector<HTMLButtonElement>("#pick-" + slot)!;
+    this.clear = panel.querySelector<HTMLButtonElement>("#clear-" + slot)!;
+    this.empty = this.pick.querySelector(".extrude-pick-label")!.textContent!;
+    this.pick.onclick = activate;
+    this.clear.onclick = clear;
+  }
+
+  update(items: SelectionItem[], active: boolean, sketches: Map<string, SketchProxy>, bodies: Map<string, BodyProxy>, savedLabel?: string, empty = this.empty) {
+    const labels = items.map(item => {
+      const label = this.label?.(item);
+      if (label) return label;
+      if (item.kind === "region") return `Region ${(sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "face") return `Face ${"faceId" in item.ref ? item.ref.faceId : ""} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
+      if (item.kind === "edge") return `Edge ${item.ref.edgeId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
+      return item.kind === "body" ? `Body ${[...bodies.keys()].indexOf(item.id) + 1}` : "";
+    });
+    if (!labels.length && savedLabel) labels.push(savedLabel);
+    const count = labels.length, first = items[0];
+    let label = empty;
+    if (first?.kind === "region") label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
+    else if (count === 1) label = labels[0];
+    else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "faces"}`;
+    this.show(labels, active, label);
+  }
+
+  show(labels: string[], active: boolean, label = labels.length === 1 ? labels[0] : labels.length ? `${labels.length} selected` : this.empty) {
+    const count = labels.length;
+    this.pick.setAttribute("aria-pressed", String(active));
+    this.pick.classList.toggle("has-selection", !!count);
+    this.clear.disabled = !count;
+    this.pick.querySelector(".extrude-pick-label")!.textContent = label;
+    this.pick.querySelector<HTMLElement>(".extrude-pick-change")!.hidden = !count;
+    this.pick.dataset.tooltip = this.pick.getAttribute("aria-label")! + (count ? ": " + labels.join(", ") : "");
+  }
+}
+
+export function selectGeometry(current: SelectionItem[], items: SelectionItem[], additive: boolean, multiple: boolean, seeding = false): SelectionItem[] {
+  if (!multiple) return items.slice(-1);
+  let next = additive ? current : [];
+  for (const item of items) {
+    if (!seeding || !next.some(existing => selectionKey(existing) === selectionKey(item))) next = changeSelection(next, item, true);
+  }
+  return next;
+}

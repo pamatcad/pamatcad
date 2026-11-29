@@ -26,7 +26,7 @@ export async function testSketchText(page) {
     await idle();
     await page.locator('[data-tool="text"]').click();
     assert.equal(await page.locator("#sketch-text").evaluate(e => e.tagName), "TEXTAREA");
-    assert.ok(await page.locator("#sketch-text").evaluate(e => e.rows >= 3));
+    assert.equal(await page.locator("#sketch-text").evaluate(e => e.rows), 2);
     assert.equal(await page.locator("#sketch-tool-title").textContent(), "Text");
     assert.ok(await page.locator("#sketch-tool-icon svg").isVisible());
     assert.equal(await page.locator("#sketch-font-family").evaluate(e => e.size), 0, "Font families use a compact grouped dropdown");
@@ -58,6 +58,9 @@ export async function testSketchText(page) {
     assert.equal(await page.evaluate(() => document.activeElement.id), "sketch-text");
     assert.ok(await page.locator("#apply").isDisabled());
     assert.ok(await page.locator("#sketch-text-edit-actions").isVisible());
+    assert.equal(await page.locator("#apply").isVisible(), false);
+    assert.equal(await page.locator("#cancel").isVisible(), false);
+    assert.ok(await page.locator("#tool-window-actions #sketch-text-edit-actions").isVisible());
     const draft = await page.evaluate(async () => (await window.textCheck.tool.sketch.state({ preview: true })).texts[0]);
     await page.mouse.click(...await screen([20, 20]));
     await page.keyboard.press("Enter"); await idle();
@@ -77,6 +80,9 @@ export async function testSketchText(page) {
     assert.equal(await page.evaluate(() => window.textCheck.tool.state.texts.length), 0, "Switching documents preserves the draft");
     await page.locator("#sketch-text-done").click(); await idle();
     assert.equal(await page.evaluate(() => window.textCheck.tool.tool), "text", "Done retains text placement mode");
+    assert.ok(await page.locator("#apply").isVisible());
+    assert.ok(await page.locator("#cancel").isVisible());
+    assert.equal(await page.locator("#sketch-text-edit-actions").isVisible(), false);
     let text = await page.evaluate(() => window.textCheck.tool.state.texts[0]);
     const frame = text.frame;
     assert.equal(Object.keys(frame).length, 11);

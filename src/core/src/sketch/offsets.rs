@@ -105,7 +105,7 @@ impl Sketch {
                 },
             },
         );
-        self.refresh_offsets(units, external, self.auto_recompute)?;
+        self.refresh_derived(units, external, self.auto_recompute)?;
         let generated = self.offsets[&id]
             .sides
             .iter()
@@ -131,13 +131,14 @@ impl Sketch {
         })
     }
 
-    pub fn refresh_offsets(
+    pub(super) fn refresh_offsets_subset(
         &mut self,
         units: SceneUnits,
         external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
         recompute: bool,
+        only: &str,
     ) -> Result<()> {
-        let mut pending = self.offsets.keys().cloned().collect::<BTreeSet<_>>();
+        let mut pending = BTreeSet::from([only.to_owned()]);
         while !pending.is_empty() {
             let mut progressed = false;
             for id in pending.clone() {
@@ -151,89 +152,7 @@ impl Sketch {
                 for formula in
                     std::iter::once(&mut offset.distance1).chain(offset.distance2.iter_mut())
                 {
-                    let saved = match formula {
-                        Formula::Evaluated(e) => e.references.clone(),
-                        _ => vec![],
-                    };
-                    let mut references = vec![];
-                    let mut evaluated = crate::formula::FormulaEvaluator::evaluate_with(
-                        formula,
-                        units.length,
-                        &mut |symbol| {
-                            let bound = saved
-                                .iter()
-                                .find(|r| r.symbol() == symbol)
-                                .map(|r| r.reference());
-                            let local = self.dimensions.values().find(|d| {
-                                if let Some(r) = &bound {
-                                    return r.dimension().is_some_and(|r| r.sketch_id == self.data.id && r.id == d.id);
-                                }
-                                std::iter::once(self.data.id.as_str())
-                                    .chain(self.data.name.as_deref())
-                                    .any(|sketch| {
-                                        std::iter::once(d.id.as_str())
-                                            .chain(d.parameters.name.as_deref())
-                                            .any(|name| {
-                                                symbol
-                                                    == format!(
-                                                        "sketches[{sketch}]dimension[{name}]"
-                                                    )
-                                            })
-                                    })
-                                    || symbol == d.id
-                                    || d.parameters.name.as_deref() == Some(symbol)
-                            });
-                            if bound.is_none() && local.is_some() && external.get(symbol).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_))) {
-                                return Err(invalid("Ambiguous name: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter"));
-                            }
-                            let (reference, computed) = if let Some(d) = local {
-                                let mut dimensions = vec![d.id.clone()];
-                                let mut visited = BTreeSet::new();
-                                while let Some(id) = dimensions.pop() {
-                                    if !visited.insert(id.clone()) {
-                                        continue;
-                                    }
-                                    let d = &self.dimensions[&id];
-                                    for r in d
-                                        .parameters
-                                        .points
-                                        .iter()
-                                        .chain(&d.parameters.curves)
-                                        .chain(d.parameters.line.iter())
-                                        .chain(d.parameters.curve.iter())
-                                    {
-                                        if let Some(owner) = self.offset_owner(&r.id) {
-                                            dependencies.insert(owner.id.clone());
-                                        }
-                                    }
-                                    dimensions.extend(
-                                        d.dependencies
-                                            .iter()
-                                            .filter_map(FormulaValueRef::dimension).filter(|r| r.sketch_id == self.data.id)
-                                            .map(|r| r.id.clone()),
-                                    );
-                                }
-                                (self.entity_ref(&d.id).into(), d.computed.clone())
-                            } else {
-                                if let Some(r) = &bound {
-                                    external.values().find(|(id, _)| id == r)
-                                } else {
-                                    external.get(symbol)
-                                }
-                                .cloned()
-                                .ok_or_else(|| {
-                                    invalid("Offset distance references an unknown dimension")
-                                })?
-                            };
-                            references.push(FormulaReference::new(symbol.to_owned(), reference));
-                            Ok(crate::formula::Quantity::from_base(
-                                crate::formula::Expression::number(computed.value * computed.unit.scale()),
-                                computed.unit,
-                            ))
-                        },
-                    )?;
-                    evaluated.references = references;
-                    *formula = Formula::Evaluated(evaluated);
+                    self.bind_derived_formula(formula, units.length, external, &mut dependencies)?;
                 }
                 if dependencies
                     .iter()

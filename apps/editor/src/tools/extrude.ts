@@ -1,7 +1,8 @@
 import { Body, type BodyProxy, type ExtrudeParameters, type FaceProperties, type PlaneFrame,
   type FaceRef, type Formula, type FormulaUnit, type LengthUnit, type AngleUnit, type Profiles, type Scene, type SketchProxy, type Transport, type Parameters } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
-import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
+import { accepts, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
+import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
 
 type Slot = "profiles" | "start" | "limit1" | "limit2" | "targets";
@@ -28,8 +29,10 @@ export class ExtrudeTool {
   private active = true;
   private disposed = false;
   private slot: Slot = "profiles";
+  private selectors = new Map<Slot, GeometrySelector>();
   private inputs: Record<Slot, SelectionItem[]> = { profiles: [], start: [], limit1: [], limit2: [], targets: [] };
   private formulas = new Map<string, FormulaInput>();
+  private canvasFields = new Map<string, HTMLTextAreaElement>();
   private faces = new Map<string, FaceProperties>();
   private frame?: PlaneFrame;
   private center: [number, number, number] = [0, 0, 0];
@@ -47,6 +50,15 @@ export class ExtrudeTool {
       ["taper1", "angle"], ["taper2", "angle"]] as const) {
       this.formulas.set(id, new FormulaInput(this.panel.querySelector<HTMLTextAreaElement>("#" + id)!, dimension, scene, () => this.change()));
     }
+    for (const id of ["length", "length2", "offset", "taper1", "taper2", "length-side2"]) {
+      const field = this.formulas.get(id === "length-side2" ? "length" : id)!;
+      const input = document.createElement("textarea");
+      input.id = "extrude-canvas-" + id;
+      input.className = "tool-handle-input";
+      input.rows = 1;
+      this.canvasFields.set(id, input);
+      field.bind(input, () => { if (this.active && !this.disposed && this.frame) this.updateHandles(); });
+    }
     for (const select of panel.querySelectorAll("select")) select.onchange = () => {
       if (select.id === "extrude-mode" && select.value !== "auto") {
         select.querySelector<HTMLOptionElement>('option[value="auto"]')!.disabled = true;
@@ -61,14 +73,14 @@ export class ExtrudeTool {
     }
     this.field("extrude-reverse").onchange = () => this.change();
     for (const slot of ["profiles", "start", "limit1", "limit2", "targets"] as const) {
-      this.button("pick-" + slot).onclick = () => { this.selectionVersion++; this.slot = slot; this.updateForm(); this.callbacks.changed(); };
-      this.button("clear-" + slot).onclick = () => { this.selectionVersion++; this.inputs[slot] = []; this.slot = slot; this.change(); };
+      this.selectors.set(slot, new GeometrySelector(panel, slot,
+        () => { this.selectionVersion++; this.slot = slot; this.updateForm(); this.callbacks.changed(); },
+        () => { this.selectionVersion++; this.inputs[slot] = []; this.slot = slot; this.change(); }));
     }
     this.updateForm();
   }
 
   private field(id: string) { return this.panel.querySelector<HTMLInputElement>("#" + id)!; }
-  private button(id: string) { return this.panel.querySelector<HTMLButtonElement>("#" + id)!; }
   private value(id: string) { return this.field(id).value; }
   get selection() { return this.inputs[this.slot]; }
   get profiles() { return this.inputs.profiles; }
@@ -82,6 +94,7 @@ export class ExtrudeTool {
   }
 
   async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+    if (feature.operation.type !== "extrude") throw new Error("Expected an extrusion feature");
     this.editFeature = feature.id;
     const {inputs, parameters: p} = feature.operation;
     const face = async (ref: FaceRef): Promise<SelectionItem> => {
@@ -139,7 +152,7 @@ export class ExtrudeTool {
         if (slot === "profiles" && !this.faces.get(key)?.frame) throw new Error("Select a planar face for the profile.");
       }
       if (version !== this.selectionVersion || this.disposed || slot !== this.slot) return;
-      let next = additive ? this.inputs[slot] : [];
+      const next = additive ? this.inputs[slot] : [];
       if (slot === "profiles") {
         const first = next[0];
         for (const candidate of items) {
@@ -154,12 +167,7 @@ export class ExtrudeTool {
           }
         }
       }
-      if (slot === "start" || slot === "limit1" || slot === "limit2") next = items.slice(-1);
-      else if (items.length) for (const candidate of items) {
-        if (!seeding || !next.some((existing) => selectionKey(existing) === selectionKey(candidate))) next = changeSelection(next, candidate, true);
-      }
-      else if (!additive) next = [];
-      this.inputs[slot] = next;
+      this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive, slot === "profiles" || slot === "targets", seeding);
       if (!seeding) this.change();
     } catch (error) {
       if (!seeding && !this.disposed && version === this.selectionVersion) {
@@ -204,29 +212,7 @@ export class ExtrudeTool {
       (mode === "newBody" || this.value("target-scope") !== "selected")) ||
       (this.slot === "limit1" && (type === "symmetric" || this.value("extent1") !== "toObject")) ||
       (this.slot === "limit2" && (type !== "twoSides" || this.value("extent2") !== "toObject"))) this.slot = "profiles";
-    for (const slot of Object.keys(this.inputs) as Slot[]) {
-      const pick = this.button("pick-" + slot);
-      pick.setAttribute("aria-pressed", String(slot === this.slot));
-      const count = this.inputs[slot].length;
-      pick.classList.toggle("has-selection", !!count);
-      this.button("clear-" + slot).disabled = !count;
-      const labels = this.inputs[slot].map((item) => {
-        if (item.kind === "region") {
-          const sketch = this.sketches.get(item.ref.sketchId)!;
-          return `Region ${(sketch.regions ?? []).findIndex((r) => r.region.id === item.ref.id) + 1} · Sketch ${[...this.sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
-        }
-        if (item.kind === "face") return `Face ${"faceId" in item.ref ? item.ref.faceId : ""} · Body ${[...this.bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
-        return item.kind === "body" ? `Body ${[...this.bodies.keys()].indexOf(item.id) + 1}` : "";
-      });
-      const first = this.inputs[slot][0];
-      let label = { profiles: "Select profiles…", start: "Select a face…", limit1: "Select a body…", limit2: "Select a body…", targets: "Select target bodies…" }[slot];
-      if (first?.kind === "region") label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...this.sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
-      else if (count === 1) label = labels[0];
-      else if (count) label = `${count} ${slot === "targets" ? "bodies selected" : "faces"}`;
-      pick.querySelector<HTMLElement>(".extrude-pick-label")!.textContent = label;
-      pick.querySelector<HTMLElement>(".extrude-pick-change")!.hidden = !count;
-      pick.dataset.tooltip = pick.getAttribute("aria-label")! + (count ? ": " + labels.join(", ") : "");
-    }
+    for (const [slot, selector] of this.selectors) selector.update(this.inputs[slot], slot === this.slot, this.sketches, this.bodies);
     this.panel.querySelector<HTMLElement>("#selection-hint")!.textContent = {
       profiles: "Select sketch regions or coplanar faces. Shift-click adds or removes.",
       start: "Select a starting face.", limit1: "Select the limiting body for side 1.",
@@ -324,7 +310,7 @@ export class ExtrudeTool {
   }
 
   private updateHandles() {
-    if (!this.frame) { this.callbacks.handles(); return; }
+    if (!this.frame || !this.inputs.profiles.length || (this.value("extrude-start") === "object" && !this.inputs.start.length)) { this.callbacks.handles(); return; }
     const { normal, u } = this.frame;
     let offset = this.value("extrude-start") === "offset" ? this.formulas.get("offset")!.value : 0;
     if (this.value("extrude-start") === "object") {
@@ -345,12 +331,16 @@ export class ExtrudeTool {
     }
     const origin = this.center.map((n, i) => n + normal[i] * offset) as [number, number, number];
     const handles: ToolHandle[] = [];
-    const add = (id: string, label: string, at: [number, number, number], direction: [number, number, number], factor = 1) => {
+    const add = (id: string, label: string, at: [number, number, number], direction: [number, number, number], factor = 1, handleId = id) => {
       const field = this.formulas.get(id)!;
-      handles.push({ id, label, origin: at, direction, tangent: u, kind: field.dimension === "angle" ? "angle" : "length", value: field.value, unit: field.unit, factor,
+      const input = this.canvasFields.get(handleId === "length-side2" ? handleId : id)!;
+      input.setAttribute("aria-label", label + " formula");
+      input.dataset.tooltip = label;
+      handles.push({ id: handleId, label, origin: at, direction, tangent: u, kind: field.dimension === "angle" ? "angle" : "length", value: field.value, unit: field.unit, factor,
+        inputs: [{ element: input, offset: [(input.offsetWidth || 112) / 2 + (field.dimension === "angle" ? 56 : 20), 0] }],
         change: (value) => {
           this.handleInput = true;
-          try { field.setFromHandle(value); }
+          try { field.setFromHandle(value, input); }
           finally { this.handleInput = false; }
         } });
     };
@@ -362,8 +352,8 @@ export class ExtrudeTool {
       const id = type === "symmetric" || side === 1 ? "length" : "length2";
       const factor = type === "symmetric" && this.value("symmetric-length") === "total" ? 0.5 : 1;
       if (extent === "length") {
-        add(id, type === "symmetric" ? "Symmetric length" : "Length " + side, origin, direction, factor);
-        if (type === "symmetric") handles[handles.length - 1].id += "-side" + side;
+        add(id, type === "symmetric" ? "Symmetric " + (this.value("symmetric-length") === "total" ? "total length" : "half-length") : "Length " + side,
+          origin, direction, factor, type === "symmetric" ? id + "-side" + side : id);
       }
       if (type !== "symmetric" || side === 1) {
         const reverse = extent === "length" ? this.formulas.get(id)!.value < 0 : this.field("extrude-reverse").checked;
@@ -381,11 +371,9 @@ export class ExtrudeTool {
     const interaction = this.interaction;
     this.previewPending = true;
     this.callbacks.changed();
-    let built = false;
     try {
       const request = await this.build();
       if (interaction !== this.interaction || !this.active || this.disposed) return;
-      built = true;
       if (version === this.version) this.updateHandles();
       const result = await this.transport.request("solid.extrude", { ...request, preview: true });
       if (!("revision" in result)) throw new Error("Expected an extrusion preview.");
@@ -410,7 +398,6 @@ export class ExtrudeTool {
       if (version === this.version && interaction === this.interaction && this.active && !this.disposed) {
         this.validVersion = -1;
         this.callbacks.preview();
-        if (!built) this.callbacks.handles();
         const message = error instanceof Error ? error.message : String(error);
         this.failure.textContent = message;
         this.callbacks.status(message);

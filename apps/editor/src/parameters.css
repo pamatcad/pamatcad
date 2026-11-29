@@ -1,7 +1,6 @@
-#parameters-dialog { width: min(max(1000px, var(--formula-min-width, 0px)), 94vw); max-width: 94vw; max-height: 82vh; box-sizing: border-box; padding: 20px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--panel-background); font: inherit; }
-#parameters-dialog::backdrop { background: #0003; }
+#parameters-dialog { width: min(max(1000px, var(--formula-min-width, 0px)), 94vw); max-width: 94vw; max-height: 82vh; box-sizing: border-box; }
 #parameters-dialog header, #parameters-dialog footer { display: flex; align-items: center; gap: 10px; }
-#parameters-dialog h2 { flex: 1; font-size: 18px; margin: 0; }
+#parameters-dialog h2 { flex: 1; margin: 0; }
 #parameters-dialog h3 { font-size: 14px; }
 #parameters-dialog footer { justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 #parameters-dialog button, #parameters-dialog input, #parameters-dialog textarea, #parameters-dialog select { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 4px; background: var(--background); padding: 6px 8px; box-sizing: border-box; }

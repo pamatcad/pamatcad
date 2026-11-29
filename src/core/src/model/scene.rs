@@ -44,13 +44,20 @@ impl Scene {
             xz: plane(Plane::Xz, "xz"),
             yz: plane(Plane::Yz, "yz"),
         };
+        let axis = |name: &str| AxisRef { scene_id: id.clone(), id: format!("{id}:origin:{name}") };
+        let axes = Axes { x: axis("x"), y: axis("y"), z: axis("z") };
+        let objects = [(&axes.x, "X axis", [1., 0., 0.]), (&axes.y, "Y axis", [0., 1., 0.]), (&axes.z, "Z axis", [0., 0., 1.])]
+            .into_iter().map(|(reference, name, direction)| ConstructionAxis {
+                reference: reference.clone(), name: name.into(), geometry: AxisGeometry { origin: [0.; 3], direction },
+            }).collect();
         Self {
             data: SceneData {
                 id,
                 name,
                 units,
                 construction: Construction {
-                    builtin: BuiltinConstruction { planes },
+                    builtin: BuiltinConstruction { planes, axes },
+                    axes: objects,
                 },
             },
             sketches: BTreeMap::new(),
@@ -65,6 +72,19 @@ impl Scene {
     pub fn has_plane(&self, plane: &PlaneRef) -> bool {
         let planes = &self.data.construction.builtin.planes;
         [&planes.xy, &planes.xz, &planes.yz].contains(&plane)
+    }
+
+    pub(crate) fn global_axis(&self, axis: GlobalAxis) -> &AxisRef {
+        let axes = &self.data.construction.builtin.axes;
+        match axis { GlobalAxis::X => &axes.x, GlobalAxis::Y => &axes.y, GlobalAxis::Z => &axes.z }
+    }
+
+    pub(crate) fn axis(&self, reference: &AxisRef) -> Result<&ConstructionAxis> {
+        if reference.scene_id != self.data.id {
+            return Err(CoreError::new(ErrorCode::InvalidParameter, "Construction axis belongs to another scene"));
+        }
+        self.data.construction.axes.iter().find(|axis| axis.reference == *reference)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Construction axis does not exist"))
     }
 
     pub(crate) fn face_descendants(

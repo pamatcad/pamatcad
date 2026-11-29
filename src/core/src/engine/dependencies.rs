@@ -21,7 +21,7 @@ pub(super) fn fingerprint(value: &Value) -> String {
                                 | "warning"
                                 | "frame"
                                 | "completed"
-                                | "resolvedMode"
+                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis"
                         )
                     })
                     .map(|(k, v)| (k.clone(), clean(v)))
@@ -109,6 +109,12 @@ fn formula_inputs<U>(graph: &mut DependencyGraph, formula: &Formula<U>, target: 
 impl Engine {
     pub(super) fn graph_for_scene(scene: &Scene) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
+        for axis in &scene.data.construction.axes {
+            graph.nodes.push(DependencyNode {
+                id: axis.reference.id.clone(), kind: "axis".into(), label: axis.name.clone(), feature: None,
+                definition_version: fingerprint(&serde_json::to_value(&axis.geometry).unwrap()), outputs: vec![], diagnostics: vec![],
+            });
+        }
         for parameter in scene.parameters.values() {
             graph.nodes.push(DependencyNode {id:parameter.id.clone(),kind:"parameter".into(),label:parameter.name.clone(),feature:None,
                 definition_version:fingerprint(&serde_json::to_value(parameter).unwrap()),outputs:vec![],diagnostics:vec![]});
@@ -193,6 +199,18 @@ impl Engine {
                     for reference in sketch.offset_dependencies() {
                         parameter_input(&mut graph, &reference, id, "offsets.distance");
                     }
+                    for pattern in sketch.patterns.values() {
+                        if let SketchPatternParameters::Grid { directions, .. } = &pattern.parameters {
+                            for (i, direction) in directions.iter().enumerate() {
+                                if let Some(axis) = &direction.axis {
+                                    edge(&mut graph, &axis.id, id, "axis", &format!("patterns.{}.directions.{i}.axis", pattern.id), &axis.id);
+                                }
+                            }
+                        }
+                        for reference in pattern.parameters.dependencies() {
+                            parameter_input(&mut graph, &reference, id, &format!("patterns.{}.parameters",pattern.id));
+                        }
+                    }
                 }
                 TimelineEntry::Branch { id } => graph.nodes.push(DependencyNode {
                     id: id.clone(),
@@ -203,15 +221,46 @@ impl Engine {
                     outputs: vec![],
                     diagnostics: vec![],
                 }),
-                TimelineEntry::Extrude { id } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
                     let stored = &scene.features[id];
                     let feature = &stored.data;
-                    let Operation::Extrude {
-                        inputs, parameters, ..
-                    } = &feature.operation;
+                    let (profile, target_selection, mode, through_all) = match &feature.operation {
+                        Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
+                        Operation::Revolve {inputs,parameters,..} => {
+                            let regions = match &inputs.profile {
+                                RevolveProfiles::Sketch(r) => scene.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
+                                RevolveProfiles::Region(r) => vec![r.clone()], RevolveProfiles::Regions(rs) => rs.clone(),
+                            };
+                            if let Some(sketch)=inputs.profile.sketch_id() { edge(&mut graph,sketch,id,"profile","inputs.profile",sketch); }
+                            match &inputs.axis {
+                                RevolveAxis::Global{axis} => {
+                                    let axis = scene.global_axis(*axis);
+                                    edge(&mut graph,&axis.id,id,"axis","inputs.axis",&axis.id);
+                                },
+                                RevolveAxis::Construction{axis} => edge(&mut graph,&axis.id,id,"axis","inputs.axis",&axis.id),
+                                RevolveAxis::SketchLine{line} => edge(&mut graph,&line.sketch_id,id,"axis","inputs.axis",&line.id),
+                                RevolveAxis::Edge{edge,faces,..} => {
+                                    body_input(&mut graph,&edge.body_id,id,"axis","inputs.axis",&writers);
+                                    for face in faces { face_input(&mut graph,face,id,"axis","inputs.axis.faces",&writers); }
+                                }
+                            }
+                            match &parameters.extent {
+                                RevolveExtent::FullCircle => {},
+                                RevolveExtent::ToObject{object,..} => match object {
+                                    RevolveLimit::Body(b) => body_input(&mut graph,&b.id,id,"extent","parameters.extent.object",&writers),
+                                    RevolveLimit::Face(f) => face_input(&mut graph,f,id,"extent","parameters.extent.object",&writers),
+                                },
+                                RevolveExtent::Partial{angle1,angle2,..} => {
+                                    formula_inputs(&mut graph,angle1,id,"parameters.extent.angle1");
+                                    if let Some(angle)=angle2 {formula_inputs(&mut graph,angle,id,"parameters.extent.angle2");}
+                                }
+                            }
+                            (Profiles::Multiple(regions),&inputs.targets,parameters.mode,false)
+                        }
+                    };
                     graph.nodes.push(DependencyNode {
                         id: id.clone(),
-                        kind: "extrude".into(),
+                        kind: if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
                         label: id.clone(),
                         feature: Some(id.clone()),
                         definition_version: fingerprint(
@@ -225,7 +274,7 @@ impl Engine {
                             .collect(),
                         diagnostics: vec![],
                     });
-                    match &inputs.profile {
+                    match &profile {
                         Profiles::Single(region) => edge(
                             &mut graph,
                             &region.sketch_id,
@@ -262,7 +311,7 @@ impl Engine {
                             }
                         }
                     }
-                    if let Some(targets) = &inputs.targets {
+                    if let Some(targets) = target_selection {
                         for body in targets {
                             body_input(
                                 &mut graph,
@@ -274,6 +323,7 @@ impl Engine {
                             );
                         }
                     }
+                    if let Operation::Extrude {parameters,..} = &feature.operation {
                     for (path, formula) in [
                         ("length1", &parameters.length1),
                         ("length2", &parameters.length2),
@@ -314,11 +364,9 @@ impl Engine {
                             );
                         }
                     }
-                    let through_all = matches!(parameters.extent1, Some(ExtrudeExtent::ThroughAll))
-                        || matches!(parameters.extent2, Some(ExtrudeExtent::ThroughAll));
-                    if inputs.targets.is_none()
-                        && (parameters.mode.unwrap_or(ExtrudeMode::NewBody) != ExtrudeMode::NewBody
-                            || through_all)
+                    }
+                    if target_selection.is_none()
+                        && (mode.unwrap_or(ExtrudeMode::NewBody) != ExtrudeMode::NewBody || through_all)
                     {
                         let query = format!("{id}:body-set");
                         graph.nodes.push(DependencyNode {
@@ -448,7 +496,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
-        TimelineEntry::Extrude { id } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
             serde_json::to_value(&scene.features[id].data.operation).unwrap()
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -467,7 +515,10 @@ pub(super) fn evaluation_key(
                     // value in the key ensures a later resolution cannot incorrectly reuse it.
                     .unwrap_or(Value::Null)
             }
-            "profile" if sketches.contains_key(&edge.source) => {
+            "axis" if scene.data.construction.axes.iter().any(|axis| axis.reference.id == edge.reference) => {
+                serde_json::to_value(&scene.data.construction.axes.iter().find(|axis| axis.reference.id == edge.reference).unwrap().geometry).unwrap()
+            }
+            "profile" | "axis" if sketches.contains_key(&edge.source) => {
                 Value::String(sketches[&edge.source].revision.to_string())
             }
             _ => bodies

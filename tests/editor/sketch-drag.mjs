@@ -240,7 +240,10 @@ export async function testSketchDragging(page) {
     p=await screen([-12,-5]);await page.mouse.move(...p);await page.mouse.down();
     await page.mouse.move(...await screen([-15,-10]),{steps:6});await page.mouse.up();await idle();
     const translated=await page.evaluate(arc=>window.dragCheck.tool.state.entities.find(e=>e.reference.id===arc.curves[0].id).geometry,arc);
-    near(await point(arc.points[0].id),[-15,-10]);
+    const centerDrag=await page.evaluate(()=>window.dragCheck.calls.at(-1));
+    assert.equal(centerDrag[0].id,arc.points[0].id);
+    // Browser pointer coordinates lose subpixel precision when projected to the sketch.
+    near(await point(arc.points[0].id),centerDrag[1]);
     near([translated.radius,translated.start,translated.end],[resized.geometry.radius,0,Math.PI]);
     assert.deepEqual(await page.evaluate(()=>window.dragCheck.viewport.captureView()),spaced.view);
     await page.screenshot({path:"/private/tmp/pamatcad-arc-drag.png"});

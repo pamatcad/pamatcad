@@ -4,6 +4,25 @@ import { CoreError } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { near } from "../../support/extrude.js";
 
+test("explicit sketch context shares local formula syntax and rejects ambiguous or invalid contexts", async t => {
+  const { core, scene } = await startCore(t, "formula-sketch-context");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy, { name: "profile" });
+  const line = await sketch.primitives.add("line", { from: [0, 0], to: [10, 0] });
+  const dimension = await sketch.dimensions.add("length", { line: line.curves[0], name: "width", mode: "driving", value: 10 });
+  const options = { expectedDimension: "length", sketch } as const;
+  for (const source of ["width", dimension.id, "dimension[width]", "sketches[profile]dimension[width]", `sketches[${sketch.id}]dimension[${dimension.id}]`]) {
+    near((await scene.evaluateFormula(source + " / 2", options)).computed.value, 5);
+  }
+  await scene.parameters.add({ name: "width", formula: "20 mm", unit: "mm" });
+  await assert.rejects(scene.evaluateFormula("width", options), /Ambiguous name/);
+  near((await scene.evaluateFormula("dimension[width]", options)).computed.value, 10);
+  near((await scene.evaluateFormula("parameters[width]", options)).computed.value, 20);
+  const foreign = await core.scene.create("other-scene");
+  for (const context of [{ sceneId: foreign.id, id: sketch.id }, { sceneId: scene.id, id: "missing" }]) {
+    await assert.rejects(scene.evaluateFormula("1", { ...options, sketch: context }), /sketch does not exist/);
+  }
+});
+
 test("evaluate an angle formula in scene units without creating a feature", async t => {
   const { core, scene } = await startCore(t, "evaluate-formula");
   assert.deepEqual(scene.units, { length: "mm", angle: "deg" });

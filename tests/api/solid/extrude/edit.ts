@@ -89,6 +89,7 @@ test("extrusion edits preserve formula identities after dimension renames", asyn
   const feature = await core.solid.extrude(profile, {length1: "sketches[base]dimension[width]"});
   await sketch.edit(); await sketch.dimensions.update(dim.id, {name: "span", value: 20}); await sketch.complete();
   const saved = await scene.features.get(feature.id);
+  assert.ok(saved.operation.type === "extrude");
   const updated = await core.solid.extrude(profile, {...saved.operation.parameters, start: {type: "offset", offset: "2 + 3"}}, {editFeature: feature.id});
   assert.deepEqual(updated.operation.parameters.length1, saved.operation.parameters.length1);
   const body = await scene.bodies.get(feature.newSolids[0]!.id);
@@ -104,6 +105,7 @@ test("extrusion replacement supports saved sides, starts, face profiles, targets
   const face = await base.faces.endCap1({profile}).only();
   const feature = await core.solid.extrude(face, {length1: 2, mode: "join", targets: [body]});
   const stored = await scene.features.get(feature.id);
+  assert.ok(stored.operation.type === "extrude");
   await core.solid.extrude(stored.operation.inputs.profile, {...stored.operation.parameters, length1: 4, targets: [body]}, {editFeature: feature.id});
   near((await body.properties()).volume.value, 1400);
   await core.solid.extrude(profile, {type: "twoSides", length1: 3, length2: 1, start: {type: "offset", offset: 4}, mode: "cut", targets: [body]}, {editFeature: feature.id});
@@ -116,6 +118,8 @@ test("extrusion replacement supports saved sides, starts, face profiles, targets
   const extent = {type: "toObject" as const, body: base.newSolids[0]!, extent: "farthest" as const};
   await core.solid.extrude(profile, {start: {type: "offset", offset: 2}, extent1: extent, mode: "intersect", targets: [body]}, {editFeature: feature.id});
   near((await body.properties()).volume.value, 800);
-  assert.deepEqual((await scene.features.get(feature.id)).operation.parameters.extent1, extent);
+  const final = await scene.features.get(feature.id);
+  assert.ok(final.operation.type === "extrude");
+  assert.deepEqual(final.operation.parameters.extent1, extent);
   assert.equal((await scene.timeline.list()).length, 3);
 });

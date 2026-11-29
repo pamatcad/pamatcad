@@ -72,9 +72,11 @@ export async function testBranches(page) {
         await page.locator('[data-action="dependency-graph"]').click();
         await page.waitForSelector(".graph-node");
         const graphBefore = await page.evaluate(() => window.branchCheck.tool.scene.dependencies());
-        const first = page.locator(".graph-node").first(), nodeId = await first.getAttribute("data-node");
+        const attached = page.locator(".graph-edges > path").first();
+        const nodeId = await attached.getAttribute("data-source");
+        assert.ok(nodeId, "The graph edge must identify its source node");
+        const first = page.locator(`.graph-node[data-node="${nodeId}"]`);
         const original = await first.evaluate(el => [el.style.left, el.style.top]);
-        const attached = page.locator(`.graph-edges > path[data-source="${nodeId}"], .graph-edges > path[data-target="${nodeId}"]`).first();
         const edge = await attached.getAttribute("d"), box = await first.boundingBox();
         await page.mouse.move(box.x + 30, box.y + 20);
         await page.mouse.down();

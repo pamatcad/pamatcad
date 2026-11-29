@@ -166,6 +166,8 @@ export function readModel(directory) {
   const wrappers = {
     "sketch.create": "Scene.sketches.create", "body.get": "Scene.bodies.get",
     "face.properties": "Body.faces.properties", "body.faces.only": "Body.faces.query().only",
+    "solid.revolve.faces.all": "RevolveFeature.faces.endCap1().all",
+    "solid.revolve.faces.only": "RevolveFeature.faces.endCap1().only",
     "solid.extrude.faces.all": "ExtrudeFeature.faces.endCap1().all",
     "solid.extrude.faces.only": "ExtrudeFeature.faces.endCap1().only",
   };

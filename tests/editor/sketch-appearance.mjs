@@ -12,6 +12,7 @@ export async function testSketchAppearance(page) {
   await page.evaluate(() => chooseSketchPlane("XY"));
   await page.waitForFunction(() => window.appearanceCheck?.tool.state && !window.appearanceCheck.tool.pending);
   try {
+    await page.locator(".sketch-option-section > summary", { hasText: "Highlight" }).click();
     const noHighlight = page.getByRole("button", { name: "No highlight", exact: true });
     assert.equal(await noHighlight.getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => window.appearanceCheck.tool.options.highlight), "none");
@@ -41,7 +42,7 @@ export async function testSketchAppearance(page) {
         lineAbove: picked.renderOrder > normal.renderOrder, pointAbove: marker.renderOrder > ordinary.renderOrder, pointsAboveLines: ordinary.renderOrder > picked.renderOrder,
         screenWidth: !wide.material.worldUnits, color: wide.material.color.getHexString() };
       const numeric = tool.state.dimensions.find(d => d.id === dimension.id);
-      const { formatDimension } = await import("/src/sketch-dimensions.ts");
+      const { formatDimension } = await import("/src/formula-input.ts");
       const formats = [1.23456789, 10000.123456, 2, -0.00001, "12.3456789 mm", "2.3456789 rad", "1e-3 in", "width / 3", "20 / 2"].map(formatDimension);
       const labels = display.children.filter(c => c.isSprite && c.userData.pick?.kind === "dimension");
       const labelPixels = labels[0].material.map.image.getContext("2d").getImageData(0, 0, labels[0].material.map.image.width, 36).data;
@@ -336,6 +337,7 @@ export async function testConstraintMarkers(page) {
     assert.ok(obstruction.picks.some(p => p.kind === "constraint"), "The overlap picker retains access to constraint icons");
     const unchanged = await page.evaluate(async () => ({ before: window.constraintCheck.state, after: await window.constraintCheck.tool.sketch.state() }));
     assert.deepEqual(unchanged.after.constraints, unchanged.before.constraints, "Display and view changes preserve constraints");
+    await page.locator("#sketch-display-options").locator("..").locator("summary").click();
     const toggle = page.getByRole("button", { name: "Show constraints", exact: true });
     await toggle.click();
     assert.equal(await page.evaluate(() => window.constraintCheck.tool.viewport.sketchDisplay.constraintSprites.size), 0);

@@ -37,7 +37,7 @@ extern "C" {
         curves: *const Curve,
         count: usize,
         data: *const f64,
-        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const i32, usize),
+        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, *const usize, *const i32, usize),
         context: *mut c_void,
         error: *mut c_char,
         error_size: usize,
@@ -47,17 +47,22 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
     let (curves, data, ids) = encode_curves(sketch, Some(selected))?;
     struct Context {
         profiles: Vec<Profile>,
+        signatures: Vec<String>,
         ids: Vec<String>,
     }
     extern "C" fn receive(
         context: *mut c_void,
         shape: *mut c_void,
         sources: *const usize,
+        fragments: *const usize,
+        segments: *const usize,
         orientations: *const i32,
         count: usize,
     ) {
         let context = unsafe { &mut *context.cast::<Context>() };
         let sources = unsafe { std::slice::from_raw_parts(sources, count) };
+        let fragments = unsafe { std::slice::from_raw_parts(fragments, count) };
+        let segments = unsafe { std::slice::from_raw_parts(segments, count) };
         let orientations = unsafe { std::slice::from_raw_parts(orientations, count) };
         let edges = sources
             .iter()
@@ -66,8 +71,18 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
         let mut signature = edges
             .iter()
             .zip(orientations)
-            .map(|(id, o)| format!("{id}:{o}"))
+            .zip(fragments)
+            .map(|((id, o), fragment)| {
+                if *fragment == 0 {
+                    format!("{id}:{o}")
+                } else {
+                    format!("{id}@{fragment}:{o}")
+                }
+            })
             .collect::<Vec<_>>();
+        let mut detailed = signature.iter().zip(segments).map(|(key, segment)| format!("{key}~{segment}")).collect::<Vec<_>>();
+        detailed.sort();
+        context.signatures.push(detailed.join("/"));
         signature.sort();
         context.profiles.push(Profile {
             shape: Rc::new(Shape::from_raw(
@@ -87,6 +102,7 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
     .concat();
     let mut context = Context {
         profiles: vec![],
+        signatures: vec![],
         ids,
     };
     let mut error = [0; 1024];
@@ -109,6 +125,17 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
                 .to_string_lossy()
                 .into_owned(),
         ));
+    }
+    // Keep established references whenever their source boundaries are unique.
+    // Only ambiguous groups need the finer intersection-fragment identity.
+    let mut counts = std::collections::BTreeMap::new();
+    for profile in &context.profiles {
+        *counts.entry(profile.signature.clone()).or_insert(0) += 1;
+    }
+    for (profile, detailed) in context.profiles.iter_mut().zip(context.signatures) {
+        if counts[&profile.signature] > 1 {
+            profile.signature = detailed;
+        }
     }
     sort_profiles(&mut context.profiles);
     Ok(context.profiles)
@@ -606,4 +633,26 @@ fn encode_curves(
         curves.extend(item);
     }
     Ok((curves, data, ids.to_vec()))
+}
+
+pub(crate) fn path_poses(sketch: &Sketch, selected: &[String], reverse: bool, tangent: bool, distances: &[f64]) -> Result<(Vec<[f64;3]>, f64, bool)> {
+    extern "C" { fn pamat_sketch_path(curves:*const Curve,count:usize,data:*const f64,reverse:bool,tangent:bool,distances:*const f64,samples:usize,poses:*mut f64,length:*mut f64,closed:*mut bool,error:*mut c_char,size:usize)->i32; }
+    let (curves,data,_)=encode_curves(sketch,Some(selected))?;
+    let mut poses=vec![[0.;3];distances.len()]; let mut length=0.; let mut closed=false; let mut error=[0;1024];
+    let status=unsafe{pamat_sketch_path(curves.as_ptr(),curves.len(),data.as_ptr(),reverse,tangent,distances.as_ptr(),distances.len(),poses.as_mut_ptr().cast(),&mut length,&mut closed,error.as_mut_ptr(),error.len())};
+    if status!=0 { return Err(CoreError::new(if status==2 {ErrorCode::InvalidParameter} else {ErrorCode::KernelFailure},unsafe{CStr::from_ptr(error.as_ptr())}.to_string_lossy().into_owned())); }
+    Ok((poses,length,closed))
+}
+
+pub(crate) fn validate_revolve_curves(sketch: &Sketch, selected: &[String], profiles: &[&Shape]) -> Result<()> {
+    extern "C" { fn pamat_revolve_validate_curves(frame:*const f64,curves:*const Curve,count:usize,data:*const f64,selected:*const u8,profiles:*const *const c_void,profile_count:usize,error:*mut c_char,size:usize)->i32; }
+    // Include complete source contours even when only one of their regions is selected.
+    let (curves,data,ids)=encode_curves(sketch,None)?;
+    let selected:Vec<_>=ids.iter().map(|id|u8::from(selected.contains(id))).collect();
+    let profiles:Vec<_>=profiles.iter().map(|profile|profile.raw.as_ptr().cast_const()).collect();
+    let frame=[sketch.frame.origin,sketch.frame.u,sketch.frame.v,sketch.frame.normal].concat();
+    let mut error=[0;1024];
+    let status=unsafe{pamat_revolve_validate_curves(frame.as_ptr(),curves.as_ptr(),curves.len(),data.as_ptr(),selected.as_ptr(),profiles.as_ptr(),profiles.len(),error.as_mut_ptr(),error.len())};
+    if status!=0 { return Err(CoreError::new(ErrorCode::InvalidParameter,unsafe{CStr::from_ptr(error.as_ptr())}.to_string_lossy().into_owned())); }
+    Ok(())
 }

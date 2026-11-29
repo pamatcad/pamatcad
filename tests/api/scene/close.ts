@@ -6,7 +6,9 @@ import { near, rectangle } from "../../support/extrude.js";
 
 const code = (expected: string) => (error: unknown) => error instanceof CoreError && error.details?.code === expected;
 
-test("closing a scene expires references and every session preview while preserving other scenes", async (t) => {
+test("closing a scene expires references and every session preview while preserving other scenes", {
+  skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" ? "Requires native WebSocket sessions" : false,
+}, async (t) => {
   // Keep the fixture scene alive so the report captures the surviving document.
   const { core, scene: survivor, url } = await startCore(t, "scene-close-survivor");
   const closing = await core.scene.create("scene-to-close");

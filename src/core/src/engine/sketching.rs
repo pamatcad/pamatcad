@@ -104,6 +104,7 @@ impl Engine {
         let units = self.scene(&reference.scene_id)?.data.units;
         let external = self.external_dimensions(reference)?;
         let mut sketch = self.sketch(reference)?.clone();
+        sketch.pattern_axes = self.scene(&reference.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
         sketch.ensure_editable()?;
         let result = action(&mut sketch)?;
         if sketch.auto_recompute {
@@ -165,7 +166,7 @@ impl Engine {
                             _ => &[],
                         })
                         .map(|r| r.reference()),
-                ).chain(sketch.offset_dependencies());
+                ).chain(sketch.offset_dependencies()).chain(sketch.pattern_dependencies());
             for reference in dependencies {
                 let Some(r) = reference.dimension() else { continue; };
                 let source = if r.sketch_id == candidate.data.id {
@@ -238,6 +239,7 @@ impl Engine {
         let external = self.external_dimensions(r)?;
         let units = self.scene(&r.scene_id)?.data.units;
         let mut sketch = self.sketch(r)?.clone();
+        sketch.pattern_axes = self.scene(&r.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
         sketch.solve(units, &external)?;
         self.validate_dimension_dependencies(&sketch)?;
         sketch.revision += 1;
@@ -302,6 +304,7 @@ impl Engine {
         self.require_sketch_writable(&input.sketch)?;
         self.sketch(&input.sketch)?.ensure_editable()?;
         let mut sketch = self.sketch(&input.sketch)?.clone();
+        sketch.pattern_axes = self.scene(&input.sketch.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
         sketch.solve(
             self.scene(&input.sketch.scene_id)?.data.units,
             &self.external_dimensions(&input.sketch)?,
@@ -462,6 +465,10 @@ impl Engine {
     ) -> Result<SketchState> {
         self.update_sketch(&input.sketch, |sketch| {
             let mut ids = vec![];
+            let patterns=input.ids.iter().filter(|id|sketch.patterns.contains_key(*id)).cloned().collect::<std::collections::BTreeSet<_>>();
+            for id in &patterns {sketch.remove_pattern(id)?;}
+            input.ids.retain(|id|!patterns.contains(id));
+            for id in &input.ids {sketch.ensure_pattern_editable(id)?;}
             let offsets = input.ids.iter().filter_map(|id| sketch.offset_owner(id).map(|o| o.id.clone()))
                 .collect::<std::collections::BTreeSet<_>>();
             let mut removed_offset_items = std::collections::BTreeSet::new();
@@ -510,7 +517,9 @@ impl Engine {
                 }
             }
             input.ids = ids;
+            sketch.ensure_pattern_inputs_survive(&input.ids.iter().cloned().collect())?;
             sketch.spline_removal(&mut input.ids)?;
+            sketch.ensure_pattern_inputs_survive(&input.ids.iter().cloned().collect())?;
             if sketch.offsets.values().any(|o| o.sources.iter().any(|r| input.ids.contains(&r.id))) {
                 return Err(invalid("Remove dependent offsets before deleting their source curves"));
             }
@@ -626,6 +635,7 @@ impl Engine {
         sketch.check_reference(entity)?;
         sketch.ensure_text_outline_editable(&entity.id)?;
         sketch.ensure_offset_editable(&entity.id)?;
+        sketch.ensure_pattern_editable(&entity.id)?;
         // Frame helpers are constraint references. Only the center can be dragged,
         // moving the text as a rigid object instead of deforming its rectangle.
         if let Some(text) = sketch.text_frame_owner(&entity.id) {
@@ -919,7 +929,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} => {
                         let previous = &definitions.features[id].data;
                         let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
                         rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
@@ -961,6 +971,7 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Revolve { inputs, .. } => inputs.profile.scene_id().ok_or_else(|| invalid("Missing revolve profile")),
             Operation::Extrude { inputs, .. } => match &inputs.profile {
                 Profiles::Face(f) => Ok(f.scene_id()),
                 Profiles::Faces(f) => f
@@ -978,6 +989,7 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {
                 inputs, parameters, ..
             } => Extrude {
@@ -1074,6 +1086,7 @@ impl Engine {
         for projection in projections {
             let curves = self.projected_curves(r, &projection.source);
             let mut sketch = self.sketch(r)?.clone();
+        sketch.pattern_axes = self.scene(&r.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
             let completed = sketch.data.completed;
             sketch.data.completed = false;
             let updated = curves.and_then(|curves| {
@@ -1105,7 +1118,7 @@ impl Engine {
             .angle
             .as_ref()
             .map(|f| {
-                scene.evaluate_formula(f, scene.data.units.angle).map(|e| {
+                scene.evaluate_formula(f, scene.data.units.angle, Some(&input.sketch)).map(|e| {
                     (e.computed.value * FormulaUnit::Angle(e.computed.unit).scale()).to_radians()
                 })
             })
@@ -1116,7 +1129,7 @@ impl Engine {
             .as_ref()
             .map(|f| {
                 scene
-                    .evaluate_formula(f, FormulaUnit::Scalar(ScalarUnit::Scalar))
+                    .evaluate_formula(f, FormulaUnit::Scalar(ScalarUnit::Scalar), Some(&input.sketch))
                     .map(|e| e.computed.value)
             })
             .transpose()?
@@ -1179,14 +1192,20 @@ impl Engine {
         let scene = self.formula_scene(&input.sketch.scene_id)?;
         let length = |f: &Formula<LengthUnit>| {
             scene
-                .evaluate_formula(f, scene.data.units.length)
+                .evaluate_formula(f, scene.data.units.length, Some(&input.sketch))
                 .map(|e| e.computed.value * FormulaUnit::Length(e.computed.unit).scale())
         };
         let radius_formula = match &input.operation {
             SketchCurveEdit::Fillet { radius, .. } => Some(match radius {
                 Formula::Number(n) => Formula::Number(*n),
                 Formula::Expression(s) => Formula::Expression(s.clone()),
-                Formula::Evaluated(e) => Formula::Expression(e.expression.clone()),
+                Formula::Evaluated(e) => Formula::Evaluated(EvaluatedFormula {
+                    expression: e.expression.clone(),
+                    dimension: e.dimension,
+                    implicit_unit: e.implicit_unit.map(Into::into),
+                    computed: FormulaQuantity { value: e.computed.value, unit: e.computed.unit.into() },
+                    references: e.references.clone(),
+                }),
             }),
             _ => None,
         };

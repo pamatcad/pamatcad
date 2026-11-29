@@ -96,6 +96,47 @@ test("filleted rectangle remains exactly extrudable and radius edits preserve it
   near((await body.properties()).volume.value,2*(400-4*(4-Math.PI)),1e-5);
 });
 
+test("saved Fillet units and bindings survive previews, updates and repeated shape evaluation", async t => {
+  const { core, scene } = await startCore(t, "saved-fillet-formulas");
+  const inches = await core.scene.create("fillet-inches", { length: "in", angle: "deg" });
+  const saved = await inches.evaluateFormula("0.2", { expectedDimension: "length" });
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rectangle = await sketch.primitives.add("rectangle", { from: [0, 0], to: [20, 20] });
+  const before = await sketch.state();
+  await sketch.modifyCurves(rectangle.lines, { type: "fillet", radius: saved }, { preview: true });
+  for (const d of (await sketch.state({ preview: true })).dimensions) near(d.computed.value, 5.08);
+  assert.deepEqual(await sketch.state(), before);
+  await scene.discardPreview();
+  await sketch.modifyCurves(rectangle.lines, { type: "fillet", radius: saved });
+  const dimensions = (await sketch.state()).dimensions;
+  assert.equal(dimensions.length, 4);
+  for (const d of dimensions) {
+    near(d.computed.value, 5.08);
+    assert.deepEqual(d.parameters.value, saved);
+  }
+  await sketch.complete();
+  const solid = await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
+  const body = await scene.bodies.get(solid.newSolids[0]!.id);
+  near((await body.properties()).volume.value, 2 * (400 - (4 - Math.PI) * 5.08 ** 2), 1e-5);
+  await sketch.edit();
+  const parameter = await scene.parameters.add({ name: "fillet_radius", unit: "in", formula: "0.1" });
+  const bound = await scene.evaluateFormula("fillet_radius", { expectedDimension: "length" });
+  await scene.parameters.update(parameter.id, { name: "corner_radius" });
+  for (const d of dimensions) await sketch.modifyCurves([d.parameters.curve!], { type: "fillet", dimension: d.id, radius: bound });
+  await scene.parameters.update(parameter.id, { formula: "0.15" });
+  const state = await sketch.state();
+  for (const d of state.dimensions) near(d.computed.value, 3.81);
+  for (const e of state.entities) if (e.geometry.type === "arc") near(e.geometry.radius, 3.81);
+  for (let i = 0; i < 3; i++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, state.entities); }
+  await sketch.complete();
+  const volume = (await body.properties()).volume.value;
+  assert.ok(volume > 0);
+  for (let i = 0; i < 3; i++) {
+    await scene.timeline.recompute({ scope: "active" });
+    near((await body.properties()).volume.value, volume);
+  }
+});
+
 test("interactive fillet, linked offset and positioned split replay public commands with identical geometry", { skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" }, async t => {
   const commands: { method: Method; params: Parameters<Method> }[] = [], responses: unknown[] = [];
   const { url } = await startCore(t, "interactive-edit-replay");
@@ -106,7 +147,9 @@ test("interactive fillet, linked offset and positioned split replay public comma
   }, close() { transport.close(); } });
   const scene = await core.scene.create("interactive-edit-replay"), s = await scene.sketches.create(scene.construction.builtin.planes.xy);
   const rectangle = await s.primitives.add("rectangle", { from: [0,0], to: [20,20] });
-  await s.modifyCurves(rectangle.lines, { type: "fillet", radius: "2 mm" });
+  const inches = await core.scene.create("replay-inch-formula", { length: "in", angle: "deg" });
+  const saved = await inches.evaluateFormula("0.2", { expectedDimension: "length" });
+  await s.modifyCurves(rectangle.lines, { type: "fillet", radius: saved });
   const radius = (await s.state()).dimensions[0]!;
   await s.dimensions.update(radius.id, { value: "2.5 mm" }); await s.recompute(); await s.getProxy();
   const a = await s.primitives.add("line", { from: [30,0], to: [40,10], construction: true });

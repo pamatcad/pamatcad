@@ -208,6 +208,7 @@ impl Sketch {
         mode: SplineHandleMode,
     ) -> Result<()> {
         self.check_reference(point)?;
+        self.ensure_pattern_editable(&point.id)?;
         if !self.spline_handles().contains_key(&point.id) {
             return Err(invalid("Select a fit point"));
         }
@@ -229,6 +230,9 @@ impl Sketch {
     ) -> Result<()> {
         self.check_reference(from)?;
         self.check_reference(to)?;
+        self.ensure_pattern_editable(&from.id)?;
+        self.ensure_pattern_editable(&to.id)?;
+        self.ensure_pattern_inputs_survive(&BTreeSet::from([from.id.clone(),to.id.clone()]))?;
         if from == to {
             return Ok(());
         }

@@ -186,6 +186,8 @@ export async function testNavigation(page) {
     assert.equal(await page.locator(".sketch-live-dimensions").isVisible(), false);
     await page.locator("#apply").click();
     await page.waitForFunction(() => !document.querySelector("#extrude").disabled);
+    await page.locator("#sketches-tab").click();
+    await page.locator("#object-list").getByRole("button", { name: "Sketch 1", exact: true }).click();
     await page.locator("#extrude").click();
     await page.waitForFunction(() => !document.querySelector("#apply").disabled);
     before = await read();

@@ -172,6 +172,7 @@ export async function testSketchEditor(browser, url) {
     assert.ok(await page.locator("#sketch-ribbon .tools").evaluateAll(groups => groups.every(group => getComputedStyle(group).gridTemplateRows.split(" ").length === 2)));
     await page.screenshot({path:"/private/tmp/pamatcad-sketch-ribbon.png"});
     await page.setViewportSize({width:1440,height:1000});
+    await page.locator("#sketch-display-options").locator("..").locator("summary").click();
     const lines=page.getByRole("button",{name:"Show lines",exact:true});await lines.click();await lines.click();
     await page.screenshot({path:"/private/tmp/pamatcad-sketch-workspace.png"});
     await page.locator("#apply").click();
@@ -209,11 +210,12 @@ export async function testSketchEditor(browser, url) {
     await at(10, 0);
     await page.waitForFunction(() => document.querySelector("#sketch-status").textContent.startsWith("Line"));
     await page.locator('#sketch-ribbon [data-constraint="horizontal"]').click();
-    await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-status").textContent.includes("3 sketch DOF"));
+    await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-dof").textContent === "3 DOF");
     await page.keyboard.press("Escape");
-    await at(9, 0); // The H label is drawn over the line and must win the pick.
+    // The constraint marker is centered on the line with a 12px screen-space offset.
+    await page.mouse.click(view.x + view.width / 2 + 10 * view.height / 60, view.y + view.height / 2 - 12);
     await page.keyboard.press("Delete");
-    await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-status").textContent.includes("4 sketch DOF"));
+    await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-dof").textContent === "4 DOF");
     await page.locator("#apply").click();
     await page.waitForFunction(() => !document.querySelector("#js").disabled);
     const edited = await evaluate('return await (await scene.sketches.get((await scene.timeline.list())[0].id)).state()');

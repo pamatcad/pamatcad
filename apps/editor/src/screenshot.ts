@@ -17,7 +17,12 @@ export async function captureScreenshot(viewport: Viewport, mode: ScreenshotMode
     const bottom = mode === "app" ? document.querySelector("footer")!.getBoundingClientRect().bottom : bounds.bottom;
     const width = bounds.width, height = bottom - bounds.top;
     const svgUrl = await toSvg(document.body, {
-      filter: node => !(node instanceof Element) || !node.matches("#model-canvas, script, template, .sketch-cursor-symbol"),
+      filter: node => {
+        // Empty image placeholders make html-to-image fetch the page as an image.
+        if (node instanceof HTMLImageElement && !node.currentSrc &&
+          !node.getAttribute("src")?.trim() && !node.getAttribute("srcset")?.trim()) return false;
+        return !(node instanceof Element) || !node.matches("#model-canvas, script, template, .sketch-cursor-symbol");
+      },
     });
     const svg = new DOMParser().parseFromString(decodeURIComponent(svgUrl.slice(svgUrl.indexOf(",") + 1)), "image/svg+xml");
     // Composite WebGL directly at native resolution, underneath the cloned HTML controls.

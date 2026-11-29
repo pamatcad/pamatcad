@@ -3,8 +3,11 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
+const runtimeIndex = args.indexOf("--runtime");
+const runtime = runtimeIndex < 0 ? process.env.PAMATCAD_TEST_RUNTIME ?? "native" : args.splice(runtimeIndex, 2)[1];
+if (runtime !== "native" && runtime !== "wasm") throw new Error("Test runtime must be native or wasm");
 const report = args.includes("--report");
-const env = { ...process.env };
+const env = { ...process.env, PAMATCAD_TEST_RUNTIME: runtime };
 delete env.PAMATCAD_TEST_REPORT_DIR;
 const runner = ["--test"];
 if (report) {

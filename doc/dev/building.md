@@ -2,6 +2,8 @@
 
 Requires Node.js 24+, Rustup, CMake 3.24+, and a C++ compiler (macOS: Xcode Command Line Tools; Linux: GCC/Clang and Make; Windows: Visual Studio C++ Build Tools).
 
+The full test suite also requires the [browser](#browser), [desktop](#standalone), and [UI test](#ui-tests) prerequisites below.
+
 ```sh
 npm ci
 npm test
@@ -11,9 +13,11 @@ The first build downloads the pinned Rust toolchain and OCCT 8.0.1, builds OCCT,
 
 `VERSION` is the release version source. After editing it, run `npm run version:sync` and commit the updated manifests and lockfiles. Run `npm run version:check` locally or in CI to detect mismatches without changing files. The editor reads `VERSION` directly; desktop bundles inherit the synchronized Cargo version. Builds do not synchronize versions automatically.
 
-`npm test` builds the native core and JavaScript SDK and runs every test under `tests/api/`, including nested folders. Put shared helpers in `tests/support/`. The extrusion test uses the compiled SDK and a real WebSocket server to check that the resulting body has a volume of 1500 mm³.
+`npm test` runs Rust unit tests, native API tests, WASM API tests, browser UI tests, and the desktop smoke test, including the required builds. Native-only WebSocket/session and CLI replay cases are skipped under WASM. A failed stage stops the command.
 
-Run `npm test -- --report` for an offline HTML overview. Open the printed `reports/tests/<run>/index.html` path. Each test with a solid scene gets a JPEG of its final committed geometry and a STEP download. Keep the `assets/` directory beside the HTML when sharing the report.
+`npm run test:api` builds the native core and JavaScript SDK and runs every test under `tests/api/`, including nested folders. Put shared helpers in `tests/support/`. The extrusion test uses the compiled SDK and a real WebSocket server to check that the resulting body has a volume of 1500 mm³.
+
+Run `npm test -- --report` for an offline HTML overview of the native API tests alongside the full suite, or `npm run test:api -- --report` for the API suite alone. Open the printed `reports/tests/<run>/index.html` path. Each test with a solid scene gets a JPEG of its final committed geometry and a STEP download. Keep the `assets/` directory beside the HTML when sharing the report.
 
 Performance tests are separate and opt-in: `npm run test:performance` (native) or `npm run test:performance -- --runtime wasm`. They are excluded from normal test commands and routine feature validation. See [Performance testing](performance.md).
 

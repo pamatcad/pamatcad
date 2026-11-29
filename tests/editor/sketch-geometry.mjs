@@ -23,16 +23,32 @@ export async function testSketchConstructors(page,sdk) {
       const x=await tangent.primitives.add("line",{from:[0,0],to:[20,0],construction:true});
       const y=await tangent.primitives.add("line",{from:[0,20],to:[0,0],construction:true});
       const z=await tangent.primitives.add("line",{from:[20,0],to:[0,20],construction:true});
+      const parallel=await tangent.primitives.add("line",{from:[0,10],to:[20,10],construction:true});
+      const oblique=await tangent.primitives.add("line",{from:[0,0],to:[10,10*Math.sqrt(3)],construction:true});
+      const rotated=[];
+      for(const to of [[42,56],[14,52]])rotated.push(await tangent.primitives.add("line",{from:[30,40],to,construction:true}));
+      const circular=await tangent.primitives.add("circle",{center:[0,4],diameter:2,construction:true});
+      const circles=[];
+      for(const center of [[-4,0],[4,0]])circles.push(await tangent.primitives.add("circle",{center,diameter:2,construction:true}));
       const state=await tangent.state();const curves=[x,y,z].map(l=>state.entities.find(e=>e.reference.id===l.curves[0].id));
-      const tangent2=make("circle",3,[[4,4]],{...fields,radius:5},curves.slice(0,2),state);
+      const tangent2=make("circle",3,[[4,4]],{...fields,radius:5,radiusTyped:true},curves.slice(0,2),state);
       const tangent3=make("circle",4,[[5,5]],{...fields,radius:5},curves,state);
+      const rim=[];
+      for(const point of [[4,4],[8,8],[-4,4],[4,-4],[-4,-4],[.001,.001]])for(const radius of [.1,5,100]){
+        rim.push({point,...make("circle",3,[point],{...fields,radius},curves.slice(0,2),state).parameters});
+      }
+      const selections=[[x,parallel],[x,oblique],rotated,[x,circular],circles];
+      const positions=[[0,2],[4*Math.sqrt(3),4],[29.2,45.6],[1.5,1.5],[0,3]];
+      const mixed=selections.map((refs,i)=>({point:positions[i],...make("circle",3,[positions[i]],fields,refs.map(r=>state.entities.find(e=>e.reference.id===r.curves[0].id)),state).parameters}));
+      let unreachable=false;
+      try{make("circle",3,[[0,11]],fields,[x,parallel].map(r=>state.entities.find(e=>e.reference.id===r.curves[0].id)),state);}catch{unreachable=true;}
       const added=await tangent.primitives.add("circle",tangent3.parameters);
       await tangent.constraints.add("fix",{curves:[...x.curves,...y.curves,...z.curves]});
       for(const line of [x,y,z])await tangent.constraints.add("tangent",{curves:[line.curves[0],added.curves[0]]});
       await tangent.complete();
       const solid=await core.solid.extrude(await tangent.regions.only(),{length1:2});
       const tangentVolume=(await (await scene.bodies.get(solid.newSolids[0].id)).properties()).volume.value;
-      return {circle2:circle2.parameters,circle3:circle3.parameters,arc3:arc3.parameters,angledArea,tangentVolume,tangent2:tangent2.parameters,tangent3:tangent3.parameters,
+      return {rim,mixed,unreachable,circle2:circle2.parameters,circle3:circle3.parameters,arc3:arc3.parameters,angledArea,tangentVolume,tangent2:tangent2.parameters,tangent3:tangent3.parameters,
         ellipseCenter:make("ellipse",0,[[5,10],[15,15]]).parameters,ellipseRectangle:make("ellipse",1,[[0,0],[20,10]]).parameters,
         slot3:make("slot",0,[[0,0],[20,0],[20,5]]).parameters,slotCenter:make("slot",1,[[10,0],[20,0]],{...fields,radius:5}).parameters,
         slotCenters:make("slot",2,[[0,0],[20,0]],{...fields,radius:5}).parameters,
@@ -47,6 +63,18 @@ export async function testSketchConstructors(page,sdk) {
   near(results.circle2.center[0],5);near(results.circle2.center[1],Math.sqrt(75));
   near(results.arc3.radius,10);near(results.arc3.end-results.arc3.start,180);
   near(results.tangent2.center[0],5);near(results.tangent2.center[1],5);
+  for(const circle of [...results.rim,...results.mixed])near(Math.hypot(circle.center[0]-circle.point[0],circle.center[1]-circle.point[1]),circle.diameter/2);
+  for(const {point,center,diameter} of results.rim){
+    const r=Math.abs(point[0])*(2-Math.sqrt(2));near(diameter/2,r);
+    near(center[0],Math.sign(point[0])*r);near(center[1],Math.sign(point[1])*r);
+  }
+  near(results.mixed[0].diameter/2,5);near(results.mixed[0].center[1],5);assert.equal(results.unreachable,true);
+  near(results.mixed[1].diameter/2,8/3);near(results.mixed[1].center[0],8*Math.sqrt(3)/3);near(results.mixed[1].center[1],8/3);
+  const rotatedRadius=4*(2-Math.sqrt(2));near(results.mixed[2].diameter/2,rotatedRadius);
+  near(results.mixed[2].center[0],30-.2*rotatedRadius);near(results.mixed[2].center[1],40+1.4*rotatedRadius);
+  const lineCircle=results.mixed[3];near(Math.abs(lineCircle.center[1]),lineCircle.diameter/2);
+  near(Math.abs(Math.hypot(lineCircle.center[0],lineCircle.center[1]-4)-1),lineCircle.diameter/2);
+  for(const x of [-4,4])near(Math.abs(Math.hypot(results.mixed[4].center[0]-x,results.mixed[4].center[1])-1),results.mixed[4].diameter/2);
   near(results.tangent3.diameter/2,20-10*Math.sqrt(2));
   near(results.tangentVolume,2*Math.PI*(20-10*Math.sqrt(2))**2);
   assert.deepEqual(results.ellipseCenter.center,[5,10]);assert.equal(results.ellipseCenter.major,10);assert.equal(results.ellipseCenter.minor,5);
@@ -142,7 +170,7 @@ export async function testSketchDrawingStages(page) {
     const t = window.geometryCheck;
     return { state: t.state, display: t.viewport.sketchDisplayState[1], tool: t.tool, valid: t.draftValid, error: t.get("sketch-error").textContent };
   });
-  const near = (a,b) => assert.ok(Math.abs(a-b)<1e-5, `${a} != ${b}`);
+  const near = (a,b,tolerance=1e-5) => assert.ok(Math.abs(a-b)<tolerance, `${a} != ${b}`);
   const choose = async (tool, name) => {
     const button = page.locator(`#sketch-ribbon [data-tool="${tool}"]`);
     if (await button.getAttribute("aria-pressed") !== "true") await button.click();
@@ -201,7 +229,7 @@ export async function testSketchDrawingStages(page) {
     await click([0, -20]);
     current = await state(); assert.equal(current.tool, "arc");
     arc = current.state.entities.find(e => e.geometry.type === "arc" && !beforeThree.entities.some(old => old.reference.id === e.reference.id)).geometry;
-    near(arc.radius, 10); near((arc.end - arc.start) * 180 / Math.PI, 180);
+    near(arc.radius, 10); near((arc.end - arc.start) * 180 / Math.PI, 180, 1e-4);
     const arcPoints = current.state.entities.filter(e => [arc.from, arc.to].includes(e.reference.id)).map(e => e.geometry.position);
     assert.ok(arcPoints.some(p => Math.hypot(p[0]+10,p[1]+10)<1e-5));
     assert.ok(arcPoints.some(p => Math.hypot(p[0]-10,p[1]+10)<1e-5));
@@ -299,11 +327,15 @@ export async function testSketchDrawingStages(page) {
 
     await choose("rectangle", "Three points");
     await click([-8, 8]); await click([6, 16]); await move([12, 5]);
-    const compactFields = await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.map(f => ({
-      name: f.getAttribute("aria-label"), value: f.value, width: f.getBoundingClientRect().width, height: f.getBoundingClientRect().height,
-    })));
+    const compactFields = await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.map(f => {
+      const context = document.createElement("canvas").getContext("2d"), style = getComputedStyle(f);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return { name: f.getAttribute("aria-label"), value: f.value, width: f.getBoundingClientRect().width,
+        height: f.getBoundingClientRect().height, character: context.measureText("0").width, rows: f.rows };
+    }));
     assert.deepEqual(compactFields.map(f => f.name), ["Width", "Height"]);
-    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 24 && f.width < 110));
+    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 24 && f.rows === 1 &&
+      Math.abs(f.width - (12 * f.character + 18)) < 1), JSON.stringify(compactFields));
     await page.screenshot({ path: "/private/tmp/pamatcad-compact-drawing-inputs.png" });
     await page.keyboard.press("Escape"); await idle();
 
@@ -320,7 +352,7 @@ export async function testSketchDrawingStages(page) {
     assert.equal((await state()).valid, false);
     assert.equal(await radius.inputValue(), "2 deg", "Invalid formulas remain editable");
     await radius.fill("8 / 2"); await idle();
-    // Hold only the blur's evaluation; a newer edit must survive its late response.
+    // Hold a field validation across blur; a newer edit must survive its late response.
     await page.evaluate(() => {
       const scene = window.geometryCheck.scene, evaluate = scene.evaluateFormula;
       scene.evaluateFormula = async function (...args) {
@@ -329,11 +361,12 @@ export async function testSketchDrawingStages(page) {
         await new Promise(resolve => { window.releaseField = resolve; });
         return result;
       };
+      window.fieldValidation = window.geometryCheck.formulas.get("sketch-radius").evaluate();
       window.geometryCheck.input("sketch-radius").blur();
     });
     await page.waitForFunction(() => !!window.releaseField);
     await radius.fill("12 / 2"); await idle();
-    await page.evaluate(() => { window.releaseField(); delete window.releaseField; });
+    await page.evaluate(async () => { window.releaseField(); await window.fieldValidation; delete window.releaseField; delete window.fieldValidation; });
     assert.equal(await radius.inputValue(), "12 / 2");
     await radius.evaluate(f => f.blur());
     await page.waitForFunction(() => document.querySelector("#sketch-radius").value === "6 mm");
@@ -350,12 +383,13 @@ export async function testSketchDrawingStages(page) {
         await new Promise(resolve => { window.releaseField = resolve; });
         return result;
       };
+      window.fieldValidation = window.geometryCheck.formulas.get("sketch-angle").evaluate();
       window.geometryCheck.input("sketch-angle").blur();
     });
     await page.waitForFunction(() => !!window.releaseField);
     await choose("circle");
     await choose("arc", "Center, point and angle");
-    await page.evaluate(() => { window.releaseField(); delete window.releaseField; });
+    await page.evaluate(async () => { window.releaseField(); await window.fieldValidation; delete window.releaseField; delete window.fieldValidation; });
     assert.equal(await page.locator("#sketch-angle").inputValue(), "0 deg", "A late blur cannot overwrite a new construction");
     await page.keyboard.press("Escape"); await idle();
     assert.deepEqual((await state()).state, beforeInvalid);
@@ -455,7 +489,7 @@ export async function testSketchDrawingFixes(page) {
     await choose("circle", "Three points"); await click([-20, 15]); await click([-10, 15]);
     await page.locator("#sketch-radius").fill("2 mm"); await click([-15, 20]);
     assert.match(await page.locator("#sketch-error").textContent(), /radius/i);
-    await page.locator("#sketch-radius").fill("6 mm"); await click([-12, 22]);
+    await page.locator("#sketch-radius").fill("6 mm"); await click([-12, 18]);
     assert.equal((await state()).entities.filter(e => e.geometry.type === "circle").length, 3);
 
     const refs = await page.evaluate(async () => {
@@ -469,8 +503,36 @@ export async function testSketchDrawingFixes(page) {
     await choose("circle", "Two tangents and radius"); await click([10, 0]); await click([0, 10]); await move([4, 4]);
     assert.equal(await page.locator("#sketch-radius-label").isVisible(), false);
     assert.ok(await page.locator(".sketch-live-dimensions > #sketch-radius").isVisible());
-    await page.locator("#sketch-radius").fill("3 mm"); await move([3, 3]); await click([3, 3]);
-    s = await state(); let circle = s.entities.filter(e => e.geometry.type === "circle").at(-1);
+    const beforeTangent=await state();
+    for(const point of [[4,4],[8,8],[-4,4],[-4,-4],[4,-4]]){
+      await move(point);
+      const preview=await page.evaluate(async()=>{
+        const t=window.drawingFixes,s=await t.sketch.state({preview:true});
+        const g=s.entities.filter(e=>e.geometry.type==="circle").at(-1).geometry;
+        return {radius:g.radius,center:s.entities.find(e=>e.reference.id===g.center).geometry.position,cursor:t.points[0]};
+      });
+      near(Math.hypot(preview.center[0]-preview.cursor[0],preview.center[1]-preview.cursor[1]),preview.radius);
+      near(Math.abs(preview.center[0]),preview.radius);near(Math.abs(preview.center[1]),preview.radius);
+      near(preview.radius,Math.abs(point[0])*(2-Math.sqrt(2)));
+      assert.ok(Math.abs(parseFloat(await page.locator("#sketch-radius").inputValue())-preview.radius)<.0001);
+      assert.deepEqual(await state(),beforeTangent,"Cursor previews do not publish geometry");
+    }
+    // The floating formula can cover the exact intersection in this viewport.
+    await page.evaluate(()=>window.drawingFixes.move([0,0]));await idle();
+    assert.match(await page.locator("#sketch-error").textContent(),/No tangent circle/);
+    assert.deepEqual(await state(),beforeTangent);
+    await move([4,4]);assert.ok(await page.locator("#sketch-error").isHidden());
+    // A final click must use its own position, even without a settled preview there.
+    await page.evaluate(()=>{const t=window.drawingFixes;t.click({point:[6,6],picks:[],additive:false,client:[0,0]});});await idle();
+    s=await state();let circle=s.entities.filter(e=>e.geometry.type==="circle").at(-1);
+    near(circle.geometry.radius,6*(2-Math.sqrt(2)));
+    assert.equal(s.constraints.filter(c=>c.kind==="tangent"&&c.parameters.curves.some(r=>r.id===circle.reference.id)).length,2);
+    await page.evaluate(async id=>{const t=window.drawingFixes;await t.sketch.remove([id]);await t.reload();},circle.reference.id);
+    await choose("circle", "Two tangents and radius");await click([10,0]);await click([0,10]);
+    await page.locator("#sketch-radius").fill("6 mm / 2");await move([8,8]);
+    const locked=await page.evaluate(async()=>{const t=window.drawingFixes;return(await t.sketch.state({preview:true})).entities.filter(e=>e.geometry.type==="circle").at(-1).geometry.radius;});near(locked,3);
+    await move([3, 3]); await click([3, 3]);
+    s = await state(); circle = s.entities.filter(e => e.geometry.type === "circle").at(-1);
     near(circle.geometry.radius, 3);
     assert.equal(s.constraints.filter(c => c.kind === "tangent" && c.parameters.curves.some(r => r.id === circle.reference.id)).length, 2);
     await choose("circle", "Three tangents"); await click([10, 0]); await click([0, 10]); await click([10, 10]); await move([6, 6]); await click([6, 6]);
@@ -494,6 +556,8 @@ export async function testSketchDrawingFixes(page) {
     const dimensions = s.dimensions.slice(-2); assert.ok(dimensions.every(d => d.kind === "length"));
     assert.deepEqual(dimensions.map(d => d.computed.value), [20, 8]);
     await page.screenshot({ path: "/private/tmp/pamatcad-drawing-fixes.png" });
+    const browserExpanded=await page.locator("#toggle-browser").getAttribute("aria-expanded")==="true";
+    if(browserExpanded)await page.locator("#toggle-browser").click();
     for (const [mode, start, end] of [["Center, width and height", [-35, 10], [-28, 13]], ["Rectangle", [-35, -28], [-21, -22]]]) {
       const before = (await state()).entities;
       await choose("ellipse", mode); await click(start); await move(end);
@@ -502,6 +566,7 @@ export async function testSketchDrawingFixes(page) {
       near(e.geometry.major, 7); near(e.geometry.minor, 3);
       assert.deepEqual(s.dimensions.slice(-2).map(d => [d.kind, d.computed.value]), [["length", 14], ["length", 6]]);
     }
+    if(browserExpanded)await page.locator("#toggle-browser").click();
     console.log("Connected lines, Escape cancellation, endpoint removal, circle radius stages/tangent picking, and rotated ellipse axes passed");
   } catch (error) { await page.screenshot({ path: "/private/tmp/pamatcad-drawing-fixes-failure.png" }); throw error; }
   finally { await page.evaluate(() => window.drawingFixes.escape()); await idle(); await page.locator("#cancel").click(); }

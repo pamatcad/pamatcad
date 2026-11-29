@@ -124,7 +124,7 @@ impl Engine {
             if self.sketch_edits.contains_key(&scene_id) || head.sketches.values().any(|sketch| !sketch.data.completed) {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the sketch before editing a feature"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             Some(self.feature_input_boundary(&scene_id, boundary)?)
         } else {

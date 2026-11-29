@@ -105,11 +105,12 @@ impl FormulaDimension {
 pub(crate) struct FormulaEvaluator;
 
 impl FormulaEvaluator {
-    pub(crate) fn evaluate_with<U: Copy + Into<FormulaUnit>>(
+    // Keep unit handling identical for numeric evaluation and symbolic sketch equations.
+    pub(crate) fn expression_with<U: Copy + Into<FormulaUnit>>(
         input: &Formula<U>,
         scene_unit: U,
         resolve: &mut dyn FnMut(&str) -> Result<Quantity>,
-    ) -> Result<EvaluatedFormula<U>> {
+    ) -> Result<(String, Expression, Option<U>)> {
         let unit = scene_unit.into();
         let dimension = unit.dimension();
         let (expression, saved_unit) = match input {
@@ -135,15 +136,26 @@ impl FormulaEvaluator {
             }
         };
         let result = parse(&expression, resolve)?;
-        let numeric = result.expression.evaluate(&[])?;
-        let (base, implicit_unit) = if result.powers == [0, 0] {
+        let (compiled, implicit_unit) = if result.powers == [0, 0] {
             let implicit = saved_unit.unwrap_or(scene_unit);
-            (numeric * implicit.into().scale(), Some(implicit))
+            (result.expression.scale(implicit.into().scale()), Some(implicit))
         } else if result.powers == dimension.powers() {
-            (numeric, None)
+            (result.expression, None)
         } else {
             return Err(invalid("Formula result has the wrong dimension"));
         };
+        Ok((expression, compiled, implicit_unit))
+    }
+
+    pub(crate) fn evaluate_with<U: Copy + Into<FormulaUnit>>(
+        input: &Formula<U>,
+        scene_unit: U,
+        resolve: &mut dyn FnMut(&str) -> Result<Quantity>,
+    ) -> Result<EvaluatedFormula<U>> {
+        let unit = scene_unit.into();
+        let dimension = unit.dimension();
+        let (expression, compiled, implicit_unit) = Self::expression_with(input, scene_unit, resolve)?;
+        let base = compiled.evaluate(&[])?;
         let value = base / unit.scale();
         if !base.is_finite() || !value.is_finite() {
             return Err(invalid("Formula result must be finite"));
@@ -172,7 +184,7 @@ impl<U: Copy + Into<FormulaUnit>> Formula<U> {
             scene_unit.into().dimension().validate_magnitude(*value, "Value")?;
             return Ok(*value);
         }
-        let evaluated = scene.evaluate_formula(self, scene_unit)?;
+        let evaluated = scene.evaluate_formula(self, scene_unit, None)?;
         let value = evaluated.computed.value * scene_unit.into().scale();
         *self = Self::Evaluated(evaluated);
         Ok(value)
@@ -448,7 +460,12 @@ impl crate::model::Scene {
         &self,
         input: &Formula<U>,
         unit: U,
+        sketch: Option<&crate::protocol::SketchRef>,
     ) -> Result<EvaluatedFormula<U>> {
+        let local = sketch.map(|r| {
+            self.sketches.get(&r.id).filter(|_| r.scene_id == self.data.id)
+                .ok_or_else(|| invalid("Formula sketch does not exist in this scene"))
+        }).transpose()?;
         let saved = match input {
             Formula::Evaluated(e) => e.references.as_slice(),
             _ => &[],
@@ -457,7 +474,9 @@ impl crate::model::Scene {
         let mut result = FormulaEvaluator::evaluate_with(input, unit, &mut |symbol| {
             let bound = saved.iter().find(|r| r.symbol() == symbol).map(|r| r.reference());
             if bound.is_none() && self.parameters.values().any(|p| p.name == symbol)
-                && self.sketches.values().any(|s| !s.data.completed && s.dimensions.values().any(|d| d.id == symbol || d.parameters.name.as_deref() == Some(symbol))) {
+                && local.map_or_else(
+                    || self.sketches.values().any(|s| !s.data.completed && s.formula_dimension(symbol).is_some()),
+                    |s| s.formula_dimension(symbol).is_some()) {
                 return Err(invalid(&format!("Ambiguous name {symbol}: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter")));
             }
             if matches!(bound, Some(crate::protocol::FormulaValueRef::Parameter(_))) || bound.is_none() && (symbol.starts_with("parameters[") || self.parameters.values().any(|p| p.name == symbol)) {
@@ -470,13 +489,14 @@ impl crate::model::Scene {
                 return Ok(Quantity::from_base(Expression::number(parameter.computed.value * parameter.unit.scale()), parameter.unit));
             }
             let found = if let Some(crate::protocol::FormulaValueRef::Dimension(r)) = &bound {
-                self.sketches.get(&r.sketch_id).and_then(|s| s.dimensions.get(&r.id).map(|d| (s,d)))
+                self.sketches.get(&r.sketch_id).filter(|_| r.scene_id == self.data.id)
+                    .and_then(|s| s.dimensions.get(&r.id).map(|d| (s,d)))
             } else {
-                self.sketches.values().find_map(|s| s.dimensions.values().find(|d| {
+                local.and_then(|s| s.formula_dimension(symbol).map(|d| (s,d))).or_else(|| self.sketches.values().find_map(|s| s.dimensions.values().find(|d| {
                     std::iter::once(s.data.id.as_str()).chain(s.data.name.as_deref()).any(|sketch| {
                         std::iter::once(d.id.as_str()).chain(d.parameters.name.as_deref()).any(|dimension| format!("sketches[{sketch}]dimension[{dimension}]") == symbol)
                     }) || format!("{}{}",s.data.id,d.id) == symbol
-                }).map(|d| (s,d)))
+                }).map(|d| (s,d))))
             }.ok_or_else(|| invalid(&format!("Unknown document dimension {symbol}")))?;
             references.push(crate::protocol::FormulaReference::Dimension {symbol:symbol.into(),dimension:found.0.entity_ref(&found.1.id)});
             let quantity = &found.1.computed;
@@ -484,5 +504,19 @@ impl crate::model::Scene {
         })?;
         result.references = references;
         Ok(result)
+    }
+}
+
+impl crate::sketch::Sketch {
+    pub(crate) fn formula_dimension(&self, symbol: &str) -> Option<&crate::protocol::SketchDimension> {
+        self.dimensions.values().find(|d| {
+            symbol == d.id || d.parameters.name.as_deref().is_some_and(|name| {
+                symbol == name || symbol == format!("dimension[{name}]")
+            }) || std::iter::once(self.data.id.as_str()).chain(self.data.name.as_deref()).any(|sketch| {
+                std::iter::once(d.id.as_str()).chain(d.parameters.name.as_deref()).any(|dimension| {
+                    symbol == format!("sketches[{sketch}]dimension[{dimension}]")
+                })
+            }) || symbol == format!("{}{}", self.data.id, d.id)
+        })
     }
 }

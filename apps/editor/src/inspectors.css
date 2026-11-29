@@ -1,7 +1,6 @@
-#scene-inspector { width: min(1150px, 94vw); max-width: 94vw; max-height: 90vh; padding: 18px; color: var(--foreground); background: var(--panel-background); border: 1px solid var(--border); border-radius: 8px; }
-#scene-inspector::backdrop { background: #0005; }
+#scene-inspector { width: min(1150px, 94vw); max-width: 94vw; max-height: 90vh; }
 #scene-inspector header { display: flex; align-items: center; gap: 8px; }
-#scene-inspector h2 { flex: 1; font-size: 17px; margin: 0 0 12px; }
+#scene-inspector h2 { flex: 1; margin: 0 0 12px; }
 #scene-inspector button, #scene-inspector input { font: inherit; color: inherit; background: var(--panel-background); border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; }
 .inspector-content { overflow: auto; font-size: 13px; }
 .inspector-content table { border-collapse: collapse; width: 100%; }

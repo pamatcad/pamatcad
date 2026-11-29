@@ -8,58 +8,149 @@ export class FormulaInput {
   value = 0;
   private version = 0;
   private error: HTMLElement;
-  private loaded?: { text: string; formula: Formula<FormulaUnit> };
+  private formula: Formula<FormulaUnit>;
+  private fields = new Map<HTMLTextAreaElement, () => void>();
+  private displayed = new WeakMap<HTMLTextAreaElement, string>();
+  private valid = false;
+  private finishResize?: () => void;
+  private errorMessage = "";
 
-  constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, changed: () => void) {
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    this.error = document.createElement("small");
-    this.error.className = "field-error";
-    this.error.id = input.id + "-error";
-    this.error.setAttribute("aria-live", "polite");
-    input.setAttribute("aria-describedby", this.error.id);
-    input.parentElement!.append(this.error);
-    input.oninput = () => { this.version++; this.setError(""); changed(); };
-    parameterAutocomplete(input, async () => (await scene.parameters.list()).parameters);
+  constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, private changed: () => void,
+    private options: { sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
+    this.formula = input.value;
+    this.error = options.error ?? document.createElement("small");
+    if (!options.error) {
+      this.error.className = "field-error";
+      this.error.id = input.id + "-error";
+      this.error.setAttribute("aria-live", "polite");
+      this.error.hidden = true;
+      input.parentElement!.append(this.error);
+    }
+    this.bind(input, options.resized ?? (() => {}));
   }
 
   get unit() { return this.dimension === "scalar" ? "scalar" : this.scene.units[this.dimension]; }
 
-  load(formula: Formula<FormulaUnit>) {
-    this.input.value = typeof formula === "object" ? formula.expression : typeof formula === "number"
-      ? `${formula}${this.dimension === "length" ? " mm" : this.dimension === "angle" ? " deg" : ""}` : formula;
-    this.loaded = { text: this.input.value, formula };
-    resizeFormulaField(this.input);
+  /** Attach another view of the same expression and computed value. */
+  bind(field: HTMLTextAreaElement, resized: () => void) {
+    if (this.fields.has(field)) return;
+    this.fields.set(field, resized);
+    field.spellcheck = false;
+    field.setAttribute("aria-describedby", this.error.id);
+    parameterAutocomplete(field, async () => (await this.scene.parameters.list()).parameters, resized);
+    field.addEventListener("focus", () => {
+      this.finishResize?.();
+      const selected = field.selectionStart === 0 && field.selectionEnd === field.value.length;
+      const text = this.source;
+      if (field.value !== text) field.value = text;
+      this.displayed.set(field, field.value);
+      if (selected) field.select();
+      resizeFormulaField(field); resized();
+    });
+    field.addEventListener("input", () => {
+      this.version++;
+      this.formula = field.value;
+      this.displayed.set(field, field.value);
+      this.valid = false;
+      this.setError(""); this.sync(); this.changed();
+    });
+    field.addEventListener("blur", event => {
+      if (event.relatedTarget instanceof HTMLButtonElement) {
+        // Keep Apply/Cancel in place between the pointer press and click.
+        this.finishResize?.();
+        const finish = () => {
+          document.removeEventListener("click", finish);
+          document.removeEventListener("keyup", finish);
+          document.removeEventListener("pointercancel", finish);
+          this.finishResize = undefined;
+          this.sync();
+        };
+        this.finishResize = finish;
+        document.addEventListener("click", finish, { once: true });
+        document.addEventListener("keyup", finish, { once: true });
+        document.addEventListener("pointercancel", finish, { once: true });
+      }
+      this.sync();
+      const version = this.version;
+      queueMicrotask(() => {
+        // Removing an inline editor also blurs it; cancellation must not validate it.
+        if (version === this.version && !this.valid && field.isConnected && document.activeElement !== field) void this.evaluate().catch(() => {});
+      });
+    });
+    this.sync();
   }
-  get expression(): Formula<FormulaUnit> { return this.loaded?.text === this.input.value ? this.loaded.formula : this.input.value; }
+
+  private get source() {
+    return typeof this.formula === "object" ? this.formula.expression : typeof this.formula === "number"
+      ? `${this.formula}${this.dimension === "length" ? " mm" : this.dimension === "angle" ? " deg" : ""}` : this.formula;
+  }
+
+  private sync() {
+    const text = this.valid ? `${formatDimension(this.value / unitScale[this.unit])}${this.unit === "scalar" ? "" : " " + this.unit}` : this.source;
+    for (const [field, resized] of this.fields) {
+      if (document.activeElement !== field && field.value !== text) field.value = text;
+      this.displayed.set(field, field.value);
+      if (!this.finishResize) { resizeFormulaField(field); resized(); }
+    }
+  }
+
+  load(formula: Formula<FormulaUnit>, value?: number) {
+    this.version++;
+    this.formula = formula;
+    const computed = value ?? (typeof formula === "object" ? formula.computed.value * unitScale[formula.computed.unit] : typeof formula === "number" ? formula : undefined);
+    this.valid = computed !== undefined;
+    if (computed !== undefined) this.value = computed;
+    for (const field of this.fields.keys()) if (document.activeElement === field) field.value = this.source;
+    this.setError(""); this.sync();
+  }
+
+  get expression(): Formula<FormulaUnit> {
+    // Also accommodate programmatic edits before their input event is dispatched.
+    for (const field of this.fields.keys()) if (field.value !== this.displayed.get(field)) {
+      this.formula = field.value; this.valid = false; this.displayed.set(field, field.value);
+    }
+    return this.formula;
+  }
 
   async evaluate(): Promise<number> {
     const version = ++this.version;
+    const expression = this.expression;
     try {
-      if (!this.input.value.trim()) throw new Error("Enter a value.");
-      const result = await this.scene.evaluateFormula(this.expression, { expectedDimension: this.dimension });
+      if (typeof expression === "string" && !expression.trim()) throw new Error("Enter a value.");
+      const result = await this.scene.evaluateFormula(expression, { expectedDimension: this.dimension, sketch: this.options.sketch?.() });
       const value = result.computed.value * unitScale[result.computed.unit];
-      if (version === this.version) { this.value = value; this.setError(""); }
+      if (version === this.version && [...this.fields.keys()].some(field => field.isConnected)) {
+        this.value = value; this.valid = true; this.setError(""); this.sync();
+      }
       return value;
     } catch (error) {
-      if (version === this.version) this.setError(error instanceof Error ? error.message : String(error));
+      if (version === this.version && [...this.fields.keys()].some(field => field.isConnected)) {
+        this.valid = false; this.setError(error instanceof Error ? error.message : String(error));
+      }
       throw error;
     }
   }
 
-  setFromHandle(value: number) {
+  setFromHandle(value: number, input = this.input) {
     this.value = value;
-    this.input.value = `${Number((value / unitScale[this.unit]).toPrecision(12))}${this.unit === "scalar" ? "" : " " + this.unit}`;
-    this.input.dispatchEvent(new Event("input", { bubbles: true }));
-    this.input.focus({ preventScroll: true });
-    this.input.select();
+    input.value = `${Number((value / unitScale[this.unit]).toPrecision(12))}${this.unit === "scalar" ? "" : " " + this.unit}`;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus({ preventScroll: true });
+    input.select();
   }
 
+  invalidate() { this.version++; this.finishResize?.(); }
+
   private setError(message: string) {
-    this.input.setCustomValidity(message);
-    this.input.setAttribute("aria-invalid", String(!!message));
-    this.error.textContent = message;
-    this.error.hidden = !message;
+    for (const field of this.fields.keys()) {
+      field.setCustomValidity(message);
+      field.setAttribute("aria-invalid", String(!!message));
+    }
+    if (message || !this.options.error || this.error.textContent === this.errorMessage) {
+      this.error.textContent = message;
+      this.error.hidden = !message;
+    }
+    this.errorMessage = message;
   }
 }
 
@@ -77,4 +168,11 @@ export function niceValue(desired: number): number {
   const power = 10 ** Math.floor(Math.log10(Math.max(desired, 1e-9)));
   const candidates = [1, 2, 2.5, 5, 10].map((n) => n * power);
   return candidates.reduce((best, n) => Math.abs(Math.log(n / desired)) < Math.abs(Math.log(best / desired)) ? n : best);
+}
+
+/** Round numeric presentation only; expressions and stored values retain their precision. */
+export function formatDimension(value: number | string): string {
+  if (typeof value === "number") return String(Number(value.toFixed(4)));
+  const literal = value.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(\s*(?:mm|cm|m|in|deg|rad))?$/i);
+  return literal ? formatDimension(Number(literal[1])) + (literal[2] ?? "") : value;
 }

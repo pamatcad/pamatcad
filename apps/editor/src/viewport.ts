@@ -4,7 +4,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { SketchDisplay, type SketchDisplayOptions, type SketchPick } from "./sketch-display";
-import type { BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
+import type { ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
 import { ToolHandles, type ToolHandle } from "./tool-handles";
@@ -41,10 +41,18 @@ function discard(group: T.Object3D) {
 function styleProfile(profile: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>, theme: ThemeDefinition) {
   const selected = profile.userData.selected;
   const construction = !!profile.userData.plane;
-  const emphasized = selected || construction && profile.userData.hovered;
-  profile.material.color.set(construction ? (emphasized ? theme.colors.selection : theme.colors.construction) : theme.colors.sketch);
-  profile.material.opacity = emphasized ? theme.opacity.selectedFill : construction ? theme.opacity.construction : theme.opacity.fill;
+  const region = !!profile.userData.region;
+  const emphasized = selected || (construction || region) && profile.userData.hovered;
+  profile.material.color.set(construction ? (emphasized ? theme.colors.selection : theme.colors.construction)
+    : region && emphasized ? theme.colors.sketchEdge : theme.colors.sketch);
+  profile.material.opacity = region && !selected && emphasized ? .25
+    : emphasized ? theme.opacity.selectedFill : construction ? theme.opacity.construction : theme.opacity.fill;
   for (const edge of profile.children) {
+    if (edge instanceof LineSegments2 && region) {
+      edge.visible = !!emphasized;
+      edge.material.color.set(selected ? theme.colors.sketchHighlight : theme.colors.sketchEdge);
+      edge.material.linewidth = selected ? 2 : 1.5;
+    }
     if (edge instanceof T.Line) edge.material.color.set(construction
       ? (emphasized ? theme.colors.highlight : theme.colors.constructionEdge)
       : (selected ? theme.colors.sketchHighlight : theme.colors.sketchEdge));
@@ -285,9 +293,10 @@ export class Viewport {
   private camera: T.OrthographicCamera | T.PerspectiveCamera = this.orthographic;
   private orbit: OrbitControls;
   private grid = new T.GridHelper(400, 80);
-  private axes = new T.AxesHelper(14);
+  private axes = new T.Group();
   private triad: T.AxesHelper;
   private sketches = new T.Group();
+  private sketchCurves = new T.Group();
   private construction = new T.Group();
   private hidden = new Set<string>();
   private previewHidden = new Set<string>();
@@ -393,7 +402,7 @@ export class Viewport {
     this.orbit.addEventListener("change", () => this.render());
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.z = -0.02;
-    this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.construction, this.draft, this.preview, this.sketchDisplay);
+    this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
     this.cubeLight.position.set(-3, 4, 6);
@@ -452,10 +461,10 @@ export class Viewport {
     this.handles.group.updateMatrixWorld(true);
     if (this.ray.intersectObjects(this.handles.group.children, true).length) return;
     const bodies = this.bodies.children.filter((body) => body.visible ||
-      (this.filter !== "all" && body instanceof SolidDisplay && !this.hidden.has(body.proxy.body.id)));
+      (!["all", "support"].includes(this.filter) && body instanceof SolidDisplay && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
-    const hits = this.ray.intersectObjects(bodies, this.filter === "all");
+    const hits = this.ray.intersectObjects(bodies, this.filter === "all" || this.filter === "axis");
     if (this.pickVertices) {
       const nearestDistance = hits[0]?.distance ?? Infinity;
       for (const body of bodies) if (body instanceof SolidDisplay) for (const vertex of body.proxy.vertices) {
@@ -464,16 +473,26 @@ export class Viewport {
           return {kind:"vertex",ref:vertex.vertex};
       }
     }
-    const sketch = ["all", "profiles"].includes(this.filter)
+    const sketch = ["all", "profiles", "regions"].includes(this.filter)
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible), false)[0] : undefined;
     const nearest = hits[0];
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
+    if (this.filter === "all" || this.filter === "axis") {
+      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible), false)[0];
+      if (curve && (!hit || curve.distance < hit.distance - tolerance ||
+        ((this.filter === "axis" || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
+        (!sketch || curve.distance <= sketch.distance + tolerance)) return {kind: "sketchCurve", ref: curve.object.userData.entity};
+    }
     // A coplanar sketch fill must not steal a visible solid edge or face. The
     // profile field still prefers sketch regions when configuring an extrusion.
     if (sketch && (!hit || sketch.distance < hit.distance - tolerance ||
-      (this.filter === "profiles" && sketch.distance <= hit.distance + 1e-6))) {
+      (["profiles", "regions"].includes(this.filter) && sketch.distance <= hit.distance + 1e-6))) {
       return { kind: "region", ref: sketch.object.userData.region };
     }
+    const axis = ["all", "axis"].includes(this.filter)
+      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible), false)[0] : undefined;
+    if (axis && (!hit || axis.distance < hit.distance - tolerance || this.filter === "axis" && axis.distance <= hit.distance + tolerance)
+      && (!sketch || axis.distance < sketch.distance - tolerance)) return {kind: "axis", ref: axis.object.userData.axis};
     if (hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay) {
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
@@ -482,16 +501,22 @@ export class Viewport {
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
       if (range) return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
     } else {
-      const plane = this.filter === "all" ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible), false)[0] : undefined;
+      const plane = ["all", "support"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible), false)[0] : undefined;
       if (plane) return { kind: "plane", id: plane.object.userData.plane };
     }
   }
 
   private setHover(item?: SelectionItem) {
-    if (item && (!accepts(this.filter, item) || !["face", "edge", "body", "plane"].includes(item.kind))) item = undefined;
+    if (item && (!accepts(this.filter, item) || !["face", "edge", "body", "plane", "axis", "sketchCurve", "region"].includes(item.kind))) item = undefined;
     if ((this.hover && selectionKey(this.hover)) === (item && selectionKey(item))) return;
     const previous = this.hover;
     this.hover = item;
+    this.highlightAxes();
+    for (const profile of this.sketches.children) if (profile instanceof T.Mesh) {
+      profile.userData.hovered = item?.kind === "region" && selectionKey(item) === selectionKey({kind: "region", ref: profile.userData.region});
+      styleProfile(profile, this.theme);
+    }
+    this.highlightSketchCurves();
     for (const solid of [...this.bodies.children, ...this.preview.children]) if (solid instanceof SolidDisplay &&
       ((previous && selectionOwner(previous) === solid.proxy.body.id) || (item && selectionOwner(item) === solid.proxy.body.id))) {
       solid.highlight(solid.parent === this.bodies ? this.selection : [], item);
@@ -499,6 +524,56 @@ export class Viewport {
     for (const plane of this.construction.children) if (plane instanceof T.Mesh) {
       plane.userData.hovered = item?.kind === "plane" && item.id === plane.userData.plane;
       styleProfile(plane, this.theme);
+    }
+  }
+
+  private highlightAxes() {
+    for (const node of this.axes.children) if (node instanceof T.Line) {
+      const id = node.userData.axis.id;
+      const display = this.sketchDisplayState, pattern = display?.[0].patterns.find(p => p.id === display[3].patternHighlight);
+      const directions = display?.[3].patternDirections ?? (pattern?.parameters.type === "grid" ? pattern.parameters.directions : []);
+      const input = directions.some(d => d.axis?.id === id);
+      const selected = input || this.selection.some(item => item.kind === "axis" && item.ref.id === id);
+      node.visible = input || !this.hidden.has(id);
+      const hovered = this.hover?.kind === "axis" && this.hover.ref.id === id;
+      const color = input ? this.theme.colors.geometrySelected : selected ? this.theme.colors.highlight : this.theme.colors[node.userData.color as keyof ThemeDefinition["colors"]];
+      node.material.color.set(color);
+      for (const child of node.children) {
+        if (child instanceof LineSegments2) { child.material.color.set(color); child.material.linewidth = selected ? 4 : hovered ? 3 : 2; }
+        if (child instanceof T.Sprite) child.material.color.set(color);
+      }
+    }
+  }
+
+  private highlightSketchCurves() {
+    for (const line of this.sketchCurves.children) if (line instanceof T.Line) {
+      const key = selectionKey({kind: "sketchCurve", ref: line.userData.entity});
+      const selected = this.selection.some(item => selectionKey(item) === key || item.kind === "sketch" && item.id === line.userData.sketch);
+      const hovered = this.hover && selectionKey(this.hover) === key;
+      const material = line.material as T.LineBasicMaterial;
+      let stroke = line.children.find(child => child instanceof LineSegments2) as LineSegments2 | undefined;
+      if ((selected || hovered) && !stroke) {
+        const points = line.geometry.getAttribute("position"), positions: number[] = [];
+        for (let i = 1; i < points.count; i++) positions.push(points.getX(i-1), points.getY(i-1), points.getZ(i-1), points.getX(i), points.getY(i), points.getZ(i));
+        if (positions.length) {
+          stroke = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), new LineMaterial({
+            linewidth: 3, worldUnits: false, depthTest: true, depthWrite: false,
+            polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+            dashed: material instanceof T.LineDashedMaterial, dashSize: 1, gapSize: .7,
+          }));
+          stroke.computeLineDistances();
+          stroke.renderOrder = 1;
+          stroke.raycast = () => {};
+          line.add(stroke);
+        }
+      }
+      material.color.set(this.theme.colors.sketchEdge);
+      if (stroke) {
+        stroke.visible = !!(selected || hovered);
+        stroke.material.color.set(this.theme.colors.sketchEdge).lerp(new T.Color(this.theme.colors.sketchHighlight), selected ? 1 : .5);
+      }
+      // The original line stays pickable; only its thin rendering is replaced.
+      material.visible = !stroke?.visible;
     }
   }
 
@@ -510,7 +585,6 @@ export class Viewport {
     this.hemisphere.color.set(theme.colors.light);
     this.hemisphere.groundColor.set(theme.colors.groundLight);
     for (const light of [this.light, this.cubeLight, this.ambient]) light.color.set(theme.colors.light);
-    styleAxes(this.axes, theme);
     styleAxes(this.triad, theme);
     this.cubeEdges.material.color.set(theme.colors.constructionEdge);
     ["RIGHT", "LEFT", "TOP", "BOTTOM", "FRONT", "BACK"].forEach((label, i) => {
@@ -538,13 +612,15 @@ export class Viewport {
         if (solid instanceof SolidDisplay) solid.setTheme(theme);
       }
     }
-    this.render();
+    this.setSelection(this.selection);
   }
 
   sketchPicks(e: {clientX: number; clientY: number}): SketchPick[] {
     if (this.gizmoDrag || this.inGizmo(e)) return [];
     this.point(e);
     this.ray.params.Line.threshold = this.ray.params.Points.threshold = this.pixelLength * 6;
+    // Selection may rebuild icons between the two clicks, before the next frame.
+    this.sketchDisplay.updateScale(this.pixelLength, this.camera, this.host.clientWidth, this.host.clientHeight);
     this.sketchDisplay.updateMatrixWorld(true);
     return this.sketchDisplay.picks(this.ray);
   }
@@ -623,7 +699,7 @@ export class Viewport {
 
   home() {
     const bounds = new T.Box3();
-    for (const group of [this.sketches, this.bodies, this.preview]) {
+    for (const group of [this.sketches, this.sketchCurves, this.bodies, this.preview]) {
       for (const child of group.children) if (child.visible) bounds.expandByObject(child);
     }
     this.orbit.target.set(0, 0, 0);
@@ -643,7 +719,7 @@ export class Viewport {
     this.sketchMode = enabled;
     this.orbit.enableRotate = true;
     if (!enabled) { this.sketchFrame = undefined; this.sketchDisplay.clearDisplay(); this.sketchDisplayState = undefined; }
-    if (!enabled) this.commandCursor.set();
+    if (!enabled) { this.commandCursor.set(); this.setVisibility(this.hidden); this.highlightAxes(); }
   }
   setSketchCursor(symbol?: string, drawing = false) { this.commandCursor.set(symbol, drawing); }
   setSketchFrame(frame: PlaneFrame) { this.sketchFrame = frame; }
@@ -659,7 +735,9 @@ export class Viewport {
   }
   showSketch(state: SketchState, proxy: SketchProxy, selected: Set<string>, options: SketchDisplayOptions, hover?: string) {
     this.sketchDisplayState = [state, proxy, selected, options, hover];
+    this.setVisibility(this.hidden);
     this.sketchDisplay.set(state, proxy, selected, options, this.theme, hover);
+    this.highlightAxes();
     this.setSketchFrame(proxy.frame);
     this.render();
   }
@@ -684,6 +762,8 @@ export class Viewport {
   setVisibility(hidden: Set<string>) {
     this.hidden = new Set(hidden);
     for (const node of this.sketches.children) node.visible = !hidden.has(node.userData.sketch);
+    for (const node of this.sketchCurves.children) node.visible = !hidden.has(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
+    for (const node of this.axes.children) node.visible = !hidden.has(node.userData.axis.id);
     for (const node of this.construction.children) node.visible = !hidden.has(node.userData.plane);
     for (const node of this.bodies.children) {
       if (node instanceof SolidDisplay) node.visible = !hidden.has(node.proxy.body.id) && !this.previewHidden.has(node.proxy.body.id);
@@ -693,7 +773,36 @@ export class Viewport {
     }
     this.render();
   }
-  setConstruction(planes: { id: string; plane: "xy" | "xz" | "yz" }[]) {
+  setConstruction(planes: { id: string; plane: "xy" | "xz" | "yz" }[], axes: ConstructionAxis[] = []) {
+    discard(this.axes);
+    for (const axis of axes) {
+      const origin = new T.Vector3(...axis.geometry.origin), direction = new T.Vector3(...axis.geometry.direction).normalize();
+      const line = new T.Line(new T.BufferGeometry().setFromPoints([origin, origin.clone().addScaledVector(direction, 14)]), new T.LineBasicMaterial());
+      // Keep the original line as the pick proxy; the shared wide stroke owns display.
+      line.material.visible = false;
+      const stroke = new LineSegments2(new LineSegmentsGeometry().setPositions([...origin.toArray(), ...origin.clone().addScaledVector(direction, 14).toArray()]),
+        new LineMaterial({worldUnits: false, depthWrite: false, linewidth: 2}));
+      stroke.raycast = () => {};
+      line.add(stroke);
+      const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+      context.font = `600 24px ${this.theme.typography.fontFamily}`;
+      canvas.width = Math.ceil(context.measureText(axis.name).width) + 16; canvas.height = 40;
+      context.font = `600 24px ${this.theme.typography.fontFamily}`;
+      context.fillStyle = "white"; context.textAlign = "center"; context.textBaseline = "middle";
+      context.fillText(axis.name, canvas.width / 2, canvas.height / 2);
+      const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace;
+      const label = new T.Sprite(new T.SpriteMaterial({map, transparent: true, depthWrite: false, toneMapped: false}));
+      label.userData.axisLabel = axis.name;
+      label.position.copy(origin).addScaledVector(direction, 14);
+      label.center.set(-.1, .5);
+      label.raycast = () => {};
+      line.add(label);
+      line.userData.axis = axis.reference;
+      line.userData.color = Math.abs(direction.x) === 1 ? "axisX" : Math.abs(direction.y) === 1 ? "axisY" : Math.abs(direction.z) === 1 ? "axisZ" : "constructionEdge";
+      line.visible = !this.hidden.has(axis.reference.id);
+      this.axes.add(line);
+    }
+    this.highlightAxes();
     discard(this.construction);
     for (const plane of planes) {
       // Unit patches share a scale at the origin; keep their geometry in positive world axes.
@@ -731,6 +840,17 @@ export class Viewport {
   }
   setSketches(records: Map<string, SketchProxy>) {
     discard(this.sketches);
+    discard(this.sketchCurves);
+    for (const [id, proxy] of records) for (const curve of proxy.curves) {
+      const material = curve.construction
+        ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, dashSize: 1, gapSize: .7})
+        : new T.LineBasicMaterial({color: this.theme.colors.sketchEdge});
+      const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
+      if (curve.construction) line.computeLineDistances();
+      line.userData.sketch = id; line.userData.entity = curve.entity;
+      line.visible = !this.hidden.has(id) && id !== this.sketchDisplayState?.[1].sketch.id;
+      this.sketchCurves.add(line);
+    }
     for (const [id, proxy] of records) for (const region of proxy.regions ?? []) {
       const origin = new T.Vector3(...proxy.frame.origin), u = new T.Vector3(...proxy.frame.u), v = new T.Vector3(...proxy.frame.v);
       const points = region.boundary.map((point) => {
@@ -747,8 +867,13 @@ export class Viewport {
       geometry.applyMatrix4(matrix);
       const profile = new T.Mesh(geometry, new T.MeshBasicMaterial({ transparent: true, side: T.DoubleSide,
         depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-      profile.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(region.boundary.map((p) => new T.Vector3(...p))), new T.LineBasicMaterial()));
-      for (const hole of region.holes) profile.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(hole.map(p => new T.Vector3(...p))), new T.LineBasicMaterial()));
+      const positions: number[] = [];
+      for (const loop of [region.boundary, ...region.holes]) for (let i = 0; i < loop.length; i++) positions.push(...loop[i], ...loop[(i + 1) % loop.length]);
+      const boundary = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), new LineMaterial({worldUnits: false, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1}));
+      boundary.renderOrder = 1;
+      boundary.raycast = () => {};
+      profile.add(boundary);
       profile.userData.sketch = id;
       profile.userData.region = region.region;
       profile.visible = !this.hidden.has(id);
@@ -761,12 +886,15 @@ export class Viewport {
     this.selection = selection;
     this.filter = filter;
     if (this.hover && !accepts(filter, this.hover)) this.hover = undefined;
+    this.highlightAxes();
+    this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) solid.highlight(selection, this.hover);
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) solid.highlight([], this.hover);
     const keys = new Set(selection.map(selectionKey));
     for (const profile of this.sketches.children) if (profile instanceof T.Mesh) {
       profile.userData.selected = keys.has("sketch:" + profile.userData.sketch) ||
         keys.has(selectionKey({ kind: "region", ref: profile.userData.region }));
+      profile.userData.hovered = this.hover?.kind === "region" && selectionKey(this.hover) === selectionKey({kind: "region", ref: profile.userData.region});
       styleProfile(profile, this.theme);
     }
     for (const plane of this.construction.children) if (plane instanceof T.Mesh) {
@@ -870,6 +998,13 @@ export class Viewport {
       label.scale.set(40 / planePixels, 20 / planePixels, 1);
     }
     this.construction.updateMatrixWorld(true);
+    for (const axis of this.axes.children) for (const label of axis.children) if (label instanceof T.Sprite) {
+      const depth = -label.getWorldPosition(new T.Vector3()).applyMatrix4(this.camera.matrixWorldInverse).z;
+      const size = this.camera instanceof T.PerspectiveCamera
+        ? 2 * Math.max(this.camera.near, depth) * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h : this.pixelLength;
+      const image = label.material.map!.image as HTMLCanvasElement;
+      label.scale.set(image.width * size / 2, image.height * size / 2, 1);
+    }
     this.handles?.update();
     this.sketchDisplay.updateScale(this.pixelLength,this.camera,w,h);
     if (this.hoverPointer) this.setHover(this.pick(this.hoverPointer));

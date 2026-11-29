@@ -158,6 +158,11 @@ fn rewrite_sketch(
             rewrite_formula(formula, None, old, next);
         }
     }
+    for pattern in sketch.patterns.values_mut() {
+        for f in pattern.parameters.counts_mut() {rewrite_formula(f,None,old,next);}
+        for f in pattern.parameters.lengths_mut() {rewrite_formula(f,None,old,next);}
+        for f in pattern.parameters.angles_mut() {rewrite_formula(f,None,old,next);}
+    }
     if let Some(saved) = &mut sketch.saved {
         rewrite_sketch(saved, old, next);
     }
@@ -167,7 +172,14 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
-    let Operation::Extrude { parameters, .. } = operation;
+    if let Operation::Revolve { parameters, .. } = operation {
+        if let RevolveExtent::Partial {angle1, angle2, ..} = &mut parameters.extent {
+            rewrite_formula(angle1,None,old,next);
+            if let Some(angle)=angle2 { rewrite_formula(angle,None,old,next); }
+        }
+        return;
+    }
+    let Operation::Extrude { parameters, .. } = operation else { unreachable!() };
     for f in [&mut parameters.length1, &mut parameters.length2]
         .into_iter()
         .flatten()

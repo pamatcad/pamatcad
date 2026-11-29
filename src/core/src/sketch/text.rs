@@ -501,11 +501,13 @@ impl Sketch {
                 &mut |symbol| {
                     if !saved.iter().any(|r| r.symbol() == symbol)
                         && external.get(symbol).is_some_and(|v| matches!(v.0, FormulaValueRef::Parameter(_)))
-                        && self.dimensions.values().any(|d| d.id == symbol || d.parameters.name.as_deref() == Some(symbol)) {
+                        && self.formula_dimension(symbol).is_some() {
                         return Err(invalid("Ambiguous name: both a parameter and a local dimension; use an explicit dimension reference or rename the parameter"));
                     }
                     let found = if let Some(bound) = saved.iter().find(|r| r.symbol() == symbol) {
                         values.values().find(|(r, _)| r == &bound.reference())
+                    } else if let Some(d) = self.formula_dimension(symbol) {
+                        values.values().find(|(r, _)| r == &FormulaValueRef::from(self.entity_ref(&d.id)))
                     } else {
                         values.get(symbol)
                     }

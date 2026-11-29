@@ -1,6 +1,7 @@
 mod display;
 mod edit;
 mod offsets;
+mod patterns;
 pub mod primitives;
 mod projections;
 mod regions;
@@ -78,6 +79,8 @@ pub struct Sketch {
     pub ellipse_axes: BTreeMap<String, [Option<String>; 2]>,
     pub splines: BTreeMap<String, SketchSpline>,
     pub offsets: BTreeMap<String, SketchOffset>,
+    pub patterns: BTreeMap<String, SketchPattern>,
+    pub(crate) pattern_axes: BTreeMap<String, AxisGeometry>,
     solver_cache: solver::Cache,
     region_cache: RefCell<Option<Rc<regions::Cached>>>,
     curve_cache: RefCell<BTreeMap<String, Rc<display::CachedCurve>>>,
@@ -122,6 +125,8 @@ impl Sketch {
             ellipse_axes: BTreeMap::new(),
             splines: BTreeMap::new(),
             offsets: BTreeMap::new(),
+            patterns: BTreeMap::new(),
+            pattern_axes: BTreeMap::new(),
             solver_cache: solver::Cache::default(),
             region_cache: RefCell::default(),
             curve_cache: RefCell::default(),
@@ -216,7 +221,7 @@ impl Sketch {
                 .constraints
                 .values()
                 .filter(|c| c.id != "origin-fixed" && self.text_owner(&c.id).is_none()
-                    && self.offset_owner(&c.id).is_none())
+                    && self.offset_owner(&c.id).is_none() && self.pattern_owner(&c.id).is_none())
                 .cloned()
                 .collect(),
             dimensions: self.dimensions.values().cloned().collect(),
@@ -227,6 +232,7 @@ impl Sketch {
             texts: self.texts.values().cloned().collect(),
             splines: self.splines.values().cloned().collect(),
             offsets: self.offsets.values().cloned().collect(),
+            patterns: self.patterns.values().cloned().collect(),
         }
     }
     pub fn solve(
@@ -235,7 +241,7 @@ impl Sketch {
         external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
     ) -> Result<()> {
         solver::solve(self, units, external, &[])?;
-        self.refresh_offsets(units, external, true)?;
+        self.refresh_derived(units, external, true)?;
         if self.refresh_texts(units, external)? {
             solver::solve(self, units, external, &[])?;
         }
@@ -248,7 +254,7 @@ impl Sketch {
         targets: &[DragGoal],
     ) -> Result<()> {
         solver::solve(self, units, external, targets)?;
-        self.refresh_offsets(units, external, true)?;
+        self.refresh_derived(units, external, true)?;
         if self.refresh_texts(units, external)? {
             solver::solve(self, units, external, &[])?;
         }
@@ -261,6 +267,7 @@ impl Sketch {
     ) -> Result<Option<SketchConstraint>> {
         for r in parameters.points.iter().chain(&parameters.curves) {
             self.check_reference(r)?;
+            self.ensure_pattern_editable(&r.id)?;
             self.ensure_text_outline_editable(&r.id)?;
         }
         // Current constraint kinds are unordered within each reference role.
@@ -331,6 +338,7 @@ impl Sketch {
             .chain(p.curve.iter())
         {
             self.ensure_text_outline_editable(&reference.id)?;
+            if p.mode == DimensionMode::Driving { self.ensure_pattern_editable(&reference.id)?; }
         }
         let invalid = |message: &str| CoreError::new(ErrorCode::InvalidParameter, message);
         if p.annotation

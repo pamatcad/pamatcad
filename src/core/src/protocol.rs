@@ -1,4 +1,6 @@
 mod timeline;
+mod revolve;
+pub use revolve::*;
 mod parameters;
 pub use parameters::*;
 pub use timeline::*;
@@ -21,6 +23,33 @@ pub struct PlaneRef {
     pub scene_id: String,
     pub id: String,
     pub plane: Plane,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AxisRef {
+    pub scene_id: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AxisGeometry {
+    pub origin: [f64; 3],
+    pub direction: [f64; 3],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ConstructionAxis {
+    pub reference: AxisRef,
+    pub name: String,
+    pub geometry: AxisGeometry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct Axes {
+    pub x: AxisRef,
+    pub y: AxisRef,
+    pub z: AxisRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -154,11 +183,13 @@ pub struct Planes {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct BuiltinConstruction {
     pub planes: Planes,
+    pub axes: Axes,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Construction {
     pub builtin: BuiltinConstruction,
+    pub axes: Vec<ConstructionAxis>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -252,6 +283,8 @@ pub struct EvaluateFormula {
     pub scene_id: String,
     pub expression: Formula<FormulaUnit>,
     pub expected_dimension: FormulaDimension,
+    #[ts(optional)]
+    pub sketch: Option<SketchRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -509,6 +542,19 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Revolve {
+        inputs: RevolveInputs,
+        parameters: Box<RevolveParameters>,
+        #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedMode")]
+        resolved_mode: Option<ExtrudeMode>,
+        #[serde(rename = "resolvedAngle", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedAngle")]
+        resolved_angle: Option<f64>,
+        #[serde(rename = "resolvedAxis", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedAxis")]
+        resolved_axis: Option<AxisGeometry>,
+    },
     Extrude {
         inputs: ExtrudeInputs,
         parameters: Box<ExtrudeParameters>,
@@ -551,24 +597,27 @@ pub enum FeatureResult {
 pub type ExtrudeFeature = Feature;
 pub type ExtrudePreview = FeaturePreview;
 pub type ExtrudeResult = FeatureResult;
+pub type RevolveResult = FeatureResult;
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
     Sketch { id: String },
     Extrude { id: String },
+    Revolve { id: String },
     Branch { id: String },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Branch {id} => id }
+        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Revolve {id} | Self::Branch {id} => id }
     }
 }
 
 impl Feature {
     pub(crate) fn timeline_entry(&self) -> TimelineEntry {
         match self.operation {
+            Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
             Operation::Extrude { .. } => TimelineEntry::Extrude {
                 id: self.id.clone(),
             },
@@ -871,6 +920,8 @@ api! {
     PrimitiveAdd(AddPrimitive) -> PrimitiveData = "sketch.primitives.add",
     SketchTextUpdate(UpdateSketchText) -> SketchText = "sketch.texts.update",
     SketchTextExplode(ExplodeSketchText) -> GeometryData = "sketch.texts.explode",
+    SketchPatternAdd(AddSketchPattern) -> SketchPattern = "sketch.patterns.add",
+    SketchPatternUpdate(UpdateSketchPattern) -> SketchPattern = "sketch.patterns.update",
     SketchComplete(SketchQuery) -> SketchData = "sketch.complete",
     SketchFind(SketchFind) -> SketchData = "sketch.find",
     SketchState(SketchViewQuery) -> SketchState = "sketch.state",
@@ -908,6 +959,9 @@ api! {
     RelatedFeatures(RelatedQuery) -> RelatedFeatures = "scene.features.related",
     SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
+    SolidRevolve(ModelingRequest<Revolve>) -> RevolveResult = "solid.revolve",
+    RevolveFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.revolve.faces.all",
+    RevolveFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.revolve.faces.only",
     SolidExtrude(ModelingRequest<Extrude>) -> ExtrudeResult = "solid.extrude",
     ExtrudeFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.extrude.faces.all",
     ExtrudeFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.extrude.faces.only",
@@ -928,6 +982,10 @@ pub fn typescript() -> String {
     let declarations = [
         Plane::decl(),
         PlaneRef::decl(),
+        AxisRef::decl(),
+        AxisGeometry::decl(),
+        ConstructionAxis::decl(),
+        Axes::decl(),
         SketchRef::decl(),
         LineRef::decl(),
         RegionRef::decl(),
@@ -965,6 +1023,7 @@ pub fn typescript() -> String {
         PrimitiveData::decl(),
         GeometryData::decl(),
         Primitive::decl(),
+        revolve::revolve_declarations().join("\nexport "),
         ExtrudeMode::decl(),
         ExtrudeType::decl(),
         ObjectExtent::decl(),
@@ -1034,6 +1093,9 @@ pub fn typescript() -> String {
         "export type ExtrudeFeature = Feature & { operation: Extract<Operation, { type: \"extrude\" }> };\n",
         "export type ExtrudePreview = FeaturePreview & { operation: ExtrudeFeature[\"operation\"] };\n",
         "export type ExtrudeResult = ExtrudeFeature | ExtrudePreview;\n",
+        "export type RevolveFeature = Feature & { operation: Extract<Operation, { type: \"revolve\" }> };\n",
+        "export type RevolvePreview = FeaturePreview & { operation: RevolveFeature[\"operation\"] };\n",
+        "export type RevolveResult = RevolveFeature | RevolvePreview;\n",
     ));
     output
 }

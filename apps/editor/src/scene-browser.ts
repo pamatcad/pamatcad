@@ -2,6 +2,7 @@ import "./scene-browser.css";
 import sceneIcon from "./icons/scene.svg?url";
 import groupIcon from "./icons/components.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
+import axisIcon from "./icons/axis.svg?url";
 import planeIcon from "./icons/construction.svg?url";
 import { readUiSetting, writeUiSetting } from "./ui-settings";
 
@@ -9,7 +10,7 @@ export type BrowserTab = "Components" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "scene" | "group" | "body" | "sketch" | "region" | "plane";
+  kind: "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -23,7 +24,7 @@ type Callbacks = {
   onVisibility(id: string, visible: boolean): void;
 };
 const tabNames: BrowserTab[] = ["Components", "Construction", "Bodies", "Sketches"];
-const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon };
+const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon };
 
 export function initSceneBrowser(callbacks: Callbacks) {
   const browser = document.querySelector<HTMLElement>("#scene-browser")!;
@@ -173,7 +174,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       item.dataset.nodeId = node.id;
       item.className = "scene-tree-item";
       const children = node.children ?? [];
-      const isObject = node.kind === "body" || node.kind === "sketch" || node.kind === "region" || node.kind === "plane";
+      const isObject = node.kind === "body" || node.kind === "sketch" || node.kind === "region" || node.kind === "plane" || node.kind === "axis";
       if (isObject) item.setAttribute("aria-selected", String(!!node.selected));
       const open = state[key] !== false;
       if (children.length) item.setAttribute("aria-expanded", String(open));

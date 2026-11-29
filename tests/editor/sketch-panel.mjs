@@ -40,6 +40,7 @@ export async function testSketchPanel(page) {
     assert.equal(await page.locator("#sketch-support").innerText(), "Choose a construction plane or a planar solid face");
     assert.equal(await page.locator("#sketch-name, #sketch-planes, #sketch-hint, #sketch-convert").count(), 0);
     assert.equal(await page.locator("#sketch-workspace").isVisible(), false);
+    assert.equal(await page.evaluate(() => window.panelCheck.viewport.filter), "support");
     let planes = await planeInfo();
     assert.deepEqual(planes.map(p => p.label).sort(), ["XY", "XZ", "YZ"]);
     for (const plane of planes) {
@@ -119,7 +120,9 @@ export async function testSketchPanel(page) {
     assert.ok(await page.locator("#sketch-config").isHidden(), "Selection mode has no active tool section");
     assert.deepEqual(await page.evaluate(() => [getComputedStyle(document.querySelector(".sketch-state")).borderBottomWidth,
       getComputedStyle(document.querySelector(".sketch-view-options")).borderTopWidth]), ["0px", "0px"], "Selection mode joins the shared groups without a separator");
-    for (const [name, count] of [["Geometry mode", 2], ["Display", 6], ["Snap", 2], ["Highlight", 4]]) {
+    await page.locator(".sketch-option-section > summary", { hasText: "Highlight" }).click();
+    await page.locator(".sketch-option-section > summary", { hasText: "Display" }).click();
+    for (const [name, count] of [["Line type", 2], ["Display", 6], ["Snap", 2], ["Highlight", 4]]) {
       const controls = page.getByRole("group", { name, exact: true }).getByRole("button");
       assert.equal(await controls.count(), count);
       const bounds = await controls.evaluateAll(buttons => buttons.map(b => ({ top: b.getBoundingClientRect().top, title: b.dataset.tooltip, mask: getComputedStyle(b.firstElementChild).maskImage })));

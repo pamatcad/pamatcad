@@ -4,7 +4,7 @@ Parameters
 
 # Short Description
 
-Manage shared document inputs and highlight their timeline consumers.
+Define and edit parameters that are shared throughout the document.
 
 # Description
 

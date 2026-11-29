@@ -66,7 +66,7 @@ export async function testFloatingRibbon(browser, url) {
       await settle();
       const full = await checkLayout();
       assert.equal(full.more, false);
-      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 8, 1]);
+      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 11, 1]);
       // Resizing must retain the actual command nodes, rather than stale cloned controls.
       await page.evaluate(() => window.ribbonCommands = [...document.querySelectorAll(".tool-group .tools button")]);
       const states = [];
@@ -126,7 +126,7 @@ export async function testFloatingRibbon(browser, url) {
       await page.locator("#ribbon-more").click();
       await checkPopup();
       assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Configuration"]);
-      assert.equal(await popup.locator("button").count(), 9);
+      assert.equal(await popup.locator("button").count(), 12);
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-overflow-${deviceScaleFactor}x.png` });
       await popup.getByRole("button", { name: "Move", exact: true }).click();
       assert.equal(await page.locator('[data-tool="move"]').getAttribute("aria-pressed"), "true");
