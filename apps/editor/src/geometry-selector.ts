@@ -21,7 +21,12 @@ export class GeometrySelector {
       if (label) return label;
       if (item.kind === "region") return `Region ${(sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
-      if (item.kind === "face") return `Face ${"faceId" in item.ref ? item.ref.faceId : ""} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
+      if (item.kind === "face") {
+        const ref = item.ref;
+        const proxy = "faceKey" in ref ? [...bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey))) : bodies.get(ref.bodyId);
+        const number = "faceKey" in ref ? (proxy?.faces.findIndex(f => f.faceKeys.includes(ref.faceKey)) ?? -1) + 1 : "faceId" in ref ? ref.faceId : "";
+        return `Face ${number || ""} · Body ${[...bodies.keys()].indexOf(proxy?.body.id ?? ref.bodyId) + 1}`;
+      }
       if (item.kind === "edge") return `Edge ${item.ref.edgeId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
       return item.kind === "body" ? `Body ${[...bodies.keys()].indexOf(item.id) + 1}` : "";
     });

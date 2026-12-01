@@ -46,6 +46,10 @@ export class Core {
 
   constructor(private readonly transport: Transport) {
     this.scene = {
+      open: async (base64: string) => {
+        const opened = await transport.request("scene.open", { base64 });
+        return { ...opened, scene: new Scene(transport, opened.scene) };
+      },
       create: async (name: string | null = null, units?: SceneUnits): Promise<Scene> =>
         new Scene(transport, await transport.request("scene.create", { name, units })),
     };

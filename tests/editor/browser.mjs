@@ -13,6 +13,7 @@ import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
+import { testPersistence } from "./persistence.mjs";
 import { testScreenshots } from "./screenshots.mjs";
 
 const root = resolve("build/web");
@@ -43,7 +44,9 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
+  if (process.env.PAMATCAD_EDITOR_TEST === "persistence") {
+    await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
     await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "revolve") {
     await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
@@ -239,6 +242,7 @@ try {
   await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
   }
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
 } finally {
   await browser?.close();
   server.close();

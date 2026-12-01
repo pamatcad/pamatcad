@@ -153,7 +153,13 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
 
   highlight(selection: SelectionItem[], hover?: SelectionItem) {
     this.hover = hover && selectionOwner(hover) === this.proxy.body.id ? hover : undefined;
-    this.picks = selection.filter((item) => (item.kind === "face" || item.kind === "edge") && item.ref.bodyId === this.proxy.body.id);
+    this.picks = selection.filter((item) => {
+      if (item.kind === "face" && "faceKey" in item.ref) {
+        const key = item.ref.faceKey;
+        return this.proxy.faces.some(f => f.faceKeys.includes(key));
+      }
+      return (item.kind === "face" || item.kind === "edge") && item.ref.bodyId === this.proxy.body.id;
+    });
     const whole = selection.some((item) => item.kind === "body" && item.id === this.proxy.body.id);
     this.userData.selected = whole;
     const selected = new Set(this.picks.map(selectionKey));
@@ -162,7 +168,8 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     else for (const range of this.proxy.faces) {
       const key = selectionKey({ kind: "face", ref: range.face, revision: this.proxy.revision });
       const start = range.firstTriangle * 3, count = range.triangleCount * 3;
-      const material = selected.has(key) ? 1 : this.hover &&
+      const namedSelected = range.faceKeys.some(k => selected.has("face:" + this.proxy.body.sceneId + ":" + k));
+      const material = selected.has(key) || namedSelected ? 1 : this.hover &&
         (this.hover.kind === "body" || selectionKey(this.hover) === key) ? 2 : 0;
       const previous = this.geometry.groups.at(-1);
       if (previous?.materialIndex === material && previous.start + previous.count === start) previous.count += count;

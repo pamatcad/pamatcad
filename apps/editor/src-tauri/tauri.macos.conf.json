@@ -1,1 +1,13 @@
-{ "bundle": { "targets": ["app"], "macOS": { "signingIdentity": "-" } } }
+{
+  "app": {
+    "appDirectoriesOverride": {
+      "data": "$DATA/PamatCAD"
+    }
+  },
+  "bundle": {
+    "targets": ["app"],
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

@@ -12,12 +12,12 @@ export class Body {
     this.sceneId = reference.sceneId;
     this.vertices={all:()=>transport.request("body.vertices.all",{body:reference})};
     function query(filter: { origin: FaceOrigin }): { only(): Promise<Extract<FaceRef, { origin: FaceOrigin }>> };
-    function query(filter: { normal: [number, number, number] }): { only(): Promise<Extract<FaceRef, { faceId: number }>> };
+    function query(filter: { normal: [number, number, number] }): { only(): Promise<Extract<FaceRef, { faceKey: string }>> };
     function query(filter: { origin: FaceOrigin } | { normal: [number, number, number] }) {
       return { only: () => transport.request("body.faces.only", { body: reference, ...filter }) };
     }
     this.faces = { query, properties: (face: FaceRef) => {
-      if (face.sceneId !== reference.sceneId || face.bodyId !== reference.id) throw new Error("Face belongs to another body");
+      if (face.sceneId !== reference.sceneId || (!("faceKey" in face) && face.bodyId !== reference.id)) throw new Error("Face belongs to another body");
       return transport.request("face.properties", face);
     }, all: () => transport.request("body.faces.all", { body: reference }) };
   }

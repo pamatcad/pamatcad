@@ -4,7 +4,7 @@ type Response = { method: Method; value: unknown };
 type Pending = { resolve(value: Response): void; reject(error: Error): void };
 type Dispatch = (method: Method, params: unknown) => Promise<Response>;
 
-export function editorTransport(onCommand: (method: Method, params: unknown) => void | ((elapsedMs: number) => void)): Transport {
+export function editorTransport(onCommand: (method: Method, params: unknown) => void | ((elapsedMs: number) => void), onSuccess?: (method: Method, params: unknown, result: unknown) => void): Transport {
   let dispatch: Dispatch;
   let close = () => {};
   if (import.meta.env.MODE === "desktop") {
@@ -57,6 +57,7 @@ export function editorTransport(onCommand: (method: Method, params: unknown) => 
       try {
         const result = await dispatch(method, params);
         if (result.method !== method) throw new Error("Unexpected CAD response");
+        onSuccess?.(method, params, result.value);
         return result.value as Result<M>;
       } finally {
         finish?.(performance.now() - started);

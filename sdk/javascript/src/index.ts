@@ -33,3 +33,5 @@ export type { RevolveParameters, RevolveExtent, RevolveAxis, RevolveLimit, Revol
 export type { SketchPattern, SketchPatternParameters, PatternInstance, PatternDirection, PatternSide, PatternDistanceMode, PatternSideMode, PatternCircularMode, PatternOrientation } from "./generated/protocol.js";
 
 export type { AxisRef, ConstructionAxis, Axes } from "./generated/protocol.js";
+
+export type { SavedArchive, OpenedArchive, SaveScene, OpenScene } from "./generated/protocol.js";

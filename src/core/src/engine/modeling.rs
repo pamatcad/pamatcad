@@ -16,7 +16,7 @@ pub(super) struct PreviewOverlay {
     shapes: BTreeMap<String, Shape>,
 }
 
-pub(crate) trait ModelingCommand {
+pub(crate) trait ModelingCommand: serde::Serialize + serde::de::DeserializeOwned {
     fn scene_id(&self) -> Result<&str>;
     fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
@@ -109,7 +109,17 @@ impl Engine {
             ));
         }
         if query.preview.unwrap_or(false) { shape.proxy(query.body, revision) }
-        else { self.artifacts.proxy(self.body(&query.body)?, query.body, revision) }
+        else {
+            let scene = self.scene(&query.body.scene_id)?;
+            let mut proxy = self.artifacts.proxy(self.body(&query.body)?, query.body, revision)?;
+            for face in &mut proxy.faces {
+                if let crate::protocol::FaceRef::Selected{body_id,face_id,..} = &face.face {
+                    face.face_keys = scene.face_topology.aliases(&(body_id.clone(),*face_id));
+                    if let Ok(named) = scene.named_face(body_id,*face_id) { face.face = named; }
+                }
+            }
+            Ok(proxy)
+        }
     }
 
     pub(super) fn execute_modeling<C: ModelingCommand>(
@@ -131,17 +141,18 @@ impl Engine {
             self.require_head(&scene_id)?;
             None
         };
+        let command = input.as_ref().unwrap_or(self.scene(&scene_id)?).bind_faces(request.command)?;
         let preview = request.preview.unwrap_or(false);
         if preview {
             self.previews.remove(&(session, scene_id.clone()));
         }
         if !preview {
             if let Some(id) = request.edit_feature {
-                self.rebuild_timeline(&scene_id, None, Some((id.clone(), request.command.operation())))?;
+                self.rebuild_timeline(&scene_id, None, Some((id.clone(), command.operation())))?;
                 return Ok(FeatureResult::Feature(self.scenes[&scene_id].features[&id].data.clone()));
             }
         }
-        let changes = request.command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
+        let changes = command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
         self.modeling_evaluations += 1;
         self.next_revision += 1;
         if preview {
@@ -151,7 +162,7 @@ impl Engine {
         }
         self.invalidate_previews(&scene_id);
         let previous = self.scenes[&scene_id].clone();
-        let feature = self.commit_changes(scene_id.clone(), changes);
+        let feature = self.commit_changes(scene_id.clone(), changes)?;
         if let Err(error) = self.checkpoint(&scene_id) {
             self.scenes.insert(scene_id, previous);
             self.trim_cache();
@@ -161,7 +172,7 @@ impl Engine {
     }
 
     // Evaluation has validated every proposed body before IDs are assigned or the scene is updated.
-    fn commit_changes(&mut self, scene_id: String, changes: ProposedChanges) -> Feature {
+    fn commit_changes(&mut self, scene_id: String, changes: ProposedChanges) -> Result<Feature> {
         self.commit_recomputed(scene_id, changes, None)
     }
 
@@ -170,7 +181,7 @@ impl Engine {
         scene_id: String,
         changes: ProposedChanges,
         previous: Option<&Feature>,
-    ) -> Feature {
+    ) -> Result<Feature> {
         let affected_solids = changes.affected_solids();
         let mut bodies = Vec::new();
         let mut new_solids = Vec::with_capacity(changes.created.len());
@@ -221,6 +232,7 @@ impl Engine {
                 );
             }
         }
+        let next_topology = scene.face_topology.updated(scene, &feature, &bodies, &remapped)?;
         // Keep the history flattened: split/rejoin chains must not form cycles when
         // a surviving body ID is reused. Each entry points directly at current faces.
         for descendants in scene.face_successors.values_mut() {
@@ -253,6 +265,7 @@ impl Engine {
             );
             scene.bodies.insert(body.reference.id.clone(), body);
         }
+        scene.face_topology = next_topology;
         scene.timeline.push(feature.timeline_entry());
         scene.features.insert(
             feature.id.clone(),
@@ -261,6 +274,6 @@ impl Engine {
                 faces_by_body,
             }),
         );
-        feature
+        Ok(feature)
     }
 }

@@ -55,7 +55,8 @@ async function testDocumentEditor() {
     let homeMessage;
     window.alert = (message) => { homeMessage = message; };
     find("document-home").click();
-    check(homeMessage === "Not implemented", "Document Home should show its placeholder");
+    await wait(() => !find("document-home-panel").hidden, "Show document Home");
+    find("document-home-panel").querySelector('[data-home="close"]').click();
 
     find("menu-about").click();
     check(find("about").open, "About should open");

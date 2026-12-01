@@ -1,4 +1,6 @@
 mod display;
+mod persistence;
+pub(crate) use persistence::SavedSketch;
 mod edit;
 mod offsets;
 mod patterns;

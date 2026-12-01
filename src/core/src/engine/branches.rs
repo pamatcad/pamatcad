@@ -161,7 +161,7 @@ impl Engine {
         self.scene(&input.scene_id)?;
         let doc = &self.timelines[&input.scene_id];
         let branch = input.branch.as_deref().unwrap_or(&doc.active);
-        let mut graph = Self::graph_for_scene(&self.branch_definitions(&input.scene_id, branch)?);
+        let mut graph = Self::graph_for_scene(&self.branch_definitions(&input.scene_id, branch)?, Some(&doc.branches[branch].history));
         for node in &mut graph.nodes {
             if let Some(metadata) = doc.metadata.get(&node.id) {
                 if let Some(name) = &metadata.name {
@@ -635,7 +635,7 @@ impl Engine {
                 continue;
             }
             let definitions = self.branch_definitions(id, key)?;
-            let graph = Self::graph_for_scene(&definitions);
+            let graph = Self::graph_for_scene(&definitions, Some(&self.timelines[id].branches[key].history));
             let mut path = branch.info.entries.clone();
             let affected = match &input.action {
                 TimelineAction::Move { before } => {
@@ -685,7 +685,7 @@ impl Engine {
                     }
                     let mut reordered = definitions.clone();
                     reordered.timeline = path.clone();
-                    let next_graph = Self::graph_for_scene(&reordered);
+                    let next_graph = Self::graph_for_scene(&reordered, Some(&self.timelines[id].branches[key].history));
                     let mut affected = BTreeSet::from([input.id.clone()]);
                     for dependencies in [&graph, &next_graph] {
                         affected.extend(dependencies.affected.get(&input.id).into_iter().flatten()

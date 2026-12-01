@@ -9,6 +9,49 @@ use jpeg_encoder::{ColorType, Encoder};
 type Point = [f64; 3];
 type Triangle = [Point; 3];
 
+/// A headless, fitted preview of the committed scene, including sketch-only documents.
+pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
+    let mut triangles = Vec::new();
+    for body in scene.bodies.values() { body.shape.mesh(&mut triangles)?; }
+    let mut lines = Vec::new();
+    for sketch in scene.sketches.values().filter(|s| s.data.completed) {
+        for curve in sketch.proxy(false)?.curves {
+            for pair in curve.points.windows(2) { lines.push([pair[0], pair[1]]); }
+        }
+    }
+    let eye = unit([1., 1., 1.]).unwrap();
+    let right = unit(cross([0., 0., 1.], eye)).unwrap();
+    let vertical = cross(eye, right);
+    let project = |p: Point| [dot(p, right), dot(p, vertical), dot(p, eye)];
+    for p in triangles.iter_mut().flatten().chain(lines.iter_mut().flatten()) { *p = project(*p); }
+    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for p in triangles.iter().flatten().chain(lines.iter().flatten()) {
+        for i in 0..2 { bounds[0][i] = bounds[0][i].min(p[i]); bounds[1][i] = bounds[1][i].max(p[i]); }
+    }
+    let mut raster = Raster::new(512, 384);
+    if bounds[0][0].is_finite() {
+        let center: [f64; 2] = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) / 2.);
+        let scale = (464. / (bounds[1][0] - bounds[0][0]).max(1e-9))
+            .min(336. / (bounds[1][1] - bounds[0][1]).max(1e-9));
+        for p in triangles.iter_mut().flatten().chain(lines.iter_mut().flatten()) {
+            p[0] -= center[0]; p[1] -= center[1];
+        }
+        for triangle in triangles { raster.draw(triangle, scale); }
+        for [a, b] in lines {
+            raster.stroke(raster.screen(a[0], a[1], scale), raster.screen(b[0], b[1], scale), 0.7, [66, 86, 100]);
+        }
+    }
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 512, 384);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| invalid(&e.to_string()))?;
+        writer.write_image_data(&raster.rgb).map_err(|e| invalid(&e.to_string()))?;
+    }
+    Ok(bytes)
+}
+
 fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }

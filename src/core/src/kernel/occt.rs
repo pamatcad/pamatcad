@@ -50,6 +50,9 @@ pub(crate) struct PrismOptions<'a> {
     pub two_sides: i32,
 }
 extern "C" {
+    fn pamat_face_boundary(shape: *const c_void, slot: usize, profile_order: i32,
+        sink: extern "C" fn(*mut c_void, usize, usize, *const usize, usize), context: *mut c_void,
+        error: *mut c_char, size: usize) -> i32;
     fn pamat_partition(
         targets: *const *const c_void,
         target_count: usize,
@@ -202,6 +205,21 @@ fn extrusion_failure(status: i32, error: &[c_char]) -> CoreError {
 }
 
 impl Shape {
+    pub(crate) fn face_boundary(&self, slot: usize, profile_order: bool) -> Result<Vec<Vec<Vec<usize>>>> {
+        extern "C" fn receive(context: *mut c_void, wire: usize, edge: usize, slots: *const usize, count: usize) {
+            let loops = unsafe { &mut *context.cast::<Vec<Vec<Vec<usize>>>>() };
+            loops.resize_with(loops.len().max(wire + 1), Vec::new);
+            let length = loops[wire].len().max(edge + 1);
+            loops[wire].resize_with(length, Vec::new);
+            if count > 0 { loops[wire][edge] = unsafe { std::slice::from_raw_parts(slots, count) }.to_vec(); }
+        }
+        let mut loops: Vec<Vec<Vec<usize>>> = vec![];
+        let mut error = [0; 1024];
+        let status = unsafe { pamat_face_boundary(self.raw.as_ptr(), slot, profile_order as i32, receive,
+            (&mut loops as *mut Vec<Vec<Vec<usize>>>).cast(), error.as_mut_ptr(), error.len()) };
+        if status != 0 { return Err(failure(&error)); }
+        Ok(loops)
+    }
     pub(super) fn from_raw(raw: NonNull<c_void>) -> Self {
         Self {
             raw: std::rc::Rc::new(NativeShape(raw)),
@@ -489,6 +507,7 @@ impl Shape {
                 let p = &mut *ctx.cast::<BodyProxy>();
                 let base = (p.positions.len() / 3) as u32;
                 p.faces.push(ProxyFace {
+                    face_keys: vec![],
                     face: FaceRef::Selected {
                         scene_id: p.body.scene_id.clone(),
                         body_id: p.body.id.clone(),

@@ -122,7 +122,10 @@ export class RevolveTool {
     } else if (extent.type === "toObject") {
       const object = extent.object;
       this.field("limit-kind").value = "bodyId" in object ? "face" : "body";
-      this.inputs.limit = ["bodyId" in object ? {kind: "face", ref: object, revision: this.bodies.get(object.bodyId)?.revision ?? ""} : {kind: "body", id: object.id}];
+      if ("bodyId" in object) {
+        const proxy = "faceKey" in object ? [...this.bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(object.faceKey))) : this.bodies.get(object.bodyId);
+        this.inputs.limit = [{kind: "face", ref: {...object, bodyId: proxy?.body.id ?? object.bodyId}, revision: proxy?.revision ?? ""}];
+      } else this.inputs.limit = [{kind: "body", id: object.id}];
     }
     this.change();
   }

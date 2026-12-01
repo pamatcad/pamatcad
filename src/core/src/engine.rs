@@ -4,6 +4,7 @@ mod timeline;
 mod dependencies;
 mod branches;
 mod parameters;
+mod persistence;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -112,6 +113,8 @@ impl Engine {
 
     pub fn execute_for(&mut self, session: u64, request: Request) -> Result<Response> {
         match request {
+            Request::SceneSave(input) => self.save_archive(input).map(Response::SceneSave),
+            Request::SceneOpen(input) => self.open_archive(input).map(Response::SceneOpen),
             Request::SceneExport(input) => Ok(Response::SceneExport(
                 self.scene(&input.scene_id)?
                     .export_step(input.bodies.as_deref())?,
@@ -152,6 +155,7 @@ impl Engine {
                 Ok(Response::SceneClose(()))
             }
             Request::SketchCreate(input) => {
+                let input = self.scene(input.plane.scene_id())?.bind_faces(input)?;
                 self.require_head(input.plane.scene_id())?;
                 let frame = match &input.plane {
                     SketchSupport::Plane(plane) => {
@@ -479,13 +483,7 @@ impl Engine {
             Request::FacesAll(input) => {
                 let ids = self.body(&input.body)?.shape.face_ids(None)?;
                 Ok(Response::FacesAll(
-                    ids.into_iter()
-                        .map(|face_id| FaceRef::Selected {
-                            scene_id: input.body.scene_id.clone(),
-                            body_id: input.body.id.clone(),
-                            face_id,
-                        })
-                        .collect(),
+                    ids.into_iter().map(|slot| self.scene(&input.body.scene_id)?.named_face(&input.body.id,slot)).collect::<Result<_>>()?,
                 ))
             }
             Request::FaceOnly(input) => {
@@ -501,11 +499,7 @@ impl Engine {
                     }
                     FaceQuery::Normal { body, normal } => {
                         let face_id = self.body(&body)?.shape.face_by_normal(normal)?;
-                        FaceRef::Selected {
-                            scene_id: body.scene_id,
-                            body_id: body.id,
-                            face_id,
-                        }
+                        self.scene(&body.scene_id)?.named_face(&body.id,face_id)?
                     }
                 };
                 Ok(Response::FaceOnly(face))

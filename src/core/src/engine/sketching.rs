@@ -871,7 +871,7 @@ impl Engine {
     pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: Scene, force_after: Option<usize>)
         -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport)> {
         use super::modeling::ModelingCommand;
-        let graph = Self::graph_for_scene(&definitions);
+        let graph = Self::graph_for_scene(&definitions, self.histories.get(scene_id));
         let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
         scene.sketches = definitions.sketches.clone();
         scene.parameters = definitions.parameters.clone();
@@ -911,7 +911,9 @@ impl Engine {
                 match entry {
                     TimelineEntry::Sketch {id} => {
                         let support = rebuilt.scenes[scene_id].sketches[id].data.plane.clone();
+                        let strict = matches!(support, SketchSupport::Face(FaceRef::Named{..}));
                         let frame = match support { SketchSupport::Plane(p) => Ok(Frame::builtin(p.plane)), SketchSupport::Face(f) => rebuilt.face_frame(&f) };
+                        if strict { if let Err(error) = &frame { return Err(error.clone()); } }
                         let sketch = rebuilt.scenes.get_mut(scene_id).unwrap().sketches.get_mut(id).unwrap();
                         match frame {
                             Ok(frame) => { sketch.frame = frame; sketch.status.warnings.retain(|w| !w.starts_with("Sketch support")); },
@@ -933,7 +935,7 @@ impl Engine {
                         let previous = &definitions.features[id].data;
                         let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
                         rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
-                        rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous));
+                        rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous))?;
                     }
                     TimelineEntry::Branch {..} => rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone()),
                 }
@@ -1040,6 +1042,7 @@ impl Engine {
         crate::kernel::sketch::project(&body.shape, kind, index, frame)
     }
     pub(super) fn project_geometry(&mut self, input: ProjectGeometry) -> Result<SketchProjection> {
+        let input = self.scene(&input.sketch.scene_id)?.bind_faces(input)?;
         let curves = self.projected_curves(&input.sketch, &input.source)?;
         self.update_sketch(&input.sketch, |sketch| {
             sketch.set_projection(input.id, input.source, curves)
@@ -1049,6 +1052,7 @@ impl Engine {
         &mut self,
         input: UpdateSketchSupport,
     ) -> Result<SketchState> {
+        let input = self.scene(&input.sketch.scene_id)?.bind_faces(input)?;
         if input.plane.scene_id() != input.sketch.scene_id {
             return Err(invalid("Sketch support belongs to another scene"));
         }
@@ -1085,6 +1089,9 @@ impl Engine {
             .collect::<Vec<_>>();
         for projection in projections {
             let curves = self.projected_curves(r, &projection.source);
+            if matches!(projection.source, ProjectionSource::Face(FaceRef::Named{..})) {
+                if let Err(error) = &curves { return Err(error.clone()); }
+            }
             let mut sketch = self.sketch(r)?.clone();
         sketch.pattern_axes = self.scene(&r.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
             let completed = sketch.data.completed;

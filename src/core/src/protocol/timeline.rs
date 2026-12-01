@@ -135,7 +135,7 @@ pub enum BranchState {
     NeedsRepair,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureDiagnostic {
     pub feature: String,
@@ -143,7 +143,7 @@ pub struct FeatureDiagnostic {
     pub input_path: Option<String>,
     pub message: String,
 }
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchInfo {
     pub id: String,

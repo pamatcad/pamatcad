@@ -83,9 +83,24 @@ fn face_input(
     role: &str,
     path: &str,
     writers: &BTreeMap<String, String>,
+    topology: &crate::model::FaceTopology,
+    input_faces: Option<&crate::model::FaceTopology>,
 ) {
-    let (FaceRef::Origin { body_id, .. } | FaceRef::Selected { body_id, .. }) = face;
-    body_input(graph, body_id, target, role, path, writers);
+    let (FaceRef::Named { body_id, .. } | FaceRef::Origin { body_id, .. } | FaceRef::Selected { body_id, .. }) = face;
+    let owners = match face {
+        FaceRef::Named {face_key,..} => input_faces.and_then(|faces| faces.bindings.get(face_key)),
+        _ => None,
+    };
+    if let Some(owners) = owners {
+        for (body, _) in owners { body_input(graph, body, target, role, path, writers); }
+    } else { body_input(graph, body_id, target, role, path, writers); }
+    if let FaceRef::Named{face_key,..} = face {
+        if let Some(definition) = topology.definitions.get(face_key) {
+            edge(graph,definition.feature(),target,role,path,face_key);
+        } else {
+            edge(graph,&format!("missing:{face_key}"),target,role,path,face_key);
+        }
+    }
 }
 fn parameter_input(
     graph: &mut DependencyGraph,
@@ -107,7 +122,7 @@ fn formula_inputs<U>(graph: &mut DependencyGraph, formula: &Formula<U>, target: 
     }
 }
 impl Engine {
-    pub(super) fn graph_for_scene(scene: &Scene) -> DependencyGraph {
+    pub(super) fn graph_for_scene(scene: &Scene, history: Option<&super::timeline::TimelineHistory>) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
         for axis in &scene.data.construction.axes {
             graph.nodes.push(DependencyNode {
@@ -122,6 +137,7 @@ impl Engine {
         }
         let mut writers = BTreeMap::<String, String>::new();
         for entry in &scene.timeline {
+            let input_faces = history.and_then(|h| h.input_faces(entry.id()));
             match entry {
                 TimelineEntry::Sketch { id } => {
                     let current = &scene.sketches[id];
@@ -137,13 +153,13 @@ impl Engine {
                         diagnostics: sketch.status.warnings.clone(),
                     });
                     if let SketchSupport::Face(face) = &sketch.data.plane {
-                        face_input(&mut graph, face, id, "support", "support", &writers);
+                        face_input(&mut graph, face, id, "support", "support", &writers, &scene.face_topology, input_faces);
                     }
                     for projection in sketch.projections.values() {
                         let path = format!("projections.{}.source", projection.id);
                         match &projection.source {
                             ProjectionSource::Face(reference) => {
-                                face_input(&mut graph, reference, id, "projection", &path, &writers)
+                                face_input(&mut graph, reference, id, "projection", &path, &writers, &scene.face_topology, input_faces)
                             }
                             ProjectionSource::Edge(reference) => body_input(
                                 &mut graph,
@@ -241,14 +257,14 @@ impl Engine {
                                 RevolveAxis::SketchLine{line} => edge(&mut graph,&line.sketch_id,id,"axis","inputs.axis",&line.id),
                                 RevolveAxis::Edge{edge,faces,..} => {
                                     body_input(&mut graph,&edge.body_id,id,"axis","inputs.axis",&writers);
-                                    for face in faces { face_input(&mut graph,face,id,"axis","inputs.axis.faces",&writers); }
+                                    for face in faces { face_input(&mut graph,face,id,"axis","inputs.axis.faces",&writers, &scene.face_topology, input_faces); }
                                 }
                             }
                             match &parameters.extent {
                                 RevolveExtent::FullCircle => {},
                                 RevolveExtent::ToObject{object,..} => match object {
                                     RevolveLimit::Body(b) => body_input(&mut graph,&b.id,id,"extent","parameters.extent.object",&writers),
-                                    RevolveLimit::Face(f) => face_input(&mut graph,f,id,"extent","parameters.extent.object",&writers),
+                                    RevolveLimit::Face(f) => face_input(&mut graph,f,id,"extent","parameters.extent.object",&writers, &scene.face_topology, input_faces),
                                 },
                                 RevolveExtent::Partial{angle1,angle2,..} => {
                                     formula_inputs(&mut graph,angle1,id,"parameters.extent.angle1");
@@ -296,7 +312,7 @@ impl Engine {
                             }
                         }
                         Profiles::Face(face) => {
-                            face_input(&mut graph, face, id, "profile", "inputs.profile", &writers)
+                            face_input(&mut graph, face, id, "profile", "inputs.profile", &writers, &scene.face_topology, input_faces)
                         }
                         Profiles::Faces(faces) => {
                             for face in faces {
@@ -306,8 +322,7 @@ impl Engine {
                                     id,
                                     "profile",
                                     "inputs.profile",
-                                    &writers,
-                                );
+                                    &writers, &scene.face_topology, input_faces);
                             }
                         }
                     }
@@ -342,7 +357,7 @@ impl Engine {
                     }
                     match &parameters.start {
                         Some(ExtrudeStart::Object { face }) => {
-                            face_input(&mut graph, face, id, "start", "parameters.start", &writers)
+                            face_input(&mut graph, face, id, "start", "parameters.start", &writers, &scene.face_topology, input_faces)
                         }
                         Some(ExtrudeStart::Offset { offset }) => {
                             formula_inputs(&mut graph, offset, id, "parameters.start.offset")
@@ -492,6 +507,7 @@ pub(super) fn evaluation_key(
     graph: &DependencyGraph,
     bodies: &BTreeMap<String, u64>,
     sketches: &BTreeMap<String, std::rc::Rc<Sketch>>,
+    topology: &crate::model::FaceTopology,
 ) -> EvaluationKey {
     let id = entry.id();
     let definition = match entry {
@@ -503,7 +519,11 @@ pub(super) fn evaluation_key(
     };
     let mut inputs = BTreeMap::new();
     for edge in graph.edges.iter().filter(|edge| edge.target == id) {
-        let value = match edge.role.as_str() {
+        let value = if topology.definitions.contains_key(&edge.reference) {
+            serde_json::json!([crate::model::face_identity::NAMING_VERSION,
+                topology.bindings.get(&edge.reference).map(|locations| locations.iter()
+                    .map(|(owner,slot)| (owner,slot,bodies.get(owner))).collect::<Vec<_>>())])
+        } else { match edge.role.as_str() {
             "bodySetQuery" => serde_json::to_value(bodies).unwrap(),
             "parameter" => scene.parameters.get(&edge.reference).map(|p| serde_json::to_value(&p.computed).unwrap()).unwrap_or(Value::Null),
             "formula" => {
@@ -525,7 +545,7 @@ pub(super) fn evaluation_key(
                 .get(&edge.reference)
                 .map(|revision| Value::String(revision.to_string()))
                 .unwrap_or(Value::Null),
-        };
+        }};
         inputs.insert(
             format!("{} · {} · {}", edge.role, edge.input_path, edge.reference),
             fingerprint(&serde_json::json!([edge.reference, value])),

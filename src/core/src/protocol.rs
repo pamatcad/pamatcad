@@ -2,6 +2,8 @@ mod timeline;
 mod revolve;
 pub use revolve::*;
 mod parameters;
+mod persistence;
+pub use persistence::*;
 pub use parameters::*;
 pub use timeline::*;
 use crate::error::{CoreError, ErrorCode};
@@ -137,6 +139,11 @@ pub struct FaceOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum FaceRef {
+    Named {
+        scene_id: String,
+        body_id: String,
+        face_key: String,
+    },
     Origin {
         scene_id: String,
         body_id: String,
@@ -152,7 +159,7 @@ pub enum FaceRef {
 impl FaceRef {
     pub(crate) fn scene_id(&self) -> &str {
         match self {
-            Self::Origin { scene_id, .. } | Self::Selected { scene_id, .. } => scene_id,
+            Self::Named { scene_id, .. } | Self::Origin { scene_id, .. } | Self::Selected { scene_id, .. } => scene_id,
         }
     }
 }
@@ -599,7 +606,7 @@ pub type ExtrudePreview = FeaturePreview;
 pub type ExtrudeResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
     Sketch { id: String },
@@ -747,6 +754,8 @@ pub struct EdgeRef {
 #[serde(rename_all = "camelCase")]
 pub struct ProxyFace {
     pub face: FaceRef,
+    #[serde(default)]
+    pub face_keys: Vec<String>,
     pub first_triangle: usize,
     pub triangle_count: usize,
 }
@@ -886,7 +895,7 @@ pub struct CaptureScene {
     pub show_axes: Option<bool>,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EncodedFile {
     pub media_type: String,
@@ -909,6 +918,8 @@ macro_rules! api {
 }
 
 api! {
+    SceneSave(SaveScene) -> SavedArchive = "scene.save",
+    SceneOpen(OpenScene) -> OpenedArchive = "scene.open",
     SceneCreate(CreateScene) -> SceneData = "scene.create",
     SceneClose(SceneQuery) -> () = "scene.close",
     ParametersList(SceneQuery) -> ParameterTable = "scene.parameters.list",
@@ -1015,6 +1026,7 @@ pub fn typescript() -> String {
         Formula::<FormulaUnit>::decl(),
         EvaluateFormula::decl(),
         SceneData::decl(),
+        persistence::persistence_declarations().join("\nexport "),
         SketchData::decl(),
         RectangleData::decl(),
         RectangleParameters::decl(),

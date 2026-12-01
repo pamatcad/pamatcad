@@ -2,6 +2,8 @@
 
 - File
   - New Scene - opens new tab
+  - Open — opens a `.pamatcad` document in a tab.
+  - Save — opens a destination picker; browser download fallback where a picker is unavailable. Ctrl/Cmd+O and Ctrl/Cmd+S invoke Open and Save.
   - Settings - see [Settings](top_menu/settings.md)
 - Tools
   - Capture screenshot — PNG at the display's native pixel density, with menus closed; browser download on web, Save As on desktop.

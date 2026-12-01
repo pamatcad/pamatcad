@@ -68,20 +68,20 @@ extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* con
     }, error, error_size);
 }
 
-// Versioned process-local cache, not a public document format. Face indices are
-// serialized alongside the BRep so named and historical selection slots survive.
+// Versioned shape codec. Document archives store this header in references.json
+// and the ordinary BREP separately. Preserve slot orientation as well as identity.
 extern "C" int pamat_shape_save(const PamatShape* shape, PamatBytes sink, void* context,
                                  char* error, size_t error_size) {
     return checked([&] {
         std::ostringstream output;
-        output << "PAMAT-SHAPE-1\n" << shape->named_faces.size() << ' ' << shape->faces.Extent() << '\n';
+        output << "PAMAT-SHAPE-2\n" << shape->named_faces.size() << ' ' << shape->faces.Extent() << '\n';
         for (size_t slot = 0; slot < shape->named_faces.size(); ++slot) {
             const auto& faces = shape->named_faces[slot];
             output << shape->historical_slots.count(slot) << ' ' << faces.Extent();
             for (const auto& face : faces) {
                 const int index = shape->faces.FindIndex(face);
                 if (!index) throw std::runtime_error("Cached face is not part of body");
-                output << ' ' << index;
+                output << ' ' << index << ' ' << static_cast<int>(face.Orientation());
             }
             output << '\n';
         }
@@ -97,11 +97,11 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
         std::istringstream input(std::string(reinterpret_cast<const char*>(data), length));
         std::string version;
         std::getline(input, version);
-        if (version != "PAMAT-SHAPE-1") throw std::runtime_error("Incompatible shape cache version");
+        if (version != "PAMAT-SHAPE-1" && version != "PAMAT-SHAPE-2") throw std::runtime_error("Incompatible shape cache version");
         size_t count = 0, face_count = 0;
         input >> count >> face_count;
         if (!input || count > length || face_count > length) throw std::runtime_error("Invalid shape cache header");
-        std::vector<std::vector<int>> slots(count);
+        std::vector<std::vector<std::pair<int, int>>> slots(count);
         auto shape = std::make_unique<PamatShape>();
         for (size_t slot = 0; slot < count; ++slot) {
             size_t historical = 0, n = 0;
@@ -112,7 +112,13 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
                 int index = 0;
                 input >> index;
                 if (!input || index < 1 || size_t(index) > face_count) throw std::runtime_error("Invalid cached face index");
-                slots[slot].push_back(index);
+                int orientation = -1;
+                if (version == "PAMAT-SHAPE-2") {
+                    input >> orientation;
+                    if (!input || orientation < TopAbs_FORWARD || orientation > TopAbs_EXTERNAL)
+                        throw std::runtime_error("Invalid cached face orientation");
+                }
+                slots[slot].emplace_back(index, orientation);
             }
         }
         BRep_Builder builder;
@@ -122,7 +128,11 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
         if (size_t(shape->faces.Extent()) != face_count) throw std::runtime_error("Cached face count changed");
         shape->named_faces.resize(count);
         for (size_t slot = 0; slot < count; ++slot)
-            for (int index : slots[slot]) shape->named_faces[slot].Add(shape->faces.FindKey(index));
+            for (const auto& [index, orientation] : slots[slot]) {
+                auto face = shape->faces.FindKey(index);
+                if (orientation >= 0) face.Orientation(static_cast<TopAbs_Orientation>(orientation));
+                shape->named_faces[slot].Add(face);
+            }
         shape->index_faces();
         validated_volume(shape->value);
         *output = shape.release();

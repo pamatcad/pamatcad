@@ -204,6 +204,11 @@ void extrude_face(TopoDS_Face face, std::vector<TopoDS_Edge> edges,
         append(other.named_faces[0]);
         for (size_t i=2; i<result->named_faces.size(); ++i) append(result->named_faces[i]);
         for (size_t i=2; i<other.named_faces.size(); ++i) append(other.named_faces[i]);
+        // Same-direction sides can retain their common starting boundary.
+        // It is distinct from the user-visible start cap of a one-sided feature.
+        TopTools_IndexedMapOfShape starts = result->named_faces[1];
+        for(const auto& face:other.named_faces[1]) starts.Add(face);
+        append(starts);
         result->named_faces = std::move(slots);
     }
     validated_volume(result->value);

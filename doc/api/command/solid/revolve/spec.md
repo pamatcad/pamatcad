@@ -46,6 +46,8 @@ Start/end caps exist only for partial revolutions. A full turn has no artificial
 
 # Topology and references
 
+Persistent identity and its regression requirements follow [Face references](../../../../dev/face-references.md).
+
 See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`, and `sideFaces2`, following Extrude's selector semantics; full-turn cap queries return no faces. Unavailable references are reported in timeline recomputation diagnostics.
 
 # Errors
@@ -53,6 +55,8 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 `INVALID_PARAMETER`: invalid axis, out-of-plane axis, invalid angle or fields, self-crossing contour, axis-crossing region, unreachable/already-touching limit, generated-volume overlap, invalid solid, or Boolean operation with no effect. `NOT_FOUND`: missing source geometry. Ambiguous saved axes report a clear error. Failed evaluation never publishes partial results.
 
 # Test cases
+
+- Exercise the shared [face-reference regression cases](../../../../dev/face-references.md), including semantic geometry after reopen/rebuild and restored viewport selection.
 
 - Revolve an XY rectangle (0,0)–(5,10) about Y: cylinder volume 250π, no full-turn caps. Rectangle (2,0)–(5,10): hollow cylinder volume 210π. Circle centered (5,0), radius 2 about Y: torus volume 40π². Repeat using the public command stream and compare volumes, effects, and references.
 - Partial 90°, reversed −90°, two sides 30°/60°, symmetric total 90° and half 45° produce quarter-cylinder volume 62.5π. Verify cap positions, formulas, and full-turn boundary handling. Reject zero, over-360° total, incompatible fields, invalid units, and oversized expressions atomically; correction succeeds.

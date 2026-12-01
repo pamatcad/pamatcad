@@ -4,7 +4,7 @@ import type { ScreenshotMode } from "./screenshot";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
+export function initMenu(actions: { open: () => void; save: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -12,6 +12,8 @@ export function initMenu(actions: { graph: () => void; cache: () => void; newSce
       <summary aria-controls="file-menu-items" aria-expanded="false">File</summary>
       <div class="menu-items" id="file-menu-items">
         <button id="menu-new" type="button" data-action="new">New scene</button>
+        <button id="menu-open" type="button" data-action="open">Open…</button>
+        <button id="menu-save" type="button" data-action="save">Save…</button>
       </div>
     </details>
     <details>
@@ -79,6 +81,8 @@ export function initMenu(actions: { graph: () => void; cache: () => void; newSce
     if (id === "dependency-graph") actions.graph();
     if (id === "cache-breakdown") actions.cache();
     if (id === "new" && !newScene.disabled) actions.newScene();
+    if (id === "open" && !newScene.disabled) actions.open();
+    if (id === "save" && !nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled) actions.save();
     if (id === "reset-ui" && !resetUi.disabled) actions.resetUi();
     const mode = id.slice("screenshot-".length);
     if (id.startsWith("screenshot-") && ["app", "viewport-ui", "viewport"].includes(mode) && !capturing) {
@@ -161,8 +165,10 @@ export function initMenu(actions: { graph: () => void; cache: () => void; newSce
       .catch((failure) => console.error("Could not connect the application menu", failure));
   }
   return {
-    setBusy(busy: boolean) {
+    setBusy(busy: boolean, hasDocument = true) {
       newScene.disabled = resetUi.disabled = busy;
+      nav.querySelector<HTMLButtonElement>("#menu-open")!.disabled = busy;
+      nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled = busy || !hasDocument;
     },
   };
 }

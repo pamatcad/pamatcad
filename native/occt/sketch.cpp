@@ -40,7 +40,7 @@
 #include <limits>
 
 struct PamatSketchCurve { int32_t kind; size_t start, count; };
-using RegionSink = void (*)(void*, PamatShape*, const size_t*, const size_t*, const size_t*, const int32_t*, size_t);
+using RegionSink = void (*)(void*, PamatShape*, const size_t*, const size_t*, const size_t*, const size_t*, const int32_t*, size_t);
 namespace {
 struct SketchTiming {
     using Clock = std::chrono::steady_clock;
@@ -221,6 +221,8 @@ static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Ed
         std::sort(descendants.begin(),descendants.end(),[&](int a,int b){return range(a)<range(b);});
         for(size_t j=0;j<descendants.size();++j){const auto index=descendants[j]-1;sources[index]=piece_sources[i];fragments[index]=piece_fragments[i];segments[index]=j+1;}
     }
+    std::vector<size_t> source_counts(original.size(),0);
+    for(auto source:sources) if(source<original.size()) ++source_counts[source];
     NCollection_List<TopoDS_Shape> oriented;
     for(const auto& item:edges){auto edge=TopoDS::Edge(item);BRepLib::BuildPCurveForEdgeOnPlane(edge,plane);oriented.Append(edge.Oriented(TopAbs_FORWARD));oriented.Append(edge.Oriented(TopAbs_REVERSED));}
     BOPAlgo_BuilderFace builder;builder.SetFace(plane);builder.SetShapes(oriented);builder.SetAvoidInternalShapes(true);builder.Perform();
@@ -231,10 +233,10 @@ static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Ed
         GProp_GProps properties;BRepGProp::SurfaceProperties(face,properties);
         if(!std::isfinite(properties.Mass())||properties.Mass()<1e-12||properties.Mass()>1e90)continue;
         TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(face,TopAbs_EDGE,boundary);
-        std::vector<size_t> source,fragment,segment;std::vector<int32_t> orientation;
-        for(const auto& edge:boundary){const auto index=edges.FindIndex(edge);if(!index||sources[index-1]==static_cast<size_t>(-1))throw std::runtime_error("Lost sketch boundary source");source.push_back(sources[index-1]);fragment.push_back(fragments[index-1]);segment.push_back(segments[index-1]);orientation.push_back(edge.Orientation()==TopAbs_REVERSED?-1:1);}
+        std::vector<size_t> source,fragment,segment,total;std::vector<int32_t> orientation;
+        for(const auto& edge:boundary){const auto index=edges.FindIndex(edge);if(!index||sources[index-1]==static_cast<size_t>(-1))throw std::runtime_error("Lost sketch boundary source");source.push_back(sources[index-1]);fragment.push_back(fragments[index-1]);segment.push_back(segments[index-1]);total.push_back(source_counts[sources[index-1]]);orientation.push_back(edge.Orientation()==TopAbs_REVERSED?-1:1);}
         auto shape=std::make_unique<PamatShape>();shape->value=face;shape->named_faces.resize(1);shape->named_faces[0].Add(face);shape->index_faces();
-        sink(context,shape.release(),source.data(),fragment.data(),segment.data(),orientation.data(),source.size());
+        sink(context,shape.release(),source.data(),fragment.data(),segment.data(),total.data(),orientation.data(),source.size());
     }
     timing.mark("profiles");
 }
@@ -549,7 +551,7 @@ extern "C" int pamat_sketch_modify(const double* frame,const PamatSketchCurve* c
                 std::vector<TopoDS_Edge> selected;for(size_t i:group)selected.push_back(edges[i]);
                 SketchTiming timing("normalize",selected.size());
                 struct Cells{std::vector<std::unique_ptr<PamatShape>> faces;};Cells cells;
-                const auto receive=[](void* c,PamatShape* face,const size_t*,const size_t*,const size_t*,const int32_t*,size_t){static_cast<Cells*>(c)->faces.emplace_back(face);};
+                const auto receive=[](void* c,PamatShape* face,const size_t*,const size_t*,const size_t*,const size_t*,const int32_t*,size_t){static_cast<Cells*>(c)->faces.emplace_back(face);};
                 build_sketch_regions(frame,selected,receive,&cells);
                 timing.mark("regions");
                 std::vector<std::pair<gp_Pnt,gp_Pnt>> segments;

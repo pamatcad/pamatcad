@@ -21,6 +21,7 @@ struct Curve {
 pub(crate) struct Profile {
     pub shape: Rc<Shape>,
     pub edges: Vec<String>,
+    pub boundary_sources: Vec<String>,
     pub signature: String,
     loops: Rc<OnceCell<Vec<Vec<[f64; 3]>>>>,
 }
@@ -37,7 +38,7 @@ extern "C" {
         curves: *const Curve,
         count: usize,
         data: *const f64,
-        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, *const usize, *const i32, usize),
+        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, *const usize, *const usize, *const i32, usize),
         context: *mut c_void,
         error: *mut c_char,
         error_size: usize,
@@ -56,6 +57,7 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
         sources: *const usize,
         fragments: *const usize,
         segments: *const usize,
+        totals: *const usize,
         orientations: *const i32,
         count: usize,
     ) {
@@ -63,6 +65,7 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
         let sources = unsafe { std::slice::from_raw_parts(sources, count) };
         let fragments = unsafe { std::slice::from_raw_parts(fragments, count) };
         let segments = unsafe { std::slice::from_raw_parts(segments, count) };
+        let totals = unsafe { std::slice::from_raw_parts(totals, count) };
         let orientations = unsafe { std::slice::from_raw_parts(orientations, count) };
         let edges = sources
             .iter()
@@ -88,6 +91,7 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
             shape: Rc::new(Shape::from_raw(
                 NonNull::new(shape).expect("OCCT profile handle"),
             )),
+            boundary_sources: edges.iter().enumerate().map(|(i,id)| serde_json::to_string(&(id,fragments[i],segments[i],totals[i])).unwrap()).collect(),
             edges,
             signature: signature.join("/"),
             loops: Rc::new(OnceCell::new()),

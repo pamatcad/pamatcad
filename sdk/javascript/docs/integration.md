@@ -47,3 +47,13 @@ try {
 ```
 
 The 10 × 10 mm profile extruded by 15 mm gives a volume of 1500 mm³, up to floating-point rounding. In an interactive application, keep the connection open across commands and call `core.close()` when the session ends. For the available extents, modes, and results, see [solid.extrude](../../../doc/api/command/solid/extrude/spec.md).
+
+## Face references
+
+Committed face queries and viewport picks return a `faceKey`; retain the complete reference instead of a numeric face index. The key follows surviving geometry through edits, cuts, joins and branches. `bodyId` is an ownership hint and may change; missing or ambiguous faces report errors. Legacy numeric/origin inputs are converted before storing commands. See [Face references](../../../doc/dev/face-references.md).
+
+## Save files
+
+`await scene.save(presentationJson?)` returns `{ file: { base64, mediaType }, thumbnail, name }`. The file is a `.pamatcad` ZIP containing committed history, sketches, evaluated B-reps and a PNG preview. `await core.scene.open(base64)` returns `{ scene, rebuilt, presentation, thumbnail }` in an isolated scene. Cached results require matching editor/engine versions and unchanged definitions; otherwise Open rebuilds them.
+
+The editor injects a `DocumentStorage` adapter for filesystem or IndexedDB persistence. Destination selection, recovery locations and recents belong to that adapter; autosave requests originate in the editor, not the engine. See the [save contract](../../../doc/api/command/scene/save/spec.md).

@@ -19,6 +19,7 @@ export function selectionKey(item: SelectionItem): string {
   if (item.kind === "region") return "region:" + item.ref.sketchId + ":" + item.ref.id;
   if (item.kind === "vertex") return "vertex:" + item.ref.bodyId + ":" + item.ref.vertexId;
   if (item.kind === "edge") return "edge:" + item.ref.bodyId + ":" + item.ref.edgeId;
+  if ("faceKey" in item.ref) return "face:" + item.ref.sceneId + ":" + item.ref.faceKey;
   return "face:" + item.ref.bodyId + ":" + ("faceId" in item.ref ? item.ref.faceId : JSON.stringify(item.ref.origin));
 }
 

@@ -10,6 +10,8 @@
 #include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Wire.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
@@ -21,6 +23,46 @@
 #include <stdexcept>
 #include <vector>
 #include <Precision.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+
+// Transient addresses only: Rust replaces adjacent face slots with semantic
+// origins before canonicalizing a boundary. No geometric measurements name faces.
+extern "C" int pamat_face_boundary(const PamatShape* shape, size_t slot, int profile_order,
+    void (*sink)(void*, size_t, size_t, const size_t*, size_t), void* context,
+    char* error, size_t error_size) {
+    return checked([&] {
+        const auto& matches = shape->named_faces.at(slot);
+        if(matches.Extent()!=1) throw std::invalid_argument("Face boundary needs one face");
+        const auto face = TopoDS::Face(matches(1));
+        const auto outer = BRepTools::OuterWire(face);
+        std::vector<TopoDS_Wire> wires{outer};
+        for(TopExp_Explorer it(face, TopAbs_WIRE);it.More();it.Next())
+            if(!it.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(it.Current()));
+        std::vector<std::vector<TopoDS_Edge>> loops;
+        if(profile_order) {
+            loops.emplace_back(); TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(face,TopAbs_EDGE,edges);
+            for(const auto& edge:edges) loops.back().push_back(TopoDS::Edge(edge));
+        } else for(const auto& wire:wires) {
+            loops.emplace_back();
+            for(BRepTools_WireExplorer it(wire,face);it.More();it.Next()) loops.back().push_back(it.Current());
+        }
+        for(size_t w=0;w<loops.size();++w) {
+            size_t e=0;
+            for(const auto& edge:loops[w]) {
+                std::vector<size_t> neighbors;
+                for(int f=1;f<=shape->faces.Extent();++f) {
+                    if(shape->faces(f).IsSame(face)) continue;
+                    TopTools_IndexedMapOfShape edges;
+                    TopExp::MapShapes(shape->faces(f),TopAbs_EDGE,edges);
+                    if(edges.Contains(edge)) neighbors.push_back(shape->selectable_slots[f]);
+                }
+                sink(context,w,e++,neighbors.data(),neighbors.size());
+            }
+        }
+    },error,error_size);
+}
 
 static double volume(const TopoDS_Shape& shape) {
     GProp_GProps properties;

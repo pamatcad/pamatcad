@@ -1,3 +1,5 @@
 mod scene;
+pub(crate) mod face_identity;
+pub(crate) use face_identity::FaceTopology;
 pub use scene::{Body, Scene, StoredFeature};
 mod output;

@@ -1,0 +1,765 @@
+//! Portable document archives. Storage and dialogs belong to the runtime adapter.
+use super::*;
+use crate::{model::{StoredFeature, face_identity::{FaceDefinition, FaceTopology, NAMING_VERSION}}, sketch::SavedSketch};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    io::{Cursor, Read, Write},
+    ops::Range,
+    rc::Rc,
+};
+
+const FORMAT_VERSION: u32 = 1;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FINGERPRINT: &str = env!("PAMATCAD_ENGINE_FINGERPRINT");
+const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+fn invalid(message: impl ToString) -> CoreError {
+    CoreError::new(ErrorCode::InvalidParameter, message.to_string())
+}
+fn hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    serde_json::to_vec_pretty(value).map_err(invalid)
+}
+fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(invalid)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Document {
+    format: String,
+    format_version: u32,
+    face_naming_version: u32,
+    face_definitions: BTreeMap<String, FaceDefinition>,
+    editor_version: String,
+    engine_fingerprint: String,
+    scene: SceneData,
+    next_id: u64,
+    next_revision: u64,
+    parameters: BTreeMap<String, DocumentParameter>,
+    features: BTreeMap<String, Feature>,
+    branches: BTreeMap<String, BranchInfo>,
+    metadata: BTreeMap<String, FeatureMetadata>,
+    active_branch: String,
+    cursors: BTreeMap<String, usize>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavedBody {
+    reference: BodyRef,
+    created_at: u64,
+    revision: u64,
+    geometry: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavedFeature {
+    data: Feature,
+    faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavedScene {
+    parameters: BTreeMap<String, DocumentParameter>,
+    sketches: BTreeMap<String, SavedSketch>,
+    bodies: Vec<SavedBody>,
+    features: BTreeMap<String, SavedFeature>,
+    timeline: Vec<TimelineEntry>,
+    lineage: Vec<((String, usize), Vec<(String, usize)>)>,
+    named_faces: BTreeMap<String, Vec<(String, usize)>>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Evaluation {
+    source_hash: String,
+    presentation: Option<String>,
+    branches: BTreeMap<String, Vec<SavedScene>>,
+}
+// The existing OCCT codec has a small face-slot header followed by a standard BREP.
+// Keep the header in references.json so brep/ members remain ordinary OCCT files.
+#[derive(Default)]
+struct Geometry {
+    files: BTreeMap<String, Vec<u8>>,
+    references: BTreeMap<String, String>,
+    versions: BTreeMap<(String, u64), String>,
+}
+impl Geometry {
+    fn insert(&mut self, body: &Body) -> Result<String> {
+        let key = (body.reference.id.clone(), body.revision);
+        if let Some(path) = self.versions.get(&key) {
+            return Ok(path.clone());
+        }
+        let bytes = body.shape.cache_bytes()?;
+        let text = std::str::from_utf8(&bytes).map_err(invalid)?;
+        let count: usize = text
+            .lines()
+            .nth(1)
+            .and_then(|line| line.split_whitespace().next())
+            .ok_or_else(|| invalid("Missing shape header"))?
+            .parse()
+            .map_err(invalid)?;
+        let offset = text
+            .split_inclusive('\n')
+            .take(count + 2)
+            .map(str::len)
+            .sum::<usize>();
+        let path = format!("brep/{}.brep", hash(&bytes));
+        self.references.insert(path.clone(), text[..offset].into());
+        self.files.insert(path.clone(), bytes[offset..].to_vec());
+        self.versions.insert(key, path.clone());
+        Ok(path)
+    }
+}
+impl SavedScene {
+    fn capture(scene: &Scene, geometry: &mut Geometry) -> Result<Self> {
+        Ok(Self {
+            parameters: scene.parameters.clone(),
+            sketches: scene
+                .sketches
+                .iter()
+                .filter(|(id, _)| scene.timeline.iter().any(|e| e.id() == *id))
+                .map(|(id, s)| (id.clone(), s.saved_definition()))
+                .collect(),
+            bodies: scene
+                .bodies
+                .values()
+                .map(|b| {
+                    Ok(SavedBody {
+                        reference: b.reference.clone(),
+                        created_at: b.created_at,
+                        revision: b.revision,
+                        geometry: geometry.insert(b)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            features: scene
+                .features
+                .iter()
+                .map(|(id, f)| {
+                    (
+                        id.clone(),
+                        SavedFeature {
+                            data: f.data.clone(),
+                            faces_by_body: f.faces_by_body.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            timeline: scene.timeline.clone(),
+            named_faces: scene.face_topology.bindings.clone(),
+            lineage: scene
+                .face_successors
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        })
+    }
+    fn restore(
+        self,
+        data: &SceneData,
+        engine: &Engine,
+        files: &BTreeMap<String, Vec<u8>>,
+        references: &BTreeMap<String, String>,
+        definitions: &BTreeMap<String, FaceDefinition>,
+        shapes: &mut BTreeMap<String, crate::kernel::Shape>,
+    ) -> Result<Scene> {
+        let mut scene = Scene::new(data.id.clone(), data.name.clone(), data.units);
+        scene.data = data.clone();
+        scene.parameters = self.parameters;
+        scene.sketches = self
+            .sketches
+            .into_iter()
+            .map(|(id, s)| Ok((id, s.restore(engine.glyph_cache.clone())?)))
+            .collect::<Result<_>>()?;
+        scene.timeline = self.timeline;
+        scene.features = self
+            .features
+            .into_iter()
+            .map(|(id, f)| {
+                (
+                    id,
+                    Rc::new(StoredFeature {
+                        data: f.data,
+                        faces_by_body: f.faces_by_body,
+                    }),
+                )
+            })
+            .collect();
+        scene.face_successors = self.lineage.into_iter().collect();
+        scene.face_topology = FaceTopology {definitions: definitions.clone(), bindings: self.named_faces};
+        for body in self.bodies {
+            let shape = if let Some(shape) = shapes.get(&body.geometry) {
+                shape.clone()
+            } else {
+                let mut bytes = references
+                    .get(&body.geometry)
+                    .ok_or_else(|| invalid("Missing saved face slots"))?
+                    .as_bytes()
+                    .to_vec();
+                bytes.extend(
+                    files
+                        .get(&body.geometry)
+                        .ok_or_else(|| invalid("Missing saved BREP"))?,
+                );
+                if body.geometry != format!("brep/{}.brep", hash(&bytes)) {
+                    return Err(invalid("Saved geometry checksum differs"));
+                }
+                let shape = crate::kernel::Shape::from_cache(&bytes)?;
+                shapes.insert(body.geometry.clone(), shape.clone());
+                shape
+            };
+            if body.reference.scene_id != data.id {
+                return Err(invalid("Saved body belongs to another scene"));
+            }
+            scene.bodies.insert(
+                body.reference.id.clone(),
+                Body {
+                    reference: body.reference,
+                    shape,
+                    created_at: body.created_at,
+                    revision: body.revision,
+                },
+            );
+        }
+        validate_scene(&scene)?;
+        scene.face_topology.validate(&scene)?;
+        Ok(scene)
+    }
+}
+fn validate_scene(scene: &Scene) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for entry in &scene.timeline {
+        if !seen.insert(entry.id()) {
+            return Err(invalid("Duplicate timeline entry"));
+        }
+        match entry {
+            TimelineEntry::Sketch { id } => {
+                let s = scene
+                    .sketches
+                    .get(id)
+                    .ok_or_else(|| invalid("Missing sketch definition"))?;
+                if s.data.id != *id || s.data.scene_id != scene.data.id || !s.data.completed {
+                    return Err(invalid("Invalid committed sketch identity"));
+                }
+            }
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+                let f = scene
+                    .features
+                    .get(id)
+                    .ok_or_else(|| invalid("Missing feature definition"))?;
+                if f.data.id != *id {
+                    return Err(invalid("Invalid feature identity"));
+                }
+            }
+            TimelineEntry::Branch { .. } => {}
+        }
+    }
+    Ok(())
+}
+fn remap(value: &mut serde_json::Value, old: &str, new: &str) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let entries = std::mem::take(map);
+            for (mut key, mut value) in entries {
+                if matches!(key.as_str(), "sceneId" | "scene_id") && value.as_str() == Some(old) {
+                    value = serde_json::Value::String(new.into());
+                } else {
+                    remap(&mut value, old, new);
+                }
+                if key.starts_with(&format!("{old}:origin:")) {
+                    key = format!("{new}{}", &key[old.len()..]);
+                }
+                map.insert(key, value);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                remap(item, old, new);
+            }
+        }
+        serde_json::Value::String(s) if s.starts_with(&format!("{old}:origin:")) => {
+            *s = format!("{new}{}", &s[old.len()..]);
+        }
+        _ => {}
+    }
+}
+fn remapped<T: serde::de::DeserializeOwned>(bytes: &[u8], old: &str, new: &str) -> Result<T> {
+    let mut value: serde_json::Value = parse(bytes)?;
+    remap(&mut value, old, new);
+    serde_json::from_value(value).map_err(invalid)
+}
+impl Engine {
+    pub(super) fn save_archive(&mut self, input: SaveScene) -> Result<SavedArchive> {
+        self.scene(&input.scene_id)?;
+        let doc = self.timelines[&input.scene_id].clone();
+        let scene = &doc.branches[&doc.active].scene;
+        let mut cursors: BTreeMap<_, _> = doc
+            .branches
+            .iter()
+            .map(|(id, b)| (id.clone(), b.cursor))
+            .collect();
+        let cursor = if let Some(edit) = self.sketch_edits.get(&input.scene_id) {
+            edit.previous_view
+                .as_ref()
+                .map_or(scene.timeline.len(), |s| s.timeline.len())
+        } else {
+            self.timeline_views
+                .get(&input.scene_id)
+                .map_or(scene.timeline.len(), |s| s.timeline.len())
+        };
+        cursors.insert(doc.active.clone(), cursor);
+        let mut features: BTreeMap<_, _> = doc
+            .branches
+            .values()
+            .flat_map(|b| {
+                b.scene
+                    .features
+                    .iter()
+                    .map(|(id, f)| (id.clone(), f.data.clone()))
+            })
+            .collect();
+        for (id, operation) in &doc.operations {
+            if let Some(f) = features.get_mut(id) {
+                f.operation = operation.clone();
+            }
+        }
+        let document = Document {
+            format: "pamatcad".into(),
+            format_version: FORMAT_VERSION,
+            face_naming_version: NAMING_VERSION,
+            face_definitions: doc.branches.values().flat_map(|b| b.scene.face_topology.definitions.clone()).collect(),
+            editor_version: VERSION.into(),
+            engine_fingerprint: FINGERPRINT.into(),
+            scene: scene.data.clone(),
+            next_id: self.next_id,
+            next_revision: self.next_revision,
+            parameters: doc.parameters.clone(),
+            features,
+            branches: doc
+                .branches
+                .iter()
+                .map(|(id, b)| (id.clone(), b.info.clone()))
+                .collect(),
+            metadata: doc.metadata.clone(),
+            active_branch: doc.active.clone(),
+            cursors,
+        };
+        let source = json(&document)?;
+        let sketches = json(
+            &doc.sketches
+                .iter()
+                .map(|(id, s)| (id.clone(), s.saved_definition()))
+                .collect::<BTreeMap<_, _>>(),
+        )?;
+        let source_hash = hash(&[source.as_slice(), sketches.as_slice()].concat());
+        let mut geometry = Geometry::default();
+        let mut branches = BTreeMap::new();
+        for (id, b) in &doc.branches {
+            let mut states = b.history.archived_scenes(&b.scene, &mut self.artifacts)?;
+            if states.is_empty() {
+                states.push(b.scene.clone());
+            }
+            // The branch's parameters may be newer than its retained geometry when it is stale.
+            let saved = states
+                .iter()
+                .map(|s| SavedScene::capture(s, &mut geometry))
+                .collect::<Result<_>>()?;
+            branches.insert(id.clone(), saved);
+        }
+        let thumbnail = crate::capture::thumbnail(scene)?;
+        let evaluation = Evaluation {
+            source_hash,
+            presentation: input.presentation,
+            branches,
+        };
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut members = BTreeMap::from([
+            ("document.json".into(), source),
+            ("sketches.json".into(), sketches),
+            ("scene.json".into(), json(&evaluation)?),
+            ("references.json".into(), json(&geometry.references)?),
+            ("thumbnail.png".into(), thumbnail.clone()),
+        ]);
+        members.extend(geometry.files);
+        for (path, bytes) in members {
+            zip.start_file(path, options).map_err(invalid)?;
+            zip.write_all(&bytes).map_err(invalid)?;
+        }
+        let bytes = zip.finish().map_err(invalid)?.into_inner();
+        Ok(SavedArchive {
+            file: EncodedFile {
+                media_type: "application/vnd.pamatcad+zip".into(),
+                base64: STANDARD.encode(bytes),
+            },
+            thumbnail: EncodedFile {
+                media_type: "image/png".into(),
+                base64: STANDARD.encode(thumbnail),
+            },
+            name: scene.data.name.clone(),
+        })
+    }
+    pub(super) fn open_archive(&mut self, input: OpenScene) -> Result<OpenedArchive> {
+        if input.base64.len() as u64 > MAX_ARCHIVE * 4 / 3 + 8 {
+            return Err(invalid("Document archive is too large"));
+        }
+        let bytes = STANDARD.decode(input.base64).map_err(invalid)?;
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(invalid)?;
+        if zip.len() > 100_000 {
+            return Err(invalid("Too many archive entries"));
+        }
+        let mut files = BTreeMap::new();
+        let mut total = 0u64;
+        for i in 0..zip.len() {
+            let mut member = zip.by_index(i).map_err(invalid)?;
+            if member.is_dir() {
+                continue;
+            }
+            let path = member.name().to_owned();
+            total = total
+                .checked_add(member.size())
+                .ok_or_else(|| invalid("Archive size overflow"))?;
+            if total > MAX_ARCHIVE
+                || path.starts_with('/')
+                || path.split('/').any(|p| p == "..")
+                || files.contains_key(&path)
+            {
+                return Err(invalid("Invalid archive members"));
+            }
+            let mut data = Vec::new();
+            member
+                .by_ref()
+                .take(MAX_ARCHIVE + 1)
+                .read_to_end(&mut data)
+                .map_err(invalid)?;
+            if data.len() as u64 != member.size() {
+                return Err(invalid("Truncated archive member"));
+            }
+            files.insert(path, data);
+        }
+        let source = files
+            .get("document.json")
+            .ok_or_else(|| invalid("Missing document.json"))?;
+        let sketches = files
+            .get("sketches.json")
+            .ok_or_else(|| invalid("Missing sketches.json"))?;
+        let mut document: Document = parse(source)?;
+        if document.format != "pamatcad" || document.format_version != FORMAT_VERSION {
+            return Err(invalid("Unsupported PamatCAD file schema"));
+        }
+        if !files
+            .get("thumbnail.png")
+            .is_some_and(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))
+        {
+            return Err(invalid("Missing PNG thumbnail"));
+        }
+        if document.face_naming_version != NAMING_VERSION {
+            return Err(invalid("Unsupported face naming version"));
+        }
+        let current = document.editor_version == VERSION && document.engine_fingerprint == FINGERPRINT;
+        let old = document.scene.id.clone();
+        let mut staged = Engine {
+            next_id: self.next_id.max(document.next_id),
+            next_revision: self.next_revision.max(document.next_revision),
+            glyph_cache: self.glyph_cache.clone(),
+            ..Engine::default()
+        };
+        let id = staged.id("scene");
+        document = remapped(source, &old, &id)?;
+        document.scene.id = id.clone();
+        let saved_sketches: BTreeMap<String, SavedSketch> = remapped(sketches, &old, &id)?;
+        validate_definitions(&document.face_definitions)?;
+        let definitions: BTreeMap<String, Sketch> = saved_sketches
+            .into_iter()
+            .map(|(key, s)| Ok((key, s.restore(staged.glyph_cache.clone())?)))
+            .collect::<Result<_>>()?;
+        if !document.branches.contains_key(&document.active_branch) {
+            return Err(invalid("Missing active branch"));
+        }
+        let mut base = Scene::new(
+            id.clone(),
+            document.scene.name.clone(),
+            document.scene.units,
+        );
+        base.data = document.scene.clone();
+        staged.scenes.insert(id.clone(), base.clone());
+        let mut timeline = branches::DocumentTimeline::new(base.clone());
+        timeline.active = document.active_branch.clone();
+        timeline.parameters = document.parameters.clone();
+        timeline.sketches = definitions;
+        timeline.operations = document
+            .features
+            .iter()
+            .map(|(key, f)| (key.clone(), f.operation.clone()))
+            .collect();
+        timeline.metadata = document.metadata;
+        timeline.branches.clear();
+        for (key, info) in &document.branches {
+            if info.id != *key
+                || info
+                    .parent
+                    .as_ref()
+                    .is_some_and(|parent| !document.branches.contains_key(parent))
+            {
+                return Err(invalid("Invalid branch identity"));
+            }
+            let mut scene = base.clone();
+            scene.parameters = document.parameters.clone();
+            scene.timeline = info.entries.clone();
+            for entry in &scene.timeline {
+                match entry {
+                    TimelineEntry::Sketch { id } => {
+                        scene.sketches.insert(
+                            id.clone(),
+                            timeline
+                                .sketches
+                                .get(id)
+                                .ok_or_else(|| invalid("Missing sketch"))?
+                                .clone(),
+                        );
+                    }
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+                        scene.features.insert(
+                            id.clone(),
+                            Rc::new(StoredFeature {
+                                data: document
+                                    .features
+                                    .get(id)
+                                    .ok_or_else(|| invalid("Missing feature"))?
+                                    .clone(),
+                                faces_by_body: BTreeMap::new(),
+                            }),
+                        );
+                    }
+                    TimelineEntry::Branch { id } => {
+                        if !document.branches.contains_key(id) {
+                            return Err(invalid("Missing branch entry"));
+                        }
+                    }
+                }
+            }
+            validate_scene(&scene)?;
+            let cursor = *document.cursors.get(key).unwrap_or(&scene.timeline.len());
+            if cursor > scene.timeline.len() {
+                return Err(invalid("Invalid saved timeline cursor"));
+            }
+            timeline.branches.insert(
+                key.clone(),
+                branches::Branch {
+                    info: info.clone(),
+                    scene,
+                    history: Default::default(),
+                    cursor,
+                },
+            );
+        }
+        staged.timelines.insert(id.clone(), timeline);
+        let expected = hash(&[source.as_slice(), sketches.as_slice()].concat());
+        let evaluation = files
+            .get("scene.json")
+            .and_then(|b| remapped::<Evaluation>(b, &old, &id).ok());
+        let presentation = evaluation
+            .as_ref()
+            .and_then(|e| e.presentation.as_ref())
+            .and_then(|text| {
+                let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
+                remap(&mut value, &old, &id);
+                serde_json::to_string(&value).ok()
+            });
+        let mut restored = false;
+        if current
+            && evaluation
+                .as_ref()
+                .is_some_and(|e| e.source_hash == expected)
+        {
+            let refs: Result<BTreeMap<String, String>> = files
+                .get("references.json")
+                .ok_or_else(|| invalid("Missing references.json"))
+                .and_then(|b| parse(b));
+            if let (Some(evaluation), Ok(references)) = (evaluation, refs) {
+                // Decode everything before replacing any branch or checkpoint.
+                let mut shapes = BTreeMap::new();
+                let decoded: Result<BTreeMap<String, Vec<Scene>>> = evaluation
+                    .branches
+                    .into_iter()
+                    .map(|(key, states)| {
+                        let scenes = states
+                            .into_iter()
+                            .map(|s| {
+                                s.restore(
+                                    &document.scene,
+                                    &staged,
+                                    &files,
+                                    &references,
+                                    &document.face_definitions,
+                                    &mut shapes,
+                                )
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        let branch = staged.timelines[&id]
+                            .branches
+                            .get(&key)
+                            .ok_or_else(|| invalid("Unexpected evaluated branch"))?;
+                        if scenes.len() != branch.info.entries.len() + 1
+                            || scenes.iter().enumerate().any(|(i, s)| {
+                                s.timeline.len() != i
+                                    || s.timeline
+                                        .iter()
+                                        .zip(&branch.info.entries)
+                                        .any(|(a, b)| a.id() != b.id())
+                            })
+                        {
+                            return Err(invalid("Incomplete saved checkpoints"));
+                        }
+                        for i in 1..scenes.len() {
+                            let expected = named_boundary(&scenes[i-1], &scenes[i])?;
+                            if expected.bindings != scenes[i].face_topology.bindings {
+                                return Err(invalid("Saved face naming does not match the evaluated topology"));
+                            }
+                        }
+                        Ok((key, scenes))
+                    })
+                    .collect();
+                if let Ok(decoded) = decoded {
+                    if decoded.len() == document.branches.len() {
+                        let original = staged.timelines[&id].clone();
+                        let mut histories = BTreeMap::new();
+                        for (key, scenes) in decoded {
+                            staged.histories.remove(&id);
+                            staged.timelines.get_mut(&id).unwrap().active = key.clone();
+                            for scene in scenes.into_iter().skip(1) {
+                                staged.scenes.insert(id.clone(), scene);
+                                staged.checkpoint(&id)?;
+                            }
+                            if original.branches[&key].info.entries.is_empty() {
+                                staged
+                                    .scenes
+                                    .insert(id.clone(), original.branches[&key].scene.clone());
+                            }
+                            histories.insert(
+                                key,
+                                (
+                                    staged.scenes[&id].clone(),
+                                    staged.histories.remove(&id).unwrap_or_default(),
+                                ),
+                            );
+                        }
+                        staged.timelines.insert(id.clone(), original);
+                        for (key, (scene, history)) in histories {
+                            let b = staged
+                                .timelines
+                                .get_mut(&id)
+                                .unwrap()
+                                .branches
+                                .get_mut(&key)
+                                .unwrap();
+                            b.scene = scene;
+                            b.history = history;
+                        }
+                        restored = true;
+                    }
+                }
+            }
+        }
+        if !restored {
+            staged.histories.clear();
+            super::parameters::evaluate_parameters(
+                &id,
+                &mut staged.timelines.get_mut(&id).unwrap().parameters,
+            )?;
+            for key in document.branches.keys() {
+                let definitions = staged.branch_definitions(&id, key)?;
+                let (mut rebuilt, report) = staged
+                    .evaluate_timeline(&id, key, definitions, Some(0))
+                    .map_err(|(error, _)| error)?;
+                staged.publish_branch_result(&id, key, &mut rebuilt, &report);
+            }
+        }
+        let active = document.active_branch;
+        staged.timelines.get_mut(&id).unwrap().active = active.clone();
+        let branch = staged.timelines[&id].branches[&active].clone();
+        staged.scenes.insert(id.clone(), branch.scene.clone());
+        staged.histories.insert(id.clone(), branch.history);
+        for (key, cursor) in document.cursors {
+            staged
+                .timelines
+                .get_mut(&id)
+                .unwrap()
+                .branches
+                .get_mut(&key)
+                .ok_or_else(|| invalid("Unknown cursor branch"))?
+                .cursor = cursor;
+        }
+        let cursor = staged.timelines[&id].branches[&active].cursor;
+        if cursor < branch.scene.timeline.len() {
+            let view = staged.checkpoint_scene(&id, cursor)?;
+            staged.timeline_views.insert(id.clone(), view);
+        }
+        self.next_id = staged.next_id;
+        self.next_revision = staged.next_revision;
+        self.scenes.extend(std::mem::take(&mut staged.scenes));
+        self.timelines.extend(std::mem::take(&mut staged.timelines));
+        self.histories.extend(std::mem::take(&mut staged.histories));
+        self.timeline_views
+            .extend(std::mem::take(&mut staged.timeline_views));
+        self.adopt_artifacts(&mut staged);
+        Ok(OpenedArchive {
+            scene: document.scene,
+            presentation,
+            rebuilt: !restored,
+            thumbnail: EncodedFile {
+                media_type: "image/png".into(),
+                base64: STANDARD.encode(&files["thumbnail.png"]),
+            },
+        })
+    }
+}
+
+fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Result<()> {
+    let mut pending = BTreeMap::new();
+    for (key, definition) in definitions {
+        if *key != definition.key() { return Err(invalid("Invalid face definition checksum")); }
+        let dependencies: BTreeSet<String> = match definition {
+            FaceDefinition::Generated {profile: crate::model::face_identity::FaceProfile::Face{key},..} => BTreeSet::from([key.clone()]),
+            FaceDefinition::Derived {parents,boundary,..} => parents.iter().chain(boundary.iter().flatten().flatten()).cloned().collect(),
+            _ => BTreeSet::new(),
+        };
+        if dependencies.iter().any(|d| !definitions.contains_key(d)) { return Err(invalid("Missing face ancestry definition")); }
+        pending.insert(key.clone(), dependencies);
+    }
+    while !pending.is_empty() {
+        let ready: BTreeSet<_> = pending.iter().filter(|(_,deps)| deps.is_empty()).map(|(key,_)| key.clone()).collect();
+        if ready.is_empty() { return Err(invalid("Cyclic face ancestry")); }
+        pending.retain(|key,deps| { deps.retain(|d| !ready.contains(d)); !ready.contains(key) });
+    }
+    Ok(())
+}
+
+// Reconstruct names from validated saved BREP/history without recomputing shapes.
+// This also verifies fast-load bindings against their actual generating slots.
+fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id}) = after.timeline.last() else {
+        return Ok(before.face_topology.clone());
+    };
+    let stored = &after.features[id];
+    let mut feature = stored.data.clone();
+    feature.operation = before.bind_faces(feature.operation)?;
+    let bodies = stored.faces_by_body.iter().map(|(id,groups)| {
+        let mut body = after.bodies.get(id).ok_or_else(||invalid("Missing saved feature output"))?.clone();
+        body.shape.profile_slots = groups.clone();
+        Ok(body)
+    }).collect::<Result<Vec<_>>>()?;
+    let mut remapped = BTreeMap::new();
+    for body in before.bodies.values() {
+        for slot in 0..body.shape.slot_count() {
+            let faces = after.face_descendants(&body.reference.id,slot..slot+1)?.into_iter().map(|(b,s)|(b.reference.id.clone(),s)).collect();
+            remapped.insert((body.reference.id.clone(),slot),faces);
+        }
+    }
+    before.face_topology.updated(before,&feature,&bodies,&remapped)
+}

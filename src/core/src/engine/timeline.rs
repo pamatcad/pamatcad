@@ -22,6 +22,7 @@ struct Snapshot {
     bodies: Vec<BodyVersion>,
     features: BTreeMap<String, Rc<crate::model::StoredFeature>>,
     lineage: BTreeMap<(String, usize), Vec<(String, usize)>>,
+    face_topology: crate::model::FaceTopology,
     timeline: Vec<TimelineEntry>,
 }
 #[derive(Clone, Default)]
@@ -269,14 +270,15 @@ impl Engine {
                 bodies: vec![],
                 features: BTreeMap::new(),
                 lineage: BTreeMap::new(),
+                face_topology: Default::default(),
                 timeline: vec![],
             });
         }
         let previous = history.states.last().unwrap();
         if let Some(entry) = scene.timeline.last() {
-            let graph = Self::graph_for_scene(scene);
+            let graph = Self::graph_for_scene(scene, Some(history));
             let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
-            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches));
+            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches, &previous.face_topology));
         }
         let mut sketches = BTreeMap::new();
         for entry in &scene.timeline {
@@ -307,6 +309,7 @@ impl Engine {
             bodies,
             features: scene.features.clone(),
             lineage: scene.face_successors.clone(),
+            face_topology: scene.face_topology.clone(),
             timeline: scene.timeline.clone(),
         };
         // A boundary is published only once, after its feature is complete.
@@ -406,6 +409,7 @@ impl Engine {
             .collect();
         view.features = snapshot.features.clone();
         view.face_successors = snapshot.lineage.clone();
+        view.face_topology = snapshot.face_topology.clone();
         view.timeline = snapshot.timeline.clone();
         Ok(view)
     }
@@ -647,7 +651,7 @@ impl Engine {
         let sketches = current.timeline.iter().filter_map(|entry| match entry {
             TimelineEntry::Sketch {id} => Some((id.clone(), Rc::new(current.sketches[id].clone()))), _ => None,
         }).collect();
-        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches);
+        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches, &current.face_topology);
         if previous == &next { return (true,"inputs unchanged".into()); }
         let mut reasons = vec![];
         if previous.definition != next.definition { reasons.push("definition changed".to_owned()); }
@@ -673,6 +677,7 @@ impl Engine {
                 reference: body.reference.clone(), shape: self.artifacts.get(&body.key())?, revision: body.revision, created_at: body.created_at,
             });
         }
+        target.face_topology.apply_delta(&before.face_topology, &after.face_topology);
         for (key, value) in &after.lineage {
             if before.lineage.get(key) != Some(value) { target.face_successors.insert(key.clone(), value.clone()); }
         }
@@ -688,6 +693,31 @@ impl Engine {
 }
 
 impl TimelineHistory {
+    pub(super) fn input_faces(&self, feature: &str) -> Option<&crate::model::FaceTopology> {
+        let index = self.states.iter().position(|state| state.timeline.last().is_some_and(|entry| entry.id() == feature))?;
+        index.checked_sub(1).map(|before| &self.states[before].face_topology)
+    }
+
+    pub(super) fn archived_scenes(&self, source: &Scene, artifacts: &mut ArtifactCache) -> Result<Vec<Scene>> {
+        self.states.iter().map(|snapshot| {
+            let mut scene = Scene::new(source.data.id.clone(), source.data.name.clone(), source.data.units);
+            scene.data = source.data.clone();
+            scene.parameters = source.parameters.clone();
+            scene.timeline = snapshot.timeline.clone();
+            scene.sketches = snapshot.sketches.iter().map(|(id, s)| (id.clone(), (**s).clone())).collect();
+            scene.features = snapshot.features.clone();
+            scene.face_successors = snapshot.lineage.clone();
+            scene.face_topology = snapshot.face_topology.clone();
+            for body in &snapshot.bodies {
+                scene.bodies.insert(body.reference.id.clone(), Body {
+                    reference: body.reference.clone(), created_at: body.created_at,
+                    revision: body.revision, shape: artifacts.get(&body.key())?,
+                });
+            }
+            Ok(scene)
+        }).collect()
+    }
+
     pub(super) fn sketch_revision(&self, id: &str) -> Option<u64> {
         self.states.last()?.sketches.get(id).map(|s| s.revision)
     }
@@ -701,12 +731,12 @@ impl TimelineHistory {
 
 impl TimelineHistory {
     pub(super) fn rekey(&mut self, definitions: &Scene) {
-        let graph = Engine::graph_for_scene(definitions);
+        let graph = Engine::graph_for_scene(definitions, Some(self));
         for index in 1..self.states.len() {
             let before = &self.states[index - 1];
             if let Some(entry) = self.states[index].timeline.last() {
                 let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();
-                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches));
+                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches, &before.face_topology));
             }
         }
     }

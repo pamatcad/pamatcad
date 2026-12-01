@@ -118,6 +118,11 @@ export class Scene {
       triangles: new Uint32Array(result.triangles), edgePoints: new Float32Array(result.edgePoints) };
   }
 
+  /** Serialize committed history and evaluated objects into a portable .pamatcad archive. */
+  async save(presentation?: string) {
+    return this.transport.request("scene.save", { sceneId: this.id, presentation });
+  }
+
   async discardPreview(): Promise<void> {
     await this.transport.request("scene.discardPreview", { sceneId: this.id });
   }

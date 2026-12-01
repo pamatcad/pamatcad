@@ -245,7 +245,7 @@ test("transform previews replace the temporary sketch and are explicitly discard
   await scene.discardPreview();
   await assert.rejects(sketch.getProxy({ preview: true }), /cached/);
 });
-test("lost support and projection retain cached geometry during downstream replay", async (t) => {
+test("lost named support rejects replay and preserves the last committed geometry", async (t) => {
   const { core, scene } = await startCore(t, "cached-projection");
   const base = await rectangle(scene);
   const block = await core.solid.extrude(base.profile, { length1: 10 });
@@ -258,21 +258,17 @@ test("lost support and projection retain cached geometry during downstream repla
   await sketch.projections.add({ type: "face", reference: face });
   await sketch.complete();
   const result = await core.solid.extrude(await sketch.regions.only(), { length1: 2, mode: "newBody" });
+  const before = await scene.timeline.list();
+  const bodiesBefore = await scene.bodies.all();
+  const stateBefore = await sketch.state();
   await cutter.edit();
   await cutter.transform({ entities: cutRectangle.curves, translation: [-5, 0] });
-  await cutter.complete();
-  const state = await sketch.state();
-  assert.ok(state.status.warnings.some(w => w.includes("cached plane")));
-  assert.ok(state.projections[0]!.warning?.includes("cached projection"));
-  const timeline = await scene.timeline.status();
-  const branch = timeline.branches.find(b => b.id === timeline.branch)!;
-  assert.equal(branch.state, "needsRepair");
-  assert.ok(branch.diagnostics.some(d => d.feature === sketch.id && d.inputPath === "support"));
-  assert.ok(branch.diagnostics.some(d => d.feature === sketch.id && d.inputPath?.startsWith("projections.")));
-  assert.ok((await scene.dependencies()).nodes.find(n => n.id === sketch.id)!.diagnostics.length >= 2);
-  assert.ok((await scene.log.read()).entries.some(e => e.feature === sketch.id && e.level === "warning"));
-  const bodies = await scene.bodies.all();
-  assert.equal(bodies.length, 1);
-  assert.equal(bodies[0]!.id, result.newSolids[0]!.id);
-  near((await (await scene.bodies.get(bodies[0]!.id)).properties()).volume.value, 100);
+  await assert.rejects(cutter.complete(), /face.*(exist|unavailable)/i);
+  await cutter.cancel();
+  assert.deepEqual(await scene.timeline.list(), before);
+  assert.deepEqual(await scene.bodies.all(), bodiesBefore);
+  assert.deepEqual((await sketch.state()).frame, stateBefore.frame);
+  assert.deepEqual((await sketch.state()).projections, stateBefore.projections);
+  near((await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value, 100);
+  assert.ok((await scene.log.read()).entries.some(e => e.feature === sketch.id && e.level === "error"));
 });

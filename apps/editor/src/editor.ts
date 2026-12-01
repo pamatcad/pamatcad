@@ -14,6 +14,8 @@ import { initStatusLine } from "./status-line";
 import { initMenu } from "./menu";
 import { captureScreenshot, saveScreenshot } from "./screenshot";
 import { initDocumentTabs } from "./documents";
+import { createDocumentStorage, type DocumentStorage, type StoredDocument } from "./files/storage";
+import { initHome } from "./files/home";
 import { resetUiSettings } from "./ui-settings";
 import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
@@ -37,6 +39,8 @@ let pendingPreview = false;
 let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
+  recoveryId?: string;
+  saveQueue?: Promise<void>;
   workbench: Workbench;
   scene: Scene;
   entries: TimelineEntry[];
@@ -68,6 +72,8 @@ const documents = new Map<string, EditorDocument>();
 let activeDocument: EditorDocument | undefined;
 let nextDocument = 0;
 let documentTabs: ReturnType<typeof initDocumentTabs>;
+let documentStorage: DocumentStorage;
+let home: ReturnType<typeof initHome>;
 let browser: ReturnType<typeof initSceneBrowser>;
 let menu: ReturnType<typeof initMenu>;
 let timeline: ReturnType<typeof initTimeline>;
@@ -78,7 +84,17 @@ const status = (text: string) => {
   if (activeDocument) activeDocument.status = text;
 };
 
-const transport = editorTransport(logCommand);
+const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
+  const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;preview?:boolean;apply?:boolean};
+  if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
+      method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
+  const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
+  const sceneId = params.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? activeDocument?.scene.id;
+  const doc = sceneId ? documents.get(sceneId) : undefined;
+  if (doc) queueAutosave(doc);
+});
 const core = new Core(transport);
 
 function controls() {
@@ -99,7 +115,7 @@ function controls() {
   el("progress").hidden = !busy && !pendingPreview;
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
-  menu?.setBusy(busy || pendingPreview);
+  menu?.setBusy(busy || pendingPreview, !!doc);
   documentTabs?.render([...documents.values()].map(({ scene }) => ({ id: scene.id, name: scene.name ?? "Untitled" })), activeDocument?.scene.id, busy || pendingPreview);
   if (doc?.tool) {
     button("cancel").disabled = busy;
@@ -253,13 +269,24 @@ async function refresh() {
     try { doc.sketches.set(entry.id, await doc.scene.sketches.getProxy(entry.id)); }
     catch (error) { appendOutput(message(error), true); }
   }
-  doc.selection = doc.selection.filter((item) => {
+  doc.selection = doc.selection.map(item => {
+    if (item.kind === "face" && "faceKey" in item.ref) {
+      const ref = item.ref;
+      const proxy = [...doc.proxies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey)));
+      if (proxy) return {...item, ref: {...ref, bodyId: proxy.body.id}, revision: proxy.revision};
+    }
+    return item;
+  }).filter((item) => {
     if (item.kind === "sketch") return doc.sketches.has(item.id);
     if (item.kind === "sketchCurve") return doc.sketches.get(item.ref.sketchId)?.curves.some(curve => curve.entity.id === item.ref.id) ?? false;
     if (item.kind === "region") return [...doc.sketches.values()].some(s => (s.regions ?? []).some(r => r.region.id === item.ref.id));
     if (item.kind === "vertex") return doc.proxies.has(item.ref.bodyId);
     if (item.kind === "body") return doc.proxies.has(item.id);
-    if (item.kind === "face") return doc.proxies.get(item.ref.bodyId)?.revision === item.revision;
+    if (item.kind === "face") {
+      const ref = item.ref;
+      return "faceKey" in ref ? doc.proxies.get(ref.bodyId)?.faces.some(f => f.faceKeys.includes(ref.faceKey))
+        : doc.proxies.get(ref.bodyId)?.revision === item.revision;
+    }
     if (item.kind === "edge") return doc.proxies.get(item.ref.bodyId)?.revision === item.ref.revision;
     return true;
   });
@@ -304,6 +331,74 @@ function setDraft(rectangle?: Rectangle) {
   viewport.setDraft(rectangle);
 }
 
+function presentation(doc: EditorDocument): string {
+  return JSON.stringify({view: doc === activeDocument ? viewport.captureView() : doc.view, hiddenObjects: [...doc.hiddenObjects], objectTab: doc.objectTab});
+}
+function queueAutosave(doc: EditorDocument) {
+  const archive = doc.scene.save(presentation(doc));
+  // Observe immediately, even while an earlier storage write is pending.
+  const captured = archive.then(value => ({value}), error => ({error}));
+  doc.saveQueue = (doc.saveQueue ?? Promise.resolve()).then(async () => {
+    const result = await captured;
+    if ("error" in result) throw result.error;
+    const entry = await documentStorage.write({archive: result.value, recoveryId: doc.recoveryId});
+    doc.recoveryId = entry.id;
+    if (home.visible) await home.refresh();
+  }).catch(error => {
+    const text = "Autosave failed: " + message(error);
+    appendOutput(text, true);
+    if (activeDocument === doc) status(text);
+  });
+}
+async function manualSave() {
+  const doc = activeDocument;
+  if (!doc || busy || pendingPreview) return;
+  // Pick first: browser dialogs require the originating user activation.
+  try {
+    const destination = await documentStorage.chooseSave(doc.scene.name ?? "Untitled");
+    if (!destination) return;
+    await work(async () => {
+      const archive = await doc.scene.save(presentation(doc));
+      await documentStorage.write({archive, destination});
+      status("Document saved");
+      if (home.visible) await home.refresh();
+    });
+  } catch (error) { status("Save failed: " + message(error)); appendOutput(message(error), true); }
+}
+async function openStored(read: StoredDocument) {
+  if (busy || pendingPreview) return;
+  await work(async () => {
+    const opened = await core.scene.open(read.base64);
+    saveDocument();
+    const doc: EditorDocument = {scene: opened.scene, workbench:"solid", entries:[], sketches:new Map(), proxies:new Map(), selection:[], objectTab:browser.initialTab,
+      hiddenObjects:new Set(Object.values(opened.scene.construction.builtin.planes).map(p=>p.id)),drawing:false,previewBodies:[],previewRemoved:[],panel:[],status:opened.rebuilt?"Document rebuilt":"Document opened",
+      recoveryId:read.entry.kind==="autosave"?read.entry.id:undefined};
+    if (opened.presentation) {
+      try {
+        const saved = JSON.parse(opened.presentation) as {view?:ViewState;hiddenObjects?:string[];objectTab?:BrowserTab};
+        if (saved.view && ["orthographic","perspective"].includes(saved.view.mode) &&
+          [saved.view.position,saved.view.target,saved.view.up??[0,0,1]].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) &&
+          Number.isFinite(saved.view.span)&&saved.view.span>0&&Number.isFinite(saved.view.zoom)&&saved.view.zoom>0) doc.view=saved.view;
+        if (Array.isArray(saved.hiddenObjects)) doc.hiddenObjects=new Set(saved.hiddenObjects.filter(id=>typeof id==="string"));
+        if (saved.objectTab && ["Bodies","Sketches","Construction"].includes(saved.objectTab)) doc.objectTab=saved.objectTab;
+      } catch { /* Presentation never prevents opening a valid model. */ }
+    }
+    documents.set(doc.scene.id, doc);showDocument(doc);await refresh();
+    await documentStorage.remember({...read.entry,name:doc.scene.name??read.entry.name,thumbnail:`data:image/png;base64,${opened.thumbnail.base64}`});
+    status(doc.status);
+  });
+}
+async function openFile() {
+  if (busy || pendingPreview) return;
+  try {const file=await documentStorage.chooseOpen();if(file)await openStored(file);}
+  catch(error){status("Open failed: "+message(error));appendOutput(message(error),true);}
+}
+async function showHome() {
+  if (busy || pendingPreview) return;
+  await Promise.all([...documents.values()].map(doc=>doc.saveQueue));
+  await home.show();
+}
+
 function saveDocument() {
   if (!activeDocument) return;
   activeDocument.panel = [...el("tool-panel").childNodes];
@@ -314,6 +409,7 @@ function saveDocument() {
 }
 
 function showDocument(doc?: EditorDocument) {
+  home?.hide();
   activeDocument = doc;
   el("tool-panel").replaceChildren(...doc?.panel ?? []);
   el("tool-panel").hidden = !doc?.tool;
@@ -347,6 +443,7 @@ function showDocument(doc?: EditorDocument) {
 }
 
 function activateDocument(id: string) {
+  if (!busy && !pendingPreview) home.hide();
   if (busy || pendingPreview || activeDocument?.scene.id === id) return;
   const doc = documents.get(id);
   if (!doc) return;
@@ -392,6 +489,7 @@ async function closeDocument(id: string) {
   if (hasContent && !window.confirm(`Close "${doc.scene.name}" and discard its contents?`)) return;
   if (doc === activeDocument) saveDocument();
   await work(async () => {
+    await doc.saveQueue;
     await doc.scene.close();
     doc.solidTool?.close(false);
     doc.sketchTool?.suspend();
@@ -764,7 +862,22 @@ export async function startEditor() {
     onActivate(id) { if (activeDocument?.sketches.has(id)) void beginSketch(id); },
     onVisibility: changeVisibility,
   });
-  documentTabs = initDocumentTabs({ activate: activateDocument, close: (id) => { void closeDocument(id); }, create: () => { void newScene(); }, reorder: reorderDocument });
+  documentStorage = await createDocumentStorage();
+  home = initHome(documentStorage, {
+    open: async entry => { if (!busy && !pendingPreview) await openStored(await documentStorage.read(entry.id)); },
+    remove: async entry => {
+      const affected = [...documents.values()].filter(doc => doc.recoveryId === entry.id);
+      const removed = Promise.all(affected.map(doc => doc.saveQueue)).then(async () => {
+        await documentStorage.remove(entry);
+        for (const doc of affected) doc.recoveryId = undefined;
+      });
+      // Edits made while removal is pending save to a new recovery after deletion.
+      for (const doc of affected) doc.saveQueue = removed.catch(() => {});
+      await removed;
+    },
+    create: () => {void newScene();}, upload: () => {void openFile();}, close: () => home.hide(),
+  });
+  documentTabs = initDocumentTabs({ home: () => {void showHome();}, activate: activateDocument, close: (id) => { void closeDocument(id); }, create: () => { void newScene(); }, reorder: reorderDocument });
   await initOutputDock(runConsole, status);
   timeline = initTimeline({
     seek(after) {
@@ -809,7 +922,7 @@ export async function startEditor() {
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
     void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();doc.timelineSelected=feature;drawLists();});
   });
-  menu = initMenu({ graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
+  menu = initMenu({ open: () => {void openFile();}, save: () => {void manualSave();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);
     } catch (error) {
@@ -831,6 +944,9 @@ export async function startEditor() {
   document.addEventListener("keydown", (e) => {
     const doc = activeDocument;
     if (e.defaultPrevented || e.target instanceof Element && e.target.closest("dialog")) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {e.preventDefault();void manualSave();return;}
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {e.preventDefault();void openFile();return;}
+    if (home.visible) {if(e.key==="Escape")home.hide();return;}
     if (!cameraModes.hidden) {
       if (e.key === "Escape") {
         setCameraMenuOpen(false);

@@ -1,6 +1,7 @@
 import "./documents.css";
 
 export function initDocumentTabs(actions: {
+  home(): void;
   activate(id: string): void;
   close(id: string): void;
   create(): void;
@@ -105,7 +106,7 @@ export function initDocumentTabs(actions: {
   }, true);
   window.addEventListener("blur", clearDrag);
   window.addEventListener("pagehide", clearDrag);
-  document.getElementById("document-home")!.onclick = () => window.alert("Not implemented");
+  document.getElementById("document-home")!.onclick = actions.home;
   document.getElementById("empty-new-scene")!.onclick = actions.create;
   tabs.onkeydown = (event) => {
     if (event.key === "Escape" && drag?.started) {

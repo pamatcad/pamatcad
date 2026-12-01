@@ -56,7 +56,7 @@ Checkpoints retain each boundary's face-successor mapping. Shape cache serializa
 
 ## Errors
 
-InvalidParameter for an out-of-range boundary or cache limit. InvalidState for navigation during editing/preview or ordinary mutation while viewing history. NotFound for an extrusion edit target outside the scene's solid features. Missing/corrupt cache data returns an error without changing the displayed state. Existing sketch support/projection fallback warnings remain visible.
+InvalidParameter for an out-of-range boundary or cache limit. InvalidState for navigation during editing/preview or ordinary mutation while viewing history. NotFound for an extrusion edit target outside the scene's solid features. Missing/corrupt cache data returns an error without changing the displayed state. Named-face support/projection failures reject recomputation atomically; legacy and revision-bound fallback warnings remain visible.
 
 ## Test cases
 
@@ -76,7 +76,7 @@ InvalidParameter for an out-of-range boundary or cache limit. InvalidState for n
 - Selective recomputation matches forced replay in volume, topology and stable references. Independent features retain revisions and incur no solver/kernel work; changed supports, formulas, projections, body writes and implicit-query membership recalculate all required consumers.
 - Empty-branch creation/replay and branch-subtree deletion release unused checkpoints and definitions while preserving surviving prefixes. No-op edits keep other branches current.
 - Branch creation/switching preserves shared-prefix identities and original suffixes. Shared edits mark only inheriting branches stale; selected/all recalculation refreshes them independently, including branch failure and subsequent repair. Cache eviction and repeated switching retain branch snapshots and reference lineage.
-- Lost support/projection references retain cached geometry, mark the branch Needs repair, and identify the affected feature and input in the graph and Log.
+- Lost named-face support/projection references reject recomputation and retain the last committed result. Legacy/revision-bound fallback geometry marks the branch Needs repair. Both failures identify the affected feature and input in the graph and Log.
 - Applying a forward cross-sketch parameter reference fails without publishing a partial model; the working sketch remains available for correction or cancellation.
 - Move validation rejects forward inputs, reverse consumers and inconsistent forks with named conflicts. Confirmed deletion removes the inspected closure across branches; stale confirmations and failed rebuilds are atomic. Names/colors do not increase modeling counters.
 - Editor tests cover explicit branch status labels/icons and workspace notices, expanded/collapsed horizontal lanes, create/switch/recalculate, drag reorder and deletion impact confirmation, related-feature highlighting, failed/blocked diagnostics and repair entry points. Dragging graph nodes updates edges, preserves layout on refresh, resets correctly, and never mutates graph definitions.

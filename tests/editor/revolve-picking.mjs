@@ -28,7 +28,7 @@ export async function testRevolvePicking(browser,url) {
     const idle=()=>page.waitForFunction(()=>document.querySelector("#progress").hidden);
     const ready=async()=>{try{await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden);}catch(error){throw new Error(await page.locator("#status").textContent(),{cause:error});}};
     const pick=async point=>{
-      const p=await page.evaluate(async point=>{const viewport=window.revolveViewport;const p=viewport.camera.position.clone().set(...point).project(viewport.camera),r=document.querySelector("#model-canvas").getBoundingClientRect();return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};},point);
+      const p=await page.evaluate(async point=>{const viewport=window.revolveViewport;viewport.camera.updateMatrixWorld();const p=viewport.camera.position.clone().set(...point).project(viewport.camera),r=document.querySelector("#model-canvas").getBoundingClientRect();return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};},point);
       await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);
     };
     await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[2,0],to:[5,10]});const a=await s.primitives.add("line",{from:[0,-5],to:[0,18]});await s.construction(a.curves,true);await s.primitives.add("line",{from:[-5,15],to:[-2,18]});await s.complete();');
@@ -164,6 +164,36 @@ export async function testRevolvePicking(browser,url) {
     const dividerResult=await run('const f=await scene.features.get((await scene.timeline.list()).at(-1).id);return {inputs:f.operation.inputs,volume:(await(await scene.bodies.get(f.newSolids[0].id)).properties()).volume.value};');
     assert.equal(dividerResult.inputs.profile.length,1);assert.equal(dividerResult.inputs.axis.type,"sketchLine");
     assert.ok(Math.abs(dividerResult.volume-90*Math.PI)<1e-6,"A selected region cut by the axis line must revolve without a false self-crossing error");
+    // Reopen a face-profile feature, then exercise the actual canvas selection
+    // and timeline editing paths using its restored semantic face key.
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    const savedFace=await run(`const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();const profile=await s.regions.only();
+      const base=await core.solid.extrude(profile,{length1:5});const start=await base.faces.endCap1({profile}).only();
+      const extension=await core.solid.extrude(start,{length1:2,mode:"join"});return {cap:await extension.faces.endCap1({profile:start}).only(),feature:extension.id};`);
+    const savedName=await page.locator('#document-tabs [aria-selected="true"]').textContent();
+    await page.getByRole("button",{name:"Home",exact:true}).click();
+    const savedCard=page.locator('.recent-document[data-kind="autosave"]').filter({has:page.locator("strong",{hasText:savedName})}).first();
+    await savedCard.locator(".recent-open").click();await idle();
+    await page.waitForFunction(()=>document.querySelector("#document-home-panel").hidden&&!document.querySelector("#js").disabled);
+    await page.evaluate(()=>window.revolveViewport.restoreView({mode:"orthographic",position:[5,5,60],target:[5,5,3.5],span:24,zoom:1,up:[0,1,0]}));
+    await pick([5,5,7]);
+    const restoredPick=await page.evaluate(()=>{
+      const v=window.revolveViewport,item=v.selection.find(i=>i.kind==="face");
+      return {item,selection:v.selection,filter:v.filter,highlighted:v.bodies.children.some(b=>b.geometry.groups.some(g=>g.materialIndex===1))};
+    });
+    assert.equal(restoredPick.item?.ref.faceKey,savedFace.cap.faceKey,JSON.stringify(restoredPick));
+    assert.ok(restoredPick.highlighted,"The restored face pick must highlight its current mesh");
+    await run(`const f=await scene.features.get(${JSON.stringify(savedFace.feature)});await core.solid.extrude(f.operation.inputs.profile,{...f.operation.parameters,length1:2.5},{editFeature:f.id});return "Updated selected face";`);
+    assert.ok(await page.evaluate(key=>window.revolveViewport.selection.some(i=>i.kind==="face"&&i.ref.faceKey===key)&&window.revolveViewport.bodies.children.some(b=>b.geometry.groups.some(g=>g.materialIndex===1)),savedFace.cap.faceKey),"A semantic face stays selected and highlighted after its body revision changes");
+    await page.locator("#extrude").click();await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+ · Body 1/);
+    await page.locator("#cancel").click();await idle();
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+ · Body 1/);
+    await page.locator("#length").fill("3");await ready();await page.locator("#apply").click();await idle();
+    const editedVolume=await run('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;');
+    assert.ok(Math.abs(editedVolume-800)<1e-6,"A restored face-profile extrusion remains editable");
     const parity=await page.evaluate(async sdk=>{
       const {Core}=await import(sdk),{editorTransport}=await import("/src/runtime/transport.ts");
       const {ExtrudeTool}=await import("/src/tools/extrude.ts"),{RevolveTool}=await import("/src/tools/revolve.ts");

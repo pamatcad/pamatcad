@@ -26,8 +26,13 @@ impl Scene {
         };
         let index = match (&query.profile, &profile) {
             (ProfileRef::Region(r), inputs) => inputs.regions().iter().position(|p| p == r),
-            (ProfileRef::Face(f), Profiles::Face(input)) => (f == input).then_some(0),
-            (ProfileRef::Face(f), Profiles::Faces(inputs)) => inputs.iter().position(|p| p == f),
+            (ProfileRef::Face(_), Profiles::Face(input)) =>
+                (self.face_profile(&query.profile)? == self.face_profile(&ProfileRef::Face(input.clone()))?).then_some(0),
+            (ProfileRef::Face(_), Profiles::Faces(inputs)) => {
+                let identity = self.face_profile(&query.profile)?;
+                inputs.iter().map(|p| self.face_profile(&ProfileRef::Face(p.clone())))
+                    .collect::<Result<Vec<_>>>()?.iter().position(|p| p == &identity)
+            },
             _ => None,
         }
         .ok_or_else(|| {
@@ -104,11 +109,7 @@ impl Scene {
             for slot in slots {
                 for (body, face_id) in self.face_descendants(body_id, slot..slot + 1)? {
                     if seen.insert((&body.reference.id, face_id)) {
-                        result.push(FaceRef::Selected {
-                            scene_id: self.data.id.clone(),
-                            body_id: body.reference.id.clone(),
-                            face_id,
-                        });
+                        result.push(self.named_face(&body.reference.id,face_id)?);
                     }
                 }
             }

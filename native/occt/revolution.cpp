@@ -66,7 +66,14 @@ extern "C" int pamat_revolve(const PamatShape* profile,const double* origin,cons
     return checked([&]{
         auto face=profile_face(profile); const auto axis=axis_from(origin,direction); const double total=first+second;
         if(total<=0 || total>tau+1e-12) throw std::invalid_argument("Revolve sweep must be greater than zero and at most 360 degrees");
-        if(second!=0){ gp_Trsf rotate;rotate.SetRotation(axis,-second);face=TopoDS::Face(BRepBuilderAPI_Transform(face,rotate,true).Shape()); }
+        TopTools_IndexedMapOfShape source_edges;TopExp::MapShapes(face,TopAbs_EDGE,source_edges);
+        std::vector<TopoDS_Shape> edges;
+        if(second!=0){
+            gp_Trsf rotate;rotate.SetRotation(axis,-second);
+            BRepBuilderAPI_Transform transform(face,rotate,true);
+            for(const auto& edge:source_edges) edges.push_back(transform.ModifiedShape(edge));
+            face=TopoDS::Face(transform.Shape());
+        } else for(const auto& edge:source_edges) edges.push_back(edge);
         BRepPrimAPI_MakeRevol op(face,axis,std::min(total,tau),true);
         if(!op.IsDone()||op.Shape().IsNull()) throw std::invalid_argument("This profile cannot be revolved around the selected axis");
         auto result=std::make_unique<PamatShape>();result->value=op.Shape();
@@ -79,7 +86,6 @@ extern "C" int pamat_revolve(const PamatShape* profile,const double* origin,cons
         if(total<tau-1e-12){
             result->named_faces[0].Add(op.LastShape()); result->named_faces[1].Add(op.FirstShape());
         }
-        TopTools_IndexedMapOfShape edges;TopExp::MapShapes(face,TopAbs_EDGE,edges);
         for(int side=0;side<(double_sided?2:1);++side)for(const auto& edge:edges){
             auto& slot=result->named_faces.emplace_back();
             for(const auto& generated:op.Generated(edge))if(generated.ShapeType()==TopAbs_FACE)slot.Add(generated);

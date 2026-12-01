@@ -27,6 +27,7 @@ impl ModelingCommand for Extrude {
         Operation::Extrude { inputs: ExtrudeInputs {profile: self.profile, targets: self.targets}, parameters: self.parameters, resolved_mode: None }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        self = scene.bind_faces(self)?;
         let mode = self.parameters.mode.unwrap_or(ExtrudeMode::NewBody);
         if mode == ExtrudeMode::NewBody && self.targets.is_some() {
             return Err(CoreError::new(

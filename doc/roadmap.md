@@ -40,12 +40,13 @@ Goal: basic CAD operations
 
 ## More CAD
 
+skill: solid command check
 Parameters
 Revolve
 Boolean operations
 
 ## M3 - branching timeline
-
+good references
 Goal: establish branching timelines early
 
 - branching timeline, switching between branches
@@ -64,7 +65,4 @@ Goal: establish branching timelines early
 - settings
 - keyboard shortcuts
 - sketch: lost geometry
-- editable timeline, sketches
-- timeline
 - saving
-- sketches

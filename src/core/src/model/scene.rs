@@ -22,6 +22,7 @@ pub struct StoredFeature {
 
 #[derive(Clone)]
 pub struct Scene {
+    pub(crate) face_topology: super::FaceTopology,
     pub data: SceneData,
     pub sketches: BTreeMap<String, Sketch>,
     pub parameters: BTreeMap<String, DocumentParameter>,
@@ -51,6 +52,7 @@ impl Scene {
                 reference: reference.clone(), name: name.into(), geometry: AxisGeometry { origin: [0.; 3], direction },
             }).collect();
         Self {
+            face_topology: Default::default(),
             data: SceneData {
                 id,
                 name,
@@ -120,10 +122,20 @@ impl Scene {
                 "Face belongs to another scene",
             ));
         }
+        if let FaceRef::Named { face_key, .. } = face {
+            let faces = self.face_topology.resolve(self, face_key)?;
+            return match faces.as_slice() {
+                [face] => Ok(*face),
+                [] => Err(CoreError::new(ErrorCode::NotFound, "The referenced face no longer exists")),
+                _ => Err(CoreError::new(ErrorCode::AmbiguousFace, "Multiple matching faces: the reference has several surviving descendants")),
+            };
+        }
         let body_id = match face {
+            FaceRef::Named { .. } => unreachable!(),
             FaceRef::Origin { body_id, .. } | FaceRef::Selected { body_id, .. } => body_id,
         };
         let slots = match face {
+            FaceRef::Named { .. } => unreachable!(),
             FaceRef::Selected { face_id, .. } => vec![*face_id],
             FaceRef::Origin { origin, .. } => {
                 let feature = self

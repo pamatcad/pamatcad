@@ -99,9 +99,10 @@ export class ExtrudeTool {
     const {inputs, parameters: p} = feature.operation;
     const face = async (ref: FaceRef): Promise<SelectionItem> => {
       const body = new Body(this.transport, {sceneId: this.scene.id, id: ref.bodyId});
-      const canonical = "origin" in ref ? await body.faces.query({origin: ref.origin}).only() : ref;
-      const proxy = this.bodies.get(ref.bodyId);
+      let canonical = "origin" in ref ? await body.faces.query({origin: ref.origin}).only() : ref;
+      const proxy = "faceKey" in ref ? [...this.bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey))) : this.bodies.get(ref.bodyId);
       if (!proxy) throw new Error("The selected face is unavailable before this feature.");
+      if ("faceKey" in ref) canonical = proxy.faces.find(f => f.faceKeys.includes(ref.faceKey))!.face;
       const item: SelectionItem = {kind: "face", ref: canonical, revision: proxy.revision};
       this.savedFaces.set(selectionKey(item), ref);
       this.faces.set(selectionKey(item), await body.faces.properties(ref));

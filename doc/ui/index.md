@@ -32,7 +32,7 @@ See [Top menu](top_menu.md) for full menu structure.
 
 #### Tab bar
 
-List open scenes. Each "new scene" opens a tab. There is a home button in front of all tabs, which currently alerts "Not implemented".
+List open scenes. Each "new scene" opens a tab. Home lists recent documents with thumbnails, modification dates and Saved/Autosave labels. Entries reopen from their path or browser storage ID. Remove deletes an autosave completely; Remove from recents only hides a manual save. Home preserves open tabs. See [Save and open](../api/command/scene/save/spec.md).
 
 #### Ribbon area
 

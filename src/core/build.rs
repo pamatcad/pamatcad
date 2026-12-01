@@ -1,6 +1,26 @@
 use std::{env, path::PathBuf};
 
 fn main() {
+    use sha2::{Digest, Sha256};
+    fn hash_tree(path: &std::path::Path, hash: &mut Sha256) {
+        if path.is_dir() {
+            let mut paths: Vec<_> = std::fs::read_dir(path).unwrap().map(|p| p.unwrap().path()).collect();
+            paths.sort();
+            for path in paths { hash_tree(&path, hash); }
+        } else {
+            hash.update(path.file_name().unwrap().as_encoded_bytes());
+            hash.update(std::fs::read(path).unwrap());
+        }
+    }
+    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let mut fingerprint = Sha256::new();
+    for path in ["src", "build.rs", "Cargo.toml", "../../native/occt", "../../native/sketch", "../../Cargo.lock", "../../VERSION"] {
+        let path = root.join(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        hash_tree(&path, &mut fingerprint);
+    }
+    fingerprint.update(env::var("TARGET").unwrap());
+    println!("cargo:rustc-env=PAMATCAD_ENGINE_FINGERPRINT={:x}", fingerprint.finalize());
     let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../native/occt");
     println!("cargo:rerun-if-changed={}", source.display());
     println!(

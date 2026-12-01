@@ -1,0 +1,505 @@
+//! Semantic names are independent of body ownership and kernel enumeration.
+use super::{Body, Scene};
+use crate::{
+    error::{CoreError, ErrorCode, Result},
+    protocol::*,
+    sketch::Boundary,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+pub(crate) const NAMING_VERSION: u32 = 1;
+pub(crate) type Location = (String, usize);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum FaceProfile {
+    Region { sketch: String, region: String },
+    Face { key: String },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum GeneratedFaceRole {
+    StartCap,
+    EndCap1,
+    EndCap2,
+    SharedStart,
+    Side1 { boundary: String },
+    Side2 { boundary: String },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum FaceDefinition {
+    Generated {
+        feature: String,
+        profile: FaceProfile,
+        role: GeneratedFaceRole,
+    },
+    Derived {
+        feature: String,
+        parents: Vec<String>,
+        boundary: Vec<Vec<Vec<String>>>,
+    },
+}
+impl FaceDefinition {
+    pub(crate) fn feature(&self) -> &str {
+        match self {
+            Self::Generated { feature, .. } | Self::Derived { feature, .. } => feature,
+        }
+    }
+    pub(crate) fn key(&self) -> String {
+        format!(
+            "face-v{NAMING_VERSION}-{:x}",
+            Sha256::digest(serde_json::to_vec(self).expect("face definition"))
+        )
+    }
+}
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct FaceTopology {
+    pub definitions: BTreeMap<String, FaceDefinition>,
+    pub bindings: BTreeMap<String, Vec<Location>>,
+}
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::InvalidState, message)
+}
+fn normalize<T: Ord>(items: &mut Vec<T>) {
+    items.sort();
+    items.dedup();
+}
+// Cyclic boundary order is preserved, but neither an arbitrary first edge nor
+// OCCT's wire traversal direction is an identity. Holes are unordered.
+fn canonical_loop(edges: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    if edges.is_empty() {
+        return edges;
+    }
+    let mut candidates = Vec::new();
+    for order in [edges.clone(), edges.into_iter().rev().collect()] {
+        for start in 0..order.len() {
+            candidates.push(
+                order[start..]
+                    .iter()
+                    .chain(&order[..start])
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    candidates.into_iter().min().unwrap()
+}
+impl FaceTopology {
+    fn insert(&mut self, definition: FaceDefinition, locations: Vec<Location>) -> Result<String> {
+        let key = definition.key();
+        if self.definitions.get(&key).is_some_and(|d| d != &definition) {
+            return Err(invalid("Face identity collision"));
+        }
+        self.definitions.insert(key.clone(), definition);
+        let bindings = self.bindings.entry(key.clone()).or_default();
+        bindings.extend(locations);
+        normalize(bindings);
+        Ok(key)
+    }
+    pub(crate) fn aliases(&self, location: &Location) -> Vec<String> {
+        self.bindings
+            .iter()
+            .filter(|(_, v)| v.contains(location))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+    fn origins(&self, location: &Location) -> Vec<String> {
+        self.aliases(location)
+            .into_iter()
+            .filter(|k| {
+                matches!(
+                    self.definitions.get(k),
+                    Some(FaceDefinition::Generated { .. })
+                )
+            })
+            .collect()
+    }
+    pub(crate) fn resolve<'a>(
+        &self,
+        scene: &'a Scene,
+        key: &str,
+    ) -> Result<Vec<(&'a Body, usize)>> {
+        let Some(locations) = self.bindings.get(key) else {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "No matching face: the referenced face is unavailable at this timeline position",
+            ));
+        };
+        locations
+            .iter()
+            .map(|(owner, slot)| {
+                let body = scene
+                    .bodies
+                    .get(owner)
+                    .ok_or_else(|| invalid("Face binding has a missing body"))?;
+                if body.shape.face_ids(Some(*slot..slot + 1))? != vec![*slot] {
+                    return Err(invalid("Face binding is not a current selectable face"));
+                }
+                Ok((body, *slot))
+            })
+            .collect()
+    }
+    pub(crate) fn validate(&self, scene: &Scene) -> Result<()> {
+        for (key, definition) in &self.definitions {
+            if *key != definition.key() {
+                return Err(invalid("Invalid semantic face identity"));
+            }
+            let refs: Vec<&String> = match definition {
+                FaceDefinition::Generated {
+                    profile: FaceProfile::Face { key },
+                    ..
+                } => vec![key],
+                FaceDefinition::Derived {
+                    parents, boundary, ..
+                } => parents
+                    .iter()
+                    .chain(boundary.iter().flatten().flatten())
+                    .collect(),
+                _ => vec![],
+            };
+            if refs
+                .iter()
+                .any(|k| !self.definitions.contains_key(*k) || *k == key)
+            {
+                return Err(invalid("Invalid face ancestry"));
+            }
+        }
+        for key in self.bindings.keys() {
+            let definition = self
+                .definitions
+                .get(key)
+                .ok_or_else(|| invalid("Missing face definition"))?;
+            if !scene.features.contains_key(definition.feature()) {
+                return Err(invalid("Face binding precedes its producer"));
+            }
+            self.resolve(scene, key)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn apply_delta(&mut self, before: &Self, after: &Self) {
+        for (key, value) in &after.definitions {
+            self.definitions.insert(key.clone(), value.clone());
+        }
+        for (key, value) in &after.bindings {
+            if before.bindings.get(key) != Some(value) {
+                self.bindings.insert(key.clone(), value.clone());
+            }
+        }
+        for key in before.bindings.keys() {
+            if !after.bindings.contains_key(key) {
+                self.bindings.remove(key);
+            }
+        }
+    }
+    pub(crate) fn updated(
+        &self,
+        scene: &Scene,
+        feature: &Feature,
+        bodies: &[Body],
+        remapped: &BTreeMap<Location, Vec<Location>>,
+    ) -> Result<Self> {
+        let mut next = self.clone();
+        for locations in next.bindings.values_mut() {
+            *locations = locations
+                .iter()
+                .flat_map(|location| {
+                    remapped
+                        .get(location)
+                        .cloned()
+                        .unwrap_or_else(|| vec![location.clone()])
+                })
+                .collect();
+            normalize(locations);
+        }
+        let (profiles, double) = scene.face_profiles(&feature.operation)?;
+        for body in bodies {
+            for (index, slots) in &body.shape.profile_slots {
+                let profile = profiles
+                    .get(*index)
+                    .ok_or_else(|| invalid("Missing face profile"))?;
+                let identity = scene.face_profile(profile)?;
+                let sources = scene.face_boundary_sources(profile)?;
+                let expected = 2 + sources.len() * if double { 2 } else { 1 };
+                if slots.len() < expected {
+                    return Err(invalid(
+                        "Generated face origins do not match profile boundaries",
+                    ));
+                }
+                let count = expected
+                    + usize::from(
+                        double
+                            && slots.len() > expected
+                            && matches!(feature.operation, Operation::Extrude { .. }),
+                    );
+                for offset in 0..count {
+                    let role = match offset {
+                        n if n == expected => GeneratedFaceRole::SharedStart,
+                        0 => GeneratedFaceRole::EndCap1,
+                        1 if double => GeneratedFaceRole::EndCap2,
+                        1 => GeneratedFaceRole::StartCap,
+                        n if n - 2 < sources.len() => GeneratedFaceRole::Side1 {
+                            boundary: sources[n - 2].clone(),
+                        },
+                        n => GeneratedFaceRole::Side2 {
+                            boundary: sources[n - 2 - sources.len()].clone(),
+                        },
+                    };
+                    let locations = body
+                        .shape
+                        .face_ids(Some(slots.start + offset..slots.start + offset + 1))?
+                        .into_iter()
+                        .map(|slot| (body.reference.id.clone(), slot))
+                        .collect();
+                    next.insert(
+                        FaceDefinition::Generated {
+                            feature: feature.id.clone(),
+                            profile: identity.clone(),
+                            role,
+                        },
+                        locations,
+                    )?;
+                }
+            }
+        }
+        // Every genuinely split output needs its own recipe. Boundary labels use
+        // generated origins, never recursively chosen neighboring fragment names.
+        let mut derived = vec![];
+        for body in bodies {
+            for slot in body.shape.face_ids(None)? {
+                let location = (body.reference.id.clone(), slot);
+                let parents = next.aliases(&location);
+                if parents.is_empty() {
+                    return Err(invalid("Modeling lost face provenance"));
+                }
+                if parents.iter().any(|key| next.bindings[key].len() == 1) {
+                    continue;
+                }
+                let mut loops = body
+                    .shape
+                    .face_boundary(slot, false)?
+                    .into_iter()
+                    .map(|wire| {
+                        canonical_loop(
+                            wire.into_iter()
+                                .map(|neighbors| {
+                                    let mut labels = neighbors
+                                        .into_iter()
+                                        .flat_map(|n| next.origins(&(body.reference.id.clone(), n)))
+                                        .collect();
+                                    normalize(&mut labels);
+                                    labels
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if loops.len() > 1 {
+                    loops[1..].sort();
+                }
+                derived.push((
+                    FaceDefinition::Derived {
+                        feature: feature.id.clone(),
+                        parents,
+                        boundary: loops,
+                    },
+                    vec![location],
+                ));
+            }
+        }
+        for (definition, locations) in derived {
+            next.insert(definition, locations)?;
+        }
+        Ok(next)
+    }
+}
+impl Scene {
+    pub(crate) fn named_face(&self, body: &str, slot: usize) -> Result<FaceRef> {
+        let location = (body.to_owned(), slot);
+        let mut keys = self
+            .face_topology
+            .aliases(&location)
+            .into_iter()
+            .filter(|k| self.face_topology.bindings[k].len() == 1)
+            .collect::<Vec<_>>();
+        keys.sort_by_key(|k| {
+            let definition = &self.face_topology.definitions[k];
+            (
+                self.timeline
+                    .iter()
+                    .position(|e| e.id() == definition.feature())
+                    .unwrap_or(usize::MAX),
+                k.clone(),
+            )
+        });
+        let key = keys.first().ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::AmbiguousFace,
+                "This face has indistinguishable topology; no persistent selection is available",
+            )
+        })?;
+        Ok(FaceRef::Named {
+            scene_id: self.data.id.clone(),
+            body_id: body.to_owned(),
+            face_key: key.clone(),
+        })
+    }
+    pub(crate) fn persist_face(&self, face: &FaceRef) -> Result<FaceRef> {
+        let (body, slot) = self.resolve_face(face)?;
+        if let FaceRef::Named {
+            scene_id, face_key, ..
+        } = face
+        {
+            return Ok(FaceRef::Named {
+                scene_id: scene_id.clone(),
+                body_id: body.reference.id.clone(),
+                face_key: face_key.clone(),
+            });
+        }
+        self.named_face(&body.reference.id, slot)
+    }
+    // One visitor for protocol commands and saved definitions. FaceRef is
+    // untagged; require its full, exclusive field set before interpreting it.
+    pub(crate) fn bind_faces<T: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        input: T,
+    ) -> Result<T> {
+        let mut value = serde_json::to_value(input).map_err(|e| invalid(e.to_string()))?;
+        self.bind_face_values(&mut value)?;
+        serde_json::from_value(value).map_err(|e| invalid(e.to_string()))
+    }
+    pub(crate) fn bind_face_values(&self, value: &mut serde_json::Value) -> Result<()> {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.contains_key("sceneId")
+                    && map.contains_key("bodyId")
+                    && (map.contains_key("faceId")
+                        || map.contains_key("faceKey")
+                        || map.contains_key("origin"))
+                {
+                    if let Ok(face) = serde_json::from_value::<FaceRef>(value.clone()) {
+                        *value = serde_json::to_value(self.persist_face(&face)?)
+                            .map_err(|e| invalid(e.to_string()))?;
+                        return Ok(());
+                    }
+                }
+                for v in value.as_object_mut().unwrap().values_mut() {
+                    self.bind_face_values(v)?;
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for v in items {
+                    self.bind_face_values(v)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
+        Ok(match operation {
+            Operation::Extrude {
+                inputs, parameters, ..
+            } => (
+                match &inputs.profile {
+                    Profiles::Face(f) => vec![ProfileRef::Face(f.clone())],
+                    Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
+                    other => other
+                        .regions()
+                        .iter()
+                        .cloned()
+                        .map(ProfileRef::Region)
+                        .collect(),
+                },
+                parameters.extrusion_type() != ExtrudeType::OneSide,
+            ),
+            Operation::Revolve {
+                inputs, parameters, ..
+            } => (
+                match &inputs.profile {
+                    RevolveProfiles::Region(r) => vec![ProfileRef::Region(r.clone())],
+                    RevolveProfiles::Regions(rs) => {
+                        rs.iter().cloned().map(ProfileRef::Region).collect()
+                    }
+                    RevolveProfiles::Sketch(s) => self
+                        .sketches
+                        .get(&s.id)
+                        .ok_or_else(|| invalid("Missing profile sketch"))?
+                        .regions
+                        .iter()
+                        .map(|r| ProfileRef::Region(r.reference.clone()))
+                        .collect(),
+                },
+                matches!(
+                    parameters.extent,
+                    RevolveExtent::Partial {
+                        sides: ExtrudeType::TwoSides | ExtrudeType::Symmetric,
+                        ..
+                    }
+                ),
+            ),
+        })
+    }
+    pub(crate) fn face_profile(&self, profile: &ProfileRef) -> Result<FaceProfile> {
+        Ok(match profile {
+            ProfileRef::Region(r) => FaceProfile::Region {
+                sketch: r.sketch_id.clone(),
+                region: r.id.clone(),
+            },
+            ProfileRef::Face(FaceRef::Named {
+                scene_id, face_key, ..
+            }) => {
+                if scene_id != &self.data.id {
+                    return Err(CoreError::new(
+                        ErrorCode::InvalidParameter,
+                        "Face belongs to another scene",
+                    ));
+                }
+                FaceProfile::Face {
+                    key: face_key.clone(),
+                }
+            }
+            ProfileRef::Face(f) => {
+                let FaceRef::Named { face_key, .. } = self.persist_face(f)? else {
+                    unreachable!()
+                };
+                FaceProfile::Face { key: face_key }
+            }
+        })
+    }
+    fn face_boundary_sources(&self, profile: &ProfileRef) -> Result<Vec<String>> {
+        match profile {
+            ProfileRef::Region(r) => {
+                let Boundary::Profile(p) = self
+                    .sketches
+                    .get(&r.sketch_id)
+                    .ok_or_else(|| invalid("Missing profile sketch"))?
+                    .profile(r)?;
+                Ok(p.boundary_sources
+                    .iter()
+                    .map(|id| serde_json::to_string(&(&r.sketch_id, id)).unwrap())
+                    .collect())
+            }
+            ProfileRef::Face(f) => {
+                let (body, slot) = self.resolve_face(f)?;
+                Ok(body
+                    .shape
+                    .face_boundary(slot, true)?
+                    .into_iter()
+                    .flatten()
+                    .map(|neighbors| {
+                        let mut keys = neighbors
+                            .into_iter()
+                            .flat_map(|n| {
+                                self.face_topology.origins(&(body.reference.id.clone(), n))
+                            })
+                            .collect::<Vec<_>>();
+                        normalize(&mut keys);
+                        serde_json::to_string(&keys).unwrap()
+                    })
+                    .collect())
+            }
+        }
+    }
+}

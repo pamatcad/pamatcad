@@ -84,12 +84,8 @@ impl RevolveAxis {
                 if faces.is_empty() {
                     *faces = supports
                         .into_iter()
-                        .map(|face_id| FaceRef::Selected {
-                            scene_id: scene.data.id.clone(),
-                            body_id: body.reference.id.clone(),
-                            face_id,
-                        })
-                        .collect();
+                        .map(|face_id| scene.named_face(&body.reference.id,face_id))
+                        .collect::<Result<_>>()?;
                 }
                 *direction = Some(axis.direction);
                 Ok(axis)
@@ -117,6 +113,7 @@ impl ModelingCommand for Revolve {
         }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        self = scene.bind_faces(self)?;
         if self.scene_id()? != scene.data.id {
             return Err(invalid("Revolve profile belongs to another scene"));
         }

@@ -196,7 +196,7 @@ fn rewrite_operation(
         rewrite_formula(offset, None, old, next);
     }
 }
-fn evaluate_parameters(
+pub(super) fn evaluate_parameters(
     scene: &str,
     parameters: &mut BTreeMap<String, DocumentParameter>,
 ) -> Result<()> {
@@ -396,7 +396,7 @@ impl Engine {
             let parameters = old.values().filter(|p| match &p.formula { Formula::Evaluated(e) => e.references.iter().any(|r| matches!(r,FormulaReference::Parameter {parameter,..} if &parameter.parameter_id == key)), _ => false }).map(|p| p.name.clone()).collect();
             let mut branches = vec![];
             for (branch, data) in &self.timelines[id].branches {
-                let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?);
+                let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?, Some(&self.timelines[id].branches[branch].history));
                 let features: BTreeSet<_> = graph
                     .affected
                     .get(key)
@@ -430,7 +430,7 @@ impl Engine {
                     let mut active = (*s).clone();
                     active.saved = None;
                     view.sketches.insert(s.data.id.clone(), active);
-                    Self::graph_for_scene(&view)
+                    Self::graph_for_scene(&view, self.histories.get(id))
                         .affected
                         .get(key)
                         .is_some_and(|features| features.contains(&s.data.id))
@@ -560,7 +560,7 @@ impl Engine {
         }
         let mut affected = BTreeMap::new();
         for branch in candidate.branches.keys() {
-            let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?);
+            let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?, Some(&self.timelines[id].branches[branch].history));
             let mut features = BTreeSet::new();
             for key in &changed_ids {
                 if serde_json::to_value(old.get(key)).unwrap()
