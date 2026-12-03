@@ -807,22 +807,65 @@ dialog button:disabled {
   border-color: var(--border);
 }
 #tool-panel :is(input, textarea)[aria-invalid="true"], .tool-handle-input[aria-invalid="true"] { border-color: var(--error); }
-.timeline { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-block: 1px solid var(--border); min-width: 0; overflow: hidden; }
-.timeline h2 { flex: 0 0 auto; font-size: 12px; margin: 0; }
-.timeline-position { display: block; margin-top: 3px; color: var(--foreground-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.timeline-track { display: flex; align-items: center; flex: 1; min-width: 0; overflow-x: auto; padding: 3px 0; }
-.timeline ol { display: flex; flex: 0 0 auto; list-style: none; padding: 0; margin: 0; }
-.timeline li { display: flex; align-items: center; }
-.timeline-feature { width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 3px; background: var(--panel-background); border: 0; border-radius: 4px; }
-.timeline-feature svg { width: 24px; height: 24px; }
-.timeline-feature[aria-pressed="true"] { background: var(--accent); }
-.timeline-future .timeline-feature { opacity: .45; }
-.timeline-boundary { position: relative; flex: 0 0 6px; width: 6px; height: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; border-radius: 0; }
-.timeline-boundary::after { content: ""; display: block; position: absolute; top: 4px; bottom: 4px; left: 2px; width: 2px; background: transparent; }
-.timeline-boundary:hover::after { background: var(--border); }
-.timeline-boundary[aria-current="true"]::after { width: 3px; background: var(--accent-border); }
-.timeline-boundary[aria-current="true"]::before { content: ""; position: absolute; width: 6px; height: 4px; border-radius: 1px; top: 2px; left: 0; background: var(--accent-border); }
-.timeline-head { flex: 0 0 auto; font-size: 12px; }
+.timeline { display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 0; padding: 0; border-block: 1px solid var(--border); background: var(--panel-background); overflow: hidden; }
+.timeline-toolbar { display: flex; align-items: center; gap: 8px; height: 26px; flex: 0 0 26px; padding: 0 12px; min-width: 0; }
+.timeline-toolbar button { height: 24px; min-height: 24px; padding: 0 4px; border: 0; background: transparent; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.timeline-current-branch { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 40%; font-weight: 500; }
+.timeline-current-branch > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.timeline-current-branch svg, .timeline-branch-icon svg { display: block; width: 16px; height: 16px; }
+.timeline-current-branch .icon-solid-edge, .timeline-branch-icon .icon-solid-edge { stroke: var(--edge); }
+.timeline-current-branch .icon-sketch-fill, .timeline-branch-icon .icon-sketch-fill { fill: var(--sketch); }
+.timeline-expand { color: var(--foreground-muted); }
+.timeline-switch { margin-left: auto; }
+.timeline-recalculate { margin-left: auto; }
+.timeline-switch:not([hidden]) + .timeline-recalculate { margin-left: 0; }
+.timeline-main { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; padding: 0 12px; }
+.timeline-expanded .timeline-main { grid-template-columns: 190px minmax(0, 1fr); padding: 0; border-top: 1px solid var(--border); }
+.timeline-viewport { display: grid; grid-template-rows: minmax(0, 1fr) 10px; min-height: 0; min-width: 0; }
+.timeline-track { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.timeline-track::-webkit-scrollbar { display: none; }
+.timeline-content { position: relative; min-width: 100%; }
+.timeline-expanded .timeline-content { background: repeating-linear-gradient(to bottom, transparent 0 35px, color-mix(in srgb, var(--border) 45%, transparent) 35px 36px); }
+.timeline ol { display: block; list-style: none; padding: 0; margin: 0; }
+.timeline li { position: absolute; width: 30px; height: 30px; }
+.timeline-feature { position: relative; width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 3px; background: var(--panel-background); border: 0; border-radius: 2px; }
+.timeline-feature > svg { width: 24px; height: 24px; }
+.timeline .timeline-feature.timeline-related { background: var(--selection-background); }
+.timeline .timeline-feature[data-diagnostic="warning"], .timeline .timeline-feature[data-diagnostic="missingReference"], .timeline .timeline-feature[data-diagnostic="stale"] { background: color-mix(in srgb, #ba8c39 15%, var(--panel-background)); }
+.timeline .timeline-feature[data-diagnostic="failed"] { background: color-mix(in srgb, var(--error) 14%, var(--panel-background)); }
+.timeline .timeline-feature[aria-pressed="true"] { background: var(--accent); }
+.timeline-feature.timeline-colored::after { content: ""; position: absolute; left: 3px; right: 3px; bottom: -3px; height: 2px; background: var(--feature-color); }
+.timeline-future .timeline-feature, .timeline-feature[data-diagnostic="blocked"] { opacity: .45; }
+.timeline-future .timeline-feature[data-diagnostic="failed"], .timeline-future .timeline-feature[data-diagnostic="missingReference"] { opacity: 1; }
+.timeline-diagnostic { position: absolute; top: 0; right: -2px; display: grid; place-items: center; width: 12px; height: 12px; background: var(--panel-background); border-radius: 2px; color: #79541c; }
+.timeline-feature .timeline-diagnostic svg { width: 12px; height: 12px; }
+.timeline-feature[data-diagnostic="failed"] .timeline-diagnostic { color: var(--error); }
+.timeline-boundary { position: absolute; z-index: 1; width: 6px; height: 34px; min-height: 34px; padding: 0; border: 0; background: transparent; border-radius: 0; }
+.timeline-boundary::after { content: ""; position: absolute; top: 8px; left: 2px; width: 1px; height: 18px; background: transparent; }
+.timeline-boundary:hover::after { background: var(--foreground-muted); }
+.timeline-boundary[aria-current="true"]::after { background: var(--selection-foreground); }
+.timeline-boundary[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 6px; width: 5px; height: 3px; background: var(--selection-foreground); border-radius: 1px; }
+.timeline-edges { position: absolute; inset: 0; pointer-events: none; }
+.timeline-edges path { fill: none; stroke: var(--foreground-muted); stroke-width: 1; }
+.timeline input.timeline-scrollbar { appearance: none; display: block; width: 100%; height: 8px; min-height: 8px; padding: 0; margin: 0 0 2px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--border) 45%, var(--panel-background)); }
+.timeline-scrollbar::-webkit-slider-thumb { appearance: none; width: var(--scroll-thumb, 32px); height: 6px; border: 0; border-radius: 3px; background: var(--field-border); }
+.timeline-scrollbar::-moz-range-thumb { width: var(--scroll-thumb, 32px); height: 6px; border: 0; border-radius: 3px; background: var(--field-border); }
+.timeline-scrollbar:disabled::-webkit-slider-thumb { background: transparent; }
+.timeline-scrollbar:disabled::-moz-range-thumb { background: transparent; }
+.timeline-scrollbar:focus-visible { box-shadow: 0 0 0 1px var(--accent-border); }
+.timeline-branches { min-width: 0; min-height: 0; height: calc(100% - 10px); overflow: auto; scrollbar-width: none; border-right: 1px solid var(--border); }
+.timeline-branches::-webkit-scrollbar { display: none; }
+.timeline-branch-row { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; min-height: 36px; padding: 4px 12px; text-align: left; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); border-radius: 0; background: transparent; font-size: 12px; }
+.timeline-branch-row[aria-pressed="true"] { background: var(--selection-background); }
+.timeline-branch-row[data-active="true"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--selection-foreground); }
+.timeline-branch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .branch-status { display: grid; place-items: center; flex: 0 0 14px; padding: 0; background: transparent; }
+.timeline .branch-status svg { width: 14px; height: 14px; }
+.timeline .branch-status[data-state="failed"] { color: var(--error); }
+.timeline .branch-status[data-state="stale"], .timeline .branch-status[data-state="needsRepair"] { color: #79541c; }
+.timeline-drop { background: var(--accent) !important; }
+.timeline-menu .timeline-danger { color: var(--error); }
+
 body.output-open {
   --output-height: clamp(100px, 17vh, 172px);
 }
@@ -991,32 +1034,32 @@ dialog::backdrop {
 .sketch-variants button { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 6px 4px; font-size: 12px; line-height: 16px; text-align: center; overflow-wrap: anywhere; }
 .sketch-variant-icon svg { width: 28px; height: 28px; flex-shrink: 0; }
 /* Imported SVG geometry retains standalone colors; these semantic roles follow the shared theme. */
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-fill { fill: var(--sketch); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-profile-stroke { stroke: var(--sketch); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-edge { stroke: var(--sketch-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-edge-fill { fill: var(--sketch-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-construction { stroke: var(--construction-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-construction-fill { fill: var(--construction-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-point { fill: var(--geometry-selected); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-selection-fill { fill: var(--selection); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-selection-stroke { stroke: var(--selection); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-selection-detail { fill: var(--highlight); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-selection-edge { stroke: var(--highlight); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-handle-fill { fill: var(--handle); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-handle-stroke { stroke: var(--handle); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-handle-detail { fill: var(--handle-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-handle-edge { stroke: var(--handle-edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-surface-fill { fill: var(--surface); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-surface-stroke { stroke: var(--surface); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-solid-edge-fill { fill: var(--edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-solid-edge { stroke: var(--edge); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-geometry-highlight { stroke: var(--geometry-highlight); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-foreground-fill { fill: var(--foreground); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-foreground { stroke: var(--foreground); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-preview-fill { fill: var(--preview); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-preview-stroke { stroke: var(--preview); }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-current-fill { fill: currentColor; }
-:is(.tools, .sketch-variants, .sketch-tool-heading, .timeline-feature, .graph-node) .icon-current-stroke { stroke: currentColor; }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-fill { fill: var(--sketch); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-profile-stroke { stroke: var(--sketch); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-edge { stroke: var(--sketch-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-edge-fill { fill: var(--sketch-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-construction { stroke: var(--construction-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-construction-fill { fill: var(--construction-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-point { fill: var(--geometry-selected); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-selection-fill { fill: var(--selection); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-selection-stroke { stroke: var(--selection); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-selection-detail { fill: var(--highlight); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-selection-edge { stroke: var(--highlight); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-handle-fill { fill: var(--handle); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-handle-stroke { stroke: var(--handle); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-handle-detail { fill: var(--handle-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-handle-edge { stroke: var(--handle-edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-surface-fill { fill: var(--surface); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-surface-stroke { stroke: var(--surface); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-solid-edge-fill { fill: var(--edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-solid-edge { stroke: var(--edge); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-geometry-highlight { stroke: var(--geometry-highlight); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-foreground-fill { fill: var(--foreground); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-foreground { stroke: var(--foreground); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-preview-fill { fill: var(--preview); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-preview-stroke { stroke: var(--preview); }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-current-fill { fill: currentColor; }
+:is(.tools, .sketch-variants, .sketch-tool-heading, .extrude-heading, .timeline-feature, .graph-node) .icon-current-stroke { stroke: currentColor; }
 .sketch-variants button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); }
 #tool-panel .sketch-fields .check { display: flex; justify-content: flex-start; gap: 6px; }
 #tool-panel .sketch-fields output { display: block; font-size: 12px; margin: 6px 0; overflow-wrap: anywhere; }
@@ -1109,29 +1152,16 @@ dialog::backdrop {
 .timeline-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 12px; }
 .timeline-menu button:hover, .timeline-menu button:focus-visible { background: var(--hover-background); }
 
-/* Timeline branch state is always expressed by text and a symbol, never color alone. */
-.timeline { flex-direction: column; align-items: stretch; gap: 0; }
-.timeline-main { display: flex; align-items: center; gap: 10px; min-width: 0; height: 38px; flex-shrink: 0; }
-.timeline-toolbar { height: 30px; display: flex; align-items: center; gap: 8px; overflow-x: auto; flex-shrink: 0; font-size: 12px; }
-.timeline-toolbar button { white-space: nowrap; padding: 2px 5px; }
-.timeline-toolbar select { min-height: 25px; max-width: 260px; font-size: 12px; border: 0; background: var(--panel-background); }
-.branch-status { white-space: nowrap; padding: 1px 7px; border-radius: 3px; background: var(--selection-background); }
 [data-state="stale"], [data-state="needsRepair"] { color: #79541c; background: #fff1d5; }
 [data-state="failed"] { color: var(--error); background: #fbe9e6; }
 [data-state="recalculating"] { color: var(--on-accent); background: var(--accent); }
-.timeline-feature.timeline-related { background: var(--selection-background); box-shadow: inset 0 -3px var(--selection-foreground); }
-.timeline-feature.timeline-colored { box-shadow: inset 0 -3px var(--feature-color); }
-.timeline-feature[data-diagnostic="failed"], .timeline-feature[data-diagnostic="missingReference"] { background: #fbe9e6; box-shadow: inset 0 -3px var(--error); }
-.timeline-feature[data-diagnostic="blocked"] { opacity: .55; background: #fff1d5; }
-.timeline-drop { background: var(--accent) !important; }
-.timeline-lanes { overflow: auto; min-height: 0; }
-.timeline-lane { display: flex; gap: 8px; align-items: center; min-width: max-content; height: 38px; border-top: 1px solid var(--border); }
-.timeline-lane-label { text-align: left; width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-.timeline-lane-icons { display: flex; }
-.timeline-lane-icons > span { width: 36px; padding-left: 6px; }
+
 .branch-notice { position: absolute; top: 8px; left: max(240px, 25%); right: 100px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 4px; box-shadow: 0 2px 8px #0002; font-size: 12px; }
 .branch-notice strong { flex-basis: 100%; font-size: 13px; }
 .branch-notice span { flex: 1 1 260px; }
+.branch-notice[data-state="stale"], .branch-notice[data-state="needsRepair"] { color: #79541c; background: color-mix(in srgb, #ba8c39 15%, var(--panel-background)); }
+.branch-notice[data-state="failed"] { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--panel-background)); }
+.branch-notice[data-state="recalculating"] { color: var(--foreground); background: var(--panel-background); }
 .branch-notice button { background: var(--panel-background); padding: 4px 8px; }
 main { position: relative; }
 .timeline-dialog { max-width: min(600px,90vw); max-height: 85vh; overflow: auto; }
@@ -1140,19 +1170,13 @@ main { position: relative; }
 .timeline-dialog label { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .timeline-dialog input { border: 1px solid var(--border); padding: 4px 8px; }
 .timeline-dialog .error { color: var(--error); }
+.timeline-dialog .actions { display: flex; gap: 8px; }
 #timeline-log { font-family: var(--mono-font-family); font-size: 12px; overflow: auto; }
 #timeline-log .entry { padding: 2px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #timeline-log button { font: inherit; text-align: left; padding: 0; user-select: text; }
 #timeline-log .log-branch { color: var(--foreground-muted); }
 #timeline-log .log-warning { color: #79541c; }
 #timeline-log .log-error { color: var(--error); }
-
-.timeline-expanded .timeline-main { gap: 8px; }
-.timeline-expanded .timeline-main > h2 { width: 240px; }
-.timeline-lane { min-width: 0; }
-.timeline-lane-label { flex: 0 0 240px; }
-.timeline-lane-icons { flex: 1; min-width: 0; overflow: hidden; }
-.timeline-lane-icons > span { flex: 0 0 36px; }
 
 #sketch-pattern-controls { display: grid; gap: 10px; min-width: 0; }
 #sketch-pattern-controls[hidden], #sketch-pattern-controls [hidden] { display: none; }

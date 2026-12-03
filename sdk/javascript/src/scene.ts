@@ -1,4 +1,4 @@
-import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges } from "./generated/protocol.js";
+import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
 import type { Transport } from "./transport.js";
@@ -34,7 +34,12 @@ export class Scene {
   constructor(private readonly transport: Transport, data: SceneData) {
     this.id = data.id;
     this.name = data.name;
-    this.construction = data.construction;
+    this.construction = {
+      ...data.construction,
+      list: async () => { const objects = await transport.request("scene.construction.list", {sceneId:this.id}); Object.assign(this.construction,objects); return objects; },
+      create: (definition: ConstructionDefinition, options: {preview?: boolean; editFeature?: string} = {}) => transport.request("scene.construction.create", {sceneId:this.id,definition,...options}),
+      resizePlane: (plane: PlaneRef, display: PlaneDisplay) => transport.request("scene.construction.resizePlane", {plane,display}),
+    };
     this.units = Object.freeze({ ...data.units });
     this.timeline = {
       list: () => transport.request("scene.timeline.list", { sceneId: this.id }),

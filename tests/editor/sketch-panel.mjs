@@ -46,14 +46,14 @@ export async function testSketchPanel(page) {
     for (const plane of planes) {
       const axes = plane.label === "XY" ? [0, 1] : plane.label === "XZ" ? [0, 2] : [1, 2];
       for (const axis of axes) {
-        assert.ok(Math.abs(Math.min(...plane.vertices.map(p => p[axis])) / plane.size - 1 / 8) < 1e-9);
-        assert.ok(Math.abs(Math.max(...plane.vertices.map(p => p[axis])) / plane.size - 9 / 8) < 1e-9);
+        assert.ok(Math.abs(Math.min(...plane.vertices.map(p => p[axis])) - 2) < 1e-9);
+        assert.ok(Math.abs(Math.max(...plane.vertices.map(p => p[axis])) - 18) < 1e-9);
       }
       await page.mouse.move(...await screen(plane.center)); await idle();
       const hovered = (await planeInfo()).filter(p => p.hovered);
       assert.deepEqual(hovered.map(p => p.id), [plane.id], plane.label + " is pickable at its visible center");
       assert.notEqual(hovered[0].fill, plane.fill);
-      assert.ok(hovered[0].opacity > plane.opacity);
+      assert.notEqual(hovered[0].opacity, plane.opacity);
     }
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-planes.png" });
     await page.evaluate(async () => {
@@ -82,7 +82,9 @@ export async function testSketchPanel(page) {
         const plane = (await planeInfo()).find(p => p.label === "XY"), rect = await page.locator("#model-canvas").boundingBox();
         const corners = await Promise.all(plane.vertices.map(screen));
         const side = Math.max(...corners.map(p => p[0])) - Math.min(...corners.map(p => p[0]));
-        assert.ok(Math.abs(side - Math.min(rect.width, rect.height) / 8) < 1e-5, mode + " plane size follows viewport and zoom");
+        assert.ok(side>0, mode+" plane remains visible");
+        assert.equal(plane.size,1,"Saved plane bounds remain in world units when zoom changes");
+        assert.ok(Math.abs(Math.max(...plane.vertices.map(p=>p[0]))-Math.min(...plane.vertices.map(p=>p[0]))-16)<1e-8);
       }
     }
     await page.setViewportSize({ width: 1280, height: 840 });

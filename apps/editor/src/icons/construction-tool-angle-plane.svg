@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Plane at angle</title>
+<path class="icon-solid-edge" stroke="#62727c" d="m4 23 14 3 10-7-14-3Z"/>
+<path class="icon-fill" fill="#dceaf2" d="m4 23 2-15 14-4-2 22Z" stroke-dasharray=".5 2.5"/>
+<path class="icon-handle-edge" stroke="#815a36" d="M24 15a9 9 0 0 0-5-7m1 4-1-4 4 1"/>
+</svg>

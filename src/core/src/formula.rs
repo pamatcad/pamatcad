@@ -12,6 +12,10 @@ fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
 }
 
+impl From<crate::protocol::ScalarUnit> for FormulaUnit {
+    fn from(unit: crate::protocol::ScalarUnit) -> Self { Self::Scalar(unit) }
+}
+
 impl From<LengthUnit> for FormulaUnit {
     fn from(unit: LengthUnit) -> Self {
         Self::Length(unit)

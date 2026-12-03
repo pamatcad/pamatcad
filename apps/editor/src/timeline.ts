@@ -3,7 +3,12 @@ import sketchIcon from "./icons/sketch.svg?raw";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import branchIcon from "./icons/branch.svg?raw";
 import revolveIcon from "./icons/revolve.svg?raw";
-export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, branch: branchIcon };
+import constructionAxisIcon from "./icons/construction-axis.svg?raw";
+import constructionPointIcon from "./icons/construction-point.svg?raw";
+import constructionIcon from "./icons/construction-plane.svg?raw";
+import warningIcon from "./icons/warning.svg?raw";
+import errorIcon from "./icons/error.svg?raw";
+export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     seek(after: number): void;
@@ -22,68 +27,144 @@ type Actions = {
 export function initTimeline(actions: Actions) {
     const root = document.querySelector<HTMLElement>(".timeline")!;
     const list = document.querySelector<HTMLOListElement>("#features")!;
-    const title = root.querySelector("h2")!;
-    const toolbar = document.createElement("div");
-    toolbar.className = "timeline-toolbar";
-    const row = document.createElement("div");
-    row.className = "timeline-main";
-    const track = document.createElement("div");
-    track.className = "timeline-track";
-    const lanes = document.createElement("div");
-    lanes.className = "timeline-lanes";
-    const makeButton = (label: string, tooltip = label) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.dataset.tooltip = tooltip; return b; };
-    const chooser = document.createElement("select");
-    chooser.setAttribute("aria-label", "Active branch");
-    const badge = document.createElement("span");
-    badge.className = "branch-status";
-    badge.setAttribute("role", "status");
-    const expand = makeButton("Expand branches");
-    expand.setAttribute("aria-expanded", "false");
-    const create = makeButton("Branch from cursor");
-    const recalculate = makeButton("Recalculate");
-    const all = makeButton("Recalculate all");
-    const related = makeButton("Related features", "Highlight features related to the selected body, sketch, or timeline entry");
-    related.onclick = () => actions.related();
-    const clear = makeButton("Clear highlights");
-    clear.onclick = actions.clearRelated;
-    const state = document.createElement("span");
-    state.className = "timeline-position";
-    title.append(state);
-    const end = document.createElement("button");
-    const head = makeButton("Go to end");
-    head.className = "timeline-head";
-    root.replaceChildren(toolbar, row, lanes);
-    row.append(title, track, head);
-    track.append(list, end);
-    toolbar.append(chooser, badge, recalculate, all, create, expand, related, clear);
-    const notice = document.createElement("div");
-    notice.className = "branch-notice";
-    notice.hidden = true;
-    notice.setAttribute("role", "status");
-    document.querySelector("main")!.append(notice);
-    const menu = document.createElement("div");
-    menu.className = "timeline-menu";
-    menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Timeline feature actions");
-    menu.hidden = true;
-    document.body.append(menu);
-    const scroll = new Map<string, number>(), expanded = new Set<string>();
+    const makeButton = (text: string, tooltip = text) => {
+        const button = document.createElement("button");
+        button.type = "button"; button.textContent = text; button.dataset.tooltip = tooltip;
+        return button;
+    };
+    const toolbar = document.createElement("div"); toolbar.className = "timeline-toolbar";
+    const current = makeButton(""); current.className = "timeline-current-branch";
+    const expand = makeButton("Show all"); expand.className = "timeline-expand";
+    const switchBranch = makeButton("Switch branch"); switchBranch.className = "timeline-switch";
+    const all = makeButton("Recalculate all"); all.className = "timeline-recalculate";
+    toolbar.append(current, expand, switchBranch, all);
+    const row = document.createElement("div"); row.className = "timeline-main";
+    const branchList = document.createElement("div"); branchList.className = "timeline-branches";
+    branchList.setAttribute("aria-label", "All branches");
+    const viewport = document.createElement("div"); viewport.className = "timeline-viewport";
+    const track = document.createElement("div"); track.className = "timeline-track";
+    const content = document.createElement("div"); content.className = "timeline-content";
+    const edges = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    edges.classList.add("timeline-edges"); edges.setAttribute("aria-hidden", "true");
+    const boundaries = document.createElement("div"); boundaries.className = "timeline-boundaries";
+    content.append(edges, list, boundaries); track.append(content);
+    const scrollbar = document.createElement("input");
+    scrollbar.type = "range"; scrollbar.min = "0"; scrollbar.step = "1";
+    scrollbar.className = "timeline-scrollbar"; scrollbar.setAttribute("aria-label", "Scroll timeline history");
+    viewport.append(track, scrollbar); row.append(branchList, viewport); root.replaceChildren(toolbar, row);
+    const notice = document.createElement("div"); notice.className = "branch-notice";
+    notice.hidden = true; notice.setAttribute("role", "status"); document.querySelector("main")!.append(notice);
+    const menu = document.createElement("div"); menu.className = "timeline-menu";
+    menu.setAttribute("role", "menu"); menu.hidden = true; document.body.append(menu);
+    const scroll = new Map<string, { left: number; top: number }>(), expanded = new Set<string>();
+    const cells = new Map<string, HTMLLIElement>(), cursors = new Map<number, HTMLButtonElement>(), rows = new Map<string, HTMLButtonElement>();
+    type DisplayNode = { entry: TimelineEntry; branch?: BranchInfo; column: number; lane: number; number: number };
     let documentId = "", status: TimelineStatus | undefined, entries: TimelineEntry[] = [], selected: string | undefined, disabled = true, highlights: string[] = [];
-    let menuFeature: string | undefined, dragging: string | undefined, computing: string[] = [];
-    let restoreFocus: {
-        after?: string;
-        feature?: string;
-    } | undefined;
-    const label = (id: string) => status?.metadata[id]?.name ?? entries.find(e => e.id === id)?.type.concat(" · ", id) ?? id;
-    const closeMenu = (focus = false) => { const id = menuFeature; menu.hidden = true; menuFeature = undefined; if (focus)
-        [...list.querySelectorAll<HTMLButtonElement>(".timeline-feature")].find(b => b.dataset.feature === id)?.focus(); };
-    document.addEventListener("pointerdown", event => { if (!menu.contains(event.target as Node))
-        closeMenu(); });
+    let inspected: string | undefined, menuFeature: string | undefined, menuBranch: string | undefined, dragging: string | undefined, computing: string[] = [];
+    let ordered: BranchInfo[] = [], nodes = new Map<string, DisplayNode>(), shown = new Map<string, DisplayNode>(), laneNodes: DisplayNode[][] = [];
+    let activeIndices = new Map<string, number>(), diagnostics = new Map<string, { kind: string; message: string }[]>(), changed = new Set<string>();
+    let columns = 0, scrollFrame = 0, restoreFocus: { after?: string; feature?: string; branch?: string } | undefined;
+    let layoutEntries: TimelineEntry[] | undefined, layoutStatus: TimelineStatus | undefined, layoutExpanded: boolean | undefined;
+    const cellWidth = 36, laneHeight = 36;
+    const isExpanded = () => expanded.has(documentId);
+    const locked = () => disabled || computing.length > 0;
+    const scrollKey = () => `${documentId}/${isExpanded() ? "all" : status?.branch ?? ""}`;
+    const branchState = (branch: BranchInfo) => computing.includes(branch.id) ? "Recalculating" : branchLabels[branch.state].slice(2);
+    const label = (id: string) => status?.metadata[id]?.name ?? status?.branches.find(b => b.id === id)?.name ?? nodes.get(id)?.entry.type.concat(" · ", id) ?? id;
+    const syncChildren = (parent: Element, children: Element[]) => {
+        let next = parent.firstElementChild;
+        for (const child of children) {
+            if (child === next) next = next.nextElementSibling;
+            else parent.insertBefore(child, next);
+        }
+        while (next) { const remove = next; next = next.nextElementSibling; remove.remove(); }
+    };
+    const closeMenu = (focus = false) => {
+        menu.hidden = true;
+        if (focus) (menuBranch ? rows.get(menuBranch) ?? current : menuFeature ? cells.get(menuFeature)?.querySelector<HTMLButtonElement>("button") : current)?.focus({ preventScroll: true });
+        menuFeature = menuBranch = undefined;
+    };
+    document.addEventListener("pointerdown", event => { if (!menu.contains(event.target as Node)) closeMenu(); });
     window.addEventListener("resize", () => closeMenu());
-    menu.onkeydown = event => { event.stopPropagation(); if (event.key === "Escape" || event.key === "Tab") {
-        event.preventDefault();
-        closeMenu(true);
-    } };
+    menu.onkeydown = event => {
+        event.stopPropagation();
+        if (event.key === "Escape") { event.preventDefault(); closeMenu(true); }
+        else if (event.key === "Tab") closeMenu();
+        else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+        }
+    };
+    function layout() {
+        ordered = []; nodes = new Map();
+        const pending = new Map((status?.branches ?? []).map(branch => [branch.id, branch]));
+        const visit = (branch: BranchInfo) => {
+            if (!pending.delete(branch.id)) return;
+            ordered.push(branch);
+            for (const child of status?.branches ?? []) if (child.parent === branch.id) visit(child);
+        };
+        for (const branch of status?.branches ?? []) if (!branch.parent || !pending.has(branch.parent)) visit(branch);
+        for (const branch of pending.values()) visit(branch);
+        const outgoing = new Map<string, Set<string>>(), incoming = new Map<string, number>();
+        const edge = (from: string | undefined, to: string | undefined) => {
+            if (!from || !to || from === to || outgoing.get(from)?.has(to)) return;
+            if (!outgoing.has(from)) outgoing.set(from, new Set());
+            outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
+        };
+        for (const [lane, branch] of ordered.entries()) {
+            const counts = { sketch: 0, extrude: 0, revolve: 0, branch: 0, construction: 0 };
+            for (const [index, entry] of branch.entries.entries()) {
+                const number = ++counts[entry.type];
+                if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
+                edge(branch.entries[index - 1]?.id, entry.id);
+            }
+        }
+        // Branch commands occupy their own display columns at the fork. These
+        // columns do not change the engine's feature order or cursor boundaries.
+        for (const parent of ordered) {
+            const forks = new Map<string | null, BranchInfo[]>();
+            for (const child of ordered.filter(branch => branch.parent === parent.id)) {
+                const group = forks.get(child.fork) ?? []; group.push(child); forks.set(child.fork, group);
+                const marker = nodes.get(child.id);
+                if (marker) marker.lane = ordered.indexOf(parent);
+            }
+            for (const [fork, children] of forks) {
+                for (let i = 1; i < children.length; i++) edge(children[i - 1].id, children[i].id);
+                const index = fork === null ? -1 : parent.entries.findIndex(entry => entry.id === fork);
+                edge(children.at(-1)?.id, parent.entries[index + 1]?.id);
+            }
+        }
+        const queue = [...nodes.keys()].filter(id => !incoming.get(id));
+        for (let index = 0; index < queue.length; index++) {
+            const node = nodes.get(queue[index])!;
+            for (const id of outgoing.get(node.entry.id) ?? []) {
+                const next = nodes.get(id); if (!next) continue;
+                next.column = Math.max(next.column, node.column + 1);
+                incoming.set(id, incoming.get(id)! - 1);
+                if (!incoming.get(id)) queue.push(id);
+            }
+        }
+        activeIndices = new Map(entries.map((entry, index) => [entry.id, index]));
+        shown = new Map(); laneNodes = Array.from({ length: isExpanded() ? ordered.length : 1 }, () => []);
+        const visible = [...nodes.values()].filter(node => isExpanded() || activeIndices.has(node.entry.id) || node.entry.type === "branch" && ordered.find(branch => branch.id === node.entry.id)?.parent === status?.branch);
+        visible.sort((a, b) => a.column - b.column || a.lane - b.lane);
+        visible.forEach((source, index) => {
+            const node = isExpanded() ? source : { ...source, column: index, lane: 0 };
+            shown.set(node.entry.id, node); laneNodes[node.lane]?.push(node);
+        });
+        columns = isExpanded() ? visible.reduce((count, node) => Math.max(count, node.column + 1), 0) : visible.length;
+        diagnostics = new Map(); changed = new Set();
+        for (const branch of ordered.filter(branch => isExpanded() || branch.id === status?.branch)) {
+            for (const diagnostic of branch.diagnostics) {
+                const found = diagnostics.get(diagnostic.feature) ?? [];
+                found.push({ kind: diagnostic.kind, message: `${isExpanded() ? branch.name + ": " : ""}${diagnostic.message}` });
+                diagnostics.set(diagnostic.feature, found);
+            }
+            if (branch.state === "stale") for (const id of branch.changed) changed.add(id);
+        }
+    }
     function dialog(title: string, build: (body: HTMLElement) => (() => Promise<unknown>) | undefined, action = "Apply") {
         const d = document.createElement("dialog");
         d.className = "timeline-dialog";
@@ -134,6 +215,28 @@ export function initTimeline(actions: Actions) {
     async function mutation(id: string, action: TimelineAction) {
         try {
             const impact = await actions.inspect(id, action);
+            const branch = action.type === "delete" ? status?.branches.find(branch => branch.id === id) : undefined;
+            if (branch) {
+                const removed = new Set(impact.branches.map(affected => affected.branch));
+                let fallback = status?.branches.find(candidate => candidate.id === status?.branch);
+                while (fallback && removed.has(fallback.id)) fallback = status?.branches.find(candidate => candidate.id === fallback!.parent);
+                const switching = !!status && removed.has(status.branch);
+                dialog("Delete branch subtree", body => {
+                    const summary = document.createElement("p");
+                    summary.textContent = `Delete ${branch.name} and its entire subtree? Shared history in surviving branches is kept.`;
+                    const branches = document.createElement("ul");
+                    for (const affected of impact.branches) {
+                        const item = document.createElement("li");
+                        item.textContent = (status?.branches.find(branch => branch.id === affected.branch)?.name ?? affected.branch) + (affected.branch === status?.branch ? " · active" : "");
+                        branches.append(item);
+                    }
+                    body.append(summary, branches);
+                    if (switching) { const note = document.createElement("p"); note.textContent = `Switch to ${fallback?.name ?? "the surviving parent"} before deleting.`; body.append(note); }
+                    for (const conflict of impact.conflicts) { const error = document.createElement("p"); error.textContent = conflict; body.append(error); }
+                    return impact.allowed ? () => actions.apply(id, action, impact.revision) : undefined;
+                }, switching ? "Switch and delete" : "Delete subtree");
+                return;
+            }
             dialog(action.type === "delete" ? "Delete feature and dependents" : "Move feature", body => {
                 const summary = document.createElement("p");
                 summary.textContent = impact.allowed ? (action.type === "delete" ? "The following features will be removed. This affects every listed branch." : "This move affects the following branches. Dependencies have been checked.") : "This move is blocked by dependencies:";
@@ -200,210 +303,321 @@ export function initTimeline(actions: Actions) {
             render();
         }
     }
-    function openMenu(id: string, x: number, y: number) {
-        actions.select(id);
-        menuFeature = id;
-        menu.replaceChildren();
-        const item = (text: string, action: () => void) => { const b = makeButton(text); b.setAttribute("role", "menuitem"); b.onclick = () => { closeMenu(true); action(); }; menu.append(b); };
-        const entry = entries.find(e => e.id === id);
-        if (entry?.type !== "branch")
-            item("Edit", () => actions.edit(id));
-        item("Branch after this feature", () => createAt(id));
-        item("Name and color…", () => metadata(id));
-        item("Highlight related features", () => actions.related(id));
-        item("Replay after this feature", () => { void actions.replay(id).catch(error => dialog("Replay", body => { body.textContent = String(error); return undefined; })); });
-        item("Delete…", () => { void mutation(id, { type: "delete" }); });
-        menu.hidden = false;
+    async function activate(id: string) {
+        if (locked() || id === status?.branch) return;
+        try { await actions.activate(id); }
+        catch (error) { dialog("Switch branch", body => { body.textContent = String(error); return undefined; }); }
+    }
+    function inspectBranch(id: string) {
+        inspected = id; renderHeader(); renderBranchList(); paint();
+    }
+    function showMenu(title: string, x: number, y: number) {
+        menu.setAttribute("aria-label", title); menu.hidden = false;
         menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
         menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-        menu.querySelector("button")?.focus();
+        menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }
+    function menuItem(text: string, run: () => void, unavailable = false) {
+        const button = makeButton(text); button.setAttribute("role", "menuitem"); button.disabled = unavailable;
+        button.onclick = () => { closeMenu(true); run(); }; menu.append(button); return button;
+    }
+    function openBranchMenu(id: string, x: number, y: number) {
+        const branch = ordered.find(branch => branch.id === id); if (!branch || locked()) return;
+        inspectBranch(id); menuBranch = id; menuFeature = undefined; menu.replaceChildren();
+        menuItem(id === status?.branch ? "Current branch" : "Switch branch", () => { void activate(id); }, id === status?.branch);
+        if (id === status?.branch) {
+            menuItem("Go to end", () => actions.seek(status!.head), status?.cursor === status?.head);
+            menuItem("Branch from here…", () => createAt(entries[(status?.cursor ?? 0) - 1]?.id ?? null), branch.state !== "upToDate");
+        }
+        menuItem("Recalculate branch", () => { void recalc([id]); });
+        const remove = menuItem("Delete branch…", () => { void mutation(id, { type: "delete" }); }, !branch.parent);
+        remove.className = "timeline-danger";
+        if (!branch.parent) remove.dataset.tooltip = "The document root branch cannot be deleted";
+        showMenu("Branch actions", x, y);
+    }
+    function openMenu(id: string | undefined, x: number, y: number) {
+        if (locked()) return;
+        const node = id ? shown.get(id) : undefined;
+        if (node?.entry.type === "branch") { openBranchMenu(id!, x, y); return; }
+        if (id) actions.select(id);
+        menuFeature = id; menuBranch = undefined; menu.replaceChildren();
+        const active = id === undefined || activeIndices.has(id);
+        if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
+        if (id) {
+            menuItem("Edit", () => actions.edit(id), !active);
+            menuItem("View after feature", () => actions.seek(activeIndices.get(id)! + 1), !active);
+        }
+        menuItem("Go to end", () => actions.seek(status?.head ?? 0), status?.cursor === status?.head);
+        menuItem("Branch from here…", () => createAt(id ?? entries[(status?.cursor ?? 0) - 1]?.id ?? null), !active || ordered.find(branch => branch.id === status?.branch)?.state !== "upToDate");
+        if (id) menuItem("Name and color…", () => metadata(id));
+        menuItem(id ? "Highlight related features" : "Related features", () => actions.related(id), !active);
+        if (highlights.length) menuItem("Clear highlights", actions.clearRelated);
+        if (id) {
+            menuItem("Replay after this feature", () => { void actions.replay(id).catch(error => dialog("Replay", body => { body.textContent = String(error); return undefined; })); }, !active);
+            menuItem("Delete…", () => { void mutation(id, { type: "delete" }); }).className = "timeline-danger";
+        }
+        showMenu("Timeline feature actions", x, y);
     }
     function drop(target: HTMLElement, before: string | null) {
-        target.ondragover = event => { if (!disabled && dragging) {
-            event.preventDefault();
-            target.classList.add("timeline-drop");
-        } };
+        target.ondragover = event => { if (!locked() && dragging) { event.preventDefault(); target.classList.add("timeline-drop"); } };
         target.ondragleave = () => target.classList.remove("timeline-drop");
-        target.ondrop = event => { event.preventDefault(); target.classList.remove("timeline-drop"); const id = dragging; dragging = undefined; if (id && id !== before && !disabled)
-            void mutation(id, { type: "move", before }); };
+        target.ondrop = event => {
+            event.preventDefault(); target.classList.remove("timeline-drop");
+            const id = dragging; dragging = undefined;
+            if (id && id !== before && !locked()) void mutation(id, { type: "move", before });
+        };
     }
-    function boundary(button: HTMLButtonElement, after: number) {
-        button.type = "button";
-        button.className = "timeline-boundary";
-        button.dataset.after = String(after);
-        button.dataset.tooltip = after === 0 ? "Show empty scene" : `Show state after feature ${after}`;
+    function boundary(after: number) {
+        let button = cursors.get(after);
+        if (!button) { button = makeButton(""); cursors.set(after, button); }
+        button.className = "timeline-boundary"; button.dataset.after = String(after);
+        button.dataset.tooltip = after === 0 ? "Show empty scene" : `Show state after ${label(entries[after - 1]?.id ?? "")}`;
         button.setAttribute("aria-label", button.dataset.tooltip);
         button.setAttribute("aria-current", String(status?.cursor === after));
         button.tabIndex = status?.cursor === after ? 0 : -1;
-        button.disabled = disabled;
-        button.onclick = () => actions.seek(after);
+        button.disabled = locked(); button.onclick = () => actions.seek(after);
+        if (after === entries.length) drop(button, null);
+        return button;
     }
-    function iconButton(entry: TimelineEntry, branch: BranchInfo | undefined, index: number, active: boolean) {
-        const b = makeButton("");
-        b.className = "timeline-feature";
-        b.dataset.feature = entry.id;
-        b.innerHTML = featureIcons[entry.type];
-        b.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
-        b.querySelector("svg")?.removeAttribute("aria-labelledby");
-        b.querySelector("svg")?.setAttribute("aria-hidden", "true");
-        const base = entry.type === "branch" ? (status?.branches.find(br => br.id === entry.id)?.name ?? "Branch") : `${entry.type === "sketch" ? "Sketch" : entry.type === "revolve" ? "Revolve" : "Extrude"} ${index}`;
+    function iconButton(node: DisplayNode, existing?: HTMLButtonElement) {
+        const { entry, number } = node, button = existing ?? makeButton("");
+        button.className = "timeline-feature"; button.dataset.feature = entry.id;
+        const iconKey = entry.type === "construction" ? entry.kind : entry.type;
+        if (button.dataset.icon !== iconKey) {
+            button.innerHTML = entry.type === "construction" ? { plane: constructionIcon, axis: constructionAxisIcon, point: constructionPointIcon }[entry.kind] : featureIcons[entry.type];
+            button.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+            button.querySelector("svg")?.removeAttribute("aria-labelledby");
+            button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
+        }
+        const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${entry.type[0].toUpperCase() + entry.type.slice(1)} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
-        b.dataset.tooltip = `${name} · ${entry.id}${active ? " · Right-click for actions" : " · Activate branch to edit"}`;
-        b.setAttribute("aria-label", `${name} timeline feature`);
-        b.setAttribute("aria-pressed", String(entry.id === selected));
-        b.disabled = disabled;
+        const issues = diagnostics.get(entry.id) ?? [];
+        const diagnostic = issues.find(issue => issue.kind === "failed") ?? issues.find(issue => issue.kind !== "blocked") ?? issues[0];
+        const kind = diagnostic?.kind ?? (changed.has(entry.id) ? "stale" : "");
+        button.dataset.diagnostic = kind;
+        const messages = [...new Set(issues.map(issue => issue.message))];
+        if (kind === "stale") messages.push("Changed upstream; needs recalculation");
+        button.dataset.tooltip = [name, ...messages, "Right-click for actions"].join(" · ");
+        button.setAttribute("aria-label", [name + " timeline feature", ...messages].join(" · "));
+        button.setAttribute("aria-pressed", String(entry.id === selected));
+        button.disabled = locked();
         const color = status?.metadata[entry.id]?.color;
-        if (color)
-            b.style.setProperty("--feature-color", color);
-        b.classList.toggle("timeline-colored", !!color);
-        b.classList.toggle("timeline-related", highlights.includes(entry.id));
-        const diagnostic = branch?.diagnostics.find(d => d.feature === entry.id);
-        if (diagnostic) {
-            b.dataset.diagnostic = diagnostic.kind;
-            b.dataset.tooltip += ` · ${diagnostic.message}`;
+        if (color) button.style.setProperty("--feature-color", color); else button.style.removeProperty("--feature-color");
+        button.classList.toggle("timeline-colored", !!color);
+        button.classList.toggle("timeline-related", highlights.includes(entry.id));
+        let badge = button.querySelector<HTMLElement>(".timeline-diagnostic");
+        if (kind) {
+            if (!badge) { badge = document.createElement("span"); badge.className = "timeline-diagnostic"; badge.setAttribute("aria-hidden", "true"); button.append(badge); }
+            if (badge.dataset.kind !== kind) { badge.innerHTML = kind === "failed" ? errorIcon : warningIcon; badge.dataset.kind = kind; }
+        } else badge?.remove();
+        const active = activeIndices.has(entry.id);
+        button.onclick = () => { inspected = active ? status?.branch : entry.type === "branch" ? entry.id : node.branch?.id; actions.select(entry.id); };
+        button.oncontextmenu = event => { event.preventDefault(); openMenu(entry.id, event.clientX, event.clientY); };
+        button.onkeydown = event => { if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) { event.preventDefault(); const rect = button.getBoundingClientRect(); openMenu(entry.id, rect.left, rect.top); } };
+        button.ondblclick = () => { if (!locked() && active && entry.type === "sketch") actions.edit(entry.id); };
+        button.draggable = active && !locked();
+        button.ondragstart = event => { dragging = entry.id; event.dataTransfer?.setData("text/plain", entry.id); };
+        button.ondragend = () => { dragging = undefined; };
+        if (active) drop(button, entry.id);
+        else button.ondragover = button.ondragleave = button.ondrop = null;
+        return button;
+    }
+    function renderHeader() {
+        const branch = ordered.find(branch => branch.id === status?.branch), pending = computing.length > 0;
+        current.replaceChildren();
+        const glyph = document.createElement("span"); glyph.innerHTML = branchIcon; glyph.setAttribute("aria-hidden", "true");
+        const name = document.createElement("span"); name.textContent = branch?.name ?? "Main";
+        current.append(glyph, name); current.dataset.branch = branch?.id ?? "";
+        current.dataset.tooltip = branch ? `${branch.name} · ${branchState(branch)} · Branch actions` : "Active branch";
+        current.setAttribute("aria-label", current.dataset.tooltip);
+        const badge = document.createElement("span"); badge.className = "branch-status";
+        badge.dataset.state = pending ? "recalculating" : branch?.state ?? "upToDate";
+        badge.setAttribute("role", "status"); badge.setAttribute("aria-label", branch ? branchState(branch) : "No document");
+        if (branch && branch.state !== "upToDate") { badge.innerHTML = branch.state === "failed" ? errorIcon : warningIcon; current.append(badge); }
+        current.disabled = locked();
+        expand.textContent = isExpanded() ? "Show active" : "Show all";
+        expand.setAttribute("aria-expanded", String(isExpanded())); expand.disabled = !status;
+        const target = ordered.find(branch => branch.id === inspected);
+        switchBranch.hidden = !isExpanded() || !target || target.id === status?.branch;
+        switchBranch.dataset.tooltip = `Switch to ${target?.name ?? "branch"}`; switchBranch.disabled = locked();
+        all.textContent = pending ? "Recalculating…" : "Recalculate all"; all.disabled = locked() || !status;
+    }
+    function renderBranchList() {
+        const children = ordered.map(branch => {
+            let button = rows.get(branch.id);
+            if (!button) {
+                button = makeButton(""); button.className = "timeline-branch-row"; button.dataset.branch = branch.id;
+                const glyph = document.createElement("span"); glyph.className = "timeline-branch-icon"; glyph.innerHTML = branchIcon; glyph.setAttribute("aria-hidden", "true");
+                const name = document.createElement("span"); name.className = "timeline-branch-name";
+                const badge = document.createElement("span"); badge.className = "branch-status";
+                button.append(glyph, name, badge); rows.set(branch.id, button);
+                button.onclick = () => inspectBranch(branch.id); button.ondblclick = () => { void activate(branch.id); };
+                button.oncontextmenu = event => { event.preventDefault(); openBranchMenu(branch.id, event.clientX, event.clientY); };
+                button.onkeydown = event => {
+                    if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) { event.preventDefault(); const rect = button!.getBoundingClientRect(); openBranchMenu(branch.id, rect.left, rect.top); }
+                    else if (event.key === "Enter") { event.preventDefault(); void activate(branch.id); }
+                };
+            }
+            button.querySelector(".timeline-branch-name")!.textContent = branch.name;
+            const badge = button.querySelector<HTMLElement>(".branch-status")!;
+            badge.dataset.state = computing.includes(branch.id) ? "recalculating" : branch.state;
+            badge.hidden = branch.state === "upToDate" && !computing.includes(branch.id);
+            badge.innerHTML = computing.includes(branch.id) ? "↻" : branch.state === "failed" ? errorIcon : warningIcon;
+            badge.setAttribute("aria-label", branchState(branch));
+            button.dataset.tooltip = `${branch.name} · ${branchState(branch)} · Double-click to switch; right-click for actions`;
+            button.setAttribute("aria-label", `${branch.name} · ${branchState(branch)}`);
+            button.setAttribute("aria-pressed", String(inspected === branch.id));
+            button.dataset.active = String(status?.branch === branch.id); button.disabled = locked();
+            return button;
+        });
+        syncChildren(branchList, children);
+        for (const id of rows.keys()) if (!ordered.some(branch => branch.id === id)) rows.delete(id);
+    }
+    function renderNotice() {
+        const branch = ordered.find(branch => branch.id === status?.branch), pending = computing.includes(status?.branch ?? "");
+        notice.hidden = !branch || branch.state === "upToDate" && !pending;
+        notice.dataset.state = pending ? "recalculating" : branch?.state; notice.replaceChildren();
+        if (!notice.hidden && branch) {
+            const strong = document.createElement("strong"); strong.textContent = `${branch.name} · ${branchState(branch)}`;
+            const detail = document.createElement("span");
+            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Showing an older result. Shared features changed; recalculate before adding geometry." : branch.state === "failed" ? "Recalculation failed. Showing the last successful result; edit the marked feature to repair it." : "Some references are unavailable. Cached geometry is shown; edit the marked feature to repair its references.";
+            notice.append(strong, detail);
         }
-        b.onclick = () => { if (active)
-            actions.select(entry.id);
-        else if (branch)
-            void actions.activate(branch.id).catch(() => { }); };
-        if (active) {
-            b.oncontextmenu = event => { event.preventDefault(); if (!disabled)
-                openMenu(entry.id, event.clientX, event.clientY); };
-            b.onkeydown = event => { if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) {
-                event.preventDefault();
-                const r = b.getBoundingClientRect();
-                if (!disabled)
-                    openMenu(entry.id, r.left, r.top);
-            } };
-            b.ondblclick = () => { if (!disabled && entry.type === "sketch")
-                actions.edit(entry.id); };
-            b.draggable = !disabled;
-            b.ondragstart = event => { dragging = entry.id; event.dataTransfer?.setData("text/plain", entry.id); };
-            b.ondragend = () => { dragging = undefined; };
-            drop(b, entry.id);
+    }
+    function position(after: number) {
+        const node = shown.get(entries[Math.max(0, after - 1)]?.id);
+        return { left: ((node?.column ?? 0) + (after > 0 ? 1 : 0)) * cellWidth, top: isExpanded() ? (node?.lane ?? 0) * laneHeight : 0 };
+    }
+    function reveal(after: number) {
+        const point = position(after);
+        if (point.left < track.scrollLeft) track.scrollLeft = point.left;
+        else if (point.left + 6 > track.scrollLeft + track.clientWidth) track.scrollLeft = point.left + 6 - track.clientWidth;
+        if (point.top < track.scrollTop) track.scrollTop = point.top;
+        else if (point.top + laneHeight > track.scrollTop + track.clientHeight) track.scrollTop = point.top + laneHeight - track.clientHeight;
+    }
+    function paint() {
+        const first = Math.max(0, Math.floor(track.scrollLeft / cellWidth) - 2), last = Math.ceil((track.scrollLeft + track.clientWidth) / cellWidth) + 2;
+        const firstRow = isExpanded() ? Math.max(0, Math.floor(track.scrollTop / laneHeight) - 1) : 0;
+        const lastRow = isExpanded() ? Math.ceil((track.scrollTop + track.clientHeight) / laneHeight) + 1 : 1;
+        const visible: DisplayNode[] = [];
+        for (const lane of laneNodes.slice(firstRow, lastRow)) {
+            let low = 0, high = lane.length;
+            while (low < high) { const mid = (low + high) >>> 1; if (lane[mid].column < first) low = mid + 1; else high = mid; }
+            for (let i = low; i < lane.length && lane[i].column <= last; i++) visible.push(lane[i]);
         }
-        return b;
+        const children = visible.map(node => {
+            let li = cells.get(node.entry.id);
+            if (!li) { li = document.createElement("li"); li.dataset.feature = node.entry.id; cells.set(node.entry.id, li); }
+            const button = iconButton(node, li.querySelector<HTMLButtonElement>(".timeline-feature") ?? undefined);
+            if (!button.parentElement) li.append(button);
+            li.style.left = `${node.column * cellWidth + 6}px`; li.style.top = `${isExpanded() ? node.lane * laneHeight + 2 : 0}px`;
+            li.dataset.lane = String(node.lane);
+            li.classList.toggle("timeline-future", activeIndices.has(node.entry.id) && activeIndices.get(node.entry.id)! >= (status?.cursor ?? entries.length));
+            return li;
+        });
+        syncChildren(list, children);
+        const live = new Set(visible.map(node => node.entry.id));
+        for (const id of cells.keys()) if (!live.has(id)) cells.delete(id);
+        const points: HTMLButtonElement[] = [], afters = new Set<number>();
+        // Only visible active-path boundaries are interactive, even where an
+        // inherited feature is drawn in a parent's lane.
+        for (const node of visible) { const index = activeIndices.get(node.entry.id); if (index !== undefined) { afters.add(index); afters.add(index + 1); } }
+        if (!entries.length) afters.add(0);
+        for (const after of afters) {
+            const point = position(after);
+            if (point.left < track.scrollLeft - cellWidth * 2 || point.left > track.scrollLeft + track.clientWidth + cellWidth * 2) continue;
+            const button = boundary(after); button.style.left = `${point.left}px`; button.style.top = `${point.top}px`; points.push(button);
+        }
+        syncChildren(boundaries, points);
+        for (const after of cursors.keys()) if (!afters.has(after)) cursors.delete(after);
+        edges.replaceChildren();
+        if (isExpanded()) for (const branch of ordered) {
+            if (!branch.parent) continue;
+            const marker = shown.get(branch.id); if (!marker || marker.column < first - 1 || marker.column > last) continue;
+            const lane = ordered.indexOf(branch), next = branch.entries[branch.entries.findIndex(entry => entry.id === branch.id) + 1];
+            const target = next ? shown.get(next.id) : undefined;
+            const x1 = marker.column * cellWidth + 21, x2 = (target?.column ?? marker.column + 1) * cellWidth + 21;
+            const y1 = marker.lane * laneHeight + 17, y2 = lane * laneHeight + 17;
+            const path = document.createElementNS(edges.namespaceURI, "path");
+            path.setAttribute("d", `M${x1} ${y1} C${x2} ${y1} ${x1} ${y2} ${x2} ${y2}`);
+            path.setAttribute("data-branch", branch.id); edges.append(path);
+        }
+        scrollbar.max = String(Math.max(0, track.scrollWidth - track.clientWidth)); scrollbar.value = String(track.scrollLeft);
+        scrollbar.disabled = track.scrollWidth <= track.clientWidth;
+        scrollbar.style.setProperty("--scroll-thumb", `${Math.max(32, track.clientWidth * track.clientWidth / Math.max(1, track.scrollWidth))}px`);
+        scrollbar.setAttribute("aria-valuetext", track.scrollLeft === 0 ? "Start of history" : track.scrollLeft >= Number(scrollbar.max) - 1 ? "End of history" : "Earlier history");
     }
     function render() {
-        const branch = status?.branches.find(b => b.id === status?.branch), pending = computing.includes(status?.branch ?? "");
-        chooser.replaceChildren(...(status?.branches ?? []).map(b => { const option = document.createElement("option"); option.value = b.id; option.textContent = `${b.name} — ${computing.includes(b.id) ? "↻ Recalculating" : branchLabels[b.state]}`; return option; }));
-        chooser.value = status?.branch ?? "";
-        chooser.disabled = disabled || !!computing.length;
-        badge.textContent = pending ? "↻ Recalculating" : branch ? branchLabels[branch.state] : "";
-        badge.dataset.state = pending ? "recalculating" : branch?.state;
-        for (const b of [create, recalculate, all, expand, related, clear])
-            b.disabled = disabled || !!computing.length;
-        create.disabled ||= branch?.state !== "upToDate";
-        expand.hidden = (status?.branches.length ?? 0) < 2;
-        all.hidden = expand.hidden;
-        clear.hidden = !highlights.length;
-        expand.textContent = expanded.has(documentId) ? "Collapse branches" : "Expand branches";
-        expand.setAttribute("aria-expanded", String(expanded.has(documentId)));
-        state.textContent = `${status?.cursor ?? 0} / ${status?.head ?? 0}`;
-        head.disabled = disabled || status?.cursor === status?.head;
-        notice.hidden = !branch || branch.state === "upToDate" && !pending;
-        notice.dataset.state = pending ? "recalculating" : branch?.state;
-        notice.replaceChildren();
-        if (!notice.hidden && branch) {
-            const strong = document.createElement("strong");
-            strong.textContent = `${branch.name} · ${pending ? "Recalculating" : branchLabels[branch.state]}`;
-            const detail = document.createElement("span");
-            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Showing an older result. Shared features changed; recalculate this branch before adding geometry." : branch.state === "failed" ? "Recalculation failed. Showing the last successful result; repair the highlighted feature." : "Some references are unavailable. Cached geometry is shown; repair the highlighted references.";
-            notice.append(strong, detail);
-            const run = makeButton("Recalculate branch");
-            run.disabled = disabled || pending;
-            run.onclick = () => void recalc([branch.id]);
-            notice.append(run);
-            const failure = branch.diagnostics.find(d => d.kind !== "blocked");
-            if (failure) {
-                const fix = makeButton("Edit affected feature");
-                fix.disabled = disabled;
-                fix.onclick = () => actions.edit(failure.feature);
-                notice.append(fix);
-            }
+        if (layoutEntries !== entries || layoutStatus !== status || layoutExpanded !== isExpanded()) {
+            layout(); layoutEntries = entries; layoutStatus = status; layoutExpanded = isExpanded();
         }
-        const counts = { sketch: 0, extrude: 0, revolve: 0, branch: 0 };
-        list.replaceChildren(...entries.map((entry, i) => { const li = document.createElement("li"); li.dataset.feature = entry.id; li.classList.toggle("timeline-future", i >= (status?.cursor ?? entries.length)); const c = document.createElement("button"); boundary(c, i); li.append(c, iconButton(entry, branch, ++counts[entry.type], true)); return li; }));
-        boundary(end, entries.length);
-        drop(end, null);
-        root.classList.toggle("timeline-expanded", expanded.has(documentId));
-        lanes.replaceChildren();
-        if (expanded.has(documentId) && status) {
-            for (const other of status.branches.filter(b => b.id !== status!.branch)) {
-                const lane = document.createElement("div");
-                lane.className = "timeline-lane";
-                lane.dataset.branch = other.id;
-                const label = makeButton(`${other.name} — ${computing.includes(other.id) ? "↻ Recalculating" : branchLabels[other.state]}`);
-                label.className = "timeline-lane-label";
-                label.dataset.state = other.state;
-                label.disabled = disabled;
-                label.onclick = () => void actions.activate(other.id).catch(() => { });
-                lane.append(label);
-                const icons = document.createElement("div");
-                icons.className = "timeline-lane-icons";
-                const numbers = { sketch: 0, extrude: 0, revolve: 0, branch: 0 };
-                for (const e of other.entries) {
-                    const slot = document.createElement("span");
-                    slot.append(iconButton(e, other, ++numbers[e.type], false));
-                    icons.append(slot);
-                }
-                lane.append(icons);
-                const run = makeButton("Recalculate", "Recalculate only this branch");
-                run.disabled = disabled || !!computing.length;
-                run.onclick = () => void recalc([other.id]);
-                lane.append(run);
-                lanes.append(lane);
-            }
-        }
-        root.style.setProperty("--lane-count", String(lanes.childElementCount));
-        document.body.style.setProperty("--timeline-height", `${70 + Math.min(4, lanes.childElementCount) * 38}px`);
+        renderHeader(); renderBranchList(); renderNotice();
+        branchList.hidden = !isExpanded(); root.classList.toggle("timeline-expanded", isExpanded());
+        const height = isExpanded() ? Math.max(1, ordered.length) * laneHeight : 34;
+        content.style.width = `${Math.max(12, columns * cellWidth + 12)}px`; content.style.height = `${height}px`;
+        edges.setAttribute("width", String(columns * cellWidth + 12)); edges.setAttribute("height", String(height));
+        document.body.style.setProperty("--timeline-height", `min(${26 + (isExpanded() ? Math.max(1, Math.min(7, ordered.length)) * laneHeight : 34) + 10 + 2}px, max(74px, calc(100vh - 300px - var(--output-height, 0px))))`);
+        paint();
     }
-    chooser.onchange = () => void actions.activate(chooser.value).catch(() => { });
-    create.onclick = () => createAt(entries[(status?.cursor ?? 0) - 1]?.id ?? null);
-    recalculate.onclick = () => void recalc(status ? [status.branch] : []);
+    current.onclick = () => { if (status) { const rect = current.getBoundingClientRect(); openBranchMenu(status.branch, rect.left, rect.top); } };
+    current.oncontextmenu = event => { event.preventDefault(); if (status) openBranchMenu(status.branch, event.clientX, event.clientY); };
     all.onclick = () => void recalc();
-    expand.onclick = () => { if (expanded.has(documentId))
-        expanded.delete(documentId);
-    else
-        expanded.add(documentId); render(); };
-    head.onclick = () => actions.seek(status?.head ?? 0);
-    track.onscroll = () => { if (documentId)
-        scroll.set(documentId, track.scrollLeft); for (const icons of lanes.querySelectorAll<HTMLElement>(".timeline-lane-icons"))
-        icons.scrollLeft = track.scrollLeft; };
-    track.onkeydown = event => { if (!(event.target instanceof HTMLElement) || !event.target.matches(".timeline-boundary"))
-        return; let next = status?.cursor ?? 0; if (event.key === "ArrowLeft")
-        next--;
-    else if (event.key === "ArrowRight")
-        next++;
-    else if (event.key === "Home")
-        next = 0;
-    else if (event.key === "End")
-        next = status?.head ?? 0;
-    else
-        return; event.preventDefault(); if (!disabled)
-        actions.seek(Math.max(0, Math.min(status?.head ?? 0, next))); };
+    switchBranch.onclick = () => { if (inspected) void activate(inspected); };
+    expand.onclick = () => {
+        scroll.set(scrollKey(), { left: track.scrollLeft, top: track.scrollTop });
+        if (isExpanded()) expanded.delete(documentId); else expanded.add(documentId);
+        inspected = status?.branch; render();
+        const saved = scroll.get(scrollKey()); track.scrollLeft = saved?.left ?? 0; track.scrollTop = saved?.top ?? 0;
+        if (!saved) reveal(status?.cursor ?? 0); paint();
+    };
+    track.onscroll = () => {
+        scroll.set(scrollKey(), { left: track.scrollLeft, top: track.scrollTop });
+        if (branchList.scrollTop !== track.scrollTop) branchList.scrollTop = track.scrollTop;
+        if (!scrollFrame) scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; paint(); });
+    };
+    branchList.onscroll = () => { if (track.scrollTop !== branchList.scrollTop) track.scrollTop = branchList.scrollTop; };
+    track.addEventListener("wheel", event => { if (!isExpanded() && event.deltaY && !event.deltaX) { event.preventDefault(); track.scrollLeft += event.deltaY; } }, { passive: false });
+    track.oncontextmenu = event => { if (!(event.target as Element).closest(".timeline-feature")) { event.preventDefault(); openMenu(undefined, event.clientX, event.clientY); } };
+    scrollbar.oninput = () => { track.scrollLeft = Number(scrollbar.value); paint(); };
+    scrollbar.onkeydown = event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
+        event.preventDefault();
+        track.scrollLeft = event.key === "Home" ? 0 : event.key === "End" ? track.scrollWidth : track.scrollLeft + (event.key === "ArrowLeft" ? -cellWidth : event.key === "ArrowRight" ? cellWidth : event.key === "PageUp" ? -track.clientWidth : track.clientWidth);
+        paint();
+    };
+    track.onkeydown = event => {
+        if (!(event.target instanceof HTMLElement) || !event.target.matches(".timeline-boundary")) return;
+        let next = status?.cursor ?? 0;
+        if (event.key === "ArrowLeft") next--; else if (event.key === "ArrowRight") next++;
+        else if (event.key === "Home") next = 0; else if (event.key === "End") next = status?.head ?? 0; else return;
+        event.preventDefault(); if (!locked()) actions.seek(Math.max(0, Math.min(status?.head ?? 0, next)));
+    };
+    new ResizeObserver(() => paint()).observe(track);
     return { render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = []) {
-            closeMenu();
-            const focus = document.activeElement instanceof HTMLElement && track.contains(document.activeElement) ? document.activeElement.dataset : undefined;
-            if (focus)
-                restoreFocus = { after: focus.after, feature: focus.feature };
-            const switched = documentId !== id;
-            if (switched)
-                restoreFocus = undefined;
-            documentId = id;
-            entries = items;
-            status = next;
-            selected = selection;
-            disabled = locked;
-            highlights = related;
-            render();
-            if (switched)
-                track.scrollLeft = scroll.get(id) ?? 0;
-            if (restoreFocus && !disabled) {
-                const focus = restoreFocus.after !== undefined ? track.querySelector<HTMLButtonElement>(`[data-after="${status?.cursor}"]`) : [...track.querySelectorAll<HTMLButtonElement>(".timeline-feature")].find(b => b.dataset.feature === restoreFocus!.feature);
-                restoreFocus = undefined;
-                focus?.focus({ preventScroll: true });
-                focus?.scrollIntoView({ block: "nearest", inline: "nearest" });
-            }
-        } };
+        closeMenu();
+        const focus = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset : undefined;
+        if (focus?.after !== undefined || focus?.feature || focus?.branch) restoreFocus = { after: focus.after, feature: focus.feature, branch: focus.branch };
+        const switched = documentId !== id || status?.branch !== next?.branch;
+        const moved = status?.cursor !== next?.cursor;
+        const wasEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+        if (switched) {
+            scroll.set(scrollKey(), { left: track.scrollLeft, top: track.scrollTop });
+            restoreFocus = undefined; inspected = next?.branch;
+        }
+        documentId = id; entries = items; status = next; selected = selection; disabled = locked; highlights = related;
+        if (!next?.branches.some(branch => branch.id === inspected)) inspected = next?.branch;
+        render();
+        if (switched) {
+            const saved = scroll.get(scrollKey()); track.scrollLeft = saved?.left ?? 0; track.scrollTop = saved?.top ?? 0;
+            if (!saved) reveal(next?.cursor ?? 0);
+        } else if (moved) reveal(next?.cursor ?? 0);
+        else if (wasEnd) track.scrollLeft = track.scrollWidth;
+        paint();
+        if (restoreFocus && !disabled) {
+            if (restoreFocus.after !== undefined) reveal(status?.cursor ?? 0);
+            paint();
+            const target = restoreFocus.after !== undefined ? cursors.get(status?.cursor ?? 0) : restoreFocus.feature ? cells.get(restoreFocus.feature)?.querySelector<HTMLButtonElement>("button") : rows.get(restoreFocus.branch!);
+            restoreFocus = undefined; target?.focus({ preventScroll: true });
+        }
+    } };
 }

@@ -727,7 +727,7 @@ export class SketchTool {
     if (this.pickingSupport) {
       const item = hit.item;
       if (item?.kind === "plane") {
-        const plane = Object.values(this.scene.construction.builtin.planes).find(p => p.id === item.id);
+        const plane = this.scene.construction.planes.find(p => p.reference.id === item.id)?.reference;
         if (plane) {
           this.run(() => this.setSupport(plane));
         }

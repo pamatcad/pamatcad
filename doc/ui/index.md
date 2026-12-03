@@ -8,7 +8,7 @@ See [Default palette and visual style](default_palette.md) for colors, typograph
 
 ## Tooltips
 
-All controls in the Solid and Sketch ribbons and the Sketch and Extrude tool windows use shared custom tooltips, including disabled buttons, fields, selectors, and window movement, resize and collapse controls. Command controls use the documented Name; without command information, retain their existing tooltip or concise label, such as “New sketch”. Canvas dimension inputs remain tooltip-free.
+All controls in the Solid and Sketch ribbons and the Sketch and Extrude tool windows use shared custom tooltips, including disabled buttons, fields, selectors, and window movement, resize and collapse controls. Command controls use the documented Name; separate tools sharing one API command use their individual tool names; without command information, retain their existing tooltip or concise label, such as “New sketch”. Canvas dimension inputs remain tooltip-free.
 
 Use the theme's graphite foreground as the tooltip background and its white background as text color: 12 px text, 18 px line height, 5 px vertical and 8 px horizontal padding, and 4 px corners, without animation. Show the name after 100 ms of hover; switching controls within 500 ms of a visible tooltip is immediate. Keyboard focus shows the name immediately.
 
@@ -40,15 +40,19 @@ There are multiple ribbon configurations that can we switched with a selector on
 
 Solid's Create section uses icons without visible labels, ordered across the first row and then the second: New sketch and Extrude above Revolve. Keep the same ribbon height as Sketch; command names remain available through tooltips, accessible labels and overflow menus.
 
+Construction has eleven direct icon buttons, one for each [plane, axis or point tool](../api/command/scene/construction/create/spec.md), with distinct SVGs and individual tooltips.
+
 Configuration's Parameters button also uses an icon without a visible label; its expanded tooltip describes shared document parameters and shows a stylized parameter table.
 
 The ribbon is a floating card at the upper left of the working area; the navigator begins below it. Preserve at least 32 px clearance from the view cube and its Home/align controls. The ribbon and its dropdowns must respect this space, including during resizing. Desktop minimum window dimensions stay unchanged.
 
 When space is limited, cap the visible icon columns across sections, retaining leading commands in their original order. Trailing commands appear under the section caption dropdown. Stop at three columns; naturally smaller sections retain their natural size. If this still cannot fit, move whole sections, from right to left, into the tall More button. Its popup groups all commands by section. Growing the window restores the original order and full contents. Active and disabled states, tooltips, keyboard access and command behavior are identical in the ribbon and its dropdowns.
 
+Ribbon popups keep a 6px gap below the card. Shift them left when needed to preserve view-cube clearance; only place them below the protected area if there is not enough horizontal space.
+
 Overflow tooltips sit outside the command grid: to its left when there is room, otherwise below or above the popup.
 
-Verify both collapse stages and one-pixel boundaries between them, restoration on expansion, gizmo clearance with the navigator open/collapsed/resized, and dropdown placement within short windows. Execute hidden commands, preserve active tool state through resizing and Escape dismissal, and verify the workbench picker and all section menus with pointer and keyboard.
+Verify both collapse stages and one-pixel boundaries between them, restoration on expansion, gizmo clearance with the navigator open/collapsed/resized, and a consistent 6px popup gap within short windows. Execute hidden commands, preserve active tool state through resizing and Escape dismissal, and verify the workbench picker and all section menus with pointer and keyboard.
 
 The workbench selector opens a grid of square icon-and-name tiles below the ribbon. Use two columns for up to four workbenches, three for five through nine, and continue with the ceiling of the square root of the count. Empty cells are not shown. The active workbench is highlighted. The picker is disabled while busy or without an open document.
 
@@ -57,6 +61,7 @@ Verify pointer selection, arrow-key navigation, Home/End, Enter/Space, Escape, o
 Currently the sections, starting from ribbon configurations, are:
 
 - Shared by all workbenches
+  - Construction — [planes, axes and points](../api/command/scene/construction/create/spec.md)
   - Configuration
     - [Parameters](../api/command/scene/parameters/spec.md)
 - Solid

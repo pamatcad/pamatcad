@@ -389,7 +389,7 @@ export class ExtrudeTool {
       this.request = request;
       this.validVersion = version;
       if (version === this.version && request.parameters.mode === "auto") {
-        const mode = result.operation.resolvedMode;
+        const mode = result.operation.type === "extrude" ? result.operation.resolvedMode : undefined;
         const label = mode === "join" ? "Join" : mode === "cut" ? "Cut" : "New body";
         this.panel.querySelector<HTMLOptionElement>('#extrude-mode option[value="auto"]')!.textContent = "Auto — " + label;
       }

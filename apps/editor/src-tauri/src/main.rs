@@ -34,6 +34,8 @@ async fn load_font(app: tauri::AppHandle, id: String) -> Result<fonts::FontData,
 fn show_main_window(app: tauri::AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
         window.show()?;
+        #[cfg(feature = "editor-smoke")]
+        window.set_focus()?;
     }
     Ok(())
 }
@@ -141,6 +143,8 @@ fn main() {
                 let dock = include_str!("../../../../tests/editor/output.js");
                 let documents = include_str!("../../../../tests/editor/documents.js");
                 let persistence = include_str!("../../../../tests/editor/persistence.js");
+                let construction = include_str!("../../../../tests/editor/construction.js");
+                let construction_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("construction");
                 let revolve = include_str!("../../../../tests/editor/revolve.js");
                 let screenshots = include_str!("../../../../tests/editor/screenshots.js");
                 let revolve_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("revolve");
@@ -149,15 +153,18 @@ fn main() {
                     {documents}
                     {screenshots}
                     {revolve}
+                    {construction}
                     {persistence}
-                    ({revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
+                    setTimeout(() => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false,
+                      report:'Desktop smoke timed out: '+document.getElementById('status')?.textContent+'; '+document.getElementById('console-output')?.textContent}}), 120000);
+                    ({construction_only} ? testConstructionNative() : {revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
                       const screenshots = await testScreenshotEditor();
                       await testOutputDock();
                       const fonts = await window.__TAURI_INTERNALS__.invoke('list_fonts');
                       if (!fonts.length) throw new Error('No native fonts were listed');
                       const font = await window.__TAURI_INTERNALS__.invoke('load_font', {{id: fonts[0].id}});
                       if (!font.fontBase64 || !Number.isInteger(font.fontIndex)) throw new Error('Native font bytes/face index missing');
-                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), ...(await testPersistenceEditor()), screenshots, installedFonts: fonts.length}};
+                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), ...(await testConstructionNative()), ...(await testPersistenceEditor()), screenshots, installedFonts: fonts.length}};
                     }})).then(
                       result => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:true, report:JSON.stringify(result)}}),
                       error => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false, report:String(error)}})

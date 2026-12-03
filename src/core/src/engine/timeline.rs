@@ -18,6 +18,7 @@ impl BodyVersion {
 }
 #[derive(Clone)]
 struct Snapshot {
+    construction: Construction,
     sketches: BTreeMap<String, Rc<Sketch>>,
     bodies: Vec<BodyVersion>,
     features: BTreeMap<String, Rc<crate::model::StoredFeature>>,
@@ -266,6 +267,7 @@ impl Engine {
         let history = self.histories.entry(id.to_owned()).or_default();
         if history.states.is_empty() {
             history.states.push(Snapshot {
+                construction: Scene::new(id.into(), scene.data.name.clone(), scene.data.units).data.construction,
                 sketches: BTreeMap::new(),
                 bodies: vec![],
                 features: BTreeMap::new(),
@@ -278,7 +280,7 @@ impl Engine {
         if let Some(entry) = scene.timeline.last() {
             let graph = Self::graph_for_scene(scene, Some(history));
             let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
-            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches, &previous.face_topology));
+            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches, &previous.face_topology, &previous.construction));
         }
         let mut sketches = BTreeMap::new();
         for entry in &scene.timeline {
@@ -305,6 +307,7 @@ impl Engine {
             bodies.push(version);
         }
         let state = Snapshot {
+            construction: scene.data.construction.clone(),
             sketches,
             bodies,
             features: scene.features.clone(),
@@ -376,6 +379,7 @@ impl Engine {
             let scene = self.scene(id)?;
             let mut view = Scene::new(id.into(), scene.data.name.clone(), scene.data.units);
             view.parameters = scene.parameters.clone();
+            view.apply_plane_displays(&scene.data.construction.plane_displays);
             return Ok(view);
         }
         let snapshot = self
@@ -411,6 +415,8 @@ impl Engine {
         view.face_successors = snapshot.lineage.clone();
         view.face_topology = snapshot.face_topology.clone();
         view.timeline = snapshot.timeline.clone();
+        view.data.construction = snapshot.construction.clone();
+        view.apply_plane_displays(&self.scenes[id].data.construction.plane_displays);
         Ok(view)
     }
     fn cache_pins(&self) -> BTreeSet<String> {
@@ -651,7 +657,7 @@ impl Engine {
         let sketches = current.timeline.iter().filter_map(|entry| match entry {
             TimelineEntry::Sketch {id} => Some((id.clone(), Rc::new(current.sketches[id].clone()))), _ => None,
         }).collect();
-        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches, &current.face_topology);
+        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches, &current.face_topology, &current.data.construction);
         if previous == &next { return (true,"inputs unchanged".into()); }
         let mut reasons = vec![];
         if previous.definition != next.definition { reasons.push("definition changed".to_owned()); }
@@ -684,7 +690,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} => { target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());
@@ -702,6 +708,8 @@ impl TimelineHistory {
         self.states.iter().map(|snapshot| {
             let mut scene = Scene::new(source.data.id.clone(), source.data.name.clone(), source.data.units);
             scene.data = source.data.clone();
+            scene.data.construction = snapshot.construction.clone();
+            scene.apply_plane_displays(&source.data.construction.plane_displays);
             scene.parameters = source.parameters.clone();
             scene.timeline = snapshot.timeline.clone();
             scene.sketches = snapshot.sketches.iter().map(|(id, s)| (id.clone(), (**s).clone())).collect();
@@ -736,7 +744,7 @@ impl TimelineHistory {
             let before = &self.states[index - 1];
             if let Some(entry) = self.states[index].timeline.last() {
                 let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();
-                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches, &before.face_topology));
+                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches, &before.face_topology, &before.construction));
             }
         }
     }

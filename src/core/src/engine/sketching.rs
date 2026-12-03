@@ -873,6 +873,7 @@ impl Engine {
         use super::modeling::ModelingCommand;
         let graph = Self::graph_for_scene(&definitions, self.histories.get(scene_id));
         let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
+        scene.apply_plane_displays(&definitions.data.construction.plane_displays);
         scene.sketches = definitions.sketches.clone();
         scene.parameters = definitions.parameters.clone();
         for sketch in scene.sketches.values_mut() { sketch.saved = None; }
@@ -911,8 +912,8 @@ impl Engine {
                 match entry {
                     TimelineEntry::Sketch {id} => {
                         let support = rebuilt.scenes[scene_id].sketches[id].data.plane.clone();
-                        let strict = matches!(support, SketchSupport::Face(FaceRef::Named{..}));
-                        let frame = match support { SketchSupport::Plane(p) => Ok(Frame::builtin(p.plane)), SketchSupport::Face(f) => rebuilt.face_frame(&f) };
+                        let strict = matches!(support, SketchSupport::Face(FaceRef::Named{..})|SketchSupport::Plane(_));
+                        let frame = match support { SketchSupport::Plane(p) => rebuilt.scenes[scene_id].plane(&p).map(|p|p.frame), SketchSupport::Face(f) => rebuilt.face_frame(&f) };
                         if strict { if let Err(error) = &frame { return Err(error.clone()); } }
                         let sketch = rebuilt.scenes.get_mut(scene_id).unwrap().sketches.get_mut(id).unwrap();
                         match frame {
@@ -931,7 +932,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features[id].data;
                         let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
                         rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
@@ -973,6 +974,7 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
             Operation::Revolve { inputs, .. } => inputs.profile.scene_id().ok_or_else(|| invalid("Missing revolve profile")),
             Operation::Extrude { inputs, .. } => match &inputs.profile {
                 Profiles::Face(f) => Ok(f.scene_id()),
@@ -991,6 +993,7 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {
                 inputs, parameters, ..
@@ -1061,7 +1064,7 @@ impl Engine {
                 if !self.scene(&p.scene_id)?.has_plane(p) {
                     return Err(invalid("Construction plane does not exist"));
                 }
-                Frame::builtin(p.plane)
+                self.scene(&p.scene_id)?.plane(p)?.frame
             }
             SketchSupport::Face(f) => self.face_frame(f)?,
         };

@@ -1,3 +1,5 @@
+import { ConstructionTool, initConstructionRibbon, constructionTools } from "./tools/construction";
+import type { ConstructionDefinition } from "@pamatcad/sdk";
 import "./style.css";
 import wordmarkUrl from "../../../doc/media/logo-letters.svg?url";
 import faviconUrl from "../../../doc/media/logo.svg?url";
@@ -51,13 +53,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool;
+  solidTool?: ExtrudeTool | RevolveTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve";
+  tool?: "sketch" | "extrude" | "revolve" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -87,7 +89,7 @@ const status = (text: string) => {
 const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
   const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -106,6 +108,7 @@ function controls() {
   button("new-sketch").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
   button("extrude").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
   button("revolve").disabled = button("extrude").disabled;
+  for(const command of document.querySelectorAll<HTMLButtonElement>("[data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
     ["extrude", "extrude"], ["revolve", "revolve"],
@@ -156,6 +159,11 @@ function drawSelection() {
     for (const item of doc.solidTool.profiles) if (item.kind === "region") hidden.delete(item.ref.sketchId);
     viewport.setVisibility(hidden);
   }
+  if(doc?.solidTool instanceof ConstructionTool){
+    const hidden=new Set(doc.hiddenObjects);
+    if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
+    viewport.setVisibility(hidden);
+  }
   viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? "all");
   drawLists();
   controls();
@@ -167,18 +175,18 @@ function select(item?: SelectionItem, additive = false) {
   if (doc.sketchTool) { doc.sketchTool.click({ item, point: null, additive, picks: [], client: [0, 0] }); return; }
   if (doc.solidTool) { void doc.solidTool.select(item, additive); return; }
   doc.selection = changeSelection(doc.selection, item, additive);
-  if (item?.kind === "plane" || item?.kind === "axis") doc.objectTab = "Construction";
+  if (item?.kind === "plane" || item?.kind === "axis" || item?.kind === "point") doc.objectTab = "Construction";
   else if (item) doc.objectTab = item.kind === "sketch" || item.kind === "region" || item.kind === "sketchCurve" ? "Sketches" : "Bodies";
   drawSelection();
   const count = doc.selection.length;
   status(count > 1 ? `${count} items selected` : !count ? "Ready" :
-    ({ axis: "Axis", sketchCurve: "Sketch curve", region: "Profile", sketch: "Profile", face: "Face", edge: "Edge", vertex: "Vertex", body: "Body", plane: "Plane" }[doc.selection[0].kind] + " selected"));
+    ({ point: "Construction point", sketchPoint:"Sketch point", axis: "Axis", sketchCurve: "Sketch curve", region: "Profile", sketch: "Profile", face: "Face", edge: "Edge", vertex: "Vertex", body: "Body", plane: "Plane" }[doc.selection[0].kind] + " selected"));
 }
 
 function treeNodes(): TreeNode[] {
   const doc = activeDocument;
   if (!doc) return [];
-  const leaf = (id: string, label: string, kind: "body" | "sketch" | "plane" | "axis"): TreeNode => ({
+  const leaf = (id: string, label: string, kind: "body" | "sketch" | "plane" | "axis" | "point"): TreeNode => ({
     id, label, kind, visible: !doc.hiddenObjects.has(id),
     selected: currentSelection().some((item) => selectionOwner(item) === id),
   });
@@ -193,13 +201,15 @@ function treeNodes(): TreeNode[] {
     })),
   }));
   if (doc.objectTab === "Construction") {
-    const planes = Object.entries(doc.scene.construction.builtin.planes).map(([name, plane]) => leaf(plane.id, name.toUpperCase() + " plane", "plane"));
+    const planes = doc.scene.construction.planes.filter(p=>Object.values(doc.scene.construction.builtin.planes).some(b=>b.id===p.reference.id)).map(p=>leaf(p.reference.id,p.name+" plane","plane"));
     const builtin = new Set(Object.values(doc.scene.construction.builtin.axes).map(axis => axis.id));
     const axes = doc.scene.construction.axes.filter(axis => builtin.has(axis.reference.id)).map(axis => leaf(axis.reference.id, axis.name, "axis"));
     const origin = [...planes, ...axes];
     children = [{ id: "origin", stateKey: "origin", label: "Origin", kind: "group", children: origin,
       visible: origin.some(item => item.visible) },
-      ...doc.scene.construction.axes.filter(axis => !builtin.has(axis.reference.id)).map(axis => leaf(axis.reference.id, axis.name, "axis"))];
+      ...doc.scene.construction.axes.filter(axis => !builtin.has(axis.reference.id)).map(axis => leaf(axis.reference.id, doc.timelineStatus?.metadata[axis.reference.id]?.name ?? axis.name, "axis")),
+      ...doc.scene.construction.planes.filter(p=>!planes.some(b=>b.id===p.reference.id)).map(p=>leaf(p.reference.id,doc.timelineStatus?.metadata[p.reference.id]?.name ?? p.name,"plane")),
+      ...doc.scene.construction.points.map(p=>leaf(p.reference.id,doc.timelineStatus?.metadata[p.reference.id]?.name ?? p.name,"point"))];
   }
   return [{ id: "scene-root", stateKey: doc.objectTab + "/root", label: doc.scene.name ?? "Untitled", kind: "scene", children,
     visible: children.some((child) => child.visible) }];
@@ -215,9 +225,8 @@ function drawLists() {
   }
   timeline?.render(doc.scene.id, doc.entries, doc.timelineStatus, doc.timelineSelected, busy || pendingPreview || !!doc.tool, doc.timelineRelated);
   updateSceneTree([
-    ["Construction", [...Object.entries(doc.scene.construction.builtin.planes).map(
-      ([name, plane]) => name.toUpperCase() + " plane · " + plane.id,
-    ), ...doc.scene.construction.axes.map(axis => axis.name + " · " + axis.reference.id)]],
+    ["Construction", [...doc.scene.construction.planes, ...doc.scene.construction.axes, ...doc.scene.construction.points]
+      .map(object => object.name + " · " + object.reference.id)],
     ["Bodies", [...doc.proxies.keys()]],
     ["Sketches", doc.entries.filter((e) => e.type === "sketch").map((e) => e.id)],
     ["Timeline", doc.entries.map((e) => e.type + " · " + e.id)],
@@ -248,7 +257,7 @@ function highlightRelated(id?: string) {
 async function refresh() {
   const doc = activeDocument;
   if (!doc) return;
-  const [timeline, bodies, timelineStatus] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions(), doc.scene.timeline.status()]);
+  const [timeline, bodies, timelineStatus] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions(), doc.scene.timeline.status(), doc.scene.construction.list()]);
   doc.timelineStatus = timelineStatus;
   const nextProxies = new Map<string, BodyProxy>();
   for (const { body, revision } of bodies) {
@@ -260,7 +269,7 @@ async function refresh() {
   }
   const previousFeatures = new Set(doc.entries.map((entry) => entry.id));
   const latestCreated = timeline.findLast((entry) => !previousFeatures.has(entry.id));
-  if (latestCreated) doc.objectTab = latestCreated.type === "sketch" ? "Sketches" : "Bodies";
+  if (latestCreated) doc.objectTab = latestCreated.type === "sketch" ? "Sketches" : latestCreated.type === "construction" ? "Construction" : "Bodies";
   doc.entries = timeline;
   doc.proxies.clear();
   nextProxies.forEach((proxy, id) => doc.proxies.set(id, proxy));
@@ -277,6 +286,10 @@ async function refresh() {
     }
     return item;
   }).filter((item) => {
+    if (item.kind === "plane") return doc.scene.construction.planes.some(p=>p.reference.id===item.id);
+    if (item.kind === "axis") return doc.scene.construction.axes.some(a=>a.reference.id===item.ref.id);
+    if (item.kind === "point") return doc.scene.construction.points.some(p=>p.reference.id===item.ref.id);
+    if (item.kind === "sketchPoint") return doc.sketches.get(item.ref.sketchId)?.points.some(p=>p.entity.id===item.ref.id)??false;
     if (item.kind === "sketch") return doc.sketches.has(item.id);
     if (item.kind === "sketchCurve") return doc.sketches.get(item.ref.sketchId)?.curves.some(curve => curve.entity.id === item.ref.id) ?? false;
     if (item.kind === "region") return [...doc.sketches.values()].some(s => (s.regions ?? []).some(r => r.region.id === item.ref.id));
@@ -291,6 +304,7 @@ async function refresh() {
     return true;
   });
   viewport.setBodies(doc.proxies);
+  viewport.setConstruction(doc.scene.construction.planes,doc.scene.construction.axes,doc.scene.construction.points);
   viewport.setSketches(doc.sketches);
   drawSelection();
 }
@@ -419,7 +433,7 @@ function showDocument(doc?: EditorDocument) {
   viewport.setVisibility(doc?.hiddenObjects ?? new Set());
   viewport.setBodies(doc?.proxies ?? new Map());
   viewport.setSketches(doc?.sketches ?? new Map());
-  viewport.setConstruction(doc ? Object.values(doc.scene.construction.builtin.planes) : [], doc?.scene.construction.axes ?? []);
+  viewport.setConstruction(doc?.scene.construction.planes ?? [], doc?.scene.construction.axes ?? [],doc?.scene.construction.points ?? []);
   viewport.setHandles();
   toolWindow.restore(doc?.toolWindow);
   viewport.sketching(doc?.tool === "sketch");
@@ -510,7 +524,7 @@ function changeVisibility(id: string, visible: boolean) {
   const owner = regions.find((r) => r.region.id === id)?.region.sketchId ?? id;
   const visit = (node: TreeNode, inherited = false) => {
     const change = inherited || node.id === owner;
-    if (change && ["body", "sketch", "plane", "axis"].includes(node.kind)) {
+    if (change && ["body", "sketch", "plane", "axis", "point"].includes(node.kind)) {
       if (visible) doc.hiddenObjects.delete(node.id); else doc.hiddenObjects.add(node.id);
       if (!visible) doc.selection = doc.selection.filter((item) => selectionOwner(item) !== node.id);
     }
@@ -521,7 +535,7 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
@@ -577,7 +591,7 @@ async function beginSketch(editId?: string) {
   await work(async () => {
     const initial = doc.selection[0];
     const support: SketchSupport | undefined = initial?.kind === "plane"
-      ? Object.values(doc.scene.construction.builtin.planes).find(p => p.id === initial.id)
+      ? doc.scene.construction.planes.find(p => p.reference.id === initial.id)?.reference
       : initial?.kind === "face" ? initial.ref : undefined;
     let existing: Sketch | undefined;
     if (editId) {
@@ -602,7 +616,7 @@ async function beginSketch(editId?: string) {
       visibility(choosing) {
         if (activeDocument !== doc) return;
         const hidden = new Set(doc.hiddenObjects);
-        if (choosing) for (const plane of Object.values(doc.scene.construction.builtin.planes)) hidden.delete(plane.id);
+        if (choosing) for (const plane of doc.scene.construction.planes) hidden.delete(plane.reference.id);
         if (doc.sketchTool?.sketch) hidden.delete(doc.sketchTool.sketch.id);
         viewport.setVisibility(hidden);
         drawSelection();
@@ -643,7 +657,7 @@ async function beginSketch(editId?: string) {
   });
 }
 
-async function beginSolid(kind: "extrude" | "revolve", editId?: string) {
+async function beginSolid(kind: "extrude" | "revolve" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
@@ -659,35 +673,40 @@ async function beginSolid(kind: "extrude" | "revolve", editId?: string) {
     doc.selection = [];
     doc.tool = kind;
     openPanel(kind);
-    const Tool = kind === "extrude" ? ExtrudeTool : RevolveTool;
-    const tool = new Tool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, {
+    const callbacks = {
       changed() {
         if (activeDocument !== doc) return;
         pendingPreview = tool.pending;
         drawSelection();
       },
-      preview(bodies = [], removed = []) {
+      preview(bodies: BodyProxy[] = [], removed: string[] = []) {
         if (activeDocument !== doc || doc.solidTool !== tool) return;
         setPreview(bodies, removed);
       },
-      handles(items) { if (activeDocument === doc) viewport.setHandles(items); },
-      status(text) { if (activeDocument === doc) status(text); },
-    });
+      handles(items?: import("./tool-handles").ToolHandle[]) { if (activeDocument === doc) viewport.setHandles(items); },
+      status(text: string) { if (activeDocument === doc) status(text); },
+    };
+    const tool = kind === "construction"
+      ? new ConstructionTool(el("tool-panel"),doc.scene,feature?.operation.type==="construction"?feature.operation.definition.type:constructionKind!,doc.sketches,doc.proxies,
+        {...callbacks,preview(geometry,start,extent) {if(activeDocument===doc&&doc.solidTool===tool)viewport.setConstructionPreview(geometry,start,extent);}})
+      : new (kind==="extrude"?ExtrudeTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
+      if(feature.operation.type!=="construction") {
       const profiles = feature.operation.inputs.profile;
       for (const profile of Array.isArray(profiles) ? profiles : [profiles]) {
         if ("sketchId" in profile) doc.hiddenObjects.add(profile.sketchId);
         else if (feature.operation.type === "revolve" && "id" in profile) doc.hiddenObjects.add(profile.id);
       }
+      }
       doc.featureEdit = undefined;
       doc.selection = [];
       viewport.setVisibility(doc.hiddenObjects);
-      doc.objectTab = "Bodies";
+      doc.objectTab = kind==="construction"?"Construction":"Bodies";
       closeTool(false);
       await refresh();
-      status(`${kind === "revolve" ? "Revolve" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "construction" ? "Construction" : kind === "revolve" ? "Revolve" : "Extrusion"} ${editId ? "updated" : "created"}`);
     });
     try {
       if (feature) {
@@ -716,7 +735,8 @@ async function runConsole(source: string) {
   await work(async () => {
     appendOutput("› " + source);
     const worker = new Worker(new URL("./runtime/console.worker.ts", import.meta.url), { type: "module" });
-    const { id, name, construction, units } = doc.scene;
+    const { id, name, units } = doc.scene;
+    const construction = await doc.scene.construction.list();
     const pending = new Set<Promise<unknown>>();
     let finished = false;
     let stopped = false;
@@ -793,6 +813,12 @@ export async function startEditor() {
   button("sketch-view").onclick = () => viewport.alignSketch();
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
+  viewport.onPlaneResize=async(plane,display)=>{
+    const doc=activeDocument;if(!doc||doc.tool)return;
+    try{await doc.scene.construction.resizePlane(plane,display);await doc.scene.construction.list();status("Plane display resized");}
+    catch(error){status(message(error));throw error;}
+  };
   ribbon = initRibbon(document.querySelector<HTMLElement>(".ribbon")!, value => {
     if (!activeDocument) return;
     activeDocument.workbench = value;
@@ -855,7 +881,8 @@ export async function startEditor() {
       else {
         const region = [...doc.sketches.values()].flatMap((sketch) => sketch.regions ?? []).find((r) => r.region.id === id);
         if (region) select({ kind: "region", ref: region.region }, additive);
-        else if (Object.values(doc.scene.construction.builtin.planes).some((plane) => plane.id === id)) select({ kind: "plane", id }, additive);
+        else if (doc.scene.construction.points.some(p=>p.reference.id===id)) select({kind:"point",ref:doc.scene.construction.points.find(p=>p.reference.id===id)!.reference},additive);
+        else if (doc.scene.construction.planes.some(plane => plane.reference.id === id)) select({ kind: "plane", id }, additive);
         else { const axis = doc.scene.construction.axes.find(axis => axis.reference.id === id); if (axis) select({kind: "axis", ref: axis.reference}, additive); }
       }
     },
@@ -906,6 +933,7 @@ export async function startEditor() {
     edit(id) {
       const doc = activeDocument;
       if (!doc || busy || pendingPreview || doc.tool) return;
+      if (doc.entries.find(entry => entry.id === id)?.type === "construction") { void beginSolid("construction", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "revolve") { void beginSolid("revolve", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "extrude") { void beginSolid("extrude", id); return; }
       void beginSketch(id);
@@ -915,7 +943,7 @@ export async function startEditor() {
     if (activeDocument) { activeDocument.timelineSelected = id; activeDocument.timelineRelated = related; drawLists(); }
   }, id => {
     if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
-    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
+    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
   });
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
@@ -963,7 +991,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

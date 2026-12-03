@@ -107,7 +107,7 @@ export async function testTimelineEditing(page) {
     await open(1);
     await page.locator("#cancel").click(); await idle();
     assert.equal(await cursor(), "2"); assert.deepEqual(await renderedSketches(), []);
-    await page.locator(".timeline-head").click(); await idle();
+    await page.locator('.timeline-boundary[aria-current="true"]').focus(); await page.keyboard.press("End"); await idle();
 
     // Hold the edit preview response; cancellation must settle it before restoring history.
     await open(1);
@@ -196,7 +196,7 @@ export async function testTimelineEditing(page) {
     await page.locator("#cancel").click(); await idle();
     assert.equal(await cursor(),"5"); assert.deepEqual(await renderedBodies(),previousBodies);
     assert.deepEqual(await page.evaluate(() => window.timelineEditCheck.viewport.selection),previousSelection);
-    await page.locator(".timeline-head").click(); await idle();
+    await page.locator('.timeline-boundary[aria-current="true"]').focus(); await page.keyboard.press("End"); await idle();
     await open(2);
     await page.evaluate(async () => {
       const t = window.timelineEditCheck.sketchTool;

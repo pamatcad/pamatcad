@@ -327,12 +327,9 @@ extern "C" int pamat_sketch_curve_proxy(const double* frame,const PamatSketchCur
 
 // The curve encoding already supplies exact conics and rational/fit splines.
 // Work in sketch coordinates so the returned poses are independent of support plane.
-extern "C" int pamat_sketch_path(const PamatSketchCurve* curves,size_t count,const double* data,
-    bool reverse,bool tangent,const double* distances,size_t samples,double* poses,double* length,
-    bool* closed,char* error,size_t error_size) {
-    return checked([&] {
-        const double frame[]={0,0,0,1,0,0,0,1,0,0,0,1};
-        const auto edges=make_sketch_edges(frame,curves,count,data);
+void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
+    const double* distances,size_t samples,double* poses,double* length,bool* closed) {
+        const size_t count=edges.size();
         if(edges.empty())throw std::invalid_argument("Select a connected path");
         constexpr double tolerance=1e-7;
         std::vector<gp_Pnt> vertices;
@@ -399,15 +396,44 @@ extern "C" int pamat_sketch_path(const PamatSketchCurve* curves,size_t count,con
                 if(!point.IsDone())throw std::runtime_error("Could not evaluate path distance");
                 parameter=point.Parameter();
             }
-            gp_Pnt p=c.Value(parameter);double angle=0;
+            gp_Pnt p=c.Value(parameter);
+            poses[6*i]=p.X();poses[6*i+1]=p.Y();poses[6*i+2]=p.Z();
+            gp_Vec direction;
             if(tangent) {
-                gp_Vec direction;c.D1(parameter,p,direction);
-                if(direction.Magnitude()<=1e-12)throw std::invalid_argument("Path tangent is undefined; use Keep orientation");
-                if(decreasing)direction.Reverse();
-                angle=std::atan2(direction.Y(),direction.X());
+                c.D1(parameter,p,direction);
+                if(direction.Magnitude()<=1e-12)throw std::invalid_argument("Path tangent is undefined at this position");
+                if(decreasing)direction.Reverse(); direction.Normalize();
+                // A plane cannot use either arbitrary side of a sharp join.
+                if(strict && remaining<=tolerance && (segment>0 || *closed)) {
+                    const auto [prior,back]=ordered[segment>0?segment-1:ordered.size()-1];
+                    BRepAdaptor_Curve pc(edges[prior]);
+                    const bool dec=back!=(edges[prior].Orientation()==TopAbs_REVERSED);
+                    gp_Pnt ignored;gp_Vec previous;pc.D1(dec?pc.FirstParameter():pc.LastParameter(),ignored,previous);
+                    if(dec)previous.Reverse();
+                    if(previous.Magnitude()<=1e-12 || previous.Angle(direction)>1e-7)
+                        throw std::invalid_argument("Path tangent is undefined at this corner; choose another percentage");
+                }
             }
-            poses[3*i]=p.X();poses[3*i+1]=p.Y();poses[3*i+2]=angle;
+            poses[6*i+3]=direction.X();poses[6*i+4]=direction.Y();poses[6*i+5]=direction.Z();
         }
+
+}
+extern "C" int pamat_sketch_path(const PamatSketchCurve* curves,size_t count,const double* data,
+    bool reverse,bool tangent,const double* distances,size_t samples,double* poses,double* length,
+    bool* closed,char* error,size_t error_size) {
+    return checked([&] {
+        const double frame[]={0,0,0,1,0,0,0,1,0,0,0,1};
+        std::vector<double> world(samples*6);
+        sample_path(make_sketch_edges(frame,curves,count,data),reverse,tangent,false,distances,samples,world.data(),length,closed);
+        for(size_t i=0;i<samples;++i){poses[3*i]=world[6*i];poses[3*i+1]=world[6*i+1];poses[3*i+2]=std::atan2(world[6*i+4],world[6*i+3]);}
+    },error,error_size);
+}
+extern "C" int pamat_construction_sketch_curve(const double* frame,const PamatSketchCurve* curves,size_t count,
+    const double* data,PamatShape** output,char* error,size_t error_size) {
+    return checked([&] {
+        const auto edges=make_sketch_edges(frame,curves,count,data);
+        if(edges.size()!=1)throw std::invalid_argument("Select one sketch curve");
+        auto result=std::make_unique<PamatShape>();result->value=edges.front();*output=result.release();
     },error,error_size);
 }
 

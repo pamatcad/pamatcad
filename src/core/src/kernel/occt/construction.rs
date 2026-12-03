@@ -1,0 +1,143 @@
+use super::*;
+
+impl Shape {
+    pub(crate) fn construction_subshape(
+        &self,
+        vertex: bool,
+        id: usize,
+        slots: &[usize],
+    ) -> Result<(Option<Shape>, [f64; 3], Vec<usize>)> {
+        extern "C" {
+            fn pamat_construction_subshape(
+                body: *const c_void,
+                vertex: bool,
+                id: usize,
+                slots: *const usize,
+                count: usize,
+                output: *mut *mut c_void,
+                position: *mut f64,
+                sink: extern "C" fn(*mut c_void, usize),
+                context: *mut c_void,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        extern "C" fn sink(context: *mut c_void, slot: usize) {
+            unsafe { &mut *context.cast::<Vec<usize>>() }.push(slot);
+        }
+        let mut output = std::ptr::null_mut();
+        let mut position = [0.; 3];
+        let mut faces = Vec::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_construction_subshape(
+                self.raw.as_ptr(),
+                vertex,
+                id,
+                slots.as_ptr(),
+                slots.len(),
+                &mut output,
+                position.as_mut_ptr(),
+                sink,
+                (&mut faces as *mut Vec<usize>).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        Ok((NonNull::new(output).map(Self::from_raw), position, faces))
+    }
+    pub(crate) fn construction_path(
+        curves: &[Shape],
+        reverse: bool,
+        percentage: f64,
+        tangent: bool,
+        line: bool,
+    ) -> Result<([f64; 6], [f64; 3], f64)> {
+        extern "C" {
+            fn pamat_construction_path(
+                curves: *const *const c_void,
+                count: usize,
+                reverse: bool,
+                percentage: f64,
+                tangent: bool,
+                line: bool,
+                pose: *mut f64,
+                start: *mut f64,
+                length: *mut f64,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        let raw: Vec<_> = curves
+            .iter()
+            .map(|s| s.raw.as_ptr() as *const c_void)
+            .collect();
+        let mut pose = [0.; 6];
+        let mut start = [0.; 3];
+        let mut length = 0.;
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_construction_path(
+                raw.as_ptr(),
+                raw.len(),
+                reverse,
+                percentage,
+                tangent,
+                line,
+                pose.as_mut_ptr(),
+                start.as_mut_ptr(),
+                &mut length,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        Ok((pose, start, length))
+    }
+    pub(crate) fn construction_circle(&self, slot: Option<usize>, allow_planar: bool) -> Result<(Frame, f64)> {
+        extern "C" {
+            fn pamat_construction_circle(
+                shape: *const c_void,
+                slot: usize,
+                cylinder: bool,
+                allow_planar: bool,
+                frame: *mut f64,
+                radius: *mut f64,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        let mut frame = [0.; 12];
+        let mut radius = 0.;
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_construction_circle(
+                self.raw.as_ptr(),
+                slot.unwrap_or(0),
+                slot.is_some(),
+                allow_planar,
+                frame.as_mut_ptr(),
+                &mut radius,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        Ok((
+            Frame {
+                origin: frame[..3].try_into().unwrap(),
+                u: frame[3..6].try_into().unwrap(),
+                v: frame[6..9].try_into().unwrap(),
+                normal: frame[9..].try_into().unwrap(),
+            },
+            radius,
+        ))
+    }
+}

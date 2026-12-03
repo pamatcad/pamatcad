@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Tangent plane</title>
+<path class="icon-solid-edge" stroke="#62727c" d="M7 10v14c0 3 12 3 12 0V10"/>
+<ellipse class="icon-solid-edge" stroke="#62727c" cx="13" cy="10" rx="6" ry="3"/>
+<path class="icon-fill" fill="#dceaf2" d="m19 5 9 3v18l-9-3Z" stroke-dasharray=".5 2.5"/>
+<path d="M19 11v9" stroke-width="2.3"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Plane at path</title>
+<path class="icon-solid-edge" stroke="#62727c" d="M3 25C8 6 22 29 29 7"/>
+<path class="icon-fill" fill="#dceaf2" d="m14 7 9 4-4 16-9-4Z" stroke-dasharray=".5 2.5"/>
+<path class="icon-handle-edge" stroke="#815a36" d="m20 19 6-2m-3-2 3 2-2 3"/>
+<circle class="icon-edge-fill" fill="#6588a3" cx="16.5" cy="18" r="2"/>
+</svg>

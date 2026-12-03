@@ -21,7 +21,7 @@ pub(super) fn fingerprint(value: &Value) -> String {
                                 | "warning"
                                 | "frame"
                                 | "completed"
-                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis"
+                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis" | "resolved" | "guide"
                         )
                     })
                     .map(|(k, v)| (k.clone(), clean(v)))
@@ -121,14 +121,38 @@ fn formula_inputs<U>(graph: &mut DependencyGraph, formula: &Formula<U>, target: 
         }
     }
 }
+// Construction uses the same canonical references as sketches and solids. Walk only
+// its definition; evaluated geometry and display metadata never become inputs.
+fn construction_inputs(graph:&mut DependencyGraph,value:&Value,target:&str,path:&str,writers:&BTreeMap<String,String>,topology:&crate::model::FaceTopology,input_faces:Option<&crate::model::FaceTopology>) {
+    if let Some(fields)=value.as_object() {
+        if fields.contains_key("sceneId") {
+            if fields.contains_key("faceKey") || fields.contains_key("faceId") || fields.contains_key("origin") {
+                if let Ok(face)=serde_json::from_value::<FaceRef>(value.clone()){face_input(graph,&face,target,"construction",path,writers,topology,input_faces);return;}
+            }
+            if let Some(sketch)=fields.get("sketchId").and_then(Value::as_str) {
+                edge(graph,sketch,target,"construction",path,fields.get("id").and_then(Value::as_str).unwrap_or(sketch));return;
+            }
+            if let Some(body)=fields.get("bodyId").and_then(Value::as_str){body_input(graph,body,target,"construction",path,writers);return;}
+            if let Some(id)=fields.get("id").and_then(Value::as_str){edge(graph,id,target,"construction",path,id);return;}
+        }
+        if let Some(references)=fields.get("references").and_then(Value::as_array) {
+            for reference in references {if let Ok(r)=serde_json::from_value::<FormulaReference>(reference.clone()){parameter_input(graph,&r.reference(),target,path);}}
+        }
+        for (key,value) in fields {if key!="references" {construction_inputs(graph,value,target,&format!("{path}.{key}"),writers,topology,input_faces);}}
+    } else if let Some(items)=value.as_array(){for (i,value) in items.iter().enumerate(){construction_inputs(graph,value,target,&format!("{path}.{i}"),writers,topology,input_faces);}}
+}
 impl Engine {
     pub(super) fn graph_for_scene(scene: &Scene, history: Option<&super::timeline::TimelineHistory>) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
-        for axis in &scene.data.construction.axes {
+        for axis in scene.data.construction.axes.iter().filter(|a| !scene.features.contains_key(&a.reference.id)) {
             graph.nodes.push(DependencyNode {
                 id: axis.reference.id.clone(), kind: "axis".into(), label: axis.name.clone(), feature: None,
                 definition_version: fingerprint(&serde_json::to_value(&axis.geometry).unwrap()), outputs: vec![], diagnostics: vec![],
             });
+        }
+        for plane in scene.data.construction.planes.iter().filter(|p| !scene.features.contains_key(&p.reference.id)) {
+            graph.nodes.push(DependencyNode {id:plane.reference.id.clone(),kind:"plane".into(),label:plane.name.clone(),feature:None,
+                definition_version:fingerprint(&serde_json::to_value(plane.frame).unwrap()),outputs:vec![],diagnostics:vec![]});
         }
         for parameter in scene.parameters.values() {
             graph.nodes.push(DependencyNode {id:parameter.id.clone(),kind:"parameter".into(),label:parameter.name.clone(),feature:None,
@@ -152,6 +176,7 @@ impl Engine {
                         outputs: vec![],
                         diagnostics: sketch.status.warnings.clone(),
                     });
+                    if let SketchSupport::Plane(plane) = &sketch.data.plane { edge(&mut graph,&plane.id,id,"construction","support",&plane.id); }
                     if let SketchSupport::Face(face) = &sketch.data.plane {
                         face_input(&mut graph, face, id, "support", "support", &writers, &scene.face_topology, input_faces);
                     }
@@ -237,10 +262,19 @@ impl Engine {
                     outputs: vec![],
                     diagnostics: vec![],
                 }),
+                TimelineEntry::Construction{id,..} => {
+                    let operation=&scene.features[id].data.operation;
+                    graph.nodes.push(DependencyNode{id:id.clone(),kind:"construction".into(),label:id.clone(),feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(operation).unwrap()),outputs:vec![],diagnostics:vec![]});
+                    if let Operation::Construction{definition,..}=operation {
+                        construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
+                    }
+                },
                 TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
                     let stored = &scene.features[id];
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
+                        Operation::Construction{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Revolve {inputs,parameters,..} => {
                             let regions = match &inputs.profile {
@@ -508,11 +542,12 @@ pub(super) fn evaluation_key(
     bodies: &BTreeMap<String, u64>,
     sketches: &BTreeMap<String, std::rc::Rc<Sketch>>,
     topology: &crate::model::FaceTopology,
+    construction: &Construction,
 ) -> EvaluationKey {
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
             serde_json::to_value(&scene.features[id].data.operation).unwrap()
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -535,10 +570,16 @@ pub(super) fn evaluation_key(
                     // value in the key ensures a later resolution cannot incorrectly reuse it.
                     .unwrap_or(Value::Null)
             }
-            "axis" if scene.data.construction.axes.iter().any(|axis| axis.reference.id == edge.reference) => {
-                serde_json::to_value(&scene.data.construction.axes.iter().find(|axis| axis.reference.id == edge.reference).unwrap().geometry).unwrap()
+            "axis" if construction.axes.iter().any(|axis| axis.reference.id == edge.reference) => {
+                serde_json::to_value(&construction.axes.iter().find(|axis| axis.reference.id == edge.reference).unwrap().geometry).unwrap()
             }
-            "profile" | "axis" if sketches.contains_key(&edge.source) => {
+            "construction" if construction.planes.iter().any(|p|p.reference.id==edge.reference) => {
+                // The fingerprint cleaner ignores a field named frame, so hash its value directly.
+                serde_json::to_value(construction.planes.iter().find(|p|p.reference.id==edge.reference).unwrap().frame).unwrap()
+            },
+            "construction" if construction.axes.iter().any(|a|a.reference.id==edge.reference) => serde_json::to_value(&construction.axes.iter().find(|a|a.reference.id==edge.reference).unwrap().geometry).unwrap(),
+            "construction" if construction.points.iter().any(|p|p.reference.id==edge.reference) => serde_json::to_value(construction.points.iter().find(|p|p.reference.id==edge.reference).unwrap().position).unwrap(),
+            "profile" | "axis" | "construction" if sketches.contains_key(&edge.source) => {
                 Value::String(sketches[&edge.source].revision.to_string())
             }
             _ => bodies

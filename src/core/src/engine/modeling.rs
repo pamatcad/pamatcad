@@ -16,7 +16,7 @@ pub(super) struct PreviewOverlay {
     shapes: BTreeMap<String, Shape>,
 }
 
-pub(crate) trait ModelingCommand: serde::Serialize + serde::de::DeserializeOwned {
+pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
     fn scene_id(&self) -> Result<&str>;
     fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
@@ -134,7 +134,11 @@ impl Engine {
             if self.sketch_edits.contains_key(&scene_id) || head.sketches.values().any(|sketch| !sketch.data.completed) {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the sketch before editing a feature"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} if feature == id))
+            let existing=head.features.get(id).ok_or_else(||CoreError::new(ErrorCode::NotFound,"Feature does not exist in this scene"))?;
+            if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
+                return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
+            }
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             Some(self.feature_input_boundary(&scene_id, boundary)?)
         } else {
@@ -167,6 +171,20 @@ impl Engine {
             self.scenes.insert(scene_id, previous);
             self.trim_cache();
             return Err(error);
+        }
+        if let Operation::Construction { definition, .. } = &feature.operation {
+            let doc = self.timelines.get_mut(&scene_id).unwrap();
+            let prefix = format!("{} ", definition.name());
+            // Count shared feature IDs once across branches. Renaming a feature
+            // must not make its number available to the next creation.
+            let count = doc.operations.values().filter(|operation| matches!(operation,
+                Operation::Construction { definition: other, .. } if other.name() == definition.name())).count();
+            let next = doc.metadata.values().filter_map(|m| m.name.as_ref())
+                .filter_map(|name| name.strip_prefix(&prefix)?.parse::<usize>().ok())
+                .max().unwrap_or(0).saturating_add(1).max(count);
+            doc.metadata.insert(feature.id.clone(), crate::protocol::FeatureMetadata {
+                name: Some(format!("{prefix}{next}")), color: None,
+            });
         }
         Ok(FeatureResult::Feature(feature))
     }
@@ -266,6 +284,7 @@ impl Engine {
             scene.bodies.insert(body.reference.id.clone(), body);
         }
         scene.face_topology = next_topology;
+        scene.install_construction(&feature);
         scene.timeline.push(feature.timeline_entry());
         scene.features.insert(
             feature.id.clone(),

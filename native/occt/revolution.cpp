@@ -105,17 +105,7 @@ extern "C" int pamat_revolve_overlap(const PamatShape* a,const PamatShape* b,cha
 extern "C" int pamat_revolve_edge_axis(const PamatShape* body,size_t edge_id,const size_t* slots,size_t count,
     double* geometry,void(*sink)(void*,size_t),void* context,char* error,size_t error_size) {
     return checked([&]{
-        TopTools_IndexedMapOfShape edges;TopExp::MapShapes(body->value,TopAbs_EDGE,edges);TopoDS_Edge selected;
-        if(count){
-            for(const auto& e:edges){ bool match=true;
-                for(size_t i=0;i<count&&match;++i){ const auto& faces=body->named_faces.at(slots[i]); bool contains=false;
-                    for(const auto& face:faces){TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(face,TopAbs_EDGE,boundary);if(boundary.Contains(e))contains=true;}
-                    match=contains;
-                }
-                if(match){if(!selected.IsNull())throw std::invalid_argument("Revolve axis edge is ambiguous after recomputation");selected=TopoDS::Edge(e);}
-            }
-        } else if(edge_id<static_cast<size_t>(edges.Extent())) selected=TopoDS::Edge(edges.FindKey(edge_id+1));
-        if(selected.IsNull())throw std::invalid_argument("Revolve axis edge is no longer available");
+        const auto selected=TopoDS::Edge(construction_subshape(body,false,edge_id,slots,count));
         BRepAdaptor_Curve curve(selected);if(curve.GetType()!=GeomAbs_Line)throw std::invalid_argument("Revolve axis must be a straight edge");
         const auto line=curve.Line();for(int i=1;i<=3;++i){geometry[i-1]=line.Location().Coord(i);geometry[i+2]=line.Direction().Coord(i);}
         for(int i=1;i<=body->faces.Extent();++i){TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(body->faces.FindKey(i),TopAbs_EDGE,boundary);

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Point at path</title>
+<path class="icon-solid-edge" stroke="#62727c" d="M3 25C8 6 22 29 29 7"/>
+<path d="M17 7v5m0 12v5M6 18h5m12 0h5" stroke-dasharray="1 2"/>
+<circle class="icon-edge-fill" fill="#6588a3" cx="17" cy="18" r="3"/>
+</svg>

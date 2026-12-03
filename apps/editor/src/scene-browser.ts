@@ -3,14 +3,15 @@ import sceneIcon from "./icons/scene.svg?url";
 import groupIcon from "./icons/components.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
 import axisIcon from "./icons/axis.svg?url";
-import planeIcon from "./icons/construction.svg?url";
+import pointIcon from "./icons/construction-point.svg?url";
+import planeIcon from "./icons/construction-plane.svg?url";
 import { readUiSetting, writeUiSetting } from "./ui-settings";
 
 export type BrowserTab = "Components" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis";
+  kind: "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -24,7 +25,7 @@ type Callbacks = {
   onVisibility(id: string, visible: boolean): void;
 };
 const tabNames: BrowserTab[] = ["Components", "Construction", "Bodies", "Sketches"];
-const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon };
+const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon, point:pointIcon };
 
 export function initSceneBrowser(callbacks: Callbacks) {
   const browser = document.querySelector<HTMLElement>("#scene-browser")!;

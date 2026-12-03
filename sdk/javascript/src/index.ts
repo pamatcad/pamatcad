@@ -35,3 +35,5 @@ export type { SketchPattern, SketchPatternParameters, PatternInstance, PatternDi
 export type { AxisRef, ConstructionAxis, Axes } from "./generated/protocol.js";
 
 export type { SavedArchive, OpenedArchive, SaveScene, OpenScene } from "./generated/protocol.js";
+
+export type { Construction, ConstructionKind, ConstructionPlane, ConstructionPoint, PointRef, PlaneDisplay, ConstructionDefinition, ConstructionGuide, ConstructionGeometry, ConstructionCurve, ConstructionPointInput, ConstructionCircle, ConstructionPath, CreateConstruction, Feature } from "./generated/protocol.js";

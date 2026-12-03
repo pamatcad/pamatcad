@@ -55,6 +55,8 @@ export async function testFloatingRibbon(browser, url) {
           const controls = document.querySelector(".view-top").getBoundingClientRect();
           return { left: Math.min(view.right - 120, controls.left) - 32, bottom: Math.max(view.top + 120, controls.bottom) + 32 };
         });
+        const ribbonBottom=await page.locator(".ribbon").evaluate(r=>r.getBoundingClientRect().bottom);
+        assert.ok(Math.abs(bounds.y-ribbonBottom-6)<0.5,"All overflow popups keep the same 6px gap below the ribbon");
         assert.ok(bounds.x >= 8 && bounds.x + bounds.width <= page.viewportSize().width - 8);
         assert.ok(bounds.y + bounds.height <= page.viewportSize().height - 8 + 0.5, "Popup fits a short desktop window");
         assert.ok(bounds.x + bounds.width <= safe.left || bounds.y >= safe.bottom, "Popup avoids the protected gizmo area");
@@ -66,7 +68,7 @@ export async function testFloatingRibbon(browser, url) {
       await settle();
       const full = await checkLayout();
       assert.equal(full.more, false);
-      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 11, 1]);
+      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 11, 11, 1]);
       // Resizing must retain the actual command nodes, rather than stale cloned controls.
       await page.evaluate(() => window.ribbonCommands = [...document.querySelectorAll(".tool-group .tools button")]);
       const states = [];
@@ -125,8 +127,8 @@ export async function testFloatingRibbon(browser, url) {
       await resize(760, 530);
       await page.locator("#ribbon-more").click();
       await checkPopup();
-      assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Configuration"]);
-      assert.equal(await popup.locator("button").count(), 12);
+      assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Construction", "Configuration"]);
+      assert.equal(await popup.locator("button").count(), 23);
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-overflow-${deviceScaleFactor}x.png` });
       await popup.getByRole("button", { name: "Move", exact: true }).click();
       assert.equal(await page.locator('[data-tool="move"]').getAttribute("aria-pressed"), "true");

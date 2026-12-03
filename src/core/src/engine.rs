@@ -5,6 +5,7 @@ mod dependencies;
 mod branches;
 mod parameters;
 mod persistence;
+mod construction;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -133,6 +134,17 @@ impl Engine {
                 self.scenes.insert(data.id.clone(), scene);
                 Ok(Response::SceneCreate(data))
             }
+            Request::ConstructionList(input) => {
+                let mut objects=self.scene(&input.scene_id)?.data.construction.clone();
+                if let Some(doc)=self.timelines.get(&input.scene_id){
+                    for p in &mut objects.planes{if let Some(name)=doc.metadata.get(&p.reference.id).and_then(|m|m.name.as_ref()){p.name=name.clone();}}
+                    for a in &mut objects.axes{if let Some(name)=doc.metadata.get(&a.reference.id).and_then(|m|m.name.as_ref()){a.name=name.clone();}}
+                    for p in &mut objects.points{if let Some(name)=doc.metadata.get(&p.reference.id).and_then(|m|m.name.as_ref()){p.name=name.clone();}}
+                }
+                Ok(Response::ConstructionList(objects))
+            },
+            Request::ConstructionCreate(input) => self.execute_modeling(session, input).map(Response::ConstructionCreate),
+            Request::ConstructionResize(input) => self.resize_construction_plane(input).map(Response::ConstructionResize),
             Request::ParametersList(input) => self.list_parameters(input).map(Response::ParametersList),
             Request::ParametersChange(input) => self.change_parameters(input).map(Response::ParametersChange),
             Request::SceneEvaluateFormula(input) => {
@@ -165,7 +177,7 @@ impl Engine {
                                 "Construction plane does not exist",
                             ));
                         }
-                        Frame::builtin(plane.plane)
+                        self.scene(&plane.scene_id)?.plane(plane)?.frame
                     }
                     SketchSupport::Face(face) => self.face_frame(face)?,
                 };

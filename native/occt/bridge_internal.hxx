@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <cstdio>
 #include <exception>
@@ -43,3 +44,7 @@ static int checked(Operation operation, char* error, size_t error_size) noexcept
     return 1;
 }
 
+
+void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
+    const double* distances,size_t samples,double* poses,double* length,bool* closed);
+TopoDS_Shape construction_subshape(const PamatShape* body,bool vertex,size_t id,const size_t* slots,size_t count);

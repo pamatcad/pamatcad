@@ -399,6 +399,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
+            Operation::Construction {..} => (vec![], false),
             Operation::Extrude {
                 inputs, parameters, ..
             } => (

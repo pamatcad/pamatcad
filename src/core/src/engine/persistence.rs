@@ -64,6 +64,7 @@ struct SavedFeature {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavedScene {
+    construction: Construction,
     parameters: BTreeMap<String, DocumentParameter>,
     sketches: BTreeMap<String, SavedSketch>,
     bodies: Vec<SavedBody>,
@@ -117,6 +118,7 @@ impl Geometry {
 impl SavedScene {
     fn capture(scene: &Scene, geometry: &mut Geometry) -> Result<Self> {
         Ok(Self {
+            construction: scene.data.construction.clone(),
             parameters: scene.parameters.clone(),
             sketches: scene
                 .sketches
@@ -169,6 +171,8 @@ impl SavedScene {
     ) -> Result<Scene> {
         let mut scene = Scene::new(data.id.clone(), data.name.clone(), data.units);
         scene.data = data.clone();
+        scene.data.construction = self.construction;
+        scene.apply_plane_displays(&data.construction.plane_displays);
         scene.parameters = self.parameters;
         scene.sketches = self
             .sketches
@@ -246,12 +250,12 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
                 let f = scene
                     .features
                     .get(id)
                     .ok_or_else(|| invalid("Missing feature definition"))?;
-                if f.data.id != *id {
+                if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
                 }
             }
@@ -523,7 +527,7 @@ impl Engine {
                                 .clone(),
                         );
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
                         scene.features.insert(
                             id.clone(),
                             Rc::new(StoredFeature {

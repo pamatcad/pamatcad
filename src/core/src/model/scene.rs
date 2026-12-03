@@ -35,16 +35,20 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(id: String, name: Option<String>, units: SceneUnits) -> Self {
-        let plane = |plane, name| PlaneRef {
+        let plane = |name| PlaneRef {
             scene_id: id.clone(),
             id: format!("{id}:origin:{name}"),
-            plane,
         };
         let planes = Planes {
-            xy: plane(Plane::Xy, "xy"),
-            xz: plane(Plane::Xz, "xz"),
-            yz: plane(Plane::Yz, "yz"),
+            xy: plane("xy"),
+            xz: plane("xz"),
+            yz: plane("yz"),
         };
+        let plane_objects = [(&planes.xy, Plane::Xy), (&planes.xz, Plane::Xz), (&planes.yz, Plane::Yz)]
+            .into_iter().map(|(reference, plane)| ConstructionPlane {
+                reference: reference.clone(), name: format!("{:?}", plane).to_uppercase(),
+                frame: PlaneFrame::builtin(plane), display: PlaneDisplay::builtin(),
+            }).collect();
         let axis = |name: &str| AxisRef { scene_id: id.clone(), id: format!("{id}:origin:{name}") };
         let axes = Axes { x: axis("x"), y: axis("y"), z: axis("z") };
         let objects = [(&axes.x, "X axis", [1., 0., 0.]), (&axes.y, "Y axis", [0., 1., 0.]), (&axes.z, "Z axis", [0., 0., 1.])]
@@ -60,6 +64,9 @@ impl Scene {
                 construction: Construction {
                     builtin: BuiltinConstruction { planes, axes },
                     axes: objects,
+                    planes: plane_objects,
+                    points: vec![],
+                    plane_displays: BTreeMap::new(),
                 },
             },
             sketches: BTreeMap::new(),
@@ -71,9 +78,45 @@ impl Scene {
         }
     }
 
-    pub fn has_plane(&self, plane: &PlaneRef) -> bool {
-        let planes = &self.data.construction.builtin.planes;
-        [&planes.xy, &planes.xz, &planes.yz].contains(&plane)
+    pub(crate) fn apply_plane_displays(&mut self, displays: &BTreeMap<String, PlaneDisplay>) {
+        self.data.construction.plane_displays = displays.clone();
+        for p in &mut self.data.construction.planes {p.display=displays.get(&p.reference.id).copied().unwrap_or_else(||if p.reference.id.starts_with(&format!("{}:origin:",self.data.id)){PlaneDisplay::builtin()}else{PlaneDisplay::default()});}
+    }
+
+    pub fn has_plane(&self, plane: &PlaneRef) -> bool { self.plane(plane).is_ok() }
+
+    pub(crate) fn plane(&self, reference: &PlaneRef) -> Result<&ConstructionPlane> {
+        self.data.construction.planes.iter().find(|p| p.reference == *reference)
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Construction plane does not exist in this scene"))
+    }
+
+    pub(crate) fn support_frame(&self, support: &SketchSupport) -> Result<PlaneFrame> {
+        match support {
+            SketchSupport::Plane(p) => Ok(self.plane(p)?.frame),
+            SketchSupport::Face(f) => { let (body, slot) = self.resolve_face(f)?; body.shape.face_frame(slot) }
+        }
+    }
+
+    pub(crate) fn install_construction(&mut self, feature: &Feature) {
+        let Operation::Construction { definition, resolved: Some(geometry), .. } = &feature.operation else { return; };
+        let name=definition.name().to_owned();
+        let id = feature.id.clone(); let scene_id = self.data.id.clone();
+        let objects = &mut self.data.construction;
+        match geometry {
+            ConstructionGeometry::Plane { frame } => {
+                let display = objects.plane_displays.get(&id).copied().unwrap_or_default();
+                objects.planes.retain(|p| p.reference.id != id);
+                objects.planes.push(ConstructionPlane { reference: PlaneRef { scene_id, id: id.clone() }, name: name.clone(), frame: *frame, display });
+            },
+            ConstructionGeometry::Axis { geometry } => {
+                objects.axes.retain(|a| a.reference.id != id);
+                objects.axes.push(ConstructionAxis { reference: AxisRef { scene_id, id: id.clone() }, name: name.clone(), geometry: geometry.clone() });
+            },
+            ConstructionGeometry::Point { position } => {
+                objects.points.retain(|p| p.reference.id != id);
+                objects.points.push(ConstructionPoint { reference: PointRef { scene_id, id: id.clone() }, name: name.clone(), position: *position });
+            },
+        }
     }
 
     pub(crate) fn global_axis(&self, axis: GlobalAxis) -> &AxisRef {

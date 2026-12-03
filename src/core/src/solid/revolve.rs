@@ -15,7 +15,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 impl RevolveAxis {
-    fn resolve(&mut self, scene: &Scene) -> Result<AxisGeometry> {
+    pub(crate) fn resolve(&mut self, scene: &Scene) -> Result<AxisGeometry> {
         match self {
             Self::Construction { axis } => Ok(scene.axis(axis)?.geometry.clone()),
             Self::Global { axis } => Ok(scene.axis(scene.global_axis(*axis))?.geometry.clone()),

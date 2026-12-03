@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Offset plane</title>
+<path class="icon-solid-edge" stroke="#62727c" d="m4 23 8-7 14 4-8 7Z"/>
+<path class="icon-fill" fill="#dceaf2" d="m4 13 8-7 14 4-8 7Z" stroke-dasharray=".5 2.5"/>
+<path class="icon-handle-edge" stroke="#815a36" d="M27 8v14m-2-12 2-2 2 2m-4 10 2 2 2-2"/>
+</svg>

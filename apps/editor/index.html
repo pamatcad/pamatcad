@@ -48,6 +48,10 @@
           </div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
+        <div id="construction-ribbon" class="workbench-tools">
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Construction">
+          </div><span>Construction</span></div>
+        </div>
         <div id="configuration-ribbon" class="workbench-tools">
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Configuration">
             <button id="parameters" aria-label="Parameters" data-tooltip="Parameters" data-tooltip-command="scene.parameters" disabled><img src="./src/icons/parameters.svg" alt="" /><span class="ribbon-command-label">Parameters</span></button>
@@ -177,7 +181,17 @@
 <div id="targets-section"><label class="extrude-row"><span>Targets</span><select id="target-scope" data-tooltip="Target bodies"><option value="all">All bodies</option><option value="selected">Selected bodies</option></select></label><div id="target-selection" class="extrude-selection" hidden><div class="extrude-pick-group"><button id="pick-targets" class="extrude-pick" type="button" data-tooltip="Select target bodies" aria-label="Select target bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select target bodies…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-targets" class="extrude-clear" type="button" data-tooltip="Clear targets" aria-label="Clear targets">×</button></div></div></div></section></div>
 <div class="actions"><p id="revolve-error" class="field-error" role="status"></p><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply">Apply</button></div>
 </template>
-    <template id="extrude-fields">
+    <template id="construction-fields">
+    <h2 class="extrude-heading" tabindex="0">Construction</h2>
+    <div class="tool-fields extrude-fields">
+    <div id="construction-selectors"></div>
+    <label id="construction-value-label" class="extrude-row formula-field"><span id="construction-value-name">Offset</span><textarea id="construction-value" rows="1" spellcheck="false" data-tooltip="Formula using values or document parameters">0</textarea></label>
+    <button id="construction-reverse" type="button" class="icon-button" aria-label="Reverse path" data-tooltip="Reverse the path start and direction" aria-pressed="false" hidden></button>
+    <p id="selection-hint" class="tool-hint"></p>
+    <p id="construction-error" class="field-error" role="status"></p>
+    </div><div class="actions"><button id="cancel" data-tooltip="Cancel construction">Cancel</button><button id="apply" data-tooltip="Create construction geometry">Apply</button></div>
+  </template>
+  <template id="extrude-fields">
       <h2 class="extrude-heading" tabindex="0">Extrude</h2>
       <div class="tool-fields extrude-fields">
         <p id="selection-hint" hidden></p>

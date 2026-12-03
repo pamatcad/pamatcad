@@ -410,6 +410,25 @@ export async function testExtrudeEditor(browser, url) {
     await apply(); await volumes([2400]);
     assert.equal(await page.locator(".tool-handle-input").count(), 0);
     assert.equal(await page.locator(".tool-handle-label").count(), 0);
+    await fresh(`const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("spline", {points:[[0,0],[5,8],[15,8],[20,0]],fit:true});
+      await s.primitives.add("line", {from:[20,0],to:[0,0]}); await s.complete();`);
+    await sketch(); await start(); await choose("extrude-type", "twoSides");
+    await page.locator("#length").fill("15"); await page.locator("#length2").fill("15");
+    await page.locator("#taper1").fill("5 deg"); await page.locator("#taper2").fill("-5 deg");
+    await apply();
+    const splineVolumes = await volume(); assert.equal(splineVolumes.length, 1); assert.ok(splineVolumes[0] > 0);
+    assert.deepEqual(await run(`const proxy=await scene.getProxyFor((await scene.bodies.all())[0]);
+      const z=Array.from(proxy.positions).filter((_,i)=>i%3===2);return [Math.min(...z),Math.max(...z)];`),[-15,15]);
+    for (const region of ["Region 1", "Region 2"]) {
+      await fresh(`const s = await scene.sketches.create(scene.construction.builtin.planes.xz);
+        await s.primitives.add("spline", {points:[[-10,-10],[10,10],[-10,10],[10,-10]],fit:true,closed:true});
+        await s.complete();`);
+      await page.locator("#sketches-tab").click(); await row(region).click(); await start();
+      await page.locator("#length").fill("15"); await page.locator("#taper1").fill("5 deg");
+      await apply();
+      const crossingVolumes = await volume(); assert.equal(crossingVolumes.length, 1); assert.ok(crossingVolumes[0] > 0);
+    }
     console.log("Interactive Extrude: profiles, mirrored formula inputs, autocomplete, units, dragging, window lifecycle, sides, starts, limits, Boolean targets, split cuts and tapers passed");
   } finally {
     await context.close();

@@ -19,6 +19,11 @@ export class GeometrySelector {
     const labels = items.map(item => {
       const label = this.label?.(item);
       if (label) return label;
+      if (item.kind === "plane") return "Plane · " + item.id;
+      if (item.kind === "axis") return "Axis · " + item.ref.id;
+      if (item.kind === "point") return "Point · " + item.ref.id;
+      if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "vertex") return `Vertex ${item.ref.vertexId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
       if (item.kind === "region") return `Region ${(sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "face") {
@@ -35,7 +40,7 @@ export class GeometrySelector {
     let label = empty;
     if (first?.kind === "region") label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
     else if (count === 1) label = labels[0];
-    else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "faces"}`;
+    else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "items selected"}`;
     this.show(labels, active, label);
   }
 

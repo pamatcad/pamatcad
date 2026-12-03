@@ -4,7 +4,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { SketchDisplay, type SketchDisplayOptions, type SketchPick } from "./sketch-display";
-import type { ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
+import type { ConstructionPlane, ConstructionPoint, ConstructionGeometry, PlaneDisplay, PlaneRef, ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
 import { ToolHandles, type ToolHandle } from "./tool-handles";
@@ -39,14 +39,14 @@ function discard(group: T.Object3D) {
 }
 
 function styleProfile(profile: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>, theme: ThemeDefinition) {
-  const selected = profile.userData.selected;
+  const selected = profile.userData.selected || profile.userData.preview;
   const construction = !!profile.userData.plane;
   const region = !!profile.userData.region;
   const emphasized = selected || (construction || region) && profile.userData.hovered;
   profile.material.color.set(construction ? (emphasized ? theme.colors.selection : theme.colors.construction)
     : region && emphasized ? theme.colors.sketchEdge : theme.colors.sketch);
   profile.material.opacity = region && !selected && emphasized ? .25
-    : emphasized ? theme.opacity.selectedFill : construction ? theme.opacity.construction : theme.opacity.fill;
+    : construction ? selected ? .4 : emphasized ? .25 : .55 : emphasized ? theme.opacity.selectedFill : theme.opacity.fill;
   for (const edge of profile.children) {
     if (edge instanceof LineSegments2 && region) {
       edge.visible = !!emphasized;
@@ -305,6 +305,11 @@ export class Viewport {
   private sketches = new T.Group();
   private sketchCurves = new T.Group();
   private construction = new T.Group();
+  private constructionPoints = new T.Group();
+  private sourcePoints = new T.Group();
+  private constructionObjects: {planes:ConstructionPlane[];axes:ConstructionAxis[];points:ConstructionPoint[]} = {planes:[],axes:[],points:[]};
+  onPlaneResize?: (plane:PlaneRef,display:PlaneDisplay)=>Promise<void>;
+  private planeDrag?: {plane:ConstructionPlane; edge:keyof PlaneDisplay; pointer:number; initial:PlaneDisplay; start:number};
   private hidden = new Set<string>();
   private previewHidden = new Set<string>();
   private bodies = new T.Group();
@@ -409,7 +414,7 @@ export class Viewport {
     this.orbit.addEventListener("change", () => this.render());
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.z = -0.02;
-    this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.draft, this.preview, this.sketchDisplay);
+    this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
     this.cubeLight.position.set(-3, 4, 6);
@@ -425,6 +430,32 @@ export class Viewport {
     canvas.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointercancel", clearHover);
     this.orbit.addEventListener("start", clearHover);
+    canvas.addEventListener("pointerdown", e=>{
+      if(e.button!==0||this.sketchMode||this.filter!=="all")return;
+      const hit=this.planeBorder(e);if(!hit)return;
+      const start=this.planeCoordinate(e,hit.plane,hit.edge);if(start===undefined)return;
+      e.preventDefault();e.stopImmediatePropagation();this.down.set(Infinity,Infinity);
+      this.planeDrag={...hit,pointer:e.pointerId,initial:{...hit.plane.display},start};
+      this.orbit.enabled=false;canvas.setPointerCapture(e.pointerId);
+    },true);
+    canvas.addEventListener("pointermove",e=>{
+      const drag=this.planeDrag;
+      if(!drag){if(!this.sketchMode&&this.filter==="all")canvas.style.cursor=this.planeBorder(e)?"ew-resize":"";return;}
+      if(drag.pointer!==e.pointerId)return;e.preventDefault();e.stopImmediatePropagation();
+      const coordinate=this.planeCoordinate(e,drag.plane,drag.edge);if(coordinate===undefined)return;
+      const d={...drag.initial},minimum=drag.edge.startsWith("min"),other=(minimum?"max":"min")+drag.edge.slice(3) as keyof PlaneDisplay;
+      const value=drag.initial[drag.edge]+coordinate-drag.start;
+      d[drag.edge]=minimum?Math.min(value,d[other]-.001):Math.max(value,d[other]+.001);
+      drag.plane.display=d;const objects=this.constructionObjects;this.setConstruction(objects.planes,objects.axes,objects.points);
+    },true);
+    const finishPlane=(cancelled:boolean)=>{
+      const drag=this.planeDrag;if(!drag)return;this.planeDrag=undefined;this.orbit.enabled=true;
+      if(canvas.hasPointerCapture(drag.pointer))canvas.releasePointerCapture(drag.pointer);
+      const restore=()=>{drag.plane.display=drag.initial;const o=this.constructionObjects;this.setConstruction(o.planes,o.axes,o.points);};
+      if(cancelled)restore();else void this.onPlaneResize?.(drag.plane.reference,drag.plane.display).catch(restore);
+    };
+    for(const type of ["pointerup","pointercancel"] as const)canvas.addEventListener(type,e=>{if(this.planeDrag?.pointer===e.pointerId){e.preventDefault();e.stopImmediatePropagation();finishPlane(type==="pointercancel");}},true);
+    window.addEventListener("keydown",e=>{if(e.key==="Escape"&&this.planeDrag){e.preventDefault();e.stopImmediatePropagation();finishPlane(true);}},true);
     canvas.addEventListener("pointerdown", (e) => {
       if (e.button === 0) this.down.set(e.clientX, e.clientY);
     });
@@ -456,6 +487,27 @@ export class Viewport {
     });
   }
 
+  private planeCoordinate(event:PointerEvent,plane:ConstructionPlane,edge:keyof PlaneDisplay) {
+    this.point(event);const f=plane.frame,origin=new T.Vector3(...f.origin),normal=new T.Vector3(...f.normal);
+    const point=this.ray.ray.intersectPlane(new T.Plane().setFromNormalAndCoplanarPoint(normal,origin),new T.Vector3());
+    return point?.sub(origin).dot(new T.Vector3(...(edge.endsWith("U")?f.u:f.v)));
+  }
+  private planeBorder(event:PointerEvent):{plane:ConstructionPlane;edge:keyof PlaneDisplay}|undefined {
+    const bounds=this.renderer.domElement.getBoundingClientRect(),pointer=new T.Vector2(event.clientX,event.clientY);
+    let nearest=7,hit:{plane:ConstructionPlane;edge:keyof PlaneDisplay}|undefined;
+    for(const node of this.construction.children){
+      if(!node.visible||!this.selection.some(i=>i.kind==="plane"&&i.id===node.userData.plane))continue;
+      const plane=node.userData.object as ConstructionPlane,{frame:f,display:d}=plane;
+      const screen=(u:number,v:number)=>{const p=new T.Vector3(...f.origin).addScaledVector(new T.Vector3(...f.u),u).addScaledVector(new T.Vector3(...f.v),v).project(this.camera);return new T.Vector2(bounds.left+(p.x+1)*bounds.width/2,bounds.top+(1-p.y)*bounds.height/2);};
+      const corners=[screen(d.minU,d.minV),screen(d.maxU,d.minV),screen(d.maxU,d.maxV),screen(d.minU,d.maxV)];
+      for(const [a,b,edge]of [[0,1,"minV"],[1,2,"maxU"],[2,3,"maxV"],[3,0,"minU"]] as const){
+        const start=corners[a]!,delta=corners[b]!.clone().sub(start);if(delta.lengthSq()<1)continue;
+        const t=Math.max(0,Math.min(1,pointer.clone().sub(start).dot(delta)/delta.lengthSq()));
+        const distance=pointer.distanceTo(start.clone().addScaledVector(delta,t));if(distance<nearest){nearest=distance;hit={plane,edge};}
+      }
+    }
+    return hit;
+  }
   private inGizmo(e: { clientX: number; clientY: number }) {
     const { right, top } = this.renderer.domElement.getBoundingClientRect();
     return e.clientX >= right - gizmoSize && e.clientX <= right && e.clientY >= top && e.clientY < top + gizmoSize;
@@ -471,8 +523,14 @@ export class Viewport {
       (!["all", "support"].includes(this.filter) && body instanceof SolidDisplay && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
-    const hits = this.ray.intersectObjects(bodies, this.filter === "all" || this.filter === "axis");
-    if (this.pickVertices) {
+    const hits = this.ray.intersectObjects(bodies, ["all","axis","curves","circle","points"].includes(this.filter));
+    if(["all","points"].includes(this.filter)) {
+      const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible),false);
+      const nearest=hits[0]?.distance??Infinity;
+      const point=points.find(p=>p.distance<=nearest+tolerance*2 || this.filter==="points"&&p.object.userData.item.kind==="sketchPoint");
+      if(point)return point.object.userData.item as SelectionItem;
+    }
+    if (this.pickVertices || this.filter==="points") {
       const nearestDistance = hits[0]?.distance ?? Infinity;
       for (const body of bodies) if (body instanceof SolidDisplay) for (const vertex of body.proxy.vertices) {
         const position=new T.Vector3(...vertex.position);
@@ -484,10 +542,10 @@ export class Viewport {
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible), false)[0] : undefined;
     const nearest = hits[0];
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
-    if (this.filter === "all" || this.filter === "axis") {
+    if (["all","axis","curves","circle","points"].includes(this.filter)) {
       const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible), false)[0];
       if (curve && (!hit || curve.distance < hit.distance - tolerance ||
-        ((this.filter === "axis" || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
+        ((["axis","curves","circle"].includes(this.filter) || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
         (!sketch || curve.distance <= sketch.distance + tolerance)) return {kind: "sketchCurve", ref: curve.object.userData.entity};
     }
     // A coplanar sketch fill must not steal a visible solid edge or face. The
@@ -496,10 +554,11 @@ export class Viewport {
       (["profiles", "regions"].includes(this.filter) && sketch.distance <= hit.distance + 1e-6))) {
       return { kind: "region", ref: sketch.object.userData.region };
     }
-    const axis = ["all", "axis"].includes(this.filter)
-      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible), false)[0] : undefined;
-    if (axis && (!hit || axis.distance < hit.distance - tolerance || this.filter === "axis" && axis.distance <= hit.distance + tolerance)
-      && (!sketch || axis.distance < sketch.distance - tolerance)) return {kind: "axis", ref: axis.object.userData.axis};
+    const axisHits = ["all", "axis"].includes(this.filter)
+      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible), false) : [];
+    const axis=axisHits.find(hit=>hit.object.userData.overlay)??axisHits[0];
+    if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance || this.filter === "axis" && axis.distance <= hit.distance + tolerance)
+      && (!sketch || axis.distance < sketch.distance - tolerance))) return {kind: "axis", ref: axis.object.userData.axis};
     if (hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay) {
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
@@ -514,11 +573,12 @@ export class Viewport {
   }
 
   private setHover(item?: SelectionItem) {
-    if (item && (!accepts(this.filter, item) || !["face", "edge", "body", "plane", "axis", "sketchCurve", "region"].includes(item.kind))) item = undefined;
+    if (item && (!accepts(this.filter, item) || !["face", "edge", "body", "plane", "axis", "sketchCurve", "region", "point", "sketchPoint", "vertex"].includes(item.kind))) item = undefined;
     if ((this.hover && selectionKey(this.hover)) === (item && selectionKey(item))) return;
     const previous = this.hover;
     this.hover = item;
     this.highlightAxes();
+    this.updatePointStyles();
     for (const profile of this.sketches.children) if (profile instanceof T.Mesh) {
       profile.userData.hovered = item?.kind === "region" && selectionKey(item) === selectionKey({kind: "region", ref: profile.userData.region});
       styleProfile(profile, this.theme);
@@ -540,7 +600,7 @@ export class Viewport {
       const display = this.sketchDisplayState, pattern = display?.[0].patterns.find(p => p.id === display[3].patternHighlight);
       const directions = display?.[3].patternDirections ?? (pattern?.parameters.type === "grid" ? pattern.parameters.directions : []);
       const input = directions.some(d => d.axis?.id === id);
-      const selected = input || this.selection.some(item => item.kind === "axis" && item.ref.id === id);
+      const selected = input || id==="construction-preview" || this.selection.some(item => item.kind === "axis" && item.ref.id === id);
       node.visible = input || !this.hidden.has(id);
       const hovered = this.hover?.kind === "axis" && this.hover.ref.id === id;
       const color = input ? this.theme.colors.geometrySelected : selected ? this.theme.colors.highlight : this.theme.colors[node.userData.color as keyof ThemeDefinition["colors"]];
@@ -768,6 +828,7 @@ export class Viewport {
   }
   setVisibility(hidden: Set<string>) {
     this.hidden = new Set(hidden);
+    this.updatePointStyles();
     for (const node of this.sketches.children) node.visible = !hidden.has(node.userData.sketch);
     for (const node of this.sketchCurves.children) node.visible = !hidden.has(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
     for (const node of this.axes.children) node.visible = !hidden.has(node.userData.axis.id);
@@ -780,15 +841,66 @@ export class Viewport {
     }
     this.render();
   }
-  setConstruction(planes: { id: string; plane: "xy" | "xz" | "yz" }[], axes: ConstructionAxis[] = []) {
+  setConstruction(planes: ConstructionPlane[], axes: ConstructionAxis[] = [], points:ConstructionPoint[] = [], remember=true, previewExtent?:ArrayLike<number>) {
+    if(remember)this.constructionObjects={planes,axes,points};
+    discard(this.constructionPoints);
+    for(const point of points){
+      this.addPoint(this.constructionPoints,{kind:"point",ref:point.reference},point.position);
+      if(point.reference.id==="construction-path-start"){
+        const canvas=document.createElement("canvas");canvas.width=96;canvas.height=32;
+        const context=canvas.getContext("2d")!;context.font=`20px ${this.theme.typography.fontFamily}`;context.fillStyle="white";context.fillText("Start",4,23);
+        const label=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(canvas),color:this.theme.colors.foreground,depthTest:false}));label.center.set(-.2,.5);label.scale.set(12,4,1);label.raycast=()=>{};
+        this.constructionPoints.children.at(-1)!.add(label);
+      }
+    }
     discard(this.axes);
     for (const axis of axes) {
       const origin = new T.Vector3(...axis.geometry.origin), direction = new T.Vector3(...axis.geometry.direction).normalize();
-      const line = new T.Line(new T.BufferGeometry().setFromPoints([origin, origin.clone().addScaledVector(direction, 14)]), new T.LineBasicMaterial());
+      const preview=axis.reference.id==="construction-preview";
+      const overlay=preview||!axis.reference.id.includes(":origin:");
+      let extent=preview?previewExtent:undefined;
+      if(!preview&&overlay) {
+        // Datum axes are infinite. Fit their display to intersected visible
+        // bodies, rather than a fixed segment at the surface's parameter origin.
+        const corners:number[]=[],forward=new T.Ray(origin,direction),backward=new T.Ray(origin,direction.clone().negate());
+        for(const solid of this.bodies.children)if(solid instanceof SolidDisplay&&solid.visible) {
+          if(!solid.geometry.boundingBox)solid.geometry.computeBoundingBox();
+          const box=solid.geometry.boundingBox!;
+          if(forward.intersectsBox(box)||backward.intersectsBox(box))for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z])corners.push(x,y,z);
+        }
+        if(corners.length)extent=corners;
+      }
+      let min=0,max=14;
+      if(extent?.length) {
+        min=Infinity;max=-Infinity;
+        const point=new T.Vector3();
+        for(let i=0;i<extent.length;i+=3){const distance=point.fromArray(extent,i).sub(origin).dot(direction);min=Math.min(min,distance);max=Math.max(max,distance);}
+        const padding=Math.max((max-min)*.2,this.pixelLength*12);
+        min-=padding;max+=padding;
+        // The circular caps can hide an axially longer line in an oblique
+        // view. Extend past the body's screen silhouette as well.
+        this.camera.updateMatrixWorld();
+        const w=this.host.clientWidth,h=this.host.clientHeight,center=origin.clone().addScaledVector(direction,(min+max)/2);
+        const projected=center.clone().project(this.camera),next=center.clone().add(direction).project(this.camera);
+        const screenDirection=new T.Vector2((next.x-projected.x)*w/2,-(next.y-projected.y)*h/2);
+        if(screenDirection.length()>1e-6) {
+          screenDirection.normalize();let low=Infinity,high=-Infinity;
+          for(let i=0;i<extent.length;i+=3){point.fromArray(extent,i).project(this.camera);const distance=((point.x-projected.x)*w*screenDirection.x-(point.y-projected.y)*h*screenDirection.y)/2;low=Math.min(low,distance);high=Math.max(high,distance);}
+          const margin=Math.max((high-low)*.2,12),ray=new T.Raycaster();
+          for(const distance of [low-margin,high+margin]) {
+            ray.setFromCamera(new T.Vector2(projected.x+screenDirection.x*distance*2/w,projected.y-screenDirection.y*distance*2/h),this.camera);
+            const cosine=direction.dot(ray.ray.direction),denominator=1-cosine*cosine;
+            if(denominator>1e-8){const delta=origin.clone().sub(ray.ray.origin),t=(delta.dot(ray.ray.direction)*cosine-delta.dot(direction))/denominator;min=Math.min(min,t);max=Math.max(max,t);}
+          }
+        }
+      }
+      const start=origin.clone().addScaledVector(direction,min),end=origin.clone().addScaledVector(direction,max);
+      const line = new T.Line(new T.BufferGeometry().setFromPoints([start,end]), new T.LineBasicMaterial());
       // Keep the original line as the pick proxy; the shared wide stroke owns display.
       line.material.visible = false;
-      const stroke = new LineSegments2(new LineSegmentsGeometry().setPositions([...origin.toArray(), ...origin.clone().addScaledVector(direction, 14).toArray()]),
-        new LineMaterial({worldUnits: false, depthWrite: false, linewidth: 2}));
+      const stroke = new LineSegments2(new LineSegmentsGeometry().setPositions([...start.toArray(), ...end.toArray()]),
+        new LineMaterial({worldUnits: false, transparent:overlay, depthTest:!overlay, depthWrite: false, linewidth: 2}));
+      stroke.renderOrder=overlay?2:0;
       stroke.raycast = () => {};
       line.add(stroke);
       const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
@@ -798,13 +910,15 @@ export class Viewport {
       context.fillStyle = "white"; context.textAlign = "center"; context.textBaseline = "middle";
       context.fillText(axis.name, canvas.width / 2, canvas.height / 2);
       const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace;
-      const label = new T.Sprite(new T.SpriteMaterial({map, transparent: true, depthWrite: false, toneMapped: false}));
+      const label = new T.Sprite(new T.SpriteMaterial({map, transparent: true, depthTest:false, depthWrite: false, toneMapped: false}));
+      label.renderOrder=3;
       label.userData.axisLabel = axis.name;
-      label.position.copy(origin).addScaledVector(direction, 14);
+      label.position.copy(end);
       label.center.set(-.1, .5);
       label.raycast = () => {};
       line.add(label);
       line.userData.axis = axis.reference;
+      line.userData.overlay=overlay;
       line.userData.color = Math.abs(direction.x) === 1 ? "axisX" : Math.abs(direction.y) === 1 ? "axisY" : Math.abs(direction.z) === 1 ? "axisZ" : "constructionEdge";
       line.visible = !this.hidden.has(axis.reference.id);
       this.axes.add(line);
@@ -812,42 +926,64 @@ export class Viewport {
     this.highlightAxes();
     discard(this.construction);
     for (const plane of planes) {
-      // Unit patches share a scale at the origin; keep their geometry in positive world axes.
-      const node = rectangleObject({ from: [-0.5, -0.5], to: [0.5, 0.5] }, this.selection.some((s) => s.kind === "plane" && s.id === plane.id), this.theme);
-      node.position.set(0.625, 0.625, 0);
-      if (plane.plane === "xz") node.rotation.x = Math.PI / 2;
-      if (plane.plane === "yz") node.rotation.y = -Math.PI / 2;
-      node.position.applyQuaternion(node.quaternion);
-      node.userData.plane = plane.id;
-      node.userData.hovered = this.hover?.kind === "plane" && this.hover.id === plane.id;
-      for (const edge of node.children) if (edge instanceof T.Line) {
-        edge.material.dispose();
-        edge.material = new T.LineDashedMaterial({ dashSize: 0.1, gapSize: 0.05 });
-        edge.computeLineDistances();
-      }
+      const id=plane.reference.id, {minU,maxU,minV,maxV}=plane.display;
+      const node = rectangleObject({from:[minU,minV],to:[maxU,maxV]},this.selection.some(s=>s.kind==="plane"&&s.id===id),this.theme);
+      const frame=plane.frame;
+      node.position.fromArray(frame.origin).addScaledVector(new T.Vector3(...frame.u),(minU+maxU)/2).addScaledVector(new T.Vector3(...frame.v),(minV+maxV)/2);
+      node.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...frame.u),new T.Vector3(...frame.v),new T.Vector3(...frame.normal)));
+      node.userData.plane=id;node.userData.object=plane;node.userData.preview=id==="construction-preview";
+      node.userData.hovered=this.hover?.kind==="plane"&&this.hover.id===id;
+      for(const edge of node.children)if(edge instanceof T.Line){edge.material.dispose();edge.material=new T.LineDashedMaterial({dashSize:.01,gapSize:.1});edge.computeLineDistances();}
       const canvas = document.createElement("canvas");
-      canvas.width = 128; canvas.height = 64;
       const context = canvas.getContext("2d")!;
-      context.font = `600 44px ${this.theme.typography.fontFamily}`;
+      context.font = `600 24px ${this.theme.typography.fontFamily}`;
+      canvas.width = Math.ceil(context.measureText(plane.name).width)+16; canvas.height = 40;
       context.fillStyle = "white"; // Alpha glyph, tinted by the shared foreground material.
       context.textAlign = "center";
       context.textBaseline = "middle";
-      context.fillText(plane.plane.toUpperCase(), 64, 32);
+      context.font = `600 24px ${this.theme.typography.fontFamily}`;
+      context.fillText(plane.name, canvas.width/2, canvas.height/2);
       const map = new T.CanvasTexture(canvas);
       map.colorSpace = T.SRGBColorSpace;
-      const label = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
-      label.userData.planeLabel = plane.plane.toUpperCase();
+      const label = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest:false, depthWrite: false, toneMapped: false }));
+      label.renderOrder=3;
+      label.raycast=()=>{};
+      label.userData.planeLabel = plane.name;
       label.position.z = 0.001;
       node.add(label);
       styleProfile(node, this.theme);
-      node.visible = !this.hidden.has(plane.id);
+      node.visible = !this.hidden.has(id);
       this.construction.add(node);
     }
+    this.updatePointStyles();
     this.render();
+  }
+  setConstructionPreview(geometry?:ConstructionGeometry,start?:[number,number,number],extent?:ArrayLike<number>) {
+    const {planes,axes,points}=this.constructionObjects,id="construction-preview",reference={sceneId:"preview",id};
+    this.setConstruction(geometry?.type==="plane"?[...planes,{reference,name:"Preview",frame:geometry.frame,display:{minU:-10,maxU:10,minV:-10,maxV:10}}]:planes,
+      geometry?.type==="axis"?[...axes,{reference,name:"Preview",geometry:geometry.geometry}]:axes,
+      [...points,...(geometry?.type==="point"?[{reference,name:"Preview",position:geometry.position}]:[]),...(start?[{reference:{sceneId:"preview",id:"construction-path-start"},name:"Path start",position:start}]:[])],false,extent);
+  }
+  private addPoint(group:T.Group,item:SelectionItem,position:[number,number,number]) {
+    const node=new T.Mesh(new T.SphereGeometry(1,10,8),new T.MeshBasicMaterial({color:this.theme.colors.constructionEdge}));
+    node.position.fromArray(position);node.userData.item=item;group.add(node);
+  }
+  private updatePointStyles() {
+    for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
+      const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
+      point.visible=!this.hidden.has(selectionOwner(item))&&!this.sketchMode&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
+      const overlay=item.kind==="sketchPoint"&&this.filter==="points";
+      if(point.material.transparent!==overlay)point.material.needsUpdate=true;
+      point.material.transparent=overlay;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
+      point.material.color.set(selected||hover||item.kind==="point"&&item.ref.sceneId==="preview"?this.theme.colors.highlight:this.theme.colors.constructionEdge);
+    }
   }
   setSketches(records: Map<string, SketchProxy>) {
     discard(this.sketches);
     discard(this.sketchCurves);
+    discard(this.sourcePoints);
+    for(const proxy of records.values())for(const point of proxy.points)this.addPoint(this.sourcePoints,{kind:"sketchPoint",ref:point.entity},point.position);
+    for(const node of this.bodies.children)if(node instanceof SolidDisplay)for(const point of node.proxy.vertices)this.addPoint(this.sourcePoints,{kind:"vertex",ref:point.vertex},point.position);
     for (const [id, proxy] of records) for (const curve of proxy.curves) {
       const material = curve.construction
         ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, dashSize: 1, gapSize: .7})
@@ -894,6 +1030,7 @@ export class Viewport {
     this.filter = filter;
     if (this.hover && !accepts(filter, this.hover)) this.hover = undefined;
     this.highlightAxes();
+    this.updatePointStyles();
     this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) solid.highlight(selection, this.hover);
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) solid.highlight([], this.hover);
@@ -993,16 +1130,17 @@ export class Viewport {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (!w || !h) return;
     this.camera.updateMatrixWorld();
-    // One eighth of the shorter viewport dimension, measured at the origin.
-    // Perspective foreshortening remains natural; zoom and pan change only world scale.
+    // Plane bounds stay in model units; labels, dots and point markers stay readable.
     const depth = -new T.Vector3().applyMatrix4(this.camera.matrixWorldInverse).z;
     const pixel = this.camera instanceof T.PerspectiveCamera
       ? 2 * Math.max(this.camera.near, depth) * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h
       : this.pixelLength;
-    const planePixels = Math.min(w, h) / 8;
-    this.construction.scale.setScalar(pixel * planePixels);
+    for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)point.scale.setScalar(pixel*3);
+    for(const plane of this.construction.children)for(const edge of plane.children)if(edge instanceof T.Line&&edge.material instanceof T.LineDashedMaterial){edge.material.dashSize=pixel*.7;edge.material.gapSize=pixel*4;}
+    this.construction.scale.setScalar(1);
     for (const plane of this.construction.children) for (const label of plane.children) if (label instanceof T.Sprite) {
-      label.scale.set(40 / planePixels, 20 / planePixels, 1);
+      const image=label.material.map!.image as HTMLCanvasElement;
+      label.scale.set(image.width*pixel/2,image.height*pixel/2,1);
     }
     this.construction.updateMatrixWorld(true);
     for (const axis of this.axes.children) for (const label of axis.children) if (label instanceof T.Sprite) {

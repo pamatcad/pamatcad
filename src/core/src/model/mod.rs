@@ -1,3 +1,4 @@
+mod construction;
 mod scene;
 pub(crate) mod face_identity;
 pub(crate) use face_identity::FaceTopology;

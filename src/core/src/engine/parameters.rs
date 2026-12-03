@@ -172,6 +172,15 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    if let Operation::Construction { definition, .. } = operation {
+        match definition.as_mut() {
+            ConstructionDefinition::OffsetPlane{offset,..} => rewrite_formula(offset,None,old,next),
+            ConstructionDefinition::AnglePlane{angle,..}|ConstructionDefinition::TangentPlane{angle,..} => rewrite_formula(angle,None,old,next),
+            ConstructionDefinition::PathPlane{percentage,..}|ConstructionDefinition::PathPoint{percentage,..} => rewrite_formula(percentage,None,old,next),
+            _=>{},
+        }
+        return;
+    }
     if let Operation::Revolve { parameters, .. } = operation {
         if let RevolveExtent::Partial {angle1, angle2, ..} = &mut parameters.extent {
             rewrite_formula(angle1,None,old,next);
@@ -520,7 +529,7 @@ impl Engine {
             draft.scenes.insert(id.clone(), view);
             let support = draft.scenes[id].sketches[&reference.id].data.plane.clone();
             let frame = match support {
-                SketchSupport::Plane(p) => Some(Frame::builtin(p.plane)),
+                SketchSupport::Plane(p) => draft.scenes[id].plane(&p).ok().map(|p|p.frame),
                 SketchSupport::Face(f) => draft.face_frame(&f).ok(),
             };
             if let Some(frame) = frame {

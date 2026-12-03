@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256">
+  <rect width="512" height="256" fill="#fff"/>
+  <g stroke="#81909b" fill="#edf1f3" stroke-width="1.5">
+    <path d="m35 183 97-55 125 64-96 51Z"/>
+    <path d="m35 112 97-55 125 64-96 51Z" fill="#dceaf2" stroke="#6588a3" stroke-dasharray="1 5" stroke-linecap="round"/>
+  </g>
+  <path d="M145 149V85m-5 7 5-7 5 7m-10 50 5 7 5-7" fill="none" stroke="#8c6239" stroke-width="1.6"/>
+  <g fill="none" stroke="#6588a3" stroke-width="1.8" stroke-linecap="round">
+    <path d="m305 190 135-107" stroke-dasharray="8 4 1 4"/>
+    <path d="M361 140v-8m0 22v8m-7-15h-8m22 0h8"/>
+  </g>
+  <circle cx="361" cy="147" r="3" fill="#6588a3"/>
+  <g font-family="system-ui,sans-serif" font-size="14" fill="#37434b">
+    <text x="33" y="30">Editable reference geometry</text>
+    <text x="163" y="105">Offset</text>
+    <text x="53" y="220">Plane</text>
+    <text x="423" y="75">Axis</text>
+    <text x="380" y="169">Point</text>
+  </g>
+</svg>

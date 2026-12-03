@@ -73,6 +73,7 @@ export async function testToolInputs(browser) {
     await testTimeline(page);
     await testTimelineEditing(page);
     await testBranches(page);
+    if (process.env.PAMATCAD_EDITOR_TEST === "timeline") return;
     await testParameters(page);
     await testSketchConstructors(page, "/@fs" + resolve("sdk/javascript/dist/index.js"));
     await testSketchDrawingStages(page);

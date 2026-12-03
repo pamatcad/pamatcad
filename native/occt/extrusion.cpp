@@ -3,21 +3,38 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepOffsetAPI_MakeDraft.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepLib.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <Bnd_Box2d.hxx>
+#include <BndLib_Add2dCurve.hxx>
+#include <IntTools_FaceFace.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GeomLProp_CurAndInf2d.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -33,6 +50,164 @@ ZRange axial_bounds(const TopoDS_Shape& shape, const gp_Pnt& origin, const gp_Di
     BRepBndLib::AddOptimal(shape.Moved(TopLoc_Location(frame)), box, false, false);
     if (box.IsVoid() || box.IsOpen()) throw std::runtime_error("Expected finite extrusion bounds");
     return {box.CornerMin().Z(), box.CornerMax().Z()};
+}
+
+PamatShape tapered_profile(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
+                          const gp_Dir& direction, double length, double taper, const gp_Pnt& start) {
+    const double tolerance = 10 * Precision::Confusion();
+    const gp_Pln base_plane(start, direction), end_plane(start.Translated(gp_Vec(direction) * length), direction);
+    PamatShape result;
+    result.named_faces.resize(edges.size() + 2);
+    result.named_faces[1].Add(face);
+    BRepBuilderAPI_Sewing sewing(tolerance);
+    sewing.Add(face);
+    const auto outer = BRepTools::OuterWire(face);
+    std::vector<TopoDS_Wire> wires{outer};
+    for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next())
+        if (!it.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(it.Current()));
+    TopoDS_Face end_cap;
+    for (size_t w = 0; w < wires.size(); ++w) {
+        // MakeDraft processes one wire. Normalize each loop independently and
+        // reverse the draft sense for holes, which shrink when material expands.
+        const auto loop_face = BRepBuilderAPI_MakeFace(base_plane, wires[w], true).Face();
+        const auto wire = BRepTools::OuterWire(loop_face);
+        const double offset = length * std::tan(taper) * (w == 0 ? 1 : -1);
+        for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) {
+            const auto edge = it.Current();
+            double first, last;
+            auto curve = BRep_Tool::CurveOnSurface(edge, loop_face, first, last);
+            if (curve.IsNull()) throw std::invalid_argument("Cannot determine taper boundary curvature");
+            Handle(Geom2d_TrimmedCurve) trimmed = new Geom2d_TrimmedCurve(curve, first, last);
+            GeomLProp_CurAndInf2d extrema;
+            extrema.PerformCurExt(trimmed);
+            if (!extrema.IsDone()) throw std::invalid_argument("Cannot determine taper boundary curvature");
+            std::vector<double> parameters;
+            for (int i = 1; i <= extrema.NbPoints(); ++i) parameters.push_back(extrema.Parameter(i));
+            Geom2dAdaptor_Curve adaptor(trimmed);
+            NCollection_Array1<double> intervals(1, adaptor.NbIntervals(GeomAbs_C2) + 1);
+            adaptor.Intervals(intervals, GeomAbs_C2);
+            for (int i = 1; i < intervals.Upper(); ++i) {
+                parameters.push_back(std::nextafter(intervals(i), intervals(i + 1)));
+                parameters.push_back(std::nextafter(intervals(i + 1), intervals(i)));
+            }
+            // A folded offset can pass BREP validity checks (e.g. a hole swept
+            // past its centre). Check curvature extrema before constructing it.
+            for (double parameter : parameters) {
+                gp_Pnt2d p; gp_Vec2d tangent, second;
+                trimmed->D2(parameter, p, tangent, second);
+                const double speed = tangent.Magnitude();
+                if (speed <= Precision::Confusion()) throw std::invalid_argument("Taper boundary has an undefined tangent");
+                double curvature = tangent.Crossed(second) / (speed * speed * speed);
+                if (edge.Orientation() == TopAbs_REVERSED) curvature = -curvature;
+                if (1 + offset * curvature <= Precision::Confusion())
+                    throw std::invalid_argument("Taper would collapse or fold a profile boundary");
+            }
+        }
+        BRepOffsetAPI_MakeDraft draft(wire, direction, std::abs(taper));
+        draft.SetDraft(offset < 0);
+        draft.SetOptions(BRepBuilderAPI_RightCorner);
+        // Perform takes slant length; the API length is measured along the axis.
+        draft.Perform(length / std::cos(taper));
+        if (!draft.IsDone()) throw std::invalid_argument("Could not construct tapered profile surfaces");
+        const auto shell = draft.Shell();
+        sewing.Add(shell);
+        for (size_t i = 0; i < edges.size(); ++i)
+            for (const auto& generated : draft.Generated(edges[i]))
+                for (TopExp_Explorer it(generated, TopAbs_FACE); it.More(); it.Next())
+                    result.named_faces[i + 2].Add(it.Current());
+
+        TopTools_IndexedDataMapOfShapeListOfShape ancestors;
+        TopExp::MapShapesAndAncestors(shell, TopAbs_EDGE, TopAbs_FACE, ancestors);
+        NCollection_List<TopoDS_Shape> end_edges;
+        // Draft can leave coincident longitudinal seam edges separate.
+        // Sewing closes them; validate all remaining free edges afterwards.
+        for (int i = 1; i <= ancestors.Extent(); ++i) {
+            if (ancestors.FindFromIndex(i).Extent() != 1) continue;
+            const auto& edge = ancestors.FindKey(i);
+            auto [lo, hi] = axial_bounds(edge, start, direction);
+            if (std::abs(lo - length) <= tolerance && std::abs(hi - length) <= tolerance) end_edges.Append(edge);
+        }
+        BRepBuilderAPI_MakeWire end_wire;
+        end_wire.Add(end_edges);
+        if (!end_wire.IsDone() || !end_wire.Wire().Closed())
+            throw std::invalid_argument("Taper did not produce a closed end boundary");
+        const auto loop_cap = BRepBuilderAPI_MakeFace(end_plane, end_wire.Wire(), true).Face();
+        if (w == 0) end_cap = loop_cap;
+        else end_cap = BRepBuilderAPI_MakeFace(end_cap, TopoDS::Wire(BRepTools::OuterWire(loop_cap).Reversed())).Face();
+    }
+    result.named_faces[0].Add(end_cap);
+    sewing.Add(end_cap);
+    sewing.Perform();
+    const auto shell = sewing.SewedShape();
+    if (shell.ShapeType() != TopAbs_SHELL || sewing.NbFreeEdges() || sewing.NbMultipleEdges())
+        throw std::invalid_argument("Taper would produce an open or self-intersecting solid");
+    auto solid = BRepBuilderAPI_MakeSolid(TopoDS::Shell(shell)).Solid();
+    if (!BRepLib::OrientClosedSolid(solid))
+        throw std::invalid_argument("Taper would produce an inconsistently oriented solid");
+    BRepAlgoAPI_Check validity(solid, false, true);
+    for (const auto& issue : validity.Result()) {
+        const auto invalid = [] { throw std::invalid_argument("Taper would produce invalid or self-intersecting geometry"); };
+        if (issue.GetCheckStatus() != BOPAlgo_SelfIntersect || issue.GetFaultyShapes1().Extent() != 1 ||
+            issue.GetFaultyShapes1().First().ShapeType() != TopAbs_FACE) invalid();
+        const auto f = TopoDS::Face(issue.GetFaultyShapes1().First());
+        bool seam = false;
+        for (TopExp_Explorer it(f, TopAbs_EDGE); it.More(); it.Next())
+            seam |= BRep_Tool::IsClosed(TopoDS::Edge(it.Current()), f);
+        if (!seam) invalid();
+        // OCCT may report the two parameter-space copies of an existing closed
+        // face seam as a self-intersection. Accept only intersections whose
+        // entire pcurves lie on opposite sides of that same natural seam.
+        IntTools_FaceFace intersection;
+        intersection.SetParameters(true, true, true, Precision::Confusion());
+        intersection.Perform(f, f);
+        if (!intersection.IsDone() || !intersection.Points().IsEmpty() || intersection.Lines().IsEmpty()) invalid();
+        BRepAdaptor_Surface surface(f, false);
+        const std::array<double, 4> bounds{surface.FirstUParameter(), surface.FirstVParameter(),
+                                          surface.LastUParameter(), surface.LastVParameter()};
+        const double parameter_tolerance = 10 * Precision::PConfusion();
+        for (const auto& line : intersection.Lines()) {
+            std::array<std::array<double, 4>, 2> boxes;
+            const std::array<Handle(Geom2d_Curve), 2> curves{line.FirstCurve2d(), line.SecondCurve2d()};
+            for (size_t i = 0; i < curves.size(); ++i) {
+                if (curves[i].IsNull()) invalid();
+                Bnd_Box2d box;
+                BndLib_Add2dCurve::AddOptimal(curves[i], curves[i]->FirstParameter(), curves[i]->LastParameter(),
+                                             parameter_tolerance / 10, box);
+                if (box.IsVoid() || box.IsOpenXmin() || box.IsOpenXmax() || box.IsOpenYmin() || box.IsOpenYmax()) invalid();
+                box.SetGap(0);
+                box.Get(boxes[i][0], boxes[i][1], boxes[i][2], boxes[i][3]);
+            }
+            bool on_seam = false;
+            for (size_t axis = 0; axis < 2; ++axis) {
+                if (!(axis == 0 ? surface.IsUClosed() : surface.IsVClosed())) continue;
+                for (size_t order = 0; order < 2; ++order) {
+                    const auto& a = boxes[order]; const auto& b = boxes[1 - order];
+                    on_seam |= std::abs(a[axis] - bounds[axis]) <= parameter_tolerance &&
+                               std::abs(a[axis + 2] - bounds[axis]) <= parameter_tolerance &&
+                               std::abs(b[axis] - bounds[axis + 2]) <= parameter_tolerance &&
+                               std::abs(b[axis + 2] - bounds[axis + 2]) <= parameter_tolerance;
+                }
+            }
+            if (!on_seam) invalid();
+        }
+    }
+    result.value = solid;
+    TopTools_IndexedMapOfShape faces, named;
+    TopExp::MapShapes(solid, TopAbs_FACE, faces);
+    for (auto& slot : result.named_faces) {
+        TopTools_IndexedMapOfShape updated;
+        for (const auto& original : slot) {
+            const auto modified = sewing.IsModifiedSubShape(original) ? sewing.ModifiedSubShape(original) : original;
+            for (TopExp_Explorer it(modified, TopAbs_FACE); it.More(); it.Next()) {
+                const int index = faces.FindIndex(it.Current());
+                if (index) { updated.Add(faces.FindKey(index)); named.Add(faces.FindKey(index)); }
+            }
+        }
+        if (updated.IsEmpty()) throw std::invalid_argument("Taper lost a generating face");
+        slot = std::move(updated);
+    }
+    if (named.Extent() != faces.Extent()) throw std::invalid_argument("Taper produced faces without source boundaries");
+    return result;
 }
 
 PamatShape side_prism(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
@@ -54,6 +229,12 @@ PamatShape side_prism(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& e
             if (generated.ShapeType() == TopAbs_FACE) keep(side, generated);
     }
     if (taper == 0) return result;
+    for (size_t slot = 2; slot < result.named_faces.size(); ++slot)
+        for (const auto& side : result.named_faces[slot]) {
+            const auto type = BRepAdaptor_Surface(TopoDS::Face(side)).GetType();
+            if (type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone)
+                return tapered_profile(face, edges, direction, length, taper, start);
+        }
     BRepOffsetAPI_DraftAngle draft(result.value);
     const gp_Pln neutral(start, direction);
     for (size_t slot = 2; slot < result.named_faces.size(); ++slot) {

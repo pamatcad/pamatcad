@@ -36,9 +36,11 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
   };
   const positionMenu = (menu: HTMLElement, anchor: HTMLElement) => {
     const gizmo = gizmoBounds();
-    const left = Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - menu.offsetWidth - 8));
+    const besideGizmo = gizmo.left - 32 - menu.offsetWidth;
+    const rightLimit = Math.min(innerWidth - menu.offsetWidth - 8, besideGizmo >= 8 ? besideGizmo : Infinity);
+    const left = Math.max(8, Math.min(anchor.getBoundingClientRect().left, rightLimit));
     let top = root.getBoundingClientRect().bottom + 6;
-    if (left + menu.offsetWidth > gizmo.left - 32) top = Math.max(top, gizmo.bottom + 32);
+    if (besideGizmo < 8) top = Math.max(top, gizmo.bottom + 32);
     menu.style.left = left + "px";
     menu.style.top = top + "px";
     menu.style.maxHeight = Math.max(0, innerHeight - top - 8) + "px";

@@ -186,7 +186,7 @@ export async function testSketchEditor(browser, url) {
       return JSON.parse(await page.locator("#console-output > :last-child").textContent());
     };
     const state=await evaluate('return await (await scene.sketches.get((await scene.timeline.list())[0].id)).state()');
-    assert.equal(state.sketch.plane.plane,"yz");assert.equal(state.entities.filter(e=>e.geometry.type==="line").length,4);
+    assert.deepEqual(state.sketch.plane,await evaluate('return scene.construction.builtin.planes.yz'));assert.equal(state.entities.filter(e=>e.geometry.type==="line").length,4);
     assert.equal(state.entities.filter(e=>e.geometry.type==="circle").length,1);assert.equal(state.dimensions.length,3);
     assert.ok(state.dimensions.some(d=>d.parameters.value==="20 / 2"));
     const volume=await evaluate('const s=await scene.sketches.get((await scene.timeline.list())[0].id); const f=await core.solid.extrude(await s.regions.all(),{length1:2}); return (await Promise.all(f.newSolids.map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))).reduce((a,b)=>a+b,0)');

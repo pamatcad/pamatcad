@@ -56,7 +56,7 @@ export function initTooltips(roots: HTMLElement[]) {
     const command = active!.dataset.tooltipCommand ?? "";
     const help = Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined;
     const image = help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`];
-    name.textContent = help?.name || active!.dataset.tooltip!;
+    name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
     description.hidden = !expanded || !help?.shortDescription;
     description.textContent = description.hidden ? "" : help!.shortDescription;
     illustration.hidden = !expanded || !image;

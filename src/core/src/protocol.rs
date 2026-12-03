@@ -1,3 +1,5 @@
+mod construction;
+pub use construction::*;
 mod timeline;
 mod revolve;
 pub use revolve::*;
@@ -24,7 +26,6 @@ pub enum Plane {
 pub struct PlaneRef {
     pub scene_id: String,
     pub id: String,
-    pub plane: Plane,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -197,6 +198,11 @@ pub struct BuiltinConstruction {
 pub struct Construction {
     pub builtin: BuiltinConstruction,
     pub axes: Vec<ConstructionAxis>,
+    pub planes: Vec<ConstructionPlane>,
+    pub points: Vec<ConstructionPoint>,
+    #[serde(rename="planeDisplays", default)]
+    #[ts(rename="planeDisplays")]
+    pub plane_displays: std::collections::BTreeMap<String, PlaneDisplay>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -549,6 +555,7 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
         inputs: RevolveInputs,
         parameters: Box<RevolveParameters>,
@@ -613,17 +620,19 @@ pub enum TimelineEntry {
     Extrude { id: String },
     Revolve { id: String },
     Branch { id: String },
+    Construction { id: String, kind: ConstructionKind },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Revolve {id} | Self::Branch {id} => id }
+        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Revolve {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
 impl Feature {
     pub(crate) fn timeline_entry(&self) -> TimelineEntry {
         match self.operation {
+            Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
             Operation::Extrude { .. } => TimelineEntry::Extrude {
                 id: self.id.clone(),
@@ -918,6 +927,9 @@ macro_rules! api {
 }
 
 api! {
+    ConstructionList(SceneQuery) -> Construction = "scene.construction.list",
+    ConstructionCreate(ModelingRequest<CreateConstruction>) -> FeatureResult = "scene.construction.create",
+    ConstructionResize(ResizePlane) -> ConstructionPlane = "scene.construction.resizePlane",
     SceneSave(SaveScene) -> SavedArchive = "scene.save",
     SceneOpen(OpenScene) -> OpenedArchive = "scene.open",
     SceneCreate(CreateScene) -> SceneData = "scene.create",
@@ -991,6 +1003,7 @@ api! {
 
 pub fn typescript() -> String {
     let declarations = [
+        construction::construction_declarations().join("\nexport "),
         Plane::decl(),
         PlaneRef::decl(),
         AxisRef::decl(),

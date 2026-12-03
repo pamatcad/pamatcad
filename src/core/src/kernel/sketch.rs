@@ -660,3 +660,14 @@ pub(crate) fn validate_revolve_curves(sketch: &Sketch, selected: &[String], prof
     if status!=0 { return Err(CoreError::new(ErrorCode::InvalidParameter,unsafe{CStr::from_ptr(error.as_ptr())}.to_string_lossy().into_owned())); }
     Ok(())
 }
+
+
+pub(crate) fn construction_curve(sketch: &Sketch, id: &str) -> Result<Shape> {
+    extern "C" {fn pamat_construction_sketch_curve(frame:*const f64,curves:*const Curve,count:usize,data:*const f64,output:*mut *mut c_void,error:*mut c_char,size:usize)->i32;}
+    let (curves,data,_)=encode_curves(sketch,Some(&[id.to_owned()]))?;
+    let f=sketch.frame;let frame=[f.origin,f.u,f.v,f.normal].concat();
+    let mut output=std::ptr::null_mut();let mut error=[0;1024];
+    let status=unsafe{pamat_construction_sketch_curve(frame.as_ptr(),curves.as_ptr(),curves.len(),data.as_ptr(),&mut output,error.as_mut_ptr(),error.len())};
+    if status!=0{return Err(CoreError::new(ErrorCode::InvalidParameter,unsafe{CStr::from_ptr(error.as_ptr())}.to_string_lossy().into_owned()));}
+    std::ptr::NonNull::new(output).map(Shape::from_raw).ok_or_else(|| CoreError::new(ErrorCode::KernelFailure,"No construction curve returned"))
+}

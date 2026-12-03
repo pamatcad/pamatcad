@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#6588a3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="icon-edge">
+<title>Plane through three points</title>
+<path class="icon-fill" fill="#dceaf2" d="m4 22 8-15 16 4-8 15Z" stroke-dasharray=".5 2.5"/>
+<path class="icon-solid-edge" stroke="#62727c" d="m8 20 6-10 10 4Z"/>
+<g class="icon-edge-fill" fill="#6588a3"><circle cx="8" cy="20" r="2.2"/><circle cx="14" cy="10" r="2.2"/><circle cx="24" cy="14" r="2.2"/></g>
+</svg>
