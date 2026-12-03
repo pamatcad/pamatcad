@@ -35,6 +35,11 @@ pub(crate) enum FaceDefinition {
         profile: FaceProfile,
         role: GeneratedFaceRole,
     },
+    GeneratedPart {
+        feature: String,
+        parent: String,
+        partition: String,
+    },
     Derived {
         feature: String,
         parents: Vec<String>,
@@ -44,7 +49,9 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Generated { feature, .. } | Self::Derived { feature, .. } => feature,
+            Self::Generated { feature, .. }
+            | Self::GeneratedPart { feature, .. }
+            | Self::Derived { feature, .. } => feature,
         }
     }
     pub(crate) fn key(&self) -> String {
@@ -111,7 +118,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Generated { .. })
+                    Some(FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. })
                 )
             })
             .collect()
@@ -151,6 +158,7 @@ impl FaceTopology {
                     profile: FaceProfile::Face { key },
                     ..
                 } => vec![key],
+                FaceDefinition::GeneratedPart { parent, .. } => vec![parent],
                 FaceDefinition::Derived {
                     parents, boundary, ..
                 } => parents
@@ -215,6 +223,7 @@ impl FaceTopology {
         }
         let (profiles, double) = scene.face_profiles(&feature.operation)?;
         for body in bodies {
+            let parts = body.shape.face_parts();
             for (index, slots) in &body.shape.profile_slots {
                 let profile = profiles
                     .get(*index)
@@ -252,7 +261,7 @@ impl FaceTopology {
                         .into_iter()
                         .map(|slot| (body.reference.id.clone(), slot))
                         .collect();
-                    next.insert(
+                    let parent = next.insert(
                         FaceDefinition::Generated {
                             feature: feature.id.clone(),
                             profile: identity.clone(),
@@ -260,6 +269,23 @@ impl FaceTopology {
                         },
                         locations,
                     )?;
+                    for (slot, source, partition) in &parts {
+                        if *source != slots.start + offset {
+                            continue;
+                        }
+                        let locations = body.shape.face_ids(Some(*slot..slot + 1))?
+                            .into_iter()
+                            .map(|slot| (body.reference.id.clone(), slot))
+                            .collect();
+                        next.insert(
+                            FaceDefinition::GeneratedPart {
+                                feature: feature.id.clone(),
+                                parent: parent.clone(),
+                                partition: partition.clone(),
+                            },
+                            locations,
+                        )?;
+                    }
                 }
             }
         }

@@ -166,7 +166,7 @@ for (const plane of ["xy", "xz", "yz"] as const) test(`general taper accuracy on
   }
 });
 
-test("closed spline tapers shrink and expand holes, reject collapse, and recover atomically", async t => {
+test("closed spline tapers shrink and expand holes and reject singular results atomically", async t => {
   const {core, scene} = await startCore(t, "spline-taper-holes");
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
   const spline = await sketch.primitives.add("spline", {points: [[10,0],[0,8],[-10,0],[0,-8]], fit: true, closed: true});
@@ -174,7 +174,7 @@ test("closed spline tapers shrink and expand holes, reject collapse, and recover
   await sketch.complete();
   const profile = (await sketch.getProxy()).regions.find(r => r.holes.length === 1)!.region;
   const before = await scene.timeline.list();
-  for (const angle of [25, -25, Math.atan(2/15)*180/Math.PI]) for (const preview of [true,false]) {
+  for (const angle of [90, -90, Math.atan(2/15)*180/Math.PI]) for (const preview of [true,false]) {
     await assert.rejects(core.solid.extrude(profile, {length1: 15, taperAngle1: angle}, {preview}),
       e => e instanceof CoreError && e.details?.code === "INVALID_PARAMETER");
     assert.deepEqual(await scene.timeline.list(), before); assert.deepEqual(await scene.bodies.all(), []);
@@ -198,11 +198,13 @@ test("closed spline tapers shrink and expand holes, reject collapse, and recover
   await crossing.primitives.add("circle", {center:[6,0],diameter:3});await crossing.complete();
   const crossingProfile = (await crossing.getProxy()).regions.find(r=>r.holes.length===1)!.region;
   const timeline = await scene.timeline.list(), revisions = await scene.bodies.revisions();
-  for (const preview of [true,false]) {
-    await assert.rejects(core.solid.extrude(crossingProfile,{length1:15,taperAngle1:-5,mode:"newBody"},{preview}),
-      e=>e instanceof CoreError && e.details?.code==="INVALID_PARAMETER");
-    assert.deepEqual(await scene.timeline.list(),timeline);assert.deepEqual(await scene.bodies.revisions(),revisions);
-  }
+  const options = {length1:15,taperAngle1:-5,mode:"newBody" as const};
+  const preview = await core.solid.extrude(crossingProfile,options,{preview:true});
+  assert.deepEqual(await scene.timeline.list(),timeline);assert.deepEqual(await scene.bodies.revisions(),revisions);
+  const trimmed = await core.solid.extrude(crossingProfile,options);
+  const body = await scene.bodies.get(trimmed.newSolids[0]!.id);
+  near(await volume(body),preview.newSolidProperties[0]!.volume.value);
+  assert.ok((await body.faces.all()).length > 3);
 });
 
 for (const plane of ["xy", "xz", "yz"] as const) test(`self-crossing fit spline regions taper on ${plane} and retain source faces`, async t => {
@@ -285,12 +287,27 @@ test("spline taper public commands replay through a fresh CLI with identical geo
   const scene = await core.scene.create("taper replay"), sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
   const spline = await sketch.primitives.add("spline",{points:[[10,0],[0,8],[-10,0],[0,-8]],fit:true,closed:true});
   await sketch.complete();const profile = await sketch.regions.only();
-  const options = {type:"twoSides" as const,length1:15,length2:8,taperAngle1:5,taperAngle2:-5};
+  const options = {type:"twoSides" as const,length1:15,length2:8,taperAngle1:-20,taperAngle2:25};
   await core.solid.extrude(profile,options,{preview:true});
   const feature = await core.solid.extrude(profile,options), body = await scene.bodies.get(feature.newSolids[0]!.id);
   await body.properties();await body.faces.properties(await feature.faces.endCap1({profile}).only());
   await feature.faces.sideFaces1({profile,edge:spline.curves[0]!}).all();
   await feature.faces.sideFaces2({profile,edge:spline.curves[0]!}).all();
+  const mixed=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await mixed.primitives.add("rectangle",{from:[0,0],to:[20,15]});
+  const arc=await mixed.primitives.add("circle",{center:[17,3.5],diameter:21});await mixed.complete();
+  const region=(await mixed.getProxy()).regions!.find(r=>r.boundary.some(p=>Math.hypot(...p)<1e-8))!.region;
+  const trimmed=await core.solid.extrude(region,{length1:15,taperAngle1:30,mode:"newBody"});
+  const trimmedBody=await scene.bodies.get(trimmed.newSolids[0]!.id);await trimmedBody.properties();
+  for(const face of await trimmed.faces.sideFaces1({profile:region,edge:arc.curves[0]!}).all())await trimmedBody.faces.properties(face);
+  const circleRegions=(await mixed.getProxy()).regions!.filter(r=>!r.boundary.some(p=>Math.hypot(...p)<1e-8)).map(r=>r.region);
+  const united=await core.solid.extrude(circleRegions,{length1:15,taperAngle1:30,mode:"newBody"});
+  assert.equal(united.newSolids.length,1);
+  const unitedBody=await scene.bodies.get(united.newSolids[0]!.id);await unitedBody.properties();
+  for(const profile of circleRegions){
+    await unitedBody.faces.properties(await united.faces.endCap1({profile}).only());
+    await united.faces.sideFaces1({profile,edge:arc.curves[0]!}).all();
+  }
   const directory = await mkdtemp(join(tmpdir(),"pamatcad-spline-taper-replay-"));t.after(()=>rm(directory,{recursive:true,force:true}));
   const file = join(directory,"commands.jsonl");await writeFile(file,commands.map(c=>JSON.stringify(c)).join("\n"));
   const fresh = await startCore(t,"spline-taper-command-replay"), replay = await WebSocketTransport.connect(fresh.url);t.after(()=>replay.close());
@@ -298,5 +315,8 @@ test("spline taper public commands replay through a fresh CLI with identical geo
   for (const line of (await readFile(file,"utf8")).split("\n")) {
     const command = JSON.parse(line) as typeof commands[number];actual.push(await replay.request(command.method,command.params));
   }
-  assert.deepEqual(actual,responses);
+  // OCCT summation order can differ in the last floating-point bits across
+  // processes. All IDs, ancestry and response structure must remain identical.
+  const rounded = (value:unknown) => JSON.parse(JSON.stringify(value,(_,v:unknown)=>typeof v==="number"?Number(v.toFixed(8)):v));
+  assert.deepEqual(rounded(actual),rounded(responses));
 });

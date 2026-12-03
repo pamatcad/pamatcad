@@ -5,7 +5,7 @@ use crate::{
     kernel::{CellPartition, PrismOptions, Shape},
     model::Scene,
     protocol::*,
-    sketch::{Boundary, Frame, Sketch},
+    sketch::{Boundary, Frame},
 };
 
 impl ModelingCommand for Extrude {
@@ -43,7 +43,7 @@ impl ModelingCommand for Extrude {
             Vec::new()
         };
         let resolve = |frame| self.parameters.resolve(scene, frame, &bodies);
-        let mut shapes = match &self.profile {
+        let shapes = match &self.profile {
             Profiles::Face(face) => extrude_faces(scene, std::slice::from_ref(face), resolve)?,
             Profiles::Faces(faces) => extrude_faces(scene, faces, resolve)?,
             regions => extrude_regions(scene, regions.regions(), resolve)?,
@@ -75,9 +75,6 @@ impl ModelingCommand for Extrude {
         let Operation::Extrude { inputs, .. } = &changes.operation else { unreachable!() };
         if resolved_mode == ExtrudeMode::NewBody {
             drop(partition);
-            for (index, shape) in shapes.iter_mut().enumerate() {
-                shape.record_profile(index);
-            }
             changes.created = shapes;
         } else {
             let source_faces = match &inputs.profile {
@@ -123,7 +120,7 @@ fn extrude_faces<'a>(
     let options = resolve(plane)?;
     let mut selected = std::collections::BTreeSet::new();
     let mut shapes = Vec::with_capacity(faces.len());
-    for face in faces {
+    for (index, face) in faces.iter().enumerate() {
         let (body, slot) = scene.resolve_face(face)?;
         let frame = body.shape.face_frame(slot)?;
         if !selected.insert((&body.reference.id, slot)) || !plane.coplanar_with(frame) {
@@ -132,7 +129,9 @@ fn extrude_faces<'a>(
                 "Select distinct coplanar faces",
             ));
         }
-        shapes.push(body.shape.extrude_face(slot, &options)?);
+        let mut shape = body.shape.extrude_face(slot, &options)?;
+        shape.record_profile(index);
+        shapes.push(shape);
     }
     Ok(shapes)
 }
@@ -150,7 +149,7 @@ fn extrude_regions<'a>(
     })?;
     let options = resolve(sketch.frame)?;
     let mut selected = std::collections::BTreeSet::new();
-    regions
+    let profiles = regions
         .iter()
         .map(|region| {
             if region.scene_id != scene.data.id
@@ -162,13 +161,9 @@ fn extrude_regions<'a>(
                     "Select distinct regions from one sketch",
                 ));
             }
-            evaluate_profile(sketch, region, &options)
+            let Boundary::Profile(profile) = sketch.profile(region)?;
+            Ok(profile.shape.as_ref())
         })
-        .collect()
-}
-
-fn evaluate_profile(sketch: &Sketch, profile: &RegionRef, options: &PrismOptions) -> Result<Shape> {
-    match sketch.profile(profile)? {
-        Boundary::Profile(profile) => profile.shape.extrude_face(0, options),
-    }
+        .collect::<Result<Vec<_>>>()?;
+    Shape::extrude_profiles(&profiles, &options)
 }

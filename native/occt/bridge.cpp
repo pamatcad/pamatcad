@@ -114,6 +114,12 @@ extern "C" size_t pamat_face_slots(const PamatShape* shape) {
     return shape->named_faces.size();
 }
 
+extern "C" void pamat_face_parts(const PamatShape* shape,
+                                 void (*sink)(void*, size_t, size_t, const char*), void* context) {
+    for (const auto& [slot, origin] : shape->generated_parts)
+        sink(context, slot, origin.first, origin.second.c_str());
+}
+
 // Assign selectable descendants before publishing the shape, so rendering or picking cannot
 // change the slot layout inherited by the next modeling command.
 void PamatShape::index_faces() {

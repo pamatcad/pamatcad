@@ -9,12 +9,16 @@
 #include <stdexcept>
 #include <vector>
 #include <set>
+#include <map>
+#include <string>
 
 struct PamatShape {
     TopoDS_Shape value;
     // Cap slots come first (end 1, then start or end 2), followed by source edges
     // for each side. Booleans update the descendants without moving the slots.
     std::vector<TopTools_IndexedMapOfShape> named_faces;
+    // Transient generation history: slot -> (source slot, parameter partition).
+    std::map<size_t, std::pair<size_t, std::string>> generated_parts;
     // Cross-body ancestors cannot be used as unambiguous selectable face IDs.
     std::set<size_t> historical_slots;
     TopTools_IndexedMapOfShape faces;

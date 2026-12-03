@@ -25,6 +25,11 @@ int pamat_extrude_circle(const double* center, double radius, const PamatExtrusi
                          PamatShape** output, char* error, size_t error_size);
 int pamat_extrude_face(const PamatShape* body, size_t face_id, const PamatExtrusion* options,
                        PamatShape** output, char* error, size_t error_size);
+// Union selected sketch faces before extrusion. Each result owns consecutive
+// face-slot groups for the original profile indices reported by the sink.
+int pamat_extrude_profiles(const PamatShape* const* profiles, size_t count, const PamatExtrusion* options,
+                          void (*sink)(void*, PamatShape*, const size_t*, const size_t*, size_t),
+                          void* context, char* error, size_t error_size);
 int pamat_axial_bounds(const PamatShape* body, size_t face_id, const double* origin,
                        const double* normal, double* bounds, char* error, size_t error_size);
 int pamat_face_properties(const PamatShape* body, size_t face_id, double* properties,
@@ -52,6 +57,7 @@ int pamat_partition_result(PamatPartition* partition, size_t group, size_t survi
 void pamat_partition_free(PamatPartition* partition);
 size_t pamat_face_count(const PamatShape* shape, size_t face_id);
 size_t pamat_face_slots(const PamatShape* shape);
+void pamat_face_parts(const PamatShape* shape, void (*sink)(void*, size_t, size_t, const char*), void* context);
 int pamat_face_ids(const PamatShape* shape, size_t first, size_t count, void (*sink)(void*, size_t), void* context,
                    char* error, size_t error_size);
 int pamat_face_frame(const PamatShape* shape, size_t face_id, double* frame, char* error, size_t error_size);

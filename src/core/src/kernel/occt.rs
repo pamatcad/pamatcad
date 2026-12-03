@@ -87,6 +87,11 @@ extern "C" {
         error: *mut c_char,
         error_size: usize,
     ) -> i32;
+    fn pamat_extrude_profiles(
+        profiles: *const *const c_void, count: usize, options: *const PrismOptions,
+        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, usize),
+        context: *mut c_void, error: *mut c_char, error_size: usize,
+    ) -> i32;
     fn pamat_axial_bounds(
         body: *const c_void,
         slot: usize,
@@ -106,6 +111,11 @@ extern "C" {
     ) -> i32;
     fn pamat_face_count(shape: *const c_void, face_id: usize) -> usize;
     fn pamat_face_slots(shape: *const c_void) -> usize;
+    fn pamat_face_parts(
+        shape: *const c_void,
+        sink: extern "C" fn(*mut c_void, usize, usize, *const c_char),
+        context: *mut c_void,
+    );
     fn pamat_face_ids(
         shape: *const c_void,
         first: usize,
@@ -206,6 +216,22 @@ fn extrusion_failure(status: i32, error: &[c_char]) -> CoreError {
 }
 
 impl Shape {
+    pub(crate) fn face_parts(&self) -> Vec<(usize, usize, String)> {
+        extern "C" fn receive(
+            context: *mut c_void, slot: usize, parent: usize, partition: *const c_char,
+        ) {
+            unsafe {
+                (*context.cast::<Vec<(usize, usize, String)>>()).push((
+                    slot, parent, CStr::from_ptr(partition).to_string_lossy().into_owned(),
+                ));
+            }
+        }
+        let mut parts = Vec::<(usize, usize, String)>::new();
+        unsafe {
+            pamat_face_parts(self.raw.as_ptr(), receive, (&mut parts as *mut Vec<_>).cast());
+        }
+        parts
+    }
     pub(crate) fn face_boundary(&self, slot: usize, profile_order: bool) -> Result<Vec<Vec<Vec<usize>>>> {
         extern "C" fn receive(context: *mut c_void, wire: usize, edge: usize, slots: *const usize, count: usize) {
             let loops = unsafe { &mut *context.cast::<Vec<Vec<Vec<usize>>>>() };
@@ -256,6 +282,30 @@ impl Shape {
                 "OCCT returned an empty shape handle",
             )
         })
+    }
+
+    pub(crate) fn extrude_profiles(profiles: &[&Shape], options: &PrismOptions) -> Result<Vec<Self>> {
+        extern "C" fn receive(context: *mut c_void, raw: *mut c_void,
+                              profiles: *const usize, lengths: *const usize, count: usize) {
+            let mut shape = Shape::from_raw(NonNull::new(raw).expect("extruded profile"));
+            let profiles = unsafe { std::slice::from_raw_parts(profiles, count) };
+            let lengths = unsafe { std::slice::from_raw_parts(lengths, count) };
+            let mut offset = 0;
+            for (&profile, &length) in profiles.iter().zip(lengths) {
+                shape.profile_slots.push((profile, offset..offset + length));
+                offset += length;
+            }
+            unsafe { (*context.cast::<Vec<Shape>>()).push(shape); }
+        }
+        let handles: Vec<_> = profiles.iter().map(|p| p.raw.as_ptr().cast_const()).collect();
+        let mut shapes = Vec::<Shape>::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_extrude_profiles(handles.as_ptr(), handles.len(), options, receive,
+                (&mut shapes as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        Ok(shapes)
     }
 
     pub(crate) fn axial_bounds(&self, slot: Option<usize>, frame: Frame) -> Result<[f64; 2]> {

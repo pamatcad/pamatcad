@@ -160,6 +160,9 @@ extern "C" PamatCellGroup pamat_partition_group(const PamatPartition* partition,
 static void append_faces(PamatShape& result, const PamatShape& input,
                          BOPAlgo_CellsBuilder& builder, const occ::handle<BRepTools_History>& unified,
                          const TopTools_IndexedMapOfShape& faces) {
+    const size_t start = result.named_faces.size();
+    for (const auto& [slot, origin] : input.generated_parts)
+        result.generated_parts.emplace(start + slot, std::make_pair(start + origin.first, origin.second));
     for (size_t id = 0; id < input.named_faces.size(); ++id) {
         const auto& slot = input.named_faces[id];
         if (input.historical_slots.count(id)) result.historical_slots.insert(result.named_faces.size());

@@ -74,7 +74,12 @@ pub(super) fn apply_boolean(
         let mut profile_slots = Vec::new();
         for &i in profiles {
             let end = offset + tools[i].slot_count();
-            profile_slots.push((i, offset..end));
+            if tools[i].profile_slots.is_empty() {
+                profile_slots.push((i, offset..end));
+            } else {
+                profile_slots.extend(tools[i].profile_slots.iter().map(|(profile, slots)|
+                    (*profile, offset + slots.start..offset + slots.end)));
+            }
             offset = end;
         }
         let (shapes, material_changed) = partition.result(group, survivor)?;

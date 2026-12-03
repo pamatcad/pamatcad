@@ -730,6 +730,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
         if *key != definition.key() { return Err(invalid("Invalid face definition checksum")); }
         let dependencies: BTreeSet<String> = match definition {
             FaceDefinition::Generated {profile: crate::model::face_identity::FaceProfile::Face{key},..} => BTreeSet::from([key.clone()]),
+            FaceDefinition::GeneratedPart {parent,..} => BTreeSet::from([parent.clone()]),
             FaceDefinition::Derived {parents,boundary,..} => parents.iter().chain(boundary.iter().flatten().flatten()).cloned().collect(),
             _ => BTreeSet::new(),
         };

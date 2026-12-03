@@ -22,7 +22,9 @@ The glyph-cache scenario creates `text so long and so on and so forth`, then cha
 
 See the [glyph-cache measurements](performance-glyph-cache.md) for the controlled before/after comparison and validation results.
 
-JSON results are saved under `reports/performance/`; their paths are printed by the suite. Compare the same scenario, runtime, build and machine. There are no timing pass/fail thresholds yet; the suite checks that operations succeed, drag targets are reached and regions remain valid. Set explicit budgets when undertaking performance work, using these baselines. Do not silently update budgets to accept a regression.
+JSON results are saved under `reports/performance/`; their paths are printed by the suite. Compare the same scenario, runtime, build and machine. Sketch scenarios have no timing pass/fail thresholds; the suite checks that operations succeed, drag targets are reached and regions remain valid. Set explicit budgets when undertaking performance work, using these baselines. Do not silently update budgets to accept a regression.
+
+`--test-name-pattern="taper saved"` measures the [saved overlapping-circle extrusion case](../api/command/solid/extrude/spec.md) at +5°, +10° and −5°, four times each. Each operation has a 5-second deadline enforced outside its worker, including when WASM blocks synchronously. Positive tapers must retain their reference volumes; the currently unsupported inward corner must return an atomic trimming error. Setup is excluded; results record the first and subsequent calls in order.
 
 `--solver-profile` adds native slot-drag stage timings and component sizes to the report (first interaction, warm-ups, then samples). Diagnosis includes PlaneGCS initialization; solve includes applying its result. Jacobian and entity/total DOF are separate. Profiling is opt-in, adds measurement overhead, and excludes response serialization from the internal solver total. Direct native callers can enable the same JSON stderr events with `PAMATCAD_SKETCH_PROFILE=1`.
 
