@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { unzipSync, zipSync } from "fflate";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 import { Core, WebSocketTransport, type Method, type Parameters, type FaceRef } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
 import { near, volume, rectangle, circle } from "../../../support/extrude.js";
 
+import { slotPlate } from "../../../support/fillet.js";
+
 async function slot(core: Core) {
-  const { scene } = await core.scene.open((await readFile("tests/api/solid/fillet/fixtures/slot.pamatcad")).toString("base64"));
-  const [ref] = await scene.bodies.all(); assert.ok(ref);
-  const body = await scene.bodies.get(ref.id), proxy = await scene.getProxyFor(ref);
+  const setup = await slotPlate(core);
+  const { scene, ref, body } = setup;
+  const proxy = await scene.getProxyFor(ref);
   const points = (e: typeof proxy.edges[number]) => Array.from({ length: e.pointCount }, (_, i) =>
     proxy.edgePoints.slice((e.firstPoint + i) * 3, (e.firstPoint + i + 1) * 3));
   const top = proxy.edges.filter(e => points(e).every(p => Math.abs(p[2]! - 5) < 1e-5));
@@ -22,7 +23,7 @@ async function slot(core: Core) {
   const faces = await body.faces.all();
   const bottom = (await Promise.all(faces.map(async face => ({ face, p: await body.faces.properties(face) }))))
     .find(f => f.p.frame?.normal[2] === -1)!.face;
-  return { scene, ref, body, proxy, points, top, curved, straight, left, upper, bottom };
+  return { ...setup, proxy, points, top, curved, straight, left, upper, bottom };
 }
 
 const keys = (proxy: Awaited<ReturnType<typeof slot>>["proxy"]) => proxy.faces.map(f => {
@@ -51,7 +52,7 @@ test("saved slot rounds at exact contact and overlap, retaining references throu
     for (const face of references) await body.faces.properties(face);
   }
   const base = (await scene.timeline.list()).find(f => f.type === "extrude"); assert.ok(base);
-  // The user-supplied file has one extrusion; use its public feature definition.
+  // Edit the setup extrusion through its public feature definition.
   const extrusion = await scene.features.get(base.id);
   if (extrusion.operation.type !== "extrude") throw Error("Expected extrusion");
   await core.solid.extrude(extrusion.operation.inputs.profile, { ...extrusion.operation.parameters, length1: 6 }, { editFeature: extrusion.id });
@@ -127,17 +128,34 @@ test("selected slot pieces stop sharply and leave every unselected tangent piece
   }
 });
 
-test("pre-batching fillet archives retain the saved coincident-plane cap reference", async t => {
+test("pre-batching coincident-plane cap ancestry survives edits and reopening", async t => {
   const { core } = await startCore(t, "fillet cap identity compatibility");
-  const archive = await readFile("tests/api/solid/fillet/fixtures/partial-fillet.pamatcad");
+  const { scene, ref, body, feature: base, profile, rim, top, straight } = await slot(core);
+  // The old archive attributed this cap to the first endpoint of the lower
+  // semicircle: top + left straight side + lower arc, even at its other end.
+  const supports = await Promise.all([
+    base.faces.endCap1({ profile }).only(),
+    base.faces.sideFaces1({ profile, edge: rim.curves[2]! }).only(),
+    base.faces.sideFaces1({ profile, edge: rim.curves[1]! }).only(),
+  ]);
+  const edges = top.filter(e => e !== straight[1]).map(e => e.edge);
+  assert.equal(edges.length, 7);
+  const fillet = await core.solid.fillet(edges, { radius: 3 });
+  near(await volume(body), 2071.05903614, 1e-4);
+  const archive = Buffer.from((await scene.save()).file.base64, "base64");
+  const definitions = JSON.parse(strFromU8(unzipSync(archive)["document.json"]!)).faceDefinitions;
+  const expected = { type: "fillet", feature: fillet.id, corner: true,
+    supports: supports.map(f => { assert.ok("faceKey" in f); return f.faceKey; }).sort() };
+  const matches = Object.entries(definitions).filter(([, d]) => JSON.stringify(d) === JSON.stringify(expected));
+  assert.equal(matches.length, 1, "The legacy endpoint's source-face ancestry must remain available");
+  const faceKey = matches[0]![0];
+  await scene.close();
   for (const discardCache of [false, true]) {
     const files = unzipSync(archive); if (discardCache) delete files["scene.json"];
     const { scene } = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
-    const [ref] = await scene.bodies.all(); assert.ok(ref);
-    const body = await scene.bodies.get(ref.id), feature = await scene.features.get("feature-17");
+    const body = await scene.bodies.get(ref.id), feature = await scene.features.get(fillet.id);
     if (feature.operation.type !== "fillet") throw Error("Expected saved fillet");
-    const cap = { sceneId: scene.id, bodyId: ref.id,
-      faceKey: "face-v1-40dfd2f442b18e6d66443cda1fca08ff959f62e529060e75b18da3363f2573e0" };
+    const cap = { sceneId: scene.id, bodyId: ref.id, faceKey };
     near(await volume(body), 2071.05903614, 1e-4);
     for (const radius of [3, 1, 3]) {
       await core.solid.fillet([...feature.operation.inputs.edges].reverse(), { radius }, { editFeature: feature.id });
@@ -148,6 +166,7 @@ test("pre-batching fillet archives retain the saved coincident-plane cap referen
     }
     assert.ok((await scene.timeline.recompute({ scope: "active" })).every(r => r.success));
     await body.faces.properties(cap);
+    await scene.close();
   }
 });
 

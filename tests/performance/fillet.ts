@@ -1,31 +1,31 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { test } from "node:test";
 import { startCore } from "../support/core.js";
 import { near, volume } from "../support/extrude.js";
+import { holePlate, slotPlate } from "../support/fillet.js";
 
 test("fillet saved: ordinary rounds, cutout contact and batched sharp stops", async t => {
   const runtime = process.env.PAMATCAD_TEST_RUNTIME;
   assert.ok(runtime === "native" || runtime === "wasm", "Run through npm run test:performance");
   const { core } = await startCore(t, "fillet performance", "release");
   const cases = [
-    { name: "slot outer R1", file: "slot", ids: [3, 6, 9, 11], radius: 1 },
-    { name: "slot outer R2", file: "slot", ids: [3, 6, 9, 11], radius: 2 },
-    { name: "slot outer R3", file: "slot", ids: [3, 6, 9, 11], radius: 3, volume: 2114.97712 },
-    { name: "slot all R3", file: "slot", ids: [3, 6, 9, 11, 15, 18, 21, 23], radius: 3, volume: 2062.92943 },
-    { name: "slot seven edges R3", file: "slot", ids: [3, 6, 9, 11, 15, 18, 21], radius: 3, volume: 2071.05904 },
-    { name: "slot one straight R1", file: "slot", ids: [18], radius: 1, volume: 2290.50245741 },
-    { name: "holes outer R1", file: "touching-holes", ids: [0, 1, 3, 4, 6, 7, 9, 11], radius: 1, volume: 3405.13868237 },
-    { name: "holes outer+rims R1", file: "touching-holes", ids: [0, 1, 3, 4, 6, 7, 9, 11, 14, 17, 20, 23], radius: 1, volume: 3388.59914 },
+    { name: "slot outer R1", shape: "slot", ids: [3, 6, 9, 11], radius: 1 },
+    { name: "slot outer R2", shape: "slot", ids: [3, 6, 9, 11], radius: 2 },
+    { name: "slot outer R3", shape: "slot", ids: [3, 6, 9, 11], radius: 3, volume: 2114.97712 },
+    { name: "slot all R3", shape: "slot", ids: [3, 6, 9, 11, 15, 18, 21, 23], radius: 3, volume: 2062.92943 },
+    { name: "slot seven edges R3", shape: "slot", ids: [3, 6, 9, 11, 15, 18, 21], radius: 3, volume: 2071.05904 },
+    { name: "slot one straight R1", shape: "slot", ids: [18], radius: 1, volume: 2290.50245741 },
+    { name: "holes outer R1", shape: "holes", ids: [0, 1, 3, 4, 6, 7, 9, 11], radius: 1, volume: 3405.13868237 },
+    { name: "holes outer+rims R1", shape: "holes", ids: [0, 1, 3, 4, 6, 7, 9, 11, 14, 17, 20, 23], radius: 1, volume: 3388.59914 },
   ];
   const results = [];
   for (const scenario of cases) {
-    const { scene } = await core.scene.open((await readFile(`tests/api/solid/fillet/fixtures/${scenario.file}.pamatcad`)).toString("base64"));
+    const { scene, ref, body } = await (scenario.shape === "slot" ? slotPlate(core) : holePlate(core));
     try {
-      const [ref] = await scene.bodies.all(); assert.ok(ref);
-      const body = await scene.bodies.get(ref.id), proxy = await scene.getProxyFor(ref);
+      const proxy = await scene.getProxyFor(ref);
       const edges = proxy.edges.filter(e => scenario.ids.includes(e.edge.edgeId)).map(e => e.edge);
       assert.equal(edges.length, scenario.ids.length);
       const history = await scene.timeline.list(), initial = await volume(body);

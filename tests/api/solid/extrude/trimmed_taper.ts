@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
 import { CoreError, type FaceRef, type ExtrudeParameters, type ExtrudeFeature } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
-import { circle, rectangle, near, volume } from "../../../support/extrude.js";
+import { circle, rectangle, near, volume, crossingFitSpline, complexShapes } from "../../../support/extrude.js";
 
 test("inward taper ends at the analytical cone apex and cannot reach a later body", async t => {
   const {core,scene} = await startCore(t,"trimmed-cone");
@@ -75,13 +74,8 @@ for (const plane of ["xy","xz","yz"] as const) test(`trimmed fit spline on ${pla
 });
 
 test("saved spline taper ignores intersections outside trimmed faces",async t=>{
-  const {core}=await startCore(t,"trimmed-surface-validation");
-  const archive=await readFile("tests/api/solid/extrude/fixtures/complex-shapes.pamatcad");
-  const {scene}=await core.scene.open(archive.toString("base64"));
-  const sketch=await scene.sketches.get("sketch-9");
-  const profile=(await sketch.regions.all()).find(r=>r.id==="region/spline21@15:-1/spline21@16:-1/spline21@17:-1");
-  assert.ok(profile);
-  const edge={sceneId:scene.id,sketchId:sketch.id,id:"spline21"};
+  const {core,scene}=await startCore(t,"trimmed-surface-validation");
+  const {profile,edge}=await complexShapes(core,scene);
   const base=await core.solid.extrude(profile,{length1:1,mode:"newBody"});
   const baseBody=await scene.bodies.get(base.newSolids[0]!.id);
   const original=await baseBody.faces.properties(await base.faces.startCap({profile})!.only());
@@ -130,7 +124,7 @@ test("saved spline taper ignores intersections outside trimmed faces",async t=>{
     const body=await opened.scene.bodies.get(item.id);near(await volume(body),item.mass);
     for(const face of item.faces)near((await body.faces.properties({...face.ref,sceneId:opened.scene.id})).areaMm2,face.area);
   }
-  await opened.scene.close();await scene.close();
+  await opened.scene.close();
 });
 
 test("a closing hole retains sharp square corners and its surviving source faces",async t=>{
@@ -214,12 +208,9 @@ test("a shrinking spline ring can split its end section into separate caps",asyn
 
 
 test("saved crossing fit spline trims curved corners from five degrees",async t=>{
-  const {core}=await startCore(t,"saved-crossing-taper");
-  const archive=await readFile("tests/api/solid/extrude/fixtures/crossing-fit-spline.pamatcad");
-  const {scene}=await core.scene.open(archive.toString("base64"));
-  const sketch=await scene.sketches.get("sketch-2"),profiles=await sketch.regions.all();
+  const {core,scene}=await startCore(t,"crossing-taper");
+  const {profiles,edge}=await crossingFitSpline(scene);
   assert.equal(profiles.length,2);
-  const edge={sceneId:scene.id,sketchId:sketch.id,id:"spline9"};
   const saved:{id:string;mass:number;faces:{ref:FaceRef;area:number}[]}[]=[];
   for(const profile of profiles){
     const base=await core.solid.extrude(profile,{length1:1,mode:"newBody"});
@@ -269,7 +260,7 @@ test("saved crossing fit spline trims curved corners from five degrees",async t=
     const body=await opened.scene.bodies.get(item.id);near(await volume(body),item.mass);
     for(const face of item.faces)near((await body.faces.properties({...face.ref,sceneId:opened.scene.id})).areaMm2,face.area);
   }
-  await opened.scene.close();await scene.close();
+  await opened.scene.close();
 });
 
 for (const plane of ["xy","xz","yz"] as const) test(`line-arc taper on ${plane} trims disappearing intersections`,async t=>{

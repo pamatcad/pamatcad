@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { unzipSync, zipSync } from "fflate";
 import { Core, WebSocketTransport, type BodyProxy, type FaceRef, type Method, type Parameters } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
 import { near, volume, rectangle, circle } from "../../../support/extrude.js";
 
-const archive = () => readFile("tests/api/solid/fillet/fixtures/touching-holes.pamatcad");
+import { holePlate } from "../../../support/fillet.js";
 const keys = (faces: FaceRef[]) => faces.map(f => { assert.ok("faceKey" in f); return f.faceKey; }).sort();
 
 async function plate(core: Core) {
-  const { scene } = await core.scene.open((await archive()).toString("base64"));
-  const [ref] = await scene.bodies.all(); assert.ok(ref);
-  const body = await scene.bodies.get(ref.id), proxy = await scene.getProxyFor(ref);
+  const { scene, ref, body, feature: base } = await holePlate(core);
+  const proxy = await scene.getProxyFor(ref);
   const points = (e: BodyProxy["edges"][number]) => Array.from({ length: e.pointCount }, (_, i) =>
     proxy.edgePoints.slice((e.firstPoint + i) * 3, (e.firstPoint + i + 1) * 3));
   const outer = proxy.edges.filter(e => !e.closed && points(e).some(p => Math.abs(p[2]! - 5) < 1e-5) &&
@@ -22,7 +20,7 @@ async function plate(core: Core) {
   const faces = await Promise.all((await body.faces.all()).map(async face => ({ face, properties: await body.faces.properties(face) })));
   const holes = faces.filter(f => f.properties.surface === "cylinder").map(f => f.face);
   const bottom = faces.find(f => f.properties.frame?.normal[2] === -1)!.face;
-  return { scene, ref, body, outer, rims, holes, bottom };
+  return { scene, ref, body, base, outer, rims, holes, bottom };
 }
 
 // Integrate rounded-rectangle sections below the top blends and the spherical
@@ -35,7 +33,7 @@ function tangentVolume(height: number, radius = 1) {
 
 test("fillet restores exact hole contact without changing holes, radius or face ancestry", async t => {
   const { core } = await startCore(t, "fillet exact hole contact");
-  const { scene, body, ref, outer, holes, bottom } = await plate(core);
+  const { scene, body, ref, base, outer, holes, bottom } = await plate(core);
   const history = await scene.timeline.list(), initial = await volume(body);
   for (let i = 0; i < 2; i++) {
     const preview = await core.solid.fillet(outer, { radius: 1 }, { preview: true });
@@ -65,7 +63,6 @@ test("fillet restores exact hole contact without changing holes, radius or face 
     assert.equal((await body.faces.properties(corner)).surface, "cylinder");
   }
   assert.deepEqual(keys(await body.faces.all()), originalKeys);
-  const base = await scene.features.get("feature-4");
   if (base.operation.type !== "extrude") throw Error("Expected extrusion");
   await core.solid.extrude(base.operation.inputs.profile, { ...base.operation.parameters, length1: 6 }, { editFeature: base.id });
   near(await volume(body), tangentVolume(6), 1e-5);

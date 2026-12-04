@@ -1,20 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
 import { CoreError, type ExtrudeParameters, type FaceRef } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
-import { near, volume } from "../../../support/extrude.js";
+import { near, volume, overlappingCircleRegions } from "../../../support/extrude.js";
 
 test("saved overlapping circle regions taper without an unbounded cone intersection", async t=>{
-  const {core}=await startCore(t,"saved-circle-intersections");
-  const {scene}=await core.scene.open((await readFile("tests/api/solid/extrude/fixtures/overlapping-circle-regions.pamatcad")).toString("base64"));
-  const sketch=await scene.sketches.get("sketch-2"),regions=await sketch.regions.all();
-  const ids=[
-    "region/circle65:1/circle65:1/circle67:1/line10:-1/line52:-1/line7:-1",
-    "region/circle65:-1/circle65:-1/circle67:1/line31:-1/line34:-1/line52:-1",
-    "region/circle65:-1/circle67:1/line34:-1/line52:1",
-  ];
-  const profiles=ids.map(id=>{const ref=regions.find(r=>r.id===id);assert.ok(ref);return ref;});
+  const {core,scene}=await startCore(t,"circle-intersections");
+  const {profiles}=await overlappingCircleRegions(scene);
   const saved:{id:string;mass:number;faces:{ref:FaceRef;area:number}[]}[]=[];
   for(const [angle,expected] of [[5,6809.20461741153],[10,7921.556714188212]] as const)for(const length of [15,-15]){
     const parameters={length1:length,taperAngle1:angle,mode:"newBody" as const};
@@ -53,7 +45,7 @@ test("saved overlapping circle regions taper without an unbounded cone intersect
     const body=await opened.scene.bodies.get(item.id);near(await volume(body),item.mass,1e-5);
     for(const face of item.faces)near((await body.faces.properties({...face.ref,sceneId:opened.scene.id})).areaMm2,face.area);
   }
-  await opened.scene.close();await scene.close();
+  await opened.scene.close();
 });
 
 for (const plane of ["xy","xz","yz"] as const) test(`united circle regions on ${plane} match a circle primitive`,async t=>{

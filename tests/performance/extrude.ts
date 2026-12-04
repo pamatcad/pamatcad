@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { test, type TestContext } from "node:test";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { Core, CoreError } from "@pamatcad/sdk";
 import { startCore } from "../support/core.js";
+import { overlappingCircleRegions } from "../support/extrude.js";
 
 const runtime=process.env.PAMATCAD_TEST_RUNTIME;
 const budgetMs=5000;
@@ -43,13 +44,8 @@ else{
   const core:Core=workerData.url?await Core.connect(workerData.url)
     :(await startCore({after:(fn:()=>unknown)=>cleanup.push(fn)} as unknown as TestContext,"taper-performance","release")).core;
   try{
-    const {scene}=await core.scene.open((await readFile("tests/api/solid/extrude/fixtures/overlapping-circle-regions.pamatcad")).toString("base64"));
-    const sketch=await scene.sketches.get("sketch-2"),regions=await sketch.regions.all();
-    const profiles=[
-      "region/circle65:1/circle65:1/circle67:1/line10:-1/line52:-1/line7:-1",
-      "region/circle65:-1/circle65:-1/circle67:1/line31:-1/line34:-1/line52:-1",
-      "region/circle65:-1/circle67:1/line34:-1/line52:1",
-    ].map(id=>{const ref=regions.find(r=>r.id===id);assert.ok(ref);return ref;});
+    const scene=await core.scene.create("overlapping circle taper");
+    const {profiles}=await overlappingCircleRegions(scene);
     const samples:Sample[]=[];
     for(let repeat=0;repeat<4;repeat++)for(const angle of [5,10,-5]){
       parentPort!.postMessage({start:angle});

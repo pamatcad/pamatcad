@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { holePlate, slotPlate } from "../support/fillet.ts";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 const require = createRequire(resolve("apps/editor/package.json"));
@@ -104,10 +105,12 @@ export async function testFilletEditor(browser) {
     await page.locator("#fillet-radius").fill("1 mm");await ready();await page.locator("#apply").click();await idle();
     assert.equal(await page.evaluate(()=>window.filletViewport.filter),"all");
     assert.ok(await page.evaluate(()=>window.filletViewport.bodies.children.every(b=>b.material.every(m=>m.visible))));
-    // The supplied plate exercises the fallback through the real file/tool flow.
+    // Build the scenario through public commands, then exercise the real file/tool flow.
+    const holeArchive = await run(`const fixture=await (${holePlate.toString()})(core);const file=(await fixture.scene.save()).file.base64;await fixture.scene.close();return file;`);
+    await page.locator("#toggle-output").click();
     const chooser=page.waitForEvent("filechooser");
     await page.evaluate(()=>document.getElementById("menu-open").click());
-    await(await chooser).setFiles(resolve("tests/api/solid/fillet/fixtures/touching-holes.pamatcad"));
+    await(await chooser).setFiles({name:"hole-contact.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(holeArchive,"base64")});
     await page.waitForFunction(()=>window.filletViewport.bodies.children[0]?.proxy.edges.length===24&&document.querySelector("#progress").hidden);
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[65,-80,70],target:[0,0,2.5],span:64,zoom:1});});
     await page.locator("#fillet").click();await idle();
@@ -129,9 +132,11 @@ export async function testFilletEditor(browser) {
     await page.locator("#apply").click();await idle();
     assert.ok(Math.abs(await run('return(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;')-3405.13868237)<.0001);
     await page.locator("#toggle-output").click();
+    const slotArchive = await run(`const fixture=await (${slotPlate.toString()})(core);const file=(await fixture.scene.save()).file.base64;await fixture.scene.close();return file;`);
+    await page.locator("#toggle-output").click();
     const slotChooser=page.waitForEvent("filechooser");
     await page.evaluate(()=>document.getElementById("menu-open").click());
-    await(await slotChooser).setFiles(resolve("tests/api/solid/fillet/fixtures/slot.pamatcad"));
+    await(await slotChooser).setFiles({name:"slot-contact.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(slotArchive,"base64")});
     await page.waitForFunction(()=>window.filletViewport.bodies.children[0]?.proxy.edges.length===24&&
       !window.filletViewport.bodies.children[0].proxy.edges.some(e=>e.closed)&&document.querySelector("#progress").hidden);
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[-45,-60,55],target:[0,0,2.5],span:55,zoom:1});});
