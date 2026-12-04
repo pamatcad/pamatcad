@@ -92,7 +92,7 @@ test("filleted rectangle remains exactly extrudable and radius edits preserve it
   const state=await s.state(); assert.equal(state.dimensions.length,4);
   const proxy=await s.getProxy(); assert.equal(proxy.regions.length,1);
   for(let i=0;i<3;i++){await s.recompute();assert.deepEqual((await s.state()).entities,state.entities);}
-  await s.complete(); const solid=await core.solid.extrude(await s.regions.only(),{length1:2}),body=await scene.bodies.get(solid.newSolids[0]!.id);
+  await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head); const solid=await core.solid.extrude(await s.regions.only(),{length1:2}),body=await scene.bodies.get(solid.newSolids[0]!.id);
   near((await body.properties()).volume.value,2*(400-4*(4-Math.PI)),1e-5);
 });
 
@@ -128,7 +128,7 @@ test("saved Fillet units and bindings survive previews, updates and repeated sha
   for (const d of state.dimensions) near(d.computed.value, 3.81);
   for (const e of state.entities) if (e.geometry.type === "arc") near(e.geometry.radius, 3.81);
   for (let i = 0; i < 3; i++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, state.entities); }
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const volume = (await body.properties()).volume.value;
   assert.ok(volume > 0);
   for (let i = 0; i < 3; i++) {
@@ -255,7 +255,7 @@ for (const kind of ["circle", "ellipse"] as const) {
       assert.ok(p[1] >= -1e-6, "Retain the right half in the YZ sketch frame");
     }
     for (let repeat = 0; repeat < 3; repeat++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, state.entities); }
-    await sketch.complete(); await sketch.edit(); assert.deepEqual((await sketch.state()).entities, state.entities); await sketch.complete();
+    await sketch.complete(); await sketch.edit(); assert.deepEqual((await sketch.state()).entities, state.entities); await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
     const solid = await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
     const body = await scene.bodies.get(solid.newSolids[0]!.id);
     assert.equal((await body.faces.all()).length, 4);
@@ -346,7 +346,7 @@ test("arc deletion cleanup and its surviving exact shape replay the same public 
     const state = await sketch.state();
     assert.ok(arc.points.every(r => !state.entities.some(e => e.reference.id === r.id)));
     await sketch.recompute(); await sketch.recompute();
-    await sketch.complete(); await sketch.edit(); assert.deepEqual((await sketch.state()).entities, state.entities); await sketch.complete();
+    await sketch.complete(); await sketch.edit(); assert.deepEqual((await sketch.state()).entities, state.entities); await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
     const result = await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
     const body = await scene.bodies.get(result.newSolids[0]!.id), properties = await body.properties();
     near(properties.volume.value, 32 * Math.PI);
@@ -484,6 +484,129 @@ test("move, rotate and scale copies retain source geometry and internal dimensio
   near(center.geometry.position[1], 30);
   assert.equal(state.dimensions.length, 2);
 });
+test("Equal groups four circles atomically and preserves exact shapes through reopen and save", async t => {
+  const { core, scene } = await startCore(t, "equal-circles");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const circles = [];
+  for (let i = 0; i < 4; i++) circles.push(await sketch.primitives.add("circle", { center: [i * 20, 0], diameter: 10 + i * 2 }));
+  const curves = circles.flatMap(c => c.curves);
+  const unrelated = await sketch.primitives.add("point", { position: [-20, 20] });
+  await sketch.dimensions.add("radius", { curve: curves[0], mode: "driving", value: 5 });
+  const before = await sketch.state();
+  const equal = await sketch.constraints.add("equal", { curves });
+  const state = await sketch.state();
+  assert.equal(state.constraints.filter(c => c.kind === "equal").length, 1);
+  assert.deepEqual(equal.parameters.curves, curves);
+  assert.equal(state.status.degreesOfFreedom, before.status.degreesOfFreedom - 3);
+  for (const entity of state.entities) {
+    if (entity.geometry.type === "circle") near(entity.geometry.radius, 5);
+    if (entity.geometry.type === "point") assert.deepEqual(entity.geometry, before.entities.find(e => e.reference.id === entity.reference.id)!.geometry);
+  }
+  assert.deepEqual(state.entities.find(e => e.reference.id === unrelated.points[0]!.id), before.entities.find(e => e.reference.id === unrelated.points[0]!.id));
+  const proxy = await sketch.getProxy();
+  assert.deepEqual(await sketch.constraints.add("equal", { curves: [...curves].reverse() }), equal);
+  assert.deepEqual(await sketch.state(), state);
+  for (let repeat = 0; repeat < 2; repeat++) {
+    await sketch.recompute();
+    assert.deepEqual((await sketch.state()).entities, state.entities);
+    assert.deepEqual(await sketch.getProxy(), proxy);
+  }
+  await sketch.complete(); await sketch.edit();
+  assert.deepEqual(await sketch.constraints.add("equal", { curves }), equal);
+  await sketch.complete();
+  const regions = await sketch.regions.all(); assert.equal(regions.length, 4);
+  for (const region of regions) {
+    const result = await core.solid.extrude(region, { length1: 2 });
+    near((await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value, 50 * Math.PI);
+  }
+  const opened = await core.scene.open((await scene.save()).file.base64);
+  try {
+    const restored = await opened.scene.sketches.get(sketch.id);
+    const constraints = (await restored.state()).constraints;
+    assert.equal(constraints.length, 1);
+    assert.deepEqual(constraints[0]!.parameters.curves!.map(c => c.id), curves.map(c => c.id));
+    await restored.edit(); await restored.recompute(); await restored.complete();
+    for (const body of await opened.scene.bodies.all()) near((await (await opened.scene.bodies.get(body.id)).properties()).volume.value, 50 * Math.PI);
+  } finally { await opened.scene.close(); }
+});
+
+for (const kind of ["lines", "circular"] as const) test(`Equal supports ${kind} groups and manual recompute`, async t => {
+  const { scene } = await startCore(t, "equal-" + kind);
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const primitives = [];
+  for (let i = 0; i < 4; i++) primitives.push(await (kind === "lines"
+    ? sketch.primitives.add("line", { from: [0, i * 20], to: [10 + i, i * 20] })
+    : i % 2 ? sketch.primitives.add("arc", { center: [i * 20, 0], radius: 5 + i, start: 20, end: 140 })
+      : sketch.primitives.add("circle", { center: [i * 20, 0], diameter: 10 + i * 2 })));
+  const curves = primitives.flatMap(p => p.curves);
+  await sketch.dimensions.add(kind === "lines" ? "length" : "radius", { ...(kind === "lines" ? { line: curves[0] } : { curve: curves[0] }), mode: "driving", value: 5 });
+  // Existing pairs remain valid before extending to a group with deferred solving.
+  await sketch.constraints.add("equal", { curves: curves.slice(0, 2) });
+  await sketch.settings({ autoRecompute: false });
+  const equal = await sketch.constraints.add("equal", { curves });
+  assert.equal((await sketch.state()).status.state, "stale");
+  await sketch.recompute();
+  const state = await sketch.state();
+  for (const ref of curves) {
+    const g = state.entities.find(e => e.reference.id === ref.id)!.geometry;
+    if (g.type === "line") {
+      const points = [g.from, g.to].map(id => { const p = state.entities.find(e => e.reference.id === id)!.geometry; if (p.type !== "point") assert.fail(); return p.position; });
+      near(Math.hypot(points[1]![0] - points[0]![0], points[1]![1] - points[0]![1]), 5);
+    } else if (g.type === "circle" || g.type === "arc") near(g.radius, 5);
+    else assert.fail("Unexpected Equal operand");
+  }
+  assert.deepEqual(await sketch.constraints.add("equal", { curves: [...curves].reverse() }), equal);
+  assert.deepEqual(await sketch.state(), state);
+});
+
+test("Equal rejects incompatible operands and conflicting group radii without partial changes", async t => {
+  const { scene } = await startCore(t, "equal-conflicts");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const curves = [];
+  for (let i = 0; i < 4; i++) curves.push((await sketch.primitives.add("circle", { center: [i * 20, 0], diameter: 10 + i * 2 })).curves[0]!);
+  const line = await sketch.primitives.add("line", { from: [0, 20], to: [10, 20] });
+  await sketch.dimensions.add("radius", { curve: curves[0], mode: "driving", value: 5 });
+  const conflicting = await sketch.dimensions.add("radius", { curve: curves[3], mode: "driving", value: 8 });
+  const state = await sketch.state(), proxy = await sketch.getProxy();
+  for (const parameters of [{ curves: [] }, { curves: curves.slice(0, 1) }, { curves: [...curves, ...line.curves] }, { curves, points: line.points }, { curves }]) {
+    await assert.rejects(sketch.constraints.add("equal", parameters));
+    assert.deepEqual(await sketch.state(), state);
+    assert.deepEqual(await sketch.getProxy(), proxy);
+  }
+  await sketch.dimensions.remove(conflicting.id);
+  await sketch.constraints.add("equal", { curves });
+  for (const entity of (await sketch.state()).entities) if (entity.geometry.type === "circle") near(entity.geometry.radius, 5);
+});
+
+test("Equal group shapes repeat through saved public commands on the CLI", { skip: process.env.PAMATCAD_TEST_RUNTIME === "wasm" }, async t => {
+  const commands: { jsonrpc: "2.0"; id: number; method: Method; params: Parameters<Method> }[] = [], responses: unknown[] = [];
+  const { url } = await startCore(t, "equal-replay"), transport = await WebSocketTransport.connect(url);
+  t.after(() => transport.close());
+  const recording: Transport = { async request(method, params) {
+    commands.push(JSON.parse(JSON.stringify({ jsonrpc: "2.0", id: commands.length + 1, method, params })));
+    const result = await transport.request(method, params); responses.push(result); return result;
+  }, close() { transport.close(); } };
+  const core = new Core(recording), scene = await core.scene.create("Equal replay");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy), curves = [];
+  for (let i = 0; i < 4; i++) curves.push((await sketch.primitives.add("circle", { center: [i * 20, 0], diameter: 10 + i })).curves[0]!);
+  await sketch.dimensions.add("radius", { curve: curves[0], mode: "driving", value: 5 });
+  await sketch.constraints.add("equal", { curves }); await sketch.recompute(); await sketch.state(); await sketch.complete();
+  for (const region of await sketch.regions.all()) {
+    const result = await core.solid.extrude(region, { length1: 2 });
+    near((await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value, 50 * Math.PI);
+  }
+  const directory = await mkdtemp(join(tmpdir(), "pamatcad-equal-replay-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "equal.jsonl"); await writeFile(file, commands.map(command => JSON.stringify(command)).join("\n"));
+  const replay = await startCore(t, "equal-replay"), target = await WebSocketTransport.connect(replay.url);
+  t.after(() => target.close());
+  const replayed = [];
+  for (const line of (await readFile(file, "utf8")).split("\n")) {
+    const command = JSON.parse(line) as typeof commands[number]; replayed.push(await target.request(command.method, command.params));
+  }
+  assert.deepEqual(replayed, responses);
+});
+
 test("manual recomputation exposes stale state and per-entity degrees of freedom", async (t) => {
   const { scene } = await startCore(t, "sketch-dof");
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
@@ -564,7 +687,7 @@ test("repeated fixed constraints retain their ID and fixed values", async t => {
   const curveFix = await sketch.constraints.add("fix", { curves: line.curves });
   assert.notEqual(curveFix.id, original.id);
   assert.deepEqual(await sketch.constraints.add("fix", { curves: line.curves }), curveFix);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   await sketch.edit();
   const reopened = await sketch.state();
   assert.deepEqual(await sketch.constraints.add("fix", { points: line.points }), original);

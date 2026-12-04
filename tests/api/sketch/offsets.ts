@@ -99,13 +99,13 @@ test("closed linked offset preserves connected exact regions and downstream extr
   const result=await s.modifyCurves(rectangle.lines,{type:"offset",distance1:2});
   let state=await s.state();const offset=state.offsets[0]!;
   assert.equal((await s.getProxy()).regions.length,1);
-  await s.complete();const solid=await core.solid.extrude(await s.regions.only(),{length1:3}),body=await scene.bodies.get(solid.newSolids[0]!.id);
+  await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);const solid=await core.solid.extrude(await s.regions.only(),{length1:3}),body=await scene.bodies.get(solid.newSolids[0]!.id);
   near((await body.properties()).volume.value,3*(200+2*2*30+Math.PI*4),1e-5);
   await s.edit();await s.modifyCurves(rectangle.lines,{type:"offset",id:offset.id,distance1:3});
   state=await s.state();assert.deepEqual(state.offsets[0]!.sides,offset.sides);
   for(let i=0;i<3;i++){await s.recompute();assert.deepEqual((await s.state()).entities,state.entities);}
   await assert.rejects(s.modifyCurves(rectangle.lines,{type:"offset",id:offset.id,distance1:-1}),/topology/);assert.deepEqual((await s.state()).entities,state.entities);
-  await s.complete();near((await body.properties()).volume.value,3*(200+2*3*30+Math.PI*9),1e-5);assert.ok(result.created.length>=4);
+  await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);near((await body.properties()).volume.value,3*(200+2*3*30+Math.PI*9),1e-5);assert.ok(result.created.length>=4);
 });
 
 test("offset formulas bind renamed cross-sketch dimensions, reject cycles and protect dependencies", async t => {
@@ -118,7 +118,7 @@ test("offset formulas bind renamed cross-sketch dimensions, reject cycles and pr
   const out=await b.modifyCurves(circle.curves,{type:"offset",distance1:"sketches[source]dimension[width] / 10"});
   const definition=(await b.state()).offsets[0]!;
   const measured=await b.dimensions.add("radius",{curve:out.created[0],mode:"driven"});await b.complete();
-  await a.edit();await a.settings({name:"renamed"});await a.dimensions.update(length.id,{name:"span",value:30});await a.complete();
+  await a.edit();await a.settings({name:"renamed"});await a.dimensions.update(length.id,{name:"span",value:30});await a.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near(radius(await b.state(),out.created[0]!.id),13);
   await a.edit();const source=await a.state();
   await assert.rejects(a.dimensions.update(length.id,{value:`sketches[${b.id}]dimension[${measured.id}]`}),/cycle/);assert.deepEqual(await a.state(),source);

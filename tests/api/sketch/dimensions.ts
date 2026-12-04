@@ -105,7 +105,7 @@ test("sketch dimensions solve a rectangle and retain independent line identities
   near((await body.properties()).volume.value, 18000);
   await sketch.edit();
   await sketch.dimensions.update(width.id, { value: "80 mm" });
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await body.properties()).volume.value, 32000);
   assert.equal((await scene.timeline.list()).length, 2);
   const state = await sketch.state();
@@ -124,7 +124,7 @@ test("document formulas bind renamed dimensions and recompute dependent extrusio
   near((await body.properties()).volume.value, 1000);
   await sketch.edit();
   await sketch.dimensions.update(width.id, { name: "breadth", value: 20 });
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await body.properties()).volume.value, 4000);
 });
 test("driven measurements participate in simultaneous equal-third equations", async (t) => {
@@ -169,7 +169,7 @@ test("sketch cancellation restores a completed sketch without another timeline e
   assert.deepEqual(await sketch.state(), before);
   assert.equal((await scene.timeline.list()).length, 1);
   await sketch.edit();
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   assert.equal((await scene.timeline.list()).length, 1);
 });
 test("cross-sketch references survive renaming, recompute dependents and reject cycles", async (t) => {
@@ -187,7 +187,7 @@ test("cross-sketch references survive renaming, recompute dependents and reject 
   await a.edit();
   await a.settings({ name: "renamed" });
   await a.dimensions.update(width.id, { name: "span", value: 20 });
-  await a.complete();
+  await a.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await b.dimensions.get(radius.id)).computed.value, 10);
   near((await body.properties()).volume.value, Math.PI * 100);
   await a.edit();

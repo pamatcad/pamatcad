@@ -360,7 +360,7 @@ for (const fit of [false, true]) {
     assert.deepEqual(after.splines, before.splines);
     assert.deepEqual((await s.drag(curve.curves[0]!, targets)).entities, after.entities);
     assert.equal((await s.getProxy()).regions.length, 1);
-    await s.complete(); near((await body.properties()).volume.value, volume);
+    await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head); near((await body.properties()).volume.value, volume);
     await s.edit(); assert.deepEqual((await s.state()).entities, after.entities);
   });
 
@@ -469,7 +469,7 @@ test("native CLI host replays saved whole-spline drag commands and exact extrusi
     const after = await s.drag(curve.curves[0]!, targets);
     assert.deepEqual((await s.drag(curve.curves[0]!, targets)).entities, after.entities);
   }
-  await s.complete();
+  await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const regions = await s.regions.all(); assert.equal(regions.length, 2);
   for (const profile of regions) {
     const result = await core.solid.extrude(profile, { length1: 3 });

@@ -110,7 +110,7 @@ test("editable text previews and conversion preserve exact regions and glyph hol
   assert.deepEqual((await sketch.getProxy()).curves, proxy.curves);
   assert.deepEqual((await sketch.state()).texts, []);
   assert.ok((await sketch.state()).status.degreesOfFreedom > 0);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await (await scene.bodies.get(extrusion.newSolids[0]!.id)).properties()).volume.value, volume);
 });
 
@@ -127,13 +127,14 @@ test("text size and origin retain outline references through edits and downstrea
   const updated = await sketch.texts.update(created.id, { size: "20 mm", origin: [30, 20] });
   assert.equal(updated.id, created.id);
   assert.deepEqual(updated.geometry.curves, created.curves);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await (await scene.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value, volume * 4);
   await sketch.edit();
   await sketch.texts.update(created.id, { text: "B" });
-  await assert.rejects(sketch.complete(), /region|profile|reference/i);
-  await sketch.cancel();
-  assert.equal((await sketch.texts.get(created.id)).parameters.text, "O");
+  await sketch.complete();
+  await assert.rejects(scene.timeline.seek((await scene.timeline.status()).head), /region|profile|reference/i);
+  assert.equal((await sketch.state()).sketch.completed,true);
+  assert.equal((await sketch.texts.get(created.id)).parameters.text, "B");
 });
 
 test("multiline text uses block alignment and remains editable after reopen and cancellation", async t => {
@@ -236,7 +237,7 @@ test("text size follows another sketch through timeline replay and keeps its fon
   const volume = (await (await scene.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value;
   await source.edit();
   await source.dimensions.update(dimension.id, { name: "renamed", value: "20 mm" });
-  await source.complete();
+  await source.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await (await scene.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value, volume * 4);
   assert.equal((await sketch.texts.get(text.id)).parameters.fontBase64, fontBase64);
   assert.deepEqual((await sketch.texts.get(text.id)).geometry.curves, text.curves);

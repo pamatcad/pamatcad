@@ -18,6 +18,7 @@ pub struct Body {
 pub struct StoredFeature {
     pub data: Feature,
     pub faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
+    pub fillet_faces: BTreeMap<String, Vec<(usize, bool, Vec<String>)>>,
 }
 
 #[derive(Clone)]

@@ -4,6 +4,8 @@ import "./style.css";
 import wordmarkUrl from "../../../doc/media/logo-letters.svg?url";
 import faviconUrl from "../../../doc/media/logo.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
+import filletIcon from "./icons/fillet.svg?raw";
+import { FilletTool } from "./tools/fillet";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
 import { Core, Sketch, type Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
@@ -38,6 +40,7 @@ const desktop = import.meta.env.MODE === "desktop";
 let viewport: Viewport;
 let busy = false;
 let pendingPreview = false;
+let pendingRequests = 0;
 let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
@@ -53,13 +56,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool | ConstructionTool;
+  solidTool?: ExtrudeTool | RevolveTool | FilletTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "construction";
+  tool?: "sketch" | "extrude" | "revolve" | "fillet" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -87,19 +90,27 @@ const status = (text: string) => {
 };
 
 const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
-  const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;preview?:boolean;apply?:boolean};
+  const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId:string}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.fillet", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
-  const sceneId = params.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? activeDocument?.scene.id;
+  const sceneId = params.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? params.edges?.[0]?.sceneId ?? activeDocument?.scene.id;
   const doc = sceneId ? documents.get(sceneId) : undefined;
   if (doc) queueAutosave(doc);
+}, count => {
+  pendingRequests = count;
+  updateWaitingCursor();
 });
 const core = new Core(transport);
 
+function updateWaitingCursor() {
+  document.documentElement.toggleAttribute("data-waiting", busy || pendingPreview || pendingRequests > 0);
+}
+
 function controls() {
+  updateWaitingCursor();
   const doc = activeDocument;
   const historical = !!doc?.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head;
   const stale = !!doc?.timelineStatus?.branches.some(b => b.id === doc.timelineStatus!.branch && b.state !== "upToDate");
@@ -108,10 +119,11 @@ function controls() {
   button("new-sketch").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
   button("extrude").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
   button("revolve").disabled = button("extrude").disabled;
+  button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
   for(const command of document.querySelectorAll<HTMLButtonElement>("[data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["fillet", "fillet"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
@@ -535,11 +547,11 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "construction") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "fillet" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
-  if (name === "extrude" || name === "revolve") {
+  if (name === "extrude" || name === "revolve" || name === "fillet") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
     icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
     icon.removeAttribute("aria-labelledby");
@@ -657,7 +669,7 @@ async function beginSketch(editId?: string) {
   });
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
+async function beginSolid(kind: "extrude" | "revolve" | "fillet" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
@@ -689,11 +701,11 @@ async function beginSolid(kind: "extrude" | "revolve" | "construction", editId?:
     const tool = kind === "construction"
       ? new ConstructionTool(el("tool-panel"),doc.scene,feature?.operation.type==="construction"?feature.operation.definition.type:constructionKind!,doc.sketches,doc.proxies,
         {...callbacks,preview(geometry,start,extent) {if(activeDocument===doc&&doc.solidTool===tool)viewport.setConstructionPreview(geometry,start,extent);}})
-      : new (kind==="extrude"?ExtrudeTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
+      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
-      if(feature.operation.type!=="construction") {
+      if(feature.operation.type==="extrude" || feature.operation.type==="revolve") {
       const profiles = feature.operation.inputs.profile;
       for (const profile of Array.isArray(profiles) ? profiles : [profiles]) {
         if ("sketchId" in profile) doc.hiddenObjects.add(profile.sketchId);
@@ -706,7 +718,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "construction", editId?:
       doc.objectTab = kind==="construction"?"Construction":"Bodies";
       closeTool(false);
       await refresh();
-      status(`${kind === "construction" ? "Construction" : kind === "revolve" ? "Revolve" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "construction" ? "Construction" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
     });
     try {
       if (feature) {
@@ -791,6 +803,7 @@ export async function startEditor() {
   document.querySelector<HTMLImageElement>(".wordmark")!.src = wordmarkUrl;
   document.querySelector("#extrude img")!.outerHTML = extrudeIcon;
   document.querySelector("#revolve img")!.outerHTML = revolveIcon;
+  document.querySelector("#fillet img")!.outerHTML = filletIcon;
   document.querySelector("#new-sketch img")!.outerHTML = sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg")) icon.setAttribute("aria-hidden", "true");
   document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = faviconUrl;
@@ -813,6 +826,7 @@ export async function startEditor() {
   button("sketch-view").onclick = () => viewport.alignSketch();
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  button("fillet").onclick = () => { void beginSolid("fillet"); };
   initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
   viewport.onPlaneResize=async(plane,display)=>{
     const doc=activeDocument;if(!doc||doc.tool)return;
@@ -934,6 +948,7 @@ export async function startEditor() {
       const doc = activeDocument;
       if (!doc || busy || pendingPreview || doc.tool) return;
       if (doc.entries.find(entry => entry.id === id)?.type === "construction") { void beginSolid("construction", id); return; }
+      if (doc.entries.find(entry => entry.id === id)?.type === "fillet") { void beginSolid("fillet", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "revolve") { void beginSolid("revolve", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "extrude") { void beginSolid("extrude", id); return; }
       void beginSketch(id);
@@ -943,7 +958,7 @@ export async function startEditor() {
     if (activeDocument) { activeDocument.timelineSelected = id; activeDocument.timelineRelated = related; drawLists(); }
   }, id => {
     if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
-    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
+    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
   });
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
@@ -991,7 +1006,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "fillet" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

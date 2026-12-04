@@ -139,6 +139,7 @@ test("parameter updates preserve new and existing sketch drafts including Cancel
   const before=await s.state(),parameters=await scene.parameters.list();await assert.rejects(scene.parameters.update(p.id,{formula:"0"}));
   assert.deepEqual(await s.state(),before);assert.deepEqual(await scene.parameters.list(),parameters);
   await s.cancel();assert.ok(!(await s.state()).entities.some(e=>e.reference.id===point.points[0]!.id));
+  assert.equal((await scene.timeline.status()).cursor,1);await scene.timeline.seek(2);
   near((await(await scene.bodies.get(a.newSolids[0]!.id)).properties()).volume.value,1500);
   await scene.timeline.seek(1);await s.edit();await scene.parameters.update(p.id,{formula:"40"});await s.cancel();
   assert.equal((await scene.timeline.status()).cursor,1);await scene.timeline.seek(2);
@@ -206,7 +207,7 @@ test("shared parameter changes stale only dependent branches and rollback restor
   await scene.timeline.seek((await scene.timeline.list()).length);await scene.timeline.branches.activate("main");
   await scene.parameters.remove(unused.id);await scene.timeline.branches.activate(independent.id);
   await assert.rejects(scene.evaluateFormula("parameters[clearance]",{expectedDimension:"length"}),/Unknown/);
-  await scene.timeline.branches.activate(consumer.id);near((await(await scene.bodies.get(a.newSolids[0]!.id)).properties()).volume.value,1000);
+  await scene.timeline.branches.activate(consumer.id);near((await(await scene.bodies.get(a.newSolids[0]!.id)).properties()).volume.value,2000);
   await scene.timeline.branches.activate("main");const before=await scene.bodies.revisions();
   await scene.timeline.recompute({scope:"selected",branches:[consumer.id]});assert.deepEqual(await scene.bodies.revisions(),before);assert.equal((await scene.timeline.status()).branch,"main");
   await scene.cache.configure(0);await scene.timeline.branches.activate(consumer.id);await scene.timeline.seek(2);

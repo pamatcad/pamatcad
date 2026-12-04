@@ -124,7 +124,7 @@ test("centered rectangle helpers follow resizing and survive timeline recomputat
   await sketch.edit();
   assert.deepEqual((await sketch.state()).entities, state.entities);
   await sketch.drag(rectangle.points[4]!, [10, 5]);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await body.properties()).volume.value, 400);
 });
 
@@ -178,11 +178,11 @@ test("ellipse axis lengths drive rotated geometry and retain one exact region", 
     near(b[0] - a[0], length * Math.cos(angle)); near(b[1] - a[1], length * Math.sin(angle));
   }
   for (let i = 0; i < 3; i++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, state.entities); }
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const feature = await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
   const body = await scene.bodies.get(feature.newSolids[0]!.id);
   near((await body.properties()).volume.value, Math.PI * 96);
-  await sketch.edit(); await sketch.dimensions.update(width.id, { value: 30 }); await sketch.complete();
+  await sketch.edit(); await sketch.dimensions.update(width.id, { value: 30 }); await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await body.properties()).volume.value, Math.PI * 120);
 });
 
@@ -236,7 +236,7 @@ test("removing a line removes unused endpoints and preserves neighboring geometr
   await sketch.remove([slot.curves[4]!.id]);
   const remaining = await sketch.state();
   assert.ok([axis.from, axis.to].every(id => remaining.entities.some(e => e.reference.id === id)));
-  await sketch.complete(); assert.equal((await sketch.regions.all()).length, 1);
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head); assert.equal((await sketch.regions.all()).length, 1);
 });
 
 for (const mode of ["delete", "delete-points", "remove"] as const) for (const joined of [false, true]) {
@@ -269,7 +269,7 @@ for (const mode of ["delete", "delete-points", "remove"] as const) for (const jo
     }
     await sketch.complete(); await sketch.edit();
     assert.deepEqual((await sketch.state()).entities, after.entities); assert.deepEqual(await sketch.getProxy(), proxy);
-    await sketch.complete();
+    await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
     const solid = await core.solid.extrude(await sketch.regions.only(), { length1: 3 });
     near((await (await scene.bodies.get(solid.newSolids[0]!.id)).properties()).volume.value, 48 * Math.PI);
   });

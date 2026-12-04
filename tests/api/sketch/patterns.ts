@@ -100,8 +100,8 @@ test("patterned closed profiles extrude repeatably and source edits recompute do
   const solid=await core.solid.extrude(await s.regions.all(),{length1:4});
   const volumes=await Promise.all(solid.newSolids.map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value));near(volumes.reduce((a,b)=>a+b,0),72);
   await s.edit();await s.settings({autoRecompute:false});await s.transform({entities:rectangle.lines,translation:[0,1]});assert.equal((await s.state()).status.state,"stale");await s.recompute();
-  const before=await s.state();for(let i=0;i<3;i++){await s.recompute();assert.deepEqual((await s.state()).entities,before.entities);}assert.deepEqual((await s.patterns.get(p.id)).instances,p.instances);await s.complete();
-  await s.edit();await s.dimensions.update(width.id,{value:3});await s.complete();
+  const before=await s.state();for(let i=0;i<3;i++){await s.recompute();assert.deepEqual((await s.state()).entities,before.entities);}assert.deepEqual((await s.patterns.get(p.id)).instances,p.instances);await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
+  await s.edit();await s.dimensions.update(width.id,{value:3});await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const changedVolumes=await Promise.all(solid.newSolids.map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value));near(changedVolumes.reduce((a,b)=>a+b,0),108);
 });
 
@@ -148,7 +148,7 @@ test("cross-sketch pattern formulas bind renamed dimensions and protect their de
   const line=await a.primitives.add("line",{from:[0,0],to:[10,0]});const d=await a.dimensions.add("length",{line:line.curves[0]!,mode:"driving",value:10,name:"span"});await a.complete();
   const b=await scene.sketches.create(scene.construction.builtin.planes.xy),seed=await b.primitives.add("point",{position:[0,0]}),axis=await b.primitives.add("line",{from:[0,-5],to:[5,-5],construction:true});
   const p=await b.patterns.add({type:"grid",sources:seed.points,mode:"spacing",directions:[{line:axis.curves[0]!,mode:"oneSided",positive:{count:1,length:"sketches[source]dimension[span]"}}]});await b.complete();
-  await a.edit();await a.dimensions.update(d.id,{value:15,name:"width"});await a.complete();xy(point(await b.state(),copy(p,"1,0",seed.points[0]!)),[15,0]);
+  await a.edit();await a.dimensions.update(d.id,{value:15,name:"width"});await a.complete(); await scene.timeline.seek((await scene.timeline.status()).head);xy(point(await b.state(),copy(p,"1,0",seed.points[0]!)),[15,0]);
   await a.edit();await assert.rejects(a.remove([d.id]),/referenced|unknown/);await a.cancel();
 });
 
@@ -224,5 +224,5 @@ test("overlapping oblique circle grids retain distinct bounded regions and exact
   const area=(r:typeof proxy.regions[number])=>Math.abs(r.boundary.reduce((sum,p,i)=>{const next=r.boundary[(i+1)%r.boundary.length]!;return sum+p[0]*next[1]-next[0]*p[1];},0));
   const largest=[...proxy.regions].sort((a,b)=>area(b)-area(a))[0]!;await s.complete();
   const feature=await core.solid.extrude(largest.region,{length1:2}),body=await scene.bodies.get(feature.newSolids[0]!.id),before=await body.properties();assert.ok(before.volume.value>0);
-  await s.edit();await s.transform({entities:seed.curves,translation:[7,3]});assert.deepEqual((await s.getProxy()).regions.map(r=>r.region),proxy.regions.map(r=>r.region));await s.complete();near((await body.properties()).volume.value,before.volume.value);
+  await s.edit();await s.transform({entities:seed.curves,translation:[7,3]});assert.deepEqual((await s.getProxy()).regions.map(r=>r.region),proxy.regions.map(r=>r.region));await s.complete(); await scene.timeline.seek((await scene.timeline.status()).head);near((await body.properties()).volume.value,before.volume.value);
 });

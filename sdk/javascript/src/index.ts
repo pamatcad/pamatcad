@@ -1,4 +1,5 @@
 export { Core } from "./client.js";
+export type { FilletEdge, FilletParameters, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";
 export { Scene } from "./scene.js";

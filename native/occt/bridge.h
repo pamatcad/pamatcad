@@ -70,7 +70,7 @@ int pamat_write_step(const PamatShape* const* shapes, size_t count, PamatBytes s
                      char* error, size_t error_size);
 int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* context, char* error, size_t error_size);
 typedef void (*PamatProxyFace)(void*, size_t face_id, size_t nodes, const float* xyz,
-                               const float* normals, size_t triangles, const uint32_t* indices);
+                               const float* normals, size_t triangles, const uint32_t* indices, const size_t* edges, size_t edge_count);
 typedef void (*PamatProxyEdge)(void*, size_t edge_id, size_t points, const float* xyz, int closed);
 int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, PamatProxyEdge edge_sink,
                 void* context, char* error, size_t error_size);

@@ -123,7 +123,7 @@ test("measurement formulas couple separate circles and preserve preview and extr
   assert.equal(extrusion.newSolids.length, 2);
   const volumes = await Promise.all(extrusion.newSolids.map(async ref => (await (await scene.bodies.get(ref.id)).properties()).volume.value));
   near(volumes.reduce((a, b) => a + b, 0), Math.PI * 360);
-  await sketch.edit(); await sketch.complete();
+  await sketch.edit(); await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   assert.equal((await scene.bodies.all()).length, 2);
 });
 

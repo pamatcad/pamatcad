@@ -189,7 +189,7 @@ export class RevolveTool {
     if (!this.resolvedAxis || this.value("revolve-extent") !== "partial") { this.callbacks.handles(); return; }
     const region = this.inputs.profiles[0]; if (region?.kind !== "region") return;
     const proxy = this.sketches.get(region.ref.sketchId)!;
-    const points = (proxy.regions ?? []).filter(r => this.inputs.profiles.some(i => i.kind === "region" && i.ref.id === r.region.id)).flatMap(r => r.boundary);
+    const points = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].filter(r => this.inputs.profiles.some(i => i.kind === "region" && i.ref.id === r.region.id)).flatMap(r => r.boundary);
     const center = points.reduce((v,p) => v.add(new T.Vector3(...p)), new T.Vector3()).divideScalar(points.length || 1);
     const axis = new T.Vector3(...this.resolvedAxis.direction), origin = new T.Vector3(...this.resolvedAxis.origin);
     origin.addScaledVector(axis, center.clone().sub(origin).dot(axis));

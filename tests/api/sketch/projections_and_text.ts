@@ -37,7 +37,7 @@ test("circular projections retain centers, tangent constraints and radius dimens
   await sketch.complete();
   const output=await core.solid.extrude(await sketch.regions.only(),{length1:3,mode:"newBody"});
   near((await (await scene.bodies.get(output.newSolids[0]!.id)).properties()).volume.value,Math.PI*100*3);
-  await source.edit();await source.dimensions.update(diameter.id,{value:24});await source.complete();
+  await source.edit();await source.dimensions.update(diameter.id,{value:24});await source.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   state=await sketch.state();assert.equal(state.projections[0]!.warning,null);
   assert.deepEqual(state.projections[0]!.entities,projection.entities);
   assert.ok(state.constraints.some(c=>c.id===tangent.id));
@@ -51,7 +51,7 @@ test("circular projections retain centers, tangent constraints and radius dimens
     await sketch.projections.update(projection.id,{type:"face",reference:face});await sketch.recompute();
     const current=await sketch.state();assert.deepEqual(current.entities,state.entities);assert.deepEqual(current.projections[0]!.entities,projection.entities);
   }
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const supported=await scene.sketches.create(face);
   await supported.projections.add({type:"face",reference:face});
   assert.equal((await supported.state()).entities.filter(e=>e.projected&&e.geometry.type==="circle").length,1);
@@ -82,7 +82,7 @@ test("projected slot boundaries retain exact arcs and remap centers and endpoint
     assert.deepEqual((await sketch.state()).entities,state.entities);
     assert.deepEqual((await sketch.state()).projections[0]!.entities,projection.entities);
   }
-  await sketch.complete();await sketch.edit();assert.deepEqual((await sketch.state()).entities,state.entities);await sketch.complete();
+  await sketch.complete();await sketch.edit();assert.deepEqual((await sketch.state()).entities,state.entities);await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const result=await core.solid.extrude(await sketch.regions.only(),{length1:2,mode:"newBody"});
   near((await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value,(200+25*Math.PI)*2);
   await sketch.edit();const before=await sketch.state();
@@ -116,7 +116,7 @@ test("project circular edges analytically and retain exact oblique projections a
   for(const curve of (await sketch.getProxy()).curves)for(const q of curve.points){
     const travel=(2-q[2])/normal[2];near(Math.hypot(q[0]+normal[0]*travel,q[1]+normal[1]*travel),5);
   }
-  await sketch.complete();const result=await core.solid.extrude(await sketch.regions.only(),{length1:3,mode:"newBody"});
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);const result=await core.solid.extrude(await sketch.regions.only(),{length1:3,mode:"newBody"});
   // The kernel's non-adaptive mass integration is approximate for rational spline surfaces.
   // Exact curve samples above verify the projection independently of that integration.
   const volume=(await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value,expected=Math.PI*25*Math.abs(normal[2])*3;
@@ -135,7 +135,7 @@ test("analytic projections replay public commands with stable references and exa
   const source={type:"face" as const,reference:await solid.faces.endCap1({profile}).only()},projection=await sketch.projections.add(source);
   await sketch.projections.update(projection.id,source);await sketch.recompute();await sketch.state();await sketch.complete();
   const output=await core.solid.extrude(await sketch.regions.only(),{length1:2,mode:"newBody"});
-  await base.edit();await base.dimensions.update(diameter.id,{value:10});await base.complete();await sketch.state();
+  await base.edit();await base.dimensions.update(diameter.id,{value:10});await base.complete(); await scene.timeline.seek((await scene.timeline.status()).head);await sketch.state();
   near((await (await scene.bodies.get(output.newSolids[0]!.id)).properties()).volume.value,Math.PI*25*2);
   const directory=await mkdtemp(join(tmpdir(),"pamatcad-projection-replay-"));t.after(()=>rm(directory,{recursive:true,force:true}));
   const file=join(directory,"projection.jsonl");await writeFile(file,commands.map(command=>JSON.stringify(command)).join("\n"));
@@ -263,8 +263,12 @@ test("lost named support rejects replay and preserves the last committed geometr
   const stateBefore = await sketch.state();
   await cutter.edit();
   await cutter.transform({ entities: cutRectangle.curves, translation: [-5, 0] });
-  await assert.rejects(cutter.complete(), /face.*(exist|unavailable)/i);
-  await cutter.cancel();
+  await cutter.complete();
+  await assert.rejects(scene.timeline.seek(before.length), /face.*(exist|unavailable)/i);
+  assert.equal((await cutter.state()).sketch.completed,true);
+  await cutter.edit();
+  await cutter.transform({entities:cutRectangle.curves,translation:[5,0]});
+  await cutter.complete();await scene.timeline.seek(before.length);
   assert.deepEqual(await scene.timeline.list(), before);
   assert.deepEqual(await scene.bodies.all(), bodiesBefore);
   assert.deepEqual((await sketch.state()).frame, stateBefore.frame);

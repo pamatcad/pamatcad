@@ -24,6 +24,9 @@ test("editing early, middle and final extrusions preserves identities and rebuil
   assert.equal(changed.id, base.id);
   assert.deepEqual(changed.newSolids, base.newSolids);
   near((await firstBody.properties()).volume.value, 2000);
+  assert.equal((await scene.timeline.status()).cursor,2);
+  await assert.rejects(topBody.properties(),/does not exist/);
+  await scene.timeline.seek(entries.length);
   near((await topBody.properties()).volume.value, 8);
   near((await firstBody.faces.properties(support)).centroid[2], 20);
   near((await sketch.state()).frame.origin[2], 20);
@@ -64,9 +67,12 @@ test("extrusion edit preview, invalid inputs and downstream failures preserve co
   await assert.rejects(core.solid.extrude(late, {length1: 1}, {editFeature: base.id}));
   await assert.rejects(core.solid.extrude(profile, {length1: 1}, {editFeature: "missing"}), /does not exist/);
   await assert.rejects(scene.features.get(profile.sketchId), /does not exist/);
-  // The edited first extrusion succeeds, but its downstream explicit-target Cut cannot touch it.
+  assert.deepEqual(await scene.timeline.status(),before);
+  await scene.timeline.seek(entries.length);
+  const atHead=await scene.timeline.status();
+  // At the head, the downstream explicit-target Cut is inside the evaluation boundary.
   await assert.rejects(core.solid.extrude(profile, {length1: 10, start: {type: "offset", offset: 50}}, {editFeature: base.id}));
-  assert.deepEqual(await scene.timeline.status(), before);
+  assert.deepEqual(await scene.timeline.status(), atHead);
   assert.deepEqual(await scene.timeline.list(), entries);
   assert.deepEqual(await scene.dependencies(), graph);
   assert.deepEqual(await scene.features.get(base.id), original);
@@ -91,7 +97,13 @@ test("extrusion edits preserve formula identities after dimension renames", asyn
   const saved = await scene.features.get(feature.id);
   assert.ok(saved.operation.type === "extrude");
   const updated = await core.solid.extrude(profile, {...saved.operation.parameters, start: {type: "offset", offset: "2 + 3"}}, {editFeature: feature.id});
-  assert.deepEqual(updated.operation.parameters.length1, saved.operation.parameters.length1);
+  assert.equal(typeof updated.operation.parameters.length1,"object");
+  assert.equal(typeof saved.operation.parameters.length1,"object");
+  if(typeof updated.operation.parameters.length1 === "object" && typeof saved.operation.parameters.length1 === "object") {
+    assert.deepEqual(updated.operation.parameters.length1.references,saved.operation.parameters.length1.references);
+    assert.equal(updated.operation.parameters.length1.expression,saved.operation.parameters.length1.expression);
+    near(updated.operation.parameters.length1.computed.value,20);
+  }
   const body = await scene.bodies.get(feature.newSolids[0]!.id);
   near((await body.properties()).volume.value, 4000);
   near((await body.faces.properties(await updated.faces.endCap1({profile}).only())).centroid[2], 25);

@@ -373,13 +373,23 @@ impl<'a> System<'a> {
                 sub(self.center(&p.curves[0].id)?, self.center(&p.curves[1].id)?).to_vec()
             }
             Equal => {
-                curves(2)?;
+                points(0)?;
+                if p.curves.len() < 2 {
+                    return Err(invalid("Equal requires at least two curves"));
+                }
                 let a = &p.curves[0].id;
-                let b = &p.curves[1].id;
                 if matches!(self.geometry(a)?, SketchGeometry::Line { .. }) {
-                    vec![self.line_length(a)?.sub(self.line_length(b)?)]
+                    let length = self.line_length(a)?;
+                    p.curves[1..]
+                        .iter()
+                        .map(|b| Ok(length.clone().sub(self.line_length(&b.id)?)))
+                        .collect::<Result<Vec<_>>>()?
                 } else {
-                    vec![self.radius(a)?.sub(self.radius(b)?)]
+                    let radius = self.radius(a)?;
+                    p.curves[1..]
+                        .iter()
+                        .map(|b| Ok(radius.clone().sub(self.radius(&b.id)?)))
+                        .collect::<Result<Vec<_>>>()?
                 }
             }
             Midpoint => {

@@ -149,6 +149,7 @@ test("saved sketches retain fixed geometry, pattern axes and text-frame state",a
   if(current.parameters.type==="grid") await restored.patterns.update(pattern.id,{...current.parameters,directions:current.parameters.directions.map(d=>({...d,positive:{...d.positive,length:8}}))});
   await restored.texts.update(text.id,{size:20});
   await restored.complete();
+  await opened.scene.timeline.seek((await opened.scene.timeline.status()).head);
   const after=await geometry(opened.scene);
   near(after.reduce((sum,b)=>sum+b.properties.volume.value,0),4*before.reduce((sum,b)=>sum+b.properties.volume.value,0),1e-5);
   const fixed=(await restored.state()).entities.filter(e=>line.points.some(p=>p.id===e.reference.id));
@@ -268,8 +269,8 @@ test("named support bindings stay branch-local through stale reopen, recalculati
   const copy=opened.scene,reference={...cap,sceneId:copy.id},body=await copy.bodies.get(cap.bodyId),sketch=await copy.sketches.get(supported.id);
   near((await body.faces.properties(reference)).centroid[2],20);near((await sketch.state()).frame.origin[2],20);
   await copy.timeline.branches.activate(branch.id);
-  assert.equal((await copy.timeline.status()).branches.find(b=>b.id===branch.id)!.state,"stale");
-  near((await body.faces.properties(reference)).centroid[2],10);near((await sketch.state()).frame.origin[2],10);
+  assert.equal((await copy.timeline.status()).branches.find(b=>b.id===branch.id)!.state,"upToDate");
+  near((await body.faces.properties(reference)).centroid[2],20);near((await sketch.state()).frame.origin[2],20);
   const reports=await copy.timeline.recompute({scope:"active"});assert.ok(reports.every(r=>r.success));
   near((await body.faces.properties(reference)).centroid[2],20);near((await sketch.state()).frame.origin[2],20);
   const before=await geometry(copy);assert.ok((await copy.timeline.replay({branch:branch.id,after:null})).success);

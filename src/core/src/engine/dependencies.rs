@@ -270,11 +270,27 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::Fillet { id } => {
+                    let feature = &scene.features[id].data;
+                    let Operation::Fillet { inputs, parameters } = &feature.operation else { unreachable!() };
+                    graph.nodes.push(DependencyNode { id:id.clone(), kind:"fillet".into(), label:id.clone(), feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
+                        outputs:feature.affected_solids.clone(), diagnostics:vec![] });
+                    for selected in &inputs.edges {
+                        body_input(&mut graph,&selected.edge.body_id,id,"edge","inputs.edges",&writers);
+                        for face in &selected.faces { face_input(&mut graph,face,id,"edge","inputs.edges.faces",&writers,&scene.face_topology,input_faces); }
+                    }
+                    formula_inputs(&mut graph,&parameters.radius,id,"parameters.radius");
+                    for body in &feature.affected_solids {
+                        if let Some(previous)=writers.get(&body.id) { edge(&mut graph,previous,id,"bodyVersion","effects",&body.id); }
+                        writers.insert(body.id.clone(),id.clone());
+                    }
+                }
                 TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
                     let stored = &scene.features[id];
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Construction{..} => unreachable!(),
+                        Operation::Construction{..} | Operation::Fillet{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Revolve {inputs,parameters,..} => {
                             let regions = match &inputs.profile {
@@ -547,7 +563,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
             serde_json::to_value(&scene.features[id].data.operation).unwrap()
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

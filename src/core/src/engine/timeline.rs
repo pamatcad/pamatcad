@@ -30,6 +30,7 @@ struct Snapshot {
 pub(super) struct TimelineHistory {
     states: Vec<Snapshot>,
     keys: BTreeMap<String, super::dependencies::EvaluationKey>,
+    valid_through: usize,
     pub(super) revision: u64,
 }
 
@@ -318,6 +319,7 @@ impl Engine {
         // A boundary is published only once, after its feature is complete.
         history.states.truncate(scene.timeline.len());
         history.states.push(state);
+        history.valid_through = scene.timeline.len();
         history.revision += 1;
         self.sync_active_branch(id);
         self.trim_cache();
@@ -364,12 +366,25 @@ impl Engine {
                 "Finish or cancel the active edit or preview before navigating the timeline",
             ));
         }
-        if input.after == scene.timeline.len() {
+        let head = scene.timeline.len();
+        let through = self.histories.get(&input.scene_id).map_or(0, |h| h.through());
+        if input.after > through {
+            let branch = self.timelines[&input.scene_id].active.clone();
+            let report = self.recompute_branch(&input.scene_id, &branch, None, input.after)?;
+            if !report.success {
+                return Err(CoreError::new(ErrorCode::InvalidState, report.diagnostics.iter()
+                    .find(|d| d.kind == "failed").map_or("Could not evaluate timeline".into(), |d| d.message.clone())));
+            }
+            return self.timeline_status(&input.scene_id);
+        }
+        let view = self.checkpoint_scene(&input.scene_id, input.after)?;
+        if input.after == head {
+            self.scenes.insert(input.scene_id.clone(), view);
             self.timeline_views.remove(&input.scene_id);
         } else {
-            let view = self.checkpoint_scene(&input.scene_id, input.after)?;
             self.timeline_views.insert(input.scene_id.clone(), view);
         }
+        self.sync_active_branch(&input.scene_id);
         self.trim_cache();
         self.timeline_status(&input.scene_id)
     }
@@ -690,7 +705,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());
@@ -699,13 +714,34 @@ impl Engine {
 }
 
 impl TimelineHistory {
+    pub(super) fn through(&self) -> usize {
+        self.valid_through
+    }
+
+    pub(super) fn invalidate_after(&mut self, after: usize) {
+        // Keep per-feature results for dependency-checked reuse; only their
+        // availability as complete current scene checkpoints is invalidated.
+        self.valid_through = self.valid_through.min(after);
+    }
+
+    pub(super) fn retain_suffix(&mut self, previous: &Self, definitions: &Scene, unchanged: bool) {
+        let through = self.through();
+        if previous.states.last().is_none_or(|s| !s.timeline.iter().map(|e| e.id()).eq(definitions.timeline.iter().map(|e| e.id()))) { return; }
+        if self.states.is_empty() {
+            self.states.extend(previous.states.iter().take(1).cloned());
+        }
+        self.states.extend(previous.states.iter().skip(through + 1).cloned());
+        for (key, value) in &previous.keys { self.keys.entry(key.clone()).or_insert_with(|| value.clone()); }
+        if unchanged { self.valid_through = through.max(previous.valid_through); }
+    }
+
     pub(super) fn input_faces(&self, feature: &str) -> Option<&crate::model::FaceTopology> {
         let index = self.states.iter().position(|state| state.timeline.last().is_some_and(|entry| entry.id() == feature))?;
         index.checked_sub(1).map(|before| &self.states[before].face_topology)
     }
 
     pub(super) fn archived_scenes(&self, source: &Scene, artifacts: &mut ArtifactCache) -> Result<Vec<Scene>> {
-        self.states.iter().map(|snapshot| {
+        self.states.iter().take(self.valid_through + 1).map(|snapshot| {
             let mut scene = Scene::new(source.data.id.clone(), source.data.name.clone(), source.data.units);
             scene.data = source.data.clone();
             scene.data.construction = snapshot.construction.clone();
@@ -731,6 +767,7 @@ impl TimelineHistory {
     }
     pub(super) fn prefix(mut self, after: usize) -> Self {
         self.states.truncate(after + 1);
+        self.valid_through = self.valid_through.min(after);
         let ids: BTreeSet<_> = self.states.last().into_iter().flat_map(|s| &s.timeline).map(|e| e.id().to_owned()).collect();
         self.keys.retain(|id, _| ids.contains(id));
         self
@@ -740,7 +777,7 @@ impl TimelineHistory {
 impl TimelineHistory {
     pub(super) fn rekey(&mut self, definitions: &Scene) {
         let graph = Engine::graph_for_scene(definitions, Some(self));
-        for index in 1..self.states.len() {
+        for index in 1..self.states.len().min(self.valid_through + 1) {
             let before = &self.states[index - 1];
             if let Some(entry) = self.states[index].timeline.last() {
                 let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();

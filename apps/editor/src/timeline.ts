@@ -2,13 +2,14 @@ import type { TimelineEntry, TimelineStatus, BranchInfo, TimelineAction, Timelin
 import sketchIcon from "./icons/sketch.svg?raw";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import branchIcon from "./icons/branch.svg?raw";
+import filletIcon from "./icons/fillet.svg?raw";
 import revolveIcon from "./icons/revolve.svg?raw";
 import constructionAxisIcon from "./icons/construction-axis.svg?raw";
 import constructionPointIcon from "./icons/construction-point.svg?raw";
 import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
-export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, fillet: filletIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     seek(after: number): void;
@@ -114,7 +115,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { sketch: 0, extrude: 0, revolve: 0, branch: 0, construction: 0 };
+            const counts = { sketch: 0, extrude: 0, revolve: 0, fillet: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -480,7 +481,7 @@ export function initTimeline(actions: Actions) {
         if (!notice.hidden && branch) {
             const strong = document.createElement("strong"); strong.textContent = `${branch.name} · ${branchState(branch)}`;
             const detail = document.createElement("span");
-            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Showing an older result. Shared features changed; recalculate before adding geometry." : branch.state === "failed" ? "Recalculation failed. Showing the last successful result; edit the marked feature to repair it." : "Some references are unavailable. Cached geometry is shown; edit the marked feature to repair its references.";
+            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Later features need recalculation. Move the cursor forward to evaluate them." : branch.state === "failed" ? "Recalculation failed. The cursor stays at a valid result; edit the marked feature to repair it." : "Some references are unavailable. Cached geometry is shown; edit the marked feature to repair its references.";
             notice.append(strong, detail);
         }
     }

@@ -30,6 +30,7 @@ pub(crate) enum GeneratedFaceRole {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
+    Fillet { feature: String, corner: bool, supports: Vec<String> },
     Generated {
         feature: String,
         profile: FaceProfile,
@@ -49,7 +50,8 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Generated { feature, .. }
+            Self::Fillet { feature, .. }
+            | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
         }
@@ -118,7 +120,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. })
+                    Some(FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. })
                 )
             })
             .collect()
@@ -289,6 +291,15 @@ impl FaceTopology {
                 }
             }
         }
+        for body in bodies {
+            let mut origins = BTreeMap::<(bool, Vec<String>), Vec<Location>>::new();
+            for (slot, corner, supports) in &body.shape.fillet_faces {
+                origins.entry((*corner, supports.clone())).or_default().push((body.reference.id.clone(), *slot));
+            }
+            for ((corner, supports), locations) in origins {
+                next.insert(FaceDefinition::Fillet { feature: feature.id.clone(), corner, supports }, locations)?;
+            }
+        }
         // Every genuinely split output needs its own recipe. Boundary labels use
         // generated origins, never recursively chosen neighboring fragment names.
         let mut derived = vec![];
@@ -425,7 +436,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Construction {..} => (vec![], false),
+            Operation::Construction {..} | Operation::Fillet {..} => (vec![], false),
             Operation::Extrude {
                 inputs, parameters, ..
             } => (

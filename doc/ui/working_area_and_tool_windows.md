@@ -12,6 +12,12 @@ Navigation must preserve geometry, selection, and active tool parameters, includ
 
 Verify cube dragging and face clicks, including active sketches, extrusion previews, pointer cancellation, geometry beneath the cube, and release outside its bounds. Verify panning, orbiting, and wheel zoom in orthographic and perspective views; left/Shift-left selection and point/handle dragging; and navigating during sketch drawing and an extrusion preview without changing the working geometry, parameters, or timeline.
 
+# Waiting cursor
+
+While an editor action, preview or geometry request is pending, show the native waiting cursor throughout the editor, including tool windows and dialogs. Keep it through mesh retrieval and overlapping requests; restore the current tool cursor and sketch badge when the work settles, including errors and cancellation. This feedback uses the existing interaction rules.
+
+Verify preview-to-mesh transitions, commits, overlapping requests, failures and cancellation in web and desktop modes; idle sketch drawing and ordinary controls retain their cursors.
+
 # The selection context
 
 If there is no active tool and user selects something in the working area (click to select, shift+click to add or remove from the current selection), the editor should keep this selection and present it to a tool should it activate. The tool then decides whether to use or discard the selection. For example, if a user selects a face and starts a fillet operation, the face becomes an input for a fillet, but if a current selection is an edge and user starts an extrude operation, the selection is discarded by the tool.

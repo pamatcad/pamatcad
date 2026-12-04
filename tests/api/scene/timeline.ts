@@ -131,6 +131,8 @@ test("sketch edits replace checkpoints atomically and keep stable feature/output
   await sketch.edit();
   await sketch.dimensions.update(width.id, {value: 20, name: "span"});
   await sketch.complete();
+  assert.equal((await scene.timeline.status()).cursor,1);
+  await scene.timeline.seek(entries.length);
   assert.deepEqual(await scene.timeline.list(), entries);
   assert.deepEqual(await scene.bodies.all(), first.newSolids);
   const graph = await scene.dependencies();
@@ -214,7 +216,7 @@ test("saved public timeline commands replay with stable states and dependencies"
   await sketch.edit(); await scene.bodies.all();
   await sketch.primitives.add("point", {position:[30,30]});
   await sketch.cancel(); await body.properties();
-  await sketch.edit(); await sketch.complete(); await body.properties();
+  await sketch.edit(); await sketch.complete(); await scene.timeline.seek(2); await body.properties();
   await scene.timeline.seek(0); await scene.bodies.all();
   await scene.timeline.seek(3); await body.properties(); await scene.dependencies();
   const branch = await scene.timeline.branches.create({after:solid.id,name:"Replay branch"});
@@ -268,7 +270,10 @@ test("sketch editing rolls back geometry and keeps annotations and failed rebuil
   await scene.discardPreview();
   assert.deepEqual((await sketch.state()).offsets[0]!.annotations[0], {position:[25,8]});
   await sketch.remove(rect.lines.map(l => l.id));
-  await assert.rejects(sketch.complete());
+  // Cancel still restores the original cursor and geometry without evaluating.
+  await sketch.cancel();
+  await sketch.edit();
+  await assert.rejects(sketch.dimensions.update(dimension.id,{value:0}));
   assert.equal((await sketch.state()).sketch.completed, false);
   assert.equal((await scene.timeline.status()).cursor, 1);
   assert.deepEqual(await scene.timeline.list(), entries);
@@ -327,10 +332,10 @@ test("face-supported editing restores original body versions and cancels to a pi
   await scene.timeline.seek(7);
   assert.deepEqual(await scene.bodies.revisions(),headRevisions);
   await scene.timeline.seek(0);
-  await sketch.edit(); await sketch.cancel();
+  await assert.rejects(sketch.edit(), /cursor/);
   assert.equal((await scene.timeline.status()).cursor,0);
   assert.deepEqual(await scene.bodies.all(),[]);
-  await sketch.edit(); await scene.close();
+  await scene.timeline.seek(3);await sketch.edit(); await scene.close();
   const empty = await observer.cache.breakdown();
   assert.equal(empty.storedShapes,0); assert.equal(empty.pinnedShapes,0);
 });
@@ -380,8 +385,8 @@ test("shared edits mark inherited branches stale and recompute selected branches
   assert.equal(status.branches.find(b=>b.id===alternative.id)!.state,"stale");
   assert.equal(status.branches.find(b=>b.id==="main")!.state,"upToDate");
   await scene.timeline.branches.activate(alternative.id);
-  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,700);
-  await assert.rejects(core.solid.extrude(profile,{length1:1}),/Recalculate/);
+  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,1700);
+  assert.equal((await scene.timeline.status()).branches.find(b=>b.id===alternative.id)!.state,"upToDate");
   await scene.timeline.branches.activate("main");
   const activeRevisions = await scene.bodies.revisions();
   const report = (await scene.timeline.recompute({scope:"selected",branches:[alternative.id]}))[0]!;
@@ -461,8 +466,9 @@ test("a failed stale branch retains geometry and can be repaired against current
   assert.ok(reports.find(r=>r.branch===alternative.id)!.diagnostics.some(d=>d.feature===last.id&&d.kind==="failed"));
   await scene.timeline.branches.activate(alternative.id);
   assert.equal((await scene.timeline.status()).branches.find(b=>b.id===alternative.id)!.state,"failed");
-  assert.deepEqual(await scene.bodies.revisions(),before);
-  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,750);
+  assert.notDeepEqual(await scene.bodies.revisions(),before);
+  await scene.timeline.seek((await scene.timeline.list()).findIndex(e=>e.id===last.id));
+  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,700);
   const preview = await core.solid.extrude(profile,{length1:4,mode:"cut"},{editFeature:last.id,preview:true});
   assert.ok(preview.affectedSolids.length);await scene.discardPreview();
   await core.solid.extrude(profile,{length1:4,mode:"cut"},{editFeature:last.id});

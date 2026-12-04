@@ -1,3 +1,4 @@
+import { testCursorProfiles } from "./cursor-profiles.mjs";
 import { testConstructionEditor } from "./construction.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
@@ -12,6 +13,7 @@ import { testLoadingScreen } from "./loading.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
+import { testFilletEditor } from "./fillet.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
@@ -45,12 +47,16 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if (process.env.PAMATCAD_EDITOR_TEST === "construction") {
+  if (process.env.PAMATCAD_EDITOR_TEST === "cursor") {
+    await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "construction") {
     await testConstructionEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "timeline") {
     await testToolInputs(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "persistence") {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "fillet") {
+    await testFilletEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
     await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "revolve") {
@@ -243,7 +249,9 @@ try {
   await testConstructionEditor(browser);
   await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testRevolvePicking(browser);
+  await testFilletEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
+  await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
   await testToolInputs(browser);
   await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);

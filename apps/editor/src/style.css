@@ -6,6 +6,14 @@
 * {
   box-sizing: border-box;
 }
+html[data-waiting],
+html[data-waiting] *,
+html[data-waiting] dialog::backdrop {
+  cursor: wait !important;
+}
+html[data-waiting] .sketch-cursor-symbol {
+  visibility: hidden;
+}
 body {
   margin: 0;
   min-width: 760px;
@@ -96,7 +104,7 @@ button:active:not(:disabled) {
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   position: relative;
-  z-index: 6;
+  z-index: 30;
 }
 .wordmark {
   width: 101px;
@@ -1156,7 +1164,7 @@ dialog::backdrop {
 [data-state="failed"] { color: var(--error); background: #fbe9e6; }
 [data-state="recalculating"] { color: var(--on-accent); background: var(--accent); }
 
-.branch-notice { position: absolute; top: 8px; left: max(240px, 25%); right: 100px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 4px; box-shadow: 0 2px 8px #0002; font-size: 12px; }
+.branch-notice { position: absolute; grid-area: 1 / 2 / 2 / 3; top: calc(var(--ribbon-height) + 24px); left: 0; right: 100px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 4px; box-shadow: 0 2px 8px #0002; font-size: 12px; }
 .branch-notice strong { flex-basis: 100%; font-size: 13px; }
 .branch-notice span { flex: 1 1 260px; }
 .branch-notice[data-state="stale"], .branch-notice[data-state="needsRepair"] { color: #79541c; background: color-mix(in srgb, #ba8c39 15%, var(--panel-background)); }

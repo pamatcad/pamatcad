@@ -23,6 +23,7 @@ pub(crate) struct Profile {
     pub edges: Vec<String>,
     pub boundary_sources: Vec<String>,
     pub signature: String,
+    pub source_curves: Vec<String>,
     loops: Rc<OnceCell<Vec<Vec<[f64; 3]>>>>,
 }
 extern "C" {
@@ -94,6 +95,7 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
             boundary_sources: edges.iter().enumerate().map(|(i,id)| serde_json::to_string(&(id,fragments[i],segments[i],totals[i])).unwrap()).collect(),
             edges,
             signature: signature.join("/"),
+            source_curves: context.ids.clone(),
             loops: Rc::new(OnceCell::new()),
         });
     }

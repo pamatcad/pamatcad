@@ -46,6 +46,12 @@
             </div>
             <span>Create</span>
           </div>
+          <div class="tool-group">
+            <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
+              <button id="fillet" aria-label="Fillet" data-tooltip="Fillet" data-tooltip-command="solid.fillet" disabled><img alt="" /><span class="ribbon-command-label">Fillet</span></button>
+            </div>
+            <span>Edit</span>
+          </div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
@@ -181,6 +187,22 @@
 <div id="targets-section"><label class="extrude-row"><span>Targets</span><select id="target-scope" data-tooltip="Target bodies"><option value="all">All bodies</option><option value="selected">Selected bodies</option></select></label><div id="target-selection" class="extrude-selection" hidden><div class="extrude-pick-group"><button id="pick-targets" class="extrude-pick" type="button" data-tooltip="Select target bodies" aria-label="Select target bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select target bodies…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-targets" class="extrude-clear" type="button" data-tooltip="Clear targets" aria-label="Clear targets">×</button></div></div></div></section></div>
 <div class="actions"><p id="revolve-error" class="field-error" role="status"></p><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply">Apply</button></div>
 </template>
+    <template id="fillet-fields">
+      <h2 class="extrude-heading" tabindex="0">Fillet</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <h3>Edges</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-edges" class="extrude-pick" data-tooltip="Select edges or faces" aria-label="Select edges or faces" aria-describedby="selection-hint" type="button"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select edges or faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-edges" class="extrude-clear" data-tooltip="Clear edges" aria-label="Clear edges" type="button">×</button>
+          </div>
+          <p id="selection-hint">Click edges to add or remove. Click a face to add its boundary edges. Hidden edges can be picked through faces.</p>
+          <label class="extrude-row formula-field"><span>Radius</span><textarea id="fillet-radius" data-tooltip="Fillet radius" aria-label="Fillet radius" rows="1">1</textarea></label>
+        </section>
+        <p id="fillet-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
+    </template>
     <template id="construction-fields">
     <h2 class="extrude-heading" tabindex="0">Construction</h2>
     <div class="tool-fields extrude-fields">

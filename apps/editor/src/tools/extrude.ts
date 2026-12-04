@@ -244,7 +244,11 @@ export class ExtrudeTool {
       profile = regions;
       const proxy = this.sketches.get(regions[0].sketchId)!;
       this.frame = proxy.frame;
-      for (const region of regions) points.push(...(proxy.regions ?? []).find((r) => r.region.id === region.id)!.boundary);
+      for (const region of regions) {
+        const selected = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].find(r => r.region.id === region.id);
+        if (!selected) throw new Error("The selected sketch profile is unavailable; select a replacement.");
+        points.push(...selected.boundary);
+      }
     } else {
       const faces = selected as Extract<SelectionItem, { kind: "face" }>[];
       profile = faces.map((item) => this.savedFaces.get(selectionKey(item)) ?? item.ref);

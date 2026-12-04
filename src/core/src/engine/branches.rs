@@ -52,6 +52,14 @@ impl DocumentTimeline {
     }
 }
 impl Engine {
+    pub(super) fn evaluation_cursor(&self, id: &str, branch: &str) -> usize {
+        let doc = &self.timelines[id];
+        if doc.active == branch {
+            self.timeline_views.get(id).map_or(self.scenes[id].timeline.len(), |s| s.timeline.len())
+        } else {
+            doc.branches[branch].cursor
+        }
+    }
     pub(super) fn sync_active_branch(&mut self, id: &str) {
         let Some(doc) = self.timelines.get_mut(id) else {
             return;
@@ -139,7 +147,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();
@@ -224,12 +232,6 @@ impl Engine {
                 "Branch name must be nonempty and unique",
             ));
         }
-        if doc.branches[&doc.active].info.state != BranchState::UpToDate {
-            return Err(CoreError::new(
-                ErrorCode::InvalidState,
-                "Recalculate the active branch before branching",
-            ));
-        }
         let parent = doc.active.clone();
         let after = match &input.after {
             None => 0,
@@ -244,6 +246,9 @@ impl Engine {
                     + 1
             }
         };
+        if after > doc.branches[&doc.active].history.through() {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to the branch point before branching"));
+        }
         let mut scene = self.checkpoint_scene(&input.scene_id, after)?;
         self.sync_active_branch(&input.scene_id);
         let id = self.id("branch");
@@ -290,6 +295,15 @@ impl Engine {
     }
     pub(super) fn activate_branch(&mut self, input: BranchQuery) -> Result<TimelineStatus> {
         self.require_idle_timeline(&input.scene_id)?;
+        if let Some(branch) = self.timelines[&input.scene_id].branches.get(&input.branch) {
+            if branch.cursor > branch.history.through() {
+                let report = self.recompute_branch(&input.scene_id, &input.branch, None, branch.cursor)?;
+                if !report.success {
+                    let branch = self.timelines.get_mut(&input.scene_id).unwrap().branches.get_mut(&input.branch).unwrap();
+                    branch.cursor = branch.history.through();
+                }
+            }
+        }
         let branch = self.timelines[&input.scene_id]
             .branches
             .get(&input.branch)
@@ -355,7 +369,6 @@ impl Engine {
         for branch in doc
             .branches
             .values_mut()
-            .filter(|b| b.info.id != doc.active)
         {
             let inherited: Vec<_> = effective
                 .iter()
@@ -370,6 +383,12 @@ impl Engine {
             branch.info.changed.dedup();
             branch.info.state = BranchState::Stale;
             branch.info.diagnostics.clear();
+            if let Some(first) = branch.info.entries.iter().position(|e| effective.contains(e.id())) {
+                branch.history.invalidate_after(first);
+            }
+        }
+        if let Some(first) = doc.branches[&doc.active].info.entries.iter().position(|e| effective.contains(e.id())) {
+            if let Some(history) = self.histories.get_mut(id) { history.invalidate_after(first); }
         }
         doc.revision += 1;
     }
@@ -396,7 +415,7 @@ impl Engine {
         }
         let mut reports = vec![];
         for branch in branches {
-            reports.push(self.recompute_branch(&input.scene_id, &branch, None)?);
+            reports.push(self.recompute_branch(&input.scene_id, &branch, None, self.evaluation_cursor(&input.scene_id, &branch))?);
         }
         Ok(reports)
     }
@@ -416,18 +435,19 @@ impl Engine {
                     + 1
             }
         };
-        self.recompute_branch(&input.scene_id, &input.branch, Some(after))
+        self.recompute_branch(&input.scene_id, &input.branch, Some(after), self.evaluation_cursor(&input.scene_id, &input.branch))
     }
-    fn recompute_branch(
+    pub(super) fn recompute_branch(
         &mut self,
         id: &str,
         branch: &str,
         force_after: Option<usize>,
+        through: usize,
     ) -> Result<RecomputeReport> {
         let definitions = self.branch_definitions(id, branch)?;
         let history = self.timelines[id].branches[branch].history.clone();
         let active_history = self.histories.insert(id.into(), history);
-        let evaluated = self.evaluate_timeline(id, branch, definitions, force_after);
+        let evaluated = self.evaluate_timeline(id, branch, &definitions, through, force_after);
         if let Some(history) = active_history {
             self.histories.insert(id.into(), history);
         } else {
@@ -435,7 +455,7 @@ impl Engine {
         }
         match evaluated {
             Ok((mut rebuilt, report)) => {
-                self.publish_branch_result(id, branch, &mut rebuilt, &report);
+                self.publish_branch_result(id, branch, &definitions, &mut rebuilt, &report);
                 Ok(report)
             }
             Err((error, report)) => {
@@ -458,44 +478,58 @@ impl Engine {
         &mut self,
         id: &str,
         branch: &str,
+        definitions: &Scene,
         rebuilt: &mut Engine,
         report: &RecomputeReport,
     ) {
         self.next_id = rebuilt.next_id;
         self.next_revision = rebuilt.next_revision;
-        let scene = rebuilt.scenes.remove(id).unwrap();
+        let mut evaluated = rebuilt.scenes.remove(id).unwrap();
+        let through = evaluated.timeline.len();
+        evaluated.sketches.retain(|key, _| evaluated.timeline.iter().any(|e| e.id() == key));
         let mut history = rebuilt.histories.remove(id).unwrap_or_default();
-        let mut definitions = scene.clone();
         let stored = &self.timelines[id];
-        for (key, sketch) in &mut definitions.sketches {
-            if let Some(definition) = stored.sketches.get(key) {
-                *sketch = definition.clone();
+        history.retain_suffix(&stored.branches[branch].history, definitions, report.evaluated.is_empty());
+        let mut scene = definitions.clone();
+        scene.data.construction = evaluated.data.construction.clone();
+        scene.bodies = evaluated.bodies.clone();
+        scene.sketches.extend(evaluated.sketches.clone());
+        scene.features.extend(evaluated.features.clone());
+        scene.face_successors = evaluated.face_successors.clone();
+        scene.face_topology.bindings = evaluated.face_topology.bindings.clone();
+        scene.face_topology.definitions.extend(evaluated.face_topology.definitions.clone());
+        let mut canonical = scene.clone();
+        canonical.sketches = definitions.sketches.clone();
+        for (key, feature) in &mut canonical.features {
+            if let Some(definition) = definitions.features.get(key) {
+                std::rc::Rc::make_mut(feature).data.operation = definition.data.operation.clone();
             }
         }
-        for (key, feature) in &mut definitions.features {
-            if let Some(operation) = stored.operations.get(key) {
-                std::rc::Rc::make_mut(feature).data.operation = operation.clone();
-            }
-        }
-        history.rekey(&definitions);
+        history.rekey(&canonical);
         let doc = self.timelines.get_mut(id).unwrap();
         let data = doc.branches.get_mut(branch).unwrap();
         data.scene = scene.clone();
         data.history = history.clone();
-        data.cursor = scene.timeline.len();
+        data.cursor = through;
         data.info.entries = scene.timeline.clone();
         data.info.changed.clear();
         data.info.diagnostics = report.diagnostics.clone();
-        data.info.state = if report.diagnostics.is_empty() {
+        data.info.state = if history.through() < scene.timeline.len() {
+            BranchState::Stale
+        } else if report.diagnostics.is_empty() {
             BranchState::UpToDate
         } else {
             BranchState::NeedsRepair
         };
         doc.revision += 1;
         if doc.active == branch {
-            self.scenes.insert(id.into(), scene);
+            self.scenes.insert(id.into(), scene.clone());
             self.histories.insert(id.into(), history);
-            self.timeline_views.remove(id);
+            if through < scene.timeline.len() {
+                self.timeline_views.insert(id.into(), evaluated);
+            } else {
+                self.timeline_views.remove(id);
+            }
             self.sketch_edits.remove(id);
         }
         self.adopt_artifacts(rebuilt);
@@ -835,7 +869,8 @@ impl Engine {
                 id.clone(),
                 self.timelines[id].branches[branch].history.clone(),
             );
-            let result = self.evaluate_timeline(id, branch, definitions, None);
+            let through = self.evaluation_cursor(id, branch).min(definitions.timeline.len());
+            let result = self.evaluate_timeline(id, branch, &definitions, through, None);
             if let Some(history) = old {
                 self.histories.insert(id.clone(), history);
             } else {
@@ -845,7 +880,7 @@ impl Engine {
                 Ok((rebuilt, report)) => {
                     self.next_id = rebuilt.next_id;
                     self.next_revision = rebuilt.next_revision;
-                    prepared.push((branch.clone(), rebuilt, report));
+                    prepared.push((branch.clone(), definitions, rebuilt, report));
                 }
                 Err((error, _)) => {
                     (self.next_id, self.next_revision) = counters;
@@ -854,8 +889,8 @@ impl Engine {
             }
         }
         (self.next_id, self.next_revision) = counters;
-        for (branch, mut rebuilt, report) in prepared {
-            self.publish_branch_result(id, &branch, &mut rebuilt, &report);
+        for (branch, definitions, mut rebuilt, report) in prepared {
+            self.publish_branch_result(id, &branch, &definitions, &mut rebuilt, &report);
         }
         let doc = self.timelines.get_mut(id).unwrap();
         if matches!(input.action, TimelineAction::Delete) {
@@ -900,14 +935,17 @@ impl Engine {
     // successful result is stale. Preparing this boundary does not publish it.
     pub(super) fn feature_input_boundary(&mut self, id: &str, after: usize) -> Result<Scene> {
         let branch = self.timelines[id].active.clone();
-        if self.timelines[id].branches[&branch].info.state == BranchState::UpToDate {
+        if after > self.evaluation_cursor(id, &branch) {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to this feature before editing it"));
+        }
+        if self.histories.get(id).is_some_and(|h| after <= h.through()) {
             return self.checkpoint_scene(id, after);
         }
         let mut definitions = self.branch_definitions(id, &branch)?;
         definitions.timeline.truncate(after);
         let suppressed = self.suppress_timeline_log;
         self.suppress_timeline_log = true;
-        let result = self.evaluate_timeline(id, &branch, definitions, None);
+        let result = self.evaluate_timeline(id, &branch, &definitions, after, None);
         self.suppress_timeline_log = suppressed;
         let (mut rebuilt, _) = result.map_err(|(error, _)| error)?;
         self.modeling_evaluations += rebuilt.modeling_evaluations;

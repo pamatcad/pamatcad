@@ -24,7 +24,10 @@ export class GeometrySelector {
       if (item.kind === "point") return "Point · " + item.ref.id;
       if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "vertex") return `Vertex ${item.ref.vertexId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
-      if (item.kind === "region") return `Region ${(sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "region") {
+        const index = (sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id);
+        return `${index < 0 ? "Selected area" : `Region ${index + 1}`} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      }
       if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "face") {
         const ref = item.ref;

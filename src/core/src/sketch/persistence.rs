@@ -24,12 +24,15 @@ pub(crate) struct SavedSketch {
     patterns: BTreeMap<String, SketchPattern>,
     pattern_axes: BTreeMap<String, AxisGeometry>,
     text_placement: BTreeMap<String, ([[f64; 2]; 2], f64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    profile_sources: BTreeMap<String, Vec<String>>,
 }
 impl Sketch {
     pub(crate) fn saved_definition(&self) -> SavedSketch {
         let sketch = self.saved.as_deref().unwrap_or(self);
         SavedSketch {
             data: sketch.data.clone(),
+            profile_sources: sketch.profile_sources.clone(),
             frame: sketch.frame.clone(),
             entities: sketch.entities.clone(),
             constraints: sketch.constraints.clone(),
@@ -56,9 +59,11 @@ impl Sketch {
     }
 }
 impl SavedSketch {
-    pub(crate) fn restore(self, glyph_cache: Rc<RefCell<GlyphCache>>) -> Result<Sketch> {
+    pub(crate) fn restore(self, glyph_cache: Rc<RefCell<GlyphCache>>, evaluate: bool) -> Result<Sketch> {
         let mut sketch = Sketch {
             data: self.data,
+            profile_sources: self.profile_sources,
+            retained_profiles: BTreeMap::new(),
             frame: self.frame,
             entities: self.entities,
             constraints: self.constraints,
@@ -91,8 +96,9 @@ impl SavedSketch {
             text.angle = angle;
         }
         sketch.validate_geometry()?;
-        if sketch.data.completed {
+        if evaluate && sketch.data.completed {
             sketch.regions = regions::evaluate(&sketch)?;
+            sketch.restore_profiles();
         }
         Ok(sketch)
     }

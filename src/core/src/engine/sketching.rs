@@ -310,6 +310,17 @@ impl Engine {
             &self.external_dimensions(&input.sketch)?,
         )?;
         self.validate_dimension_dependencies(&sketch)?;
+        for operation in self.timelines[&input.sketch.scene_id].operations.values() {
+            match operation {
+                Operation::Extrude { inputs, .. } => for region in inputs.profile.regions() { sketch.retain_profile(region); },
+                Operation::Revolve { inputs, .. } => match &inputs.profile {
+                    RevolveProfiles::Region(region) => sketch.retain_profile(region),
+                    RevolveProfiles::Regions(regions) => for region in regions { sketch.retain_profile(region); },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
         sketch.complete()?;
         sketch.saved = None;
         if !self
@@ -829,6 +840,10 @@ impl Engine {
     pub(super) fn rebuild_timeline(&mut self, scene_id: &str, candidate: Option<Sketch>, replacement: Option<(String, Operation)>) -> Result<()> {
         let branch = self.timelines[scene_id].active.clone();
         let mut definitions = self.branch_definitions(scene_id, &branch)?;
+        // Applying the operation being edited explicitly advances through that
+        // operation, just as adding a new operation does. No successor runs.
+        let through = replacement.as_ref().and_then(|(id, _)| definitions.timeline.iter().position(|e| e.id() == id))
+            .map_or(self.timeline_status(scene_id)?.cursor, |i| self.evaluation_cursor(scene_id, &branch).max(i + 1));
         let mut changed = std::collections::BTreeSet::new();
         if let Some(candidate) = candidate {
             changed.insert(candidate.data.id.clone());
@@ -854,21 +869,18 @@ impl Engine {
             changed.insert(id);
         }
         for id in &changed { self.log_timeline(scene_id, &branch, Some(id), "info", format!("Updating shared definition {id}")); }
-        let sketch_definitions = definitions.sketches.clone();
-        match self.evaluate_timeline(scene_id, &branch, definitions, None) {
+        match self.evaluate_timeline(scene_id, &branch, &definitions, through, None) {
             Ok((mut rebuilt, report)) => {
                 // Publish only fully evaluated definitions, preserving formula bindings.
-                let mut committed = rebuilt.scenes[scene_id].clone();
-                committed.sketches = sketch_definitions;
-                self.publish_shared_definitions(scene_id, &committed, &changed);
-                self.publish_branch_result(scene_id, &branch, &mut rebuilt, &report);
+                self.publish_shared_definitions(scene_id, &definitions, &changed);
+                self.publish_branch_result(scene_id, &branch, &definitions, &mut rebuilt, &report);
                 Ok(())
             }
             Err((error, _)) => Err(error),
         }
     }
 
-    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: Scene, force_after: Option<usize>)
+    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>)
         -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport)> {
         use super::modeling::ModelingCommand;
         let graph = Self::graph_for_scene(&definitions, self.histories.get(scene_id));
@@ -893,7 +905,7 @@ impl Engine {
                 }
             }
         }
-        for (index, entry) in definitions.timeline.iter().enumerate() {
+        for (index, entry) in definitions.timeline.iter().take(through).enumerate() {
             let id = entry.id();
             let (reusable, reason) = self.evaluation_status(scene_id, entry, &graph, &definitions, &rebuilt.scenes[scene_id]);
             let forced = force_after.is_some_and(|after| index >= after);
@@ -932,7 +944,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features[id].data;
                         let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
                         rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
@@ -974,6 +986,7 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
             Operation::Revolve { inputs, .. } => inputs.profile.scene_id().ok_or_else(|| invalid("Missing revolve profile")),
             Operation::Extrude { inputs, .. } => match &inputs.profile {
@@ -993,6 +1006,7 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {

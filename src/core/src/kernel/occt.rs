@@ -1,3 +1,4 @@
+mod fillet;
 mod revolve;
 mod construction;
 use crate::error::{CoreError, ErrorCode, Result};
@@ -165,6 +166,8 @@ extern "C" {
             *const f32,
             usize,
             *const u32,
+            *const usize,
+            usize,
         ),
         edge_sink: extern "C" fn(*mut c_void, usize, usize, *const f32, i32),
         context: *mut c_void,
@@ -198,6 +201,7 @@ pub struct Shape {
     pub(crate) profile_slots: Vec<(usize, Range<usize>)>,
     // Source face slots and their canonical descendants on this proposed body.
     pub(crate) inherited_faces: Vec<((String, usize), Vec<usize>)>,
+    pub(crate) fillet_faces: Vec<(usize, bool, Vec<String>)>,
 }
 
 fn failure(error: &[c_char]) -> CoreError {
@@ -252,6 +256,7 @@ impl Shape {
             raw: std::rc::Rc::new(NativeShape(raw)),
             profile_slots: Vec::new(),
             inherited_faces: Vec::new(),
+            fillet_faces: Vec::new(),
         }
     }
 
@@ -552,6 +557,8 @@ impl Shape {
             normals: *const f32,
             triangles: usize,
             indices: *const u32,
+            edge_ids: *const usize,
+            edge_count: usize,
         ) {
             // Each slice lives for this callback and is copied into the owned proxy.
             unsafe {
@@ -559,6 +566,7 @@ impl Shape {
                 let base = (p.positions.len() / 3) as u32;
                 p.faces.push(ProxyFace {
                     face_keys: vec![],
+                    edge_ids: if edge_count == 0 { vec![] } else { std::slice::from_raw_parts(edge_ids, edge_count).to_vec() },
                     face: FaceRef::Selected {
                         scene_id: p.body.scene_id.clone(),
                         body_id: p.body.id.clone(),

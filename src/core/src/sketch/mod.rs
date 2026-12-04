@@ -66,6 +66,8 @@ pub struct Sketch {
     pub data: SketchData,
     pub frame: Frame,
     pub regions: Vec<Region>,
+    pub(crate) profile_sources: BTreeMap<String, Vec<String>>,
+    retained_profiles: BTreeMap<String, Boundary>,
     pub entities: BTreeMap<String, SketchEntity>,
     pub constraints: BTreeMap<String, SketchConstraint>,
     pub dimensions: BTreeMap<String, SketchDimension>,
@@ -106,6 +108,8 @@ impl Sketch {
             },
             frame,
             regions: Vec::new(),
+            profile_sources: BTreeMap::new(),
+            retained_profiles: BTreeMap::new(),
             entities: BTreeMap::new(),
             constraints: BTreeMap::new(),
             dimensions: BTreeMap::new(),
@@ -177,6 +181,7 @@ impl Sketch {
         self.ensure_editable()?;
         let regions = regions::evaluate(self)?;
         self.regions = regions;
+        self.restore_profiles();
         self.data.completed = true;
         Ok(self.data.clone())
     }
@@ -486,6 +491,17 @@ impl Sketch {
         } else {
             None
         };
+        let retained_regions = if include_regions && self.data.completed && !self.retained_profiles.is_empty() {
+            Some(self.retained_profiles.iter().map(|(id, boundary)| {
+                let Boundary::Profile(profile) = boundary;
+                let loops = profile.loops()?;
+                Ok(SketchRegionProxy {
+                    region: RegionRef { scene_id: self.data.scene_id.clone(), sketch_id: self.data.id.clone(), id: id.clone() },
+                    boundary: loops.first().cloned().unwrap_or_default(),
+                    holes: loops.into_iter().skip(1).collect(),
+                })
+            }).collect::<Result<Vec<_>>>()?)
+        } else { None };
         Ok(SketchProxy {
             sketch: SketchRef {
                 scene_id: self.data.scene_id.clone(),
@@ -493,6 +509,7 @@ impl Sketch {
             },
             frame: self.frame,
             regions,
+            retained_regions,
             curves: self.display_curves()?,
             points: self
                 .entities
@@ -540,11 +557,39 @@ impl Sketch {
                 "Sketch is not complete",
             ));
         }
-        let region = self
+        if reference.scene_id != self.data.scene_id || reference.sketch_id != self.data.id {
+            return Err(CoreError::new(ErrorCode::NotFound, "Sketch region does not exist"));
+        }
+        self
             .regions
             .iter()
             .find(|r| r.reference == *reference)
-            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Sketch region does not exist"))?;
-        Ok(&region.boundary)
+            .map(|r| &r.boundary)
+            .or_else(|| self.retained_profiles.get(&reference.id))
+            .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Sketch region does not exist"))
+    }
+
+    pub(crate) fn retain_profile(&mut self, reference: &RegionRef) {
+        if reference.sketch_id != self.data.id || reference.scene_id != self.data.scene_id { return; }
+        if let Some(region) = self.regions.iter().find(|r| r.reference == *reference) {
+            let Boundary::Profile(profile) = &region.boundary;
+            self.profile_sources.entry(reference.id.clone()).or_insert_with(|| profile.source_curves.clone());
+        }
+    }
+
+    fn restore_profiles(&mut self) {
+        self.retained_profiles.clear();
+        let mut groups = BTreeMap::new();
+        for (id, sources) in &self.profile_sources {
+            if self.regions.iter().any(|r| &r.reference.id == id) { continue; }
+            // A retained selection follows its original curves, never a frozen
+            // shape or a nearest/largest replacement region. Missing boundaries
+            // remain unresolved until the consuming feature is evaluated.
+            if sources.iter().any(|id| self.entities.get(id).is_none_or(|e| e.construction)) { continue; }
+            let profiles = groups.entry(sources.clone()).or_insert_with(|| crate::kernel::sketch::regions(self, sources).ok());
+            if let Some(profile) = profiles.as_ref().and_then(|ps| ps.iter().find(|p| format!("region/{}", p.signature) == *id)) {
+                self.retained_profiles.insert(id.clone(), Boundary::Profile(profile.clone()));
+            }
+        }
     }
 }

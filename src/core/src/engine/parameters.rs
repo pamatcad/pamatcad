@@ -181,6 +181,10 @@ fn rewrite_operation(
         }
         return;
     }
+    if let Operation::Fillet { parameters, .. } = operation {
+        rewrite_formula(&mut parameters.radius,None,old,next);
+        return;
+    }
     if let Operation::Revolve { parameters, .. } = operation {
         if let RevolveExtent::Partial {angle1, angle2, ..} = &mut parameters.extent {
             rewrite_formula(angle1,None,old,next);
@@ -502,7 +506,7 @@ impl Engine {
             }
         }
         let (mut rebuilt, report) = self
-            .evaluate_timeline(id, &active, definitions, None)
+            .evaluate_timeline(id, &active, &definitions, before_cursor.unwrap_or(definitions.timeline.len()), None)
             .map_err(|(error, _)| error)?;
         rebuilt.next_id = rebuilt.next_id.max(next_id);
         // Prepare the complete working edit and return cursor before publishing anything.
@@ -565,7 +569,9 @@ impl Engine {
                     None
                 });
         if let Some(after) = return_after {
-            return_view = Some(rebuilt.checkpoint_scene(id, after)?);
+            return_view = Some(rebuilt.checkpoint_scene(id, after.min(rebuilt.scenes[id].timeline.len()))?);
+        } else if editing.is_some() && rebuilt.scenes[id].timeline.len() < definitions.timeline.len() {
+            return_view = Some(rebuilt.checkpoint_scene(id, rebuilt.scenes[id].timeline.len())?);
         }
         let mut affected = BTreeMap::new();
         for branch in candidate.branches.keys() {
@@ -593,11 +599,14 @@ impl Engine {
         doc.sketches = candidate.sketches;
         doc.operations = candidate.operations;
         for (branch, features) in affected {
-            if branch == active {
-                continue;
-            }
             let data = doc.branches.get_mut(&branch).unwrap();
             if !features.is_empty() {
+                if let Some(first) = data.info.entries.iter().position(|e| features.contains(e.id())) {
+                    data.history.invalidate_after(first);
+                    if branch == active {
+                        if let Some(history) = self.histories.get_mut(id) { history.invalidate_after(first); }
+                    }
+                }
                 let info = &mut data.info;
                 info.state = BranchState::Stale;
                 info.changed.extend(features);
@@ -609,7 +618,7 @@ impl Engine {
                 data.scene.parameters = doc.parameters.clone();
             }
         }
-        self.publish_branch_result(id, &active, &mut rebuilt, &report);
+        self.publish_branch_result(id, &active, &definitions, &mut rebuilt, &report);
         if let Some((sketch, _)) = editing {
             self.timeline_views.insert(id.clone(), edit_view.unwrap());
             self.sketch_edits.insert(

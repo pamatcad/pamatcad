@@ -437,6 +437,7 @@ impl Engine {
             Request::RegionOnly(input) => Ok(Response::RegionOnly(
                 self.sketch(&input.sketch)?.only_region()?,
             )),
+            Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),
             Request::SolidExtrude(input) => self
                 .execute_modeling(session, input)

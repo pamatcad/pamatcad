@@ -73,7 +73,7 @@ for (const fit of [false, true]) test(`self-intersecting ${fit ? "fit" : "contro
   await sketch.edit();
   assert.deepEqual((await sketch.state()).entities, entities);
   assert.deepEqual(await sketch.getProxy(), proxy);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const volumes: number[] = [];
   for (const { region } of proxy.regions) {
     const feature = await core.solid.extrude(region, { length1: 2 });
@@ -123,7 +123,7 @@ test("an open cubic spline retains its exact self-intersection loop and adjoinin
   await sketch.edit();
   await sketch.transform({ entities: (await sketch.state()).entities.filter(e => !e.construction && e.geometry.type !== "point").map(e => e.reference), scale: 2, angle: 25, translation: [5, 7] });
   assert.deepEqual((await sketch.getProxy()).regions.map(r => r.region), proxy.regions.map(r => r.region));
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const scaled = await Promise.all(bodies.map(async b => (await b.properties()).volume.value));
   scaled.sort((a, b) => a - b);
   scaled.forEach((v, i) => near(v, volumes[i]! * 4));

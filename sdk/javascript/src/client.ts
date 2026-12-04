@@ -4,6 +4,7 @@ import type { ExtrudeFeature as WireExtrudeFeature, ExtrudeFaceSelector, Extrude
 import { Body } from "./solid.js";
 import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
+import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
 
 type RevolveOptions = RevolveParameters & { targets?: Body[] };
@@ -83,7 +84,12 @@ export class Core {
         return Object.defineProperty({...result},"faces",{value:extrudeFaces(transport,result.id,two,"revolve")}) as RevolveFeature;
       });
     }
-    this.solid = { extrude, revolve };
+    function fillet(edges: FilletEdge[], parameters: FilletParameters, execution?: {preview?:false;editFeature?:string}): Promise<FilletFeature>;
+    function fillet(edges: FilletEdge[], parameters: FilletParameters, execution: {preview:true;editFeature?:string}): Promise<FilletPreview>;
+    function fillet(edges: FilletEdge[], parameters: FilletParameters, execution?: {preview?:boolean;editFeature?:string}) {
+      return transport.request("solid.fillet", {edges, parameters, ...execution});
+    }
+    this.solid = { extrude, revolve, fillet };
   }
 
   static async connect(url: string): Promise<Core> {

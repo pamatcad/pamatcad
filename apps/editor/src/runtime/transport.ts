@@ -4,9 +4,10 @@ type Response = { method: Method; value: unknown };
 type Pending = { resolve(value: Response): void; reject(error: Error): void };
 type Dispatch = (method: Method, params: unknown) => Promise<Response>;
 
-export function editorTransport(onCommand: (method: Method, params: unknown) => void | ((elapsedMs: number) => void), onSuccess?: (method: Method, params: unknown, result: unknown) => void): Transport {
+export function editorTransport(onCommand: (method: Method, params: unknown) => void | ((elapsedMs: number) => void), onSuccess?: (method: Method, params: unknown, result: unknown) => void, onPending?: (count: number) => void): Transport {
   let dispatch: Dispatch;
   let close = () => {};
+  let pendingRequests = 0;
   if (import.meta.env.MODE === "desktop") {
     dispatch = async (method, params) => {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -54,13 +55,16 @@ export function editorTransport(onCommand: (method: Method, params: unknown) => 
     async request<M extends Method>(method: M, params: Parameters<M>): Promise<Result<M>> {
       const finish = onCommand(method, params);
       const started = performance.now();
+      pendingRequests++;
       try {
+        onPending?.(pendingRequests);
         const result = await dispatch(method, params);
         if (result.method !== method) throw new Error("Unexpected CAD response");
         onSuccess?.(method, params, result.value);
         return result.value as Result<M>;
       } finally {
-        finish?.(performance.now() - started);
+        try { finish?.(performance.now() - started); }
+        finally { pendingRequests--; onPending?.(pendingRequests); }
       }
     },
     close,

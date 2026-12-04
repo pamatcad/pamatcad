@@ -37,6 +37,9 @@ Goal: basic CAD operations
 - body split
 - STL export
 - sweep
+- g2 fillet radius
+- good positioning for size + angle handles
+- tangent chain selectors
 
 ## More CAD
 

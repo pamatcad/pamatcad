@@ -124,11 +124,11 @@ test("fit self-closure, transforms and copies preserve helpers and exact closed 
   assert.ok(state.splines.every(s => s.envelope.length === 8));
   for (let i=0;i<3;i++) { await sketch.recompute(); assert.deepEqual((await sketch.state()).entities, state.entities); }
   await sketch.remove([state.splines.find(s => s.curve.id !== a.id)!.curve.id]);
-  await sketch.complete();
+  await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   const result = await core.solid.extrude(await sketch.regions.only(), { length1: 2 });
   const body = await scene.bodies.get(result.newSolids[0]!.id), volume = (await body.properties()).volume.value;
   assert.ok(volume > 400);
-  await sketch.edit(); await sketch.transform({ entities: [a.curves[0]!], scale: 2 }); await sketch.complete();
+  await sketch.edit(); await sketch.transform({ entities: [a.curves[0]!], scale: 2 }); await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);
   near((await body.properties()).volume.value, volume*4);
 });
 

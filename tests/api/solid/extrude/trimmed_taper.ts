@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { CoreError, type FaceRef, type ExtrudeParameters } from "@pamatcad/sdk";
+import { CoreError, type FaceRef, type ExtrudeParameters, type ExtrudeFeature } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
 import { circle, rectangle, near, volume } from "../../../support/extrude.js";
 
@@ -72,6 +72,65 @@ for (const plane of ["xy","xz","yz"] as const) test(`trimmed fit spline on ${pla
     for(const face of item.faces)near((await body.faces.properties({...face.ref,sceneId:opened.scene.id})).areaMm2,face.area);
   }
   await opened.scene.close();
+});
+
+test("saved spline taper ignores intersections outside trimmed faces",async t=>{
+  const {core}=await startCore(t,"trimmed-surface-validation");
+  const archive=await readFile("tests/api/solid/extrude/fixtures/complex-shapes.pamatcad");
+  const {scene}=await core.scene.open(archive.toString("base64"));
+  const sketch=await scene.sketches.get("sketch-9");
+  const profile=(await sketch.regions.all()).find(r=>r.id==="region/spline21@15:-1/spline21@16:-1/spline21@17:-1");
+  assert.ok(profile);
+  const edge={sceneId:scene.id,sketchId:sketch.id,id:"spline21"};
+  const base=await core.solid.extrude(profile,{length1:1,mode:"newBody"});
+  const baseBody=await scene.bodies.get(base.newSolids[0]!.id);
+  const original=await baseBody.faces.properties(await base.faces.startCap({profile})!.only());
+  const saved:{id:string;mass:number;faces:{ref:FaceRef;area:number}[]}[]=[];
+  let previousArea=original.areaMm2,previousVolume=Infinity;
+  for(const [angle,expectedVolume] of [
+    [-14,1154.798559506061],[-15,1138.520212487407],[-16,1122.194298860919],
+    [-17,1105.419493433850],[-18,1088.734311792042],[-20,1055.837313980235],
+  ] as const){
+    const parameters={length1:5,taperAngle1:angle,mode:"newBody" as const};
+    const timeline=await scene.timeline.list(),revisions=await scene.bodies.revisions();
+    for(let repeat=0;repeat<2;repeat++){
+      const preview=await core.solid.extrude(profile,parameters,{preview:true});
+      near(preview.newSolidProperties[0]!.volume.value,expectedVolume);
+      const proxy=await scene.getProxyFor(preview.newSolids[0]!,{preview:true,revision:preview.revision});
+      assert.ok(proxy.triangles.length);
+      assert.ok(proxy.positions.every(Number.isFinite));
+      await scene.discardPreview();
+      assert.deepEqual(await scene.timeline.list(),timeline);
+      assert.deepEqual(await scene.bodies.revisions(),revisions);
+    }
+    const feature:ExtrudeFeature=await core.solid.extrude(profile,parameters);
+    const body=await scene.bodies.get(feature.newSolids[0]!.id);
+    const mass=await volume(body);near(mass,expectedVolume);assert.ok(mass<previousVolume);previousVolume=mass;
+    const start=await feature.faces.startCap({profile})!.only(),end=await feature.faces.endCap1({profile}).only();
+    const a=await body.faces.properties(start),b=await body.faces.properties(end);
+    near(a.areaMm2,original.areaMm2);
+    for(let i=0;i<3;i++)near(a.centroid[i]!,original.centroid[i]!);
+    near(b.centroid[1],-20);assert.ok(b.areaMm2>0 && b.areaMm2<previousArea);previousArea=b.areaMm2;
+    const sides=await feature.faces.sideFaces1({profile,edge}).all();assert.ok(sides.length);
+    const faces=[];
+    for(const ref of await body.faces.all()){
+      const area=(await body.faces.properties(ref)).areaMm2;assert.ok(area>0);faces.push({ref,area});
+    }
+    assert.deepEqual(new Set(faces.map(f=>JSON.stringify(f.ref))),new Set([start,end,...sides].map(f=>JSON.stringify(f))));
+    saved.push({id:body.id,mass,faces});
+  }
+  await scene.cache.configure(0);const status=await scene.timeline.status();
+  await scene.timeline.replay({branch:status.branch,after:null});
+  for(const item of saved){
+    const body=await scene.bodies.get(item.id);near(await volume(body),item.mass);
+    for(const face of item.faces)near((await body.faces.properties(face.ref)).areaMm2,face.area);
+  }
+  const opened=await core.scene.open((await scene.save()).file.base64);
+  for(const item of saved){
+    const body=await opened.scene.bodies.get(item.id);near(await volume(body),item.mass);
+    for(const face of item.faces)near((await body.faces.properties({...face.ref,sceneId:opened.scene.id})).areaMm2,face.area);
+  }
+  await opened.scene.close();await scene.close();
 });
 
 test("a closing hole retains sharp square corners and its surviving source faces",async t=>{

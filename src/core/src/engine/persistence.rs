@@ -60,6 +60,8 @@ struct SavedBody {
 struct SavedFeature {
     data: Feature,
     faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fillet_faces: BTreeMap<String, Vec<(usize, bool, Vec<String>)>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -147,6 +149,7 @@ impl SavedScene {
                         SavedFeature {
                             data: f.data.clone(),
                             faces_by_body: f.faces_by_body.clone(),
+                            fillet_faces: f.fillet_faces.clone(),
                         },
                     )
                 })
@@ -177,7 +180,7 @@ impl SavedScene {
         scene.sketches = self
             .sketches
             .into_iter()
-            .map(|(id, s)| Ok((id, s.restore(engine.glyph_cache.clone())?)))
+            .map(|(id, s)| Ok((id, s.restore(engine.glyph_cache.clone(), true)?)))
             .collect::<Result<_>>()?;
         scene.timeline = self.timeline;
         scene.features = self
@@ -189,6 +192,7 @@ impl SavedScene {
                     Rc::new(StoredFeature {
                         data: f.data,
                         faces_by_body: f.faces_by_body,
+                        fillet_faces: f.fillet_faces,
                     }),
                 )
             })
@@ -250,7 +254,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                 let f = scene
                     .features
                     .get(id)
@@ -365,7 +369,9 @@ impl Engine {
         for (id, b) in &doc.branches {
             let mut states = b.history.archived_scenes(&b.scene, &mut self.artifacts)?;
             if states.is_empty() {
-                states.push(b.scene.clone());
+                let mut empty = Scene::new(b.scene.data.id.clone(), b.scene.data.name.clone(), b.scene.data.units);
+                empty.parameters = b.scene.parameters.clone();
+                states.push(empty);
             }
             // The branch's parameters may be newer than its retained geometry when it is stale.
             let saved = states
@@ -374,7 +380,7 @@ impl Engine {
                 .collect::<Result<_>>()?;
             branches.insert(id.clone(), saved);
         }
-        let thumbnail = crate::capture::thumbnail(scene)?;
+        let thumbnail = crate::capture::thumbnail(self.scene(&input.scene_id)?)?;
         let evaluation = Evaluation {
             source_hash,
             presentation: input.presentation,
@@ -480,7 +486,7 @@ impl Engine {
         validate_definitions(&document.face_definitions)?;
         let definitions: BTreeMap<String, Sketch> = saved_sketches
             .into_iter()
-            .map(|(key, s)| Ok((key, s.restore(staged.glyph_cache.clone())?)))
+            .map(|(key, s)| Ok((key, s.restore(staged.glyph_cache.clone(), false)?)))
             .collect::<Result<_>>()?;
         if !document.branches.contains_key(&document.active_branch) {
             return Err(invalid("Missing active branch"));
@@ -527,7 +533,7 @@ impl Engine {
                                 .clone(),
                         );
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                         scene.features.insert(
                             id.clone(),
                             Rc::new(StoredFeature {
@@ -537,6 +543,7 @@ impl Engine {
                                     .ok_or_else(|| invalid("Missing feature"))?
                                     .clone(),
                                 faces_by_body: BTreeMap::new(),
+                                fillet_faces: BTreeMap::new(),
                             }),
                         );
                     }
@@ -592,8 +599,11 @@ impl Engine {
                     .branches
                     .into_iter()
                     .map(|(key, states)| {
+                        let limit = staged.timelines[&id].branches.get(&key)
+                            .ok_or_else(|| invalid("Unexpected evaluated branch"))?.cursor;
                         let scenes = states
                             .into_iter()
+                            .take(limit + 1)
                             .map(|s| {
                                 s.restore(
                                     &document.scene,
@@ -609,7 +619,7 @@ impl Engine {
                             .branches
                             .get(&key)
                             .ok_or_else(|| invalid("Unexpected evaluated branch"))?;
-                        if scenes.len() != branch.info.entries.len() + 1
+                        if scenes.is_empty() || scenes.len() > branch.info.entries.len() + 1
                             || scenes.iter().enumerate().any(|(i, s)| {
                                 s.timeline.len() != i
                                     || s.timeline
@@ -662,7 +672,15 @@ impl Engine {
                                 .branches
                                 .get_mut(&key)
                                 .unwrap();
-                            b.scene = scene;
+                            let mut full = b.scene.clone();
+                            full.data.construction = scene.data.construction;
+                            full.bodies = scene.bodies;
+                            full.features.extend(scene.features);
+                            full.sketches.extend(scene.sketches);
+                            full.face_successors = scene.face_successors;
+                            full.face_topology = scene.face_topology;
+                            b.scene = full;
+                            if history.through() < b.info.entries.len() { b.info.state = BranchState::Stale; }
                             b.history = history;
                         }
                         restored = true;
@@ -679,9 +697,9 @@ impl Engine {
             for key in document.branches.keys() {
                 let definitions = staged.branch_definitions(&id, key)?;
                 let (mut rebuilt, report) = staged
-                    .evaluate_timeline(&id, key, definitions, Some(0))
+                    .evaluate_timeline(&id, key, &definitions, staged.timelines[&id].branches[key].cursor, Some(0))
                     .map_err(|(error, _)| error)?;
-                staged.publish_branch_result(&id, key, &mut rebuilt, &report);
+                staged.publish_branch_result(&id, key, &definitions, &mut rebuilt, &report);
             }
         }
         let active = document.active_branch;
@@ -730,6 +748,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
         if *key != definition.key() { return Err(invalid("Invalid face definition checksum")); }
         let dependencies: BTreeSet<String> = match definition {
             FaceDefinition::Generated {profile: crate::model::face_identity::FaceProfile::Face{key},..} => BTreeSet::from([key.clone()]),
+            FaceDefinition::Fillet {supports,..} => supports.iter().cloned().collect(),
             FaceDefinition::GeneratedPart {parent,..} => BTreeSet::from([parent.clone()]),
             FaceDefinition::Derived {parents,boundary,..} => parents.iter().chain(boundary.iter().flatten().flatten()).cloned().collect(),
             _ => BTreeSet::new(),
@@ -748,7 +767,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Fillet{id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let stored = &after.features[id];
@@ -757,6 +776,7 @@ fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
     let bodies = stored.faces_by_body.iter().map(|(id,groups)| {
         let mut body = after.bodies.get(id).ok_or_else(||invalid("Missing saved feature output"))?.clone();
         body.shape.profile_slots = groups.clone();
+        body.shape.fillet_faces = stored.fillet_faces.get(id).cloned().unwrap_or_default();
         Ok(body)
     }).collect::<Result<Vec<_>>>()?;
     let mut remapped = BTreeMap::new();

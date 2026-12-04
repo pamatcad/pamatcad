@@ -19,6 +19,8 @@ extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, Pa
         BRepBuilderAPI_Copy copy(shape->value, false, false);
         const double deflection = mesh_for_display(copy.Shape());
 
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(shape->value, TopAbs_EDGE, edges);
         for (int f = 1; f <= shape->faces.Extent(); ++f) {
             const auto& original = shape->faces.FindKey(f);
             const auto face = TopoDS::Face(copy.ModifiedShape(original));
@@ -41,12 +43,14 @@ extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, Pa
                 if (reversed) std::swap(b, c);
                 for (int n : {a, b, c}) indices.push_back(static_cast<uint32_t>(n - 1));
             }
+            TopTools_IndexedMapOfShape boundary;
+            TopExp::MapShapes(original, TopAbs_EDGE, boundary);
+            std::vector<size_t> edge_ids;
+            for (const auto& edge : boundary) if (!BRep_Tool::Degenerated(TopoDS::Edge(edge))) edge_ids.push_back(edges.FindIndex(edge) - 1);
             face_sink(context, shape->selectable_slots[f], mesh->NbNodes(), xyz.data(), normals.data(),
-                      mesh->NbTriangles(), indices.data());
+                      mesh->NbTriangles(), indices.data(), edge_ids.data(), edge_ids.size());
         }
 
-        TopTools_IndexedMapOfShape edges;
-        TopExp::MapShapes(shape->value, TopAbs_EDGE, edges);
         for (int i = 1; i <= edges.Extent(); ++i) {
             const auto& edge = TopoDS::Edge(edges.FindKey(i));
             if (BRep_Tool::Degenerated(edge)) continue;

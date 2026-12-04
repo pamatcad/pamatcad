@@ -114,6 +114,44 @@ export async function testSketchModes(page) {
     }
     console.log("Arc cleanup: Delete, Backspace and Remove leave no unused endpoints or center in the sketch or display");
 
+    const equalCircles = await page.evaluate(async () => {
+      const t = window.modeCheck.tool, circles = [];
+      for (const [i, center] of [[-15, 8], [6, 8], [-15, -14], [6, -14]].entries()) {
+        circles.push(await t.sketch.primitives.add("circle", { center, diameter: 4 + i * 2 }));
+      }
+      await t.reload(); return circles;
+    });
+    await click([-13, 8]);
+    await page.keyboard.down("Shift");
+    try { await click([9, 8]); await click([-11, -14]); await click([11, -14]); }
+    finally { await page.keyboard.up("Shift"); }
+    assert.deepEqual(new Set(await selected()), new Set(equalCircles.flatMap(c => c.curves.map(r => r.id))));
+    assert.equal(await button("equal").isDisabled(), false, "Four preselected circles enable Equal");
+    await button("equal").click(); await idle();
+    const equalState = await page.evaluate(() => window.modeCheck.tool.state);
+    const group = equalState.constraints.find(c => c.kind === "equal");
+    assert.equal(equalState.constraints.filter(c => c.kind === "equal").length, 1);
+    assert.equal(group.parameters.curves.length, 4);
+    const radii = equalState.entities.filter(e => e.geometry.type === "circle").map(e => e.geometry.radius);
+    assert.equal(radii.length, 4);
+    assert.ok(radii.every(r => Math.abs(r - radii[0]) < 1e-7));
+    assert.equal(await page.evaluate(id => window.modeCheck.tool.viewport.sketchDisplay.buckets.filter(b => b.constraints.some(c => c.id === id)).length, group.id), 4);
+    await page.keyboard.press("Escape");
+    await select(equalCircles.flatMap(c => c.curves).reverse()); await button("equal").click(); await idle();
+    assert.deepEqual(await page.evaluate(() => window.modeCheck.tool.state), equalState, "Reapplying the same group preserves state");
+    await page.keyboard.press("Escape");
+    await select([...equalCircles[0].curves, equalCircles[1].points[0]]);
+    assert.equal(await button("equal").isDisabled(), true, "Circle centers are not Equal operands");
+    await page.keyboard.press("Escape"); await button("equal").click();
+    await pick(equalCircles[0].curves[0]); await pick(equalCircles[1].curves[0]);
+    assert.deepEqual(await selected(), []);
+    assert.equal(await page.evaluate(() => window.modeCheck.tool.state.constraints.filter(c => c.kind === "equal").length), 2, "Active Equal mode still applies pairs");
+    await page.keyboard.press("Escape");
+    await page.evaluate(async circles => {
+      const t = window.modeCheck.tool; await t.sketch.remove(circles.flatMap(c => c.curves.map(r => r.id))); await t.reload();
+    }, equalCircles); await idle();
+    console.log("Equal: four-circle preselection, one group, equal radii, all markers, duplicate application and active pairs passed");
+
     // A new rectangle starts with fresh inputs but retains its variant and geometry mode.
     await page.getByRole("button", { name: "Construction geometry", exact: true }).click();
     await page.locator('[data-tool="rectangle"]').click();

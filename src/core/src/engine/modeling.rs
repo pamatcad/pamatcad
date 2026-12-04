@@ -138,8 +138,11 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
+            if boundary > self.timeline_status(&scene_id)?.cursor {
+                return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
+            }
             Some(self.feature_input_boundary(&scene_id, boundary)?)
         } else {
             self.require_head(&scene_id)?;
@@ -275,8 +278,10 @@ impl Engine {
             scene.bodies.remove(&removed.id);
         }
         let mut faces_by_body = std::collections::BTreeMap::new();
+        let mut fillet_faces = BTreeMap::new();
         for mut body in bodies {
             body.revision = self.next_revision;
+            if !body.shape.fillet_faces.is_empty() { fillet_faces.insert(body.reference.id.clone(), std::mem::take(&mut body.shape.fillet_faces)); }
             faces_by_body.insert(
                 body.reference.id.clone(),
                 std::mem::take(&mut body.shape.profile_slots),
@@ -291,6 +296,7 @@ impl Engine {
             std::rc::Rc::new(crate::model::StoredFeature {
                 data: feature.clone(),
                 faces_by_body,
+                fillet_faces,
             }),
         );
         Ok(feature)

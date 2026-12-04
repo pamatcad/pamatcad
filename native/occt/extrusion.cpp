@@ -13,9 +13,11 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BOPAlgo_ArgumentAnalyzer.hxx>
 #include <BOPAlgo_MakerVolume.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeDraft.hxx>
 #include <BRepOffsetAPI_MakeEvolved.hxx>
@@ -32,6 +34,7 @@
 #include <BndLib_Add2dCurve.hxx>
 #include <IntTools_FaceFace.hxx>
 #include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2dAPI_InterCurveCurve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
 #include <GeomLProp_CurAndInf2d.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
@@ -63,6 +66,81 @@ ZRange axial_bounds(const TopoDS_Shape& shape, const gp_Pnt& origin, const gp_Di
     BRepBndLib::AddOptimal(shape.Moved(TopLoc_Location(frame)), box, false, false);
     if (box.IsVoid() || box.IsOpen()) throw std::runtime_error("Expected finite extrusion bounds");
     return {box.CornerMin().Z(), box.CornerMax().Z()};
+}
+
+// CheckerSI tests a face's supporting surface within rectangular UV bounds.
+// A folded portion already removed by the trimming wires is not part of the
+// solid. Prove that at least one branch of every intersection stays outside.
+bool self_intersection_outside_face(const TopoDS_Face& face) {
+    BRepAdaptor_Surface surface(face, false);
+    // Periodic seam copies need separate treatment; do not infer their domain
+    // membership from unwrapped parameters here.
+    if (surface.IsUClosed() || surface.IsVClosed() || surface.IsUPeriodic() || surface.IsVPeriodic()) return false;
+    IntTools_FaceFace intersection;
+    intersection.SetParameters(true, true, true, Precision::Confusion());
+    intersection.Perform(face, face);
+    if (!intersection.IsDone() || !intersection.Points().IsEmpty() || intersection.Lines().IsEmpty()) return false;
+    for (const auto& line : intersection.Lines()) {
+        double first, last; gp_Pnt start, end;
+        if (!line.Bounds(first, last, start, end) || !std::isfinite(first) || !std::isfinite(last) || first >= last) return false;
+        const std::array<Handle(Geom2d_Curve), 2> curves{line.FirstCurve2d(), line.SecondCurve2d()};
+        if (curves[0].IsNull() || curves[1].IsNull()) return false;
+        if (!std::isfinite(line.Tolerance()) || line.Tolerance() < 0) return false;
+        const double tolerance = std::max({Precision::Confusion(), BRep_Tool::Tolerance(face), line.Tolerance()});
+        const double u_tolerance = surface.UResolution(tolerance), v_tolerance = surface.VResolution(tolerance);
+        if (!std::isfinite(u_tolerance) || !std::isfinite(v_tolerance) || u_tolerance <= 0 || v_tolerance <= 0) return false;
+        const double crossing_tolerance = std::max(Precision::PConfusion(), std::min(u_tolerance, v_tolerance));
+        const double classification_tolerance = std::max({Precision::PConfusion(), u_tolerance, v_tolerance});
+        std::vector<double> cuts{first, last};
+        for (const auto& curve : curves) {
+            Handle(Geom2d_Curve) bounded = new Geom2d_TrimmedCurve(curve, first, last);
+            bool has_boundary = false;
+            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                double a, b;
+                const auto boundary = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, a, b);
+                if (boundary.IsNull() || !std::isfinite(a) || !std::isfinite(b) || a >= b) return false;
+                has_boundary = true;
+                Geom2dAPI_InterCurveCurve crossing(bounded, new Geom2d_TrimmedCurve(boundary, a, b), crossing_tolerance);
+                const auto& result = crossing.Intersector();
+                if (!result.IsDone()) return false;
+                for (int i = 1; i <= result.NbPoints(); ++i) cuts.push_back(result.Point(i).ParamOnFirst());
+                for (int i = 1; i <= result.NbSegments(); ++i) {
+                    const auto& segment = result.Segment(i);
+                    if (!segment.HasFirstPoint() || !segment.HasLastPoint()) return false;
+                    cuts.push_back(segment.FirstPoint().ParamOnFirst());
+                    cuts.push_back(segment.LastPoint().ParamOnFirst());
+                }
+            }
+            if (!has_boundary) return false;
+        }
+        for (auto& parameter : cuts) {
+            if (!std::isfinite(parameter) || parameter < first - Precision::PConfusion() ||
+                parameter > last + Precision::PConfusion()) return false;
+            parameter = std::clamp(parameter, first, last);
+        }
+        std::sort(cuts.begin(), cuts.end());
+        // Never merge nearby crossings: even a short retained interval matters.
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        auto outside = [&](double parameter) {
+            std::array<TopAbs_State, 2> states;
+            for (size_t i = 0; i < curves.size(); ++i) {
+                const auto uv = curves[i]->Value(parameter);
+                if (!std::isfinite(uv.X()) || !std::isfinite(uv.Y())) return false;
+                states[i] = BRepClass_FaceClassifier(face, uv, classification_tolerance).State();
+                if (states[i] == TopAbs_UNKNOWN) return false;
+            }
+            return states[0] == TopAbs_OUT || states[1] == TopAbs_OUT;
+        };
+        // Membership is constant between trimming-boundary crossings. Check
+        // each interval and its endpoints, including tangencies and overlaps.
+        for (size_t i = 0; i < cuts.size(); ++i) {
+            if (!outside(cuts[i])) return false;
+            if (i + 1 == cuts.size()) continue;
+            const double midpoint = cuts[i] + (cuts[i + 1] - cuts[i]) / 2;
+            if (midpoint <= cuts[i] || midpoint >= cuts[i + 1] || !outside(midpoint)) return false;
+        }
+    }
+    return true;
 }
 
 // Some line/arc regions are intersections of plane and circle material sides.
@@ -387,7 +465,20 @@ PamatShape trimmed_taper(const TopoDS_Face& face, const std::vector<TopoDS_Edge>
         if (solids.More()) throw std::invalid_argument("Trimmed taper produced disconnected solids");
         result.value = solid;
         validated_volume(result.value);
-        if (!BRepAlgoAPI_Check(result.value, false, true).IsValid()) throw std::invalid_argument("Trimmed taper still contains intersecting surfaces");
+        BRepAlgoAPI_Check validity(result.value, false, true);
+        bool valid = validity.IsValid();
+        if (!valid && !validity.Result().IsEmpty()) {
+            valid = true;
+            for (const auto& issue : validity.Result()) {
+                if (issue.GetCheckStatus() != BOPAlgo_SelfIntersect || issue.GetFaultyShapes1().Extent() != 1 ||
+                    issue.GetFaultyShapes1().First().ShapeType() != TopAbs_FACE ||
+                    !self_intersection_outside_face(TopoDS::Face(issue.GetFaultyShapes1().First()))) {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if (!valid) throw std::invalid_argument("Trimmed taper still contains intersecting surfaces");
         TopTools_IndexedMapOfShape faces, named;
         TopExp::MapShapes(result.value, TopAbs_FACE, faces);
         for (const auto& f : faces) {
@@ -696,7 +787,9 @@ PamatShape tapered_profile(const TopoDS_Face& face, const std::vector<TopoDS_Edg
 }
 
 PamatShape side_prism(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
-                      const gp_Dir& direction, double length, double taper, const gp_Pnt& start) {
+                      const gp_Dir& direction, double length, double taper, const gp_Pnt& start,
+                      bool* validated = nullptr) {
+    if (validated) *validated = false;
     if (taper != 0) {
         const auto outer = BRepTools::OuterWire(face);
         for (TopExp_Explorer loop(face, TopAbs_WIRE); loop.More(); loop.Next()) {
@@ -757,7 +850,16 @@ PamatShape side_prism(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& e
             slot = std::move(updated);
         }
         validated_volume(result.value);
-        if (!BRepAlgoAPI_Check(result.value, false, true).IsValid()) throw std::invalid_argument("Taper requires intersection trimming");
+        // validated_volume already checks BREP validity. Use the same
+        // interference analysis without the wrapper's second validity pass.
+        BOPAlgo_ArgumentAnalyzer check;
+        check.SetShape1(result.value);
+        check.ArgumentTypeMode() = true;
+        check.SmallEdgeMode() = false;
+        check.SelfInterMode() = true;
+        check.Perform();
+        if (check.HasErrors() || check.HasFaulty()) throw std::invalid_argument("Taper requires intersection trimming");
+        if (validated) *validated = true;
         return result;
     } catch (const Standard_Failure&) { if (taper == 0) throw; }
       catch (const std::exception&) { if (taper == 0) throw; }
@@ -847,18 +949,21 @@ void extrude_face(TopoDS_Face face, std::vector<TopoDS_Edge> edges,
         face.Move(shift);
         for (auto& edge : edges) edge.Move(shift);
     }
-    auto make = [&](const PamatExtrudeSide& side) {
+    auto make = [&](const PamatExtrudeSide& side, bool* validated = nullptr) {
         const auto dir = side.length < 0 ? normal.Reversed() : normal;
         double length = object_length(face, edges, start, dir, side);
         if (!std::isfinite(length) || length <= Precision::Confusion())
             throw std::invalid_argument("Extrusion has no forward length");
-        auto shape = side_prism(face, edges, dir, length, side.taper, start);
+        auto shape = side_prism(face, edges, dir, length, side.taper, start, validated);
         if (side.target && axial_bounds(shape.value, start, dir).second < length - 10 * Precision::Confusion())
             throw std::invalid_argument("Taper terminates before the limiting body station");
         return shape;
     };
-    auto result = std::make_unique<PamatShape>(make(options.sides[0]));
+    bool validated = false;
+    auto result = std::make_unique<PamatShape>(make(options.sides[0], &validated));
     if (options.two_sides) {
+        // Fusion changes the returned solid; its final validation is required.
+        validated = false;
         auto other = make(options.sides[1]);
         BRepAlgoAPI_Fuse fuse;
         NCollection_List<TopoDS_Shape> args, tools;
@@ -907,7 +1012,7 @@ void extrude_face(TopoDS_Face face, std::vector<TopoDS_Edge> edges,
         result->generated_parts = std::move(parts);
         result->named_faces = std::move(slots);
     }
-    validated_volume(result->value);
+    if (!validated) validated_volume(result->value);
     result->index_faces();
     *output = result.release();
 }

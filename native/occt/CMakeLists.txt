@@ -36,7 +36,7 @@ ExternalProject_Add(occt_build
   LOG_CONFIGURE TRUE LOG_BUILD TRUE LOG_INSTALL TRUE LOG_OUTPUT_ON_FAILURE TRUE)
 ExternalProject_Add_StepDependencies(occt_build patch "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake")
 
-add_library(pamatcad_occt STATIC bridge.cpp extrusion.cpp revolution.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
+add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp extrusion.cpp revolution.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
 target_compile_features(pamatcad_occt PRIVATE cxx_std_17)
 target_include_directories(pamatcad_occt SYSTEM PRIVATE "${occt_install}/include/opencascade")
 add_dependencies(pamatcad_occt occt_build)
