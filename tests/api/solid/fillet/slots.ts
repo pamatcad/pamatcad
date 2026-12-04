@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { unzipSync, zipSync } from "fflate";
-import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatcad/sdk";
+import { Core, WebSocketTransport, type Method, type Parameters, type FaceRef } from "@pamatcad/sdk";
 import { startCore } from "../../../support/core.js";
 import { near, volume, rectangle, circle } from "../../../support/extrude.js";
 
@@ -76,9 +76,9 @@ test("saved slot rounds at exact contact and overlap, retaining references throu
 
 test("selected slot pieces stop sharply and leave every unselected tangent piece unchanged", async t => {
   const { core } = await startCore(t, "slot selected-only fillets");
-  for (const selection of ["straight", "arc", "pair", "opposite", "outer"] as const) {
+  for (const selection of ["straight", "arc", "pair", "triple", "opposite", "outer"] as const) {
     const { scene, ref, body, points, top, straight, curved, left, upper } = await slot(core);
-    const edges = selection === "outer" ? top.filter(e => e !== straight[1]) : selection === "straight" ? [left] : selection === "arc" ? [upper] : selection === "pair" ? [left, upper] : straight;
+    const edges = selection === "triple" ? [left, ...curved] : selection === "outer" ? top.filter(e => e !== straight[1]) : selection === "straight" ? [left] : selection === "arc" ? [upper] : selection === "pair" ? [left, upper] : straight;
     const unselected = [...straight, ...curved].filter(e => !edges.includes(e));
     const initial = await volume(body), length = Math.abs(points(left)[0]![1]! - points(left)[1]![1]!);
     const history = await scene.timeline.list();
@@ -89,14 +89,15 @@ test("selected slot pieces stop sharply and leave every unselected tangent piece
     const feature = await core.solid.fillet(edges.map(e => e.edge), { radius: 1 });
     if (feature.operation.type !== "fillet") throw Error("Expected fillet");
     assert.equal(feature.operation.inputs.edges.length, edges.length);
-    for (const radius of [1, 3, 1]) {
-      await core.solid.fillet(feature.operation.inputs.edges, { radius }, { editFeature: feature.id });
+    let stopReferences: FaceRef[] | undefined;
+    for (const radius of [1, selection === "triple" ? 2 : 3, 1]) {
+      await core.solid.fillet([...feature.operation.inputs.edges].reverse(), { radius }, { editFeature: feature.id });
       // Integrate the circular cross-section along a line or half-circle. The
       // arc term includes its radial Jacobian, not an approximated sweep length.
       const lineRemoved = length * radius ** 2 * (1 - Math.PI / 4);
       const arcRemoved = Math.PI * (3 * radius ** 2 * (1 - Math.PI / 4) + radius ** 3 * (5 / 3 - Math.PI / 2) / 2);
-      const removed = (selection === "arc" ? 0 : selection === "opposite" ? 2 : 1) * lineRemoved +
-        (selection === "arc" || selection === "pair" ? arcRemoved : 0);
+      const removed = edges.filter(e => straight.includes(e)).length * lineRemoved +
+        edges.filter(e => curved.includes(e)).length * arcRemoved;
       near(await volume(body), selection === "outer" ? (radius === 1 ? 2264.88085805 : 2062.92943) + lineRemoved : initial - removed, 1e-4);
       const proxy = await scene.getProxyFor(ref);
       // Full original edge samples must still exist on the unselected rim.
@@ -106,6 +107,8 @@ test("selected slot pieces stop sharply and leave every unselected tangent piece
       const properties = await Promise.all(proxy.faces.map(f => body.faces.properties(f.face)));
       const caps = properties.filter(p => p.surface === "plane" && Math.abs(p.areaMm2 - radius ** 2 * (1 - Math.PI / 4)) < 1e-5);
       assert.equal(caps.length, selection === "opposite" ? 4 : 2);
+      stopReferences ??= proxy.faces.filter((_, i) => caps.includes(properties[i]!)).map(f => f.face);
+      for (const cap of stopReferences) near((await body.faces.properties(cap)).areaMm2, radius ** 2 * (1 - Math.PI / 4), 1e-5);
       keys(proxy);
     }
     const before = await volume(body), beforeHistory = await scene.timeline.list(), expected = keys(await scene.getProxyFor(ref));
@@ -122,6 +125,57 @@ test("selected slot pieces stop sharply and leave every unselected tangent piece
       assert.deepEqual(keys(await opened.scene.getProxyFor({ ...ref, sceneId: opened.scene.id })), expected);
     }
   }
+});
+
+test("pre-batching fillet archives retain the saved coincident-plane cap reference", async t => {
+  const { core } = await startCore(t, "fillet cap identity compatibility");
+  const archive = await readFile("tests/api/solid/fillet/fixtures/partial-fillet.pamatcad");
+  for (const discardCache of [false, true]) {
+    const files = unzipSync(archive); if (discardCache) delete files["scene.json"];
+    const { scene } = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+    const [ref] = await scene.bodies.all(); assert.ok(ref);
+    const body = await scene.bodies.get(ref.id), feature = await scene.features.get("feature-17");
+    if (feature.operation.type !== "fillet") throw Error("Expected saved fillet");
+    const cap = { sceneId: scene.id, bodyId: ref.id,
+      faceKey: "face-v1-40dfd2f442b18e6d66443cda1fca08ff959f62e529060e75b18da3363f2573e0" };
+    near(await volume(body), 2071.05903614, 1e-4);
+    for (const radius of [3, 1, 3]) {
+      await core.solid.fillet([...feature.operation.inputs.edges].reverse(), { radius }, { editFeature: feature.id });
+      const properties = await body.faces.properties(cap);
+      assert.equal(properties.surface, "plane");
+      near(properties.areaMm2, radius ** 2 * (1 - Math.PI / 4), 1e-5);
+      near(properties.centroid[1], -3.15486200466943, 1e-5);
+    }
+    assert.ok((await scene.timeline.recompute({ scope: "active" })).every(r => r.success));
+    await body.faces.properties(cap);
+  }
+});
+
+test("batched slot stops preserve selected-only geometry in a rotated sketch plane", async t => {
+  const { core, scene } = await startCore(t, "rotated fillet stops");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.yz);
+  await sketch.primitives.add("rectangle", { from: [-20, -10], to: [20, 10] });
+  await sketch.primitives.add("slot", { from: [-8, 0], to: [8, 0], radius: 3 });
+  await sketch.complete();
+  const profile = (await sketch.getProxy()).regions.find(r => r.holes.length)!.region;
+  const base = await core.solid.extrude(profile, { length1: 5 });
+  const ref = base.newSolids[0]!, body = await scene.bodies.get(ref.id), proxy = await scene.getProxyFor(ref);
+  const cap = await base.faces.endCap1({ profile }).only(); assert.ok("faceKey" in cap);
+  const boundary = proxy.faces.find(f => f.faceKeys.includes(cap.faceKey))!.edgeIds;
+  const top = proxy.edges.filter(e => boundary.includes(e.edge.edgeId));
+  const points = (e: typeof top[number]) => Array.from({ length: e.pointCount }, (_, i) =>
+    proxy.edgePoints.slice((e.firstPoint + i) * 3, (e.firstPoint + i + 1) * 3));
+  const straight = top.find(e => e.pointCount === 2 && Math.abs(Math.hypot(...points(e)[0]!.map((v, i) => v - points(e)[1]![i]!)) - 16) < 1e-5)!;
+  const arc = top.find(e => e.pointCount > 2 && Math.max(...points(e).map(p => p[1]!)) > 10)!;
+  assert.ok(straight && arc);
+  const initial = await volume(body), feature = await core.solid.fillet([straight.edge, arc.edge], { radius: 1 });
+  const expected = initial - 16 * (1 - Math.PI / 4) - Math.PI * (3 * (1 - Math.PI / 4) + (5 / 3 - Math.PI / 2) / 2);
+  near(await volume(body), expected, 1e-5);
+  const named = keys(await scene.getProxyFor(ref));
+  if (feature.operation.type !== "fillet") throw Error("Expected fillet");
+  await core.solid.fillet([...feature.operation.inputs.edges].reverse(), { radius: 1 }, { editFeature: feature.id });
+  assert.deepEqual(keys(await scene.getProxyFor(ref)), named);
+  near(await volume(body), expected, 1e-5);
 });
 
 test("through-cutout fallback follows an elliptical boundary in different sketch planes", async t => {

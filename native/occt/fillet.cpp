@@ -4,12 +4,13 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRep_Builder.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
-#include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepTools.hxx>
@@ -93,8 +94,8 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
         if (!fillet.Contour(edge)) throw std::invalid_argument("Could not start a fillet on the selected edge");
     }
     // OCCT grows tangent contours even when only one edge was added. Split the
-    // removed material at each selected edge's endpoint planes, then apply only
-    // the pieces rooted in that edge. Adjacent selected pieces reunite normally.
+    // removed material only where selected and unselected edges meet. Split a
+    // contour once, then subtract its selected cells together.
     std::vector<int> partial;
     std::vector<size_t> complete;
     const auto source_id = [&](const TopoDS_Shape& shape) {
@@ -120,57 +121,94 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
             if (!added_solids.IsEmpty()) throw std::invalid_argument("Sharp stops on this concave tangent contour are not supported");
             const auto removed = combine(base, rounded, true);
             const bool closed = fillet.FirstVertex(contour).IsSame(fillet.LastVertex(contour));
+            TopTools_ListOfShape arguments, planes;
+            arguments.Append(removed.shape);
+            auto split_input = removed;
+            std::vector<std::pair<size_t, size_t>> endpoints;
             for (int e = 1; e <= fillet.NbEdges(contour); ++e) {
                 const auto edge = fillet.Edge(contour, e);
                 if (!selected.Contains(edge)) continue;
-                const auto id = source_id(edge);
-                auto piece = removed;
                 BRepAdaptor_Curve curve(edge);
                 const bool reversed = edge.Orientation() == TopAbs_REVERSED;
                 for (const bool start : {true, false}) {
-                    if (!closed && (start ? e == 1 : e == fillet.NbEdges(contour))) continue;
-                    const auto vertex = start ? TopExp::FirstVertex(edge, true) : TopExp::LastVertex(edge, true);
+                    const int neighbor = start ? (e == 1 ? fillet.NbEdges(contour) : e - 1) :
+                        (e == fillet.NbEdges(contour) ? 1 : e + 1);
+                    if ((!closed && (start ? e == 1 : e == fillet.NbEdges(contour))) ||
+                        selected.Contains(fillet.Edge(contour, neighbor))) continue;
+                    auto vertex = start ? TopExp::FirstVertex(edge, true) : TopExp::LastVertex(edge, true);
                     gp_Pnt point; gp_Vec tangent;
                     curve.D1(start != reversed ? curve.FirstParameter() : curve.LastParameter(), point, tangent);
-                    if (start == reversed) tangent.Reverse();
-                    const gp_Dir inward(tangent);
-                    const auto face = BRepBuilderAPI_MakeFace(gp_Pln(point, inward)).Face();
-                    FilletBuild stop;
-                    stop.shape = BRepPrimAPI_MakeHalfSpace(face, point.Translated(gp_Vec(inward))).Solid();
-                    stop.faces.resize(base.faces.size()); stop.sources.resize(base.sources.size()); stop.blends.resize(base.blends.size());
-                    stop.blends[source_id(vertex)].Add(face);
-                    piece = combine(piece, stop, false);
+                    const gp_Pln plane(point, gp_Dir(tangent));
+                    if (!start) {
+                        gp_Pnt first; gp_Vec direction;
+                        curve.D1(reversed ? curve.LastParameter() : curve.FirstParameter(), first, direction);
+                        // The earlier sequential cuts attributed coincident end
+                        // planes to the first endpoint. Keep that provenance so
+                        // batching does not rename existing cap references.
+                        if (plane.Axis().Direction().IsParallel(gp_Dir(direction), Precision::Angular()) &&
+                            plane.Distance(first) <= Precision::Confusion()) vertex = TopExp::FirstVertex(edge, true);
+                    }
+                    const auto face = BRepBuilderAPI_MakeFace(plane).Face();
+                    planes.Append(face);
+                    const auto vertex_id = source_id(vertex);
+                    split_input.blends[vertex_id].Add(face);
+                    endpoints.emplace_back(vertex_id, source_id(edge));
                 }
-                // A plane can also intersect a distant part of a closed contour.
-                // Keep only the solid carrying this edge's generated surface.
-                TopTools_IndexedMapOfShape solids, chosen;
-                TopExp::MapShapes(piece.shape, TopAbs_SOLID, solids);
-                for (const auto& solid : solids) {
-                    TopTools_IndexedMapOfShape faces;
-                    TopExp::MapShapes(solid, TopAbs_FACE, faces);
-                    for (const auto& face : piece.blends[id]) if (faces.Contains(face)) { chosen.Add(solid); break; }
-                }
-                if (chosen.Extent() != 1) throw std::invalid_argument("Could not isolate a sharp stop on the selected edge");
-                piece.shape = chosen(1);
-                TopTools_IndexedMapOfShape members;
-                TopExp::MapShapes(piece.shape, members);
-                for (auto* groups : {&piece.faces, &piece.sources, &piece.blends}) for (auto& group : *groups) {
-                    TopTools_IndexedMapOfShape kept;
-                    for (const auto& shape : group) if (members.Contains(shape)) kept.Add(shape);
-                    group = kept;
-                }
-                for (const auto other : chain) if (other != id && !piece.blends[other].IsEmpty())
-                    throw std::invalid_argument("Sharp stop would round an unselected edge");
-                const auto area = [](const TopTools_IndexedMapOfShape& faces) {
-                    double sum = 0;
-                    for (const auto& face : faces) { GProp_GProps p; BRepGProp::SurfaceProperties(face, p); sum += p.Mass(); }
-                    return sum;
-                };
-                const double expected = area(removed.blends[id]);
-                if (expected <= 0 || std::abs(area(piece.blends[id]) - expected) > std::max(1e-9, expected * 1e-8))
-                    throw std::invalid_argument("Endpoint planes would trim the selected fillet");
-                result = combine(result, piece, true);
             }
+            BRepAlgoAPI_Splitter split;
+            split.SetArguments(arguments); split.SetTools(planes); split.SetNonDestructive(true);
+            split.Build();
+            if (!split.IsDone() || split.HasErrors()) throw std::invalid_argument("Could not split the selected fillet at its endpoints");
+            auto pieces = follow(split_input, split);
+            TopTools_IndexedMapOfShape solids, chosen;
+            TopExp::MapShapes(pieces.shape, TopAbs_SOLID, solids);
+            for (const auto& solid : solids) {
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(solid, TopAbs_FACE, faces);
+                bool wanted = false, unwanted = false;
+                for (const auto id : chain) for (const auto& face : pieces.blends[id]) if (faces.Contains(face)) {
+                    if (selected.Contains(base.sources[id](1))) wanted = true;
+                    else unwanted = true;
+                }
+                if (wanted && unwanted) throw std::invalid_argument("Sharp stop would round an unselected edge");
+                if (wanted) chosen.Add(solid);
+            }
+            if (chosen.IsEmpty()) throw std::invalid_argument("Could not isolate a sharp stop on the selected edges");
+            BRep_Builder builder;
+            TopoDS_Compound cells;
+            builder.MakeCompound(cells);
+            for (const auto& solid : chosen) builder.Add(cells, solid);
+            pieces.shape = cells;
+            TopTools_IndexedMapOfShape members;
+            TopExp::MapShapes(pieces.shape, members);
+            for (auto* groups : {&pieces.faces, &pieces.sources, &pieces.blends}) for (auto& group : *groups) {
+                TopTools_IndexedMapOfShape kept;
+                for (const auto& shape : group) if (members.Contains(shape)) kept.Add(shape);
+                group = kept;
+            }
+            // Coincident planes can cut separate contour pieces. Attribute each
+            // stop only to the strip incident to its original endpoint vertex.
+            for (const auto& [vertex, edge] : endpoints) {
+                TopTools_IndexedMapOfShape strip_edges, caps;
+                for (const auto& face : pieces.blends[edge]) TopExp::MapShapes(face, TopAbs_EDGE, strip_edges);
+                for (const auto& face : pieces.blends[vertex]) {
+                    TopTools_IndexedMapOfShape boundary;
+                    TopExp::MapShapes(face, TopAbs_EDGE, boundary);
+                    for (const auto& edge : boundary) if (strip_edges.Contains(edge)) { caps.Add(face); break; }
+                }
+                pieces.blends[vertex] = caps;
+            }
+            const auto area = [](const TopTools_IndexedMapOfShape& faces) {
+                double sum = 0;
+                for (const auto& face : faces) { GProp_GProps p; BRepGProp::SurfaceProperties(face, p); sum += p.Mass(); }
+                return sum;
+            };
+            for (const auto id : chain) if (selected.Contains(base.sources[id](1))) {
+                const double expected = area(removed.blends[id]);
+                if (expected <= 0 || std::abs(area(pieces.blends[id]) - expected) > std::max(1e-9, expected * 1e-8))
+                    throw std::invalid_argument("Endpoint planes would trim the selected fillet");
+            }
+            result = combine(result, pieces, true);
         }
         require_solid(result);
         return result;
@@ -377,7 +415,10 @@ static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& 
     if (tool_solids.IsEmpty()) throw std::invalid_argument("Could not preserve the original cutouts");
     auto outside = original;
     if (!outer.empty()) {
-        outside = combine(round_edges(filled, outer, radius), tools, true);
+        outside = round_edges(filled, outer, radius);
+        // The rounded carrier already excludes the cutouts. Restore them here
+        // only when there are no rim rounds to intersect below.
+        if (inner.empty()) outside = combine(outside, tools, true);
         require_solid(outside);
     }
     if (inner.empty()) return restore(outside);
@@ -400,8 +441,7 @@ static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& 
     auto carrier = combine(blank, tools, true);
     require_solid(carrier);
     const auto rounded = round_edges(carrier, inner, radius);
-    const auto removed = combine(carrier, rounded, true);
-    auto result = combine(outside, removed, true);
+    auto result = combine(outside, rounded, false);
     require_solid(result);
     return restore(result);
 }

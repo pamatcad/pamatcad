@@ -16,7 +16,7 @@ Enter one positive radius using a length, formula or document parameter. Preview
 
 Solid edge fillets with circular sections and one constant radius. Round only explicitly selected edges, with sharp stops where a selection ends at a tangent junction. Tangent-chain selection is deferred. Unsupported terminations fail atomically rather than rounding unselected edges.
 
-When direct construction fails, straight through-cutouts between opposing parallel planar caps may use temporary removal and restoration. Use the actual cutout boundaries, including circular holes and slots, to round selected rims on wider temporary support. Subtract the removed material from the original body and intersect with independently rounded convex outer edges. Preserve the requested radius; overlapping rounds may meet along a crease rather than a tangent join. Unsupported configurations fail atomically.
+When direct construction fails, straight through-cutouts between opposing parallel planar caps may use temporary removal and restoration. Use the actual cutout boundaries, including circular holes and slots, to round selected rims on wider temporary support and intersect with independently rounded convex outer edges. Preserve the requested radius; overlapping rounds may meet along a crease rather than a tangent join. Unsupported configurations fail atomically.
 
 # Intent
 
@@ -58,9 +58,11 @@ Fallbacks compose copy, feature-removal, fillet and Boolean history. Restore the
 - Use the same fallback on `tests/api/solid/fillet/fixtures/slot.pamatcad`: a 5 mm plate with a 6 mm wide slot and exactly 3 mm clearance to two sides. Explicitly select all upper slot and outer edges; R1, R2.9, R3 and R3.1 must produce one valid solid. At R3 expect volume approximately 2062.92943 mm³. Include circular-hole R1 with outer edges and hole rims selected. Test previews, radius/upstream-thickness edits, selection-order independence, recomputation, public-command replay, cached/uncached reopening and surviving/generated face references in native and WASM.
 - Select only one straight slot-rim edge, one semicircular edge, a connected pair, opposite straight pieces, and a partial rim together with outer edges. Keep unselected rim portions sharp and stop at selected endpoints. Check changed volume and generated-face ancestry, repeat preview/edit/replay and reject an impossible selection without publishing a tangent chain. Selecting the top face still explicitly selects every boundary edge. Exercise the slot at R3 through the browser tool.
 - Exercise the shared cutout construction in another orientation and on a noncircular curved through-cutout; do not identify cutouts by circle radius or world-axis coordinates. Reject blind or tapered cutouts and concave mixed selections when reconstruction is unsupported.
+- Batched sharp stops must preserve generated strip/end-cap identities and geometry for single edges, connected pairs/triples and disjoint selections, including coincident stop planes. Compare selection order, radius edits, saved references, cached/uncached reopening and a rotated slot. Rebuild `fixtures/partial-fillet.pamatcad` saved before batching and resolve its original end-cap reference. No internal stop faces may remain between selected tangent segments. Opt-in performance checks use the saved hole/slot files, separating construction from meshing after four warm-ups and twenty measured previews.
 
 # History
 
 Initial constant-radius solid fillet, verified with native/WASM shape regressions and browser/desktop tool checks.
 Added validated fallbacks for exact hole contact and intersecting convex rounds, with source-face history retained through intermediate operations.
 Generalized temporary support to actual through-cutout boundaries in their cap frame. Sharp stops trim removed material at selected endpoints; partial concave contours and terminations that cannot isolate the complete selected blend remain unsupported.
+Reduced fallback Booleans by intersecting rounded supports directly and batching sharp-stop splitting/subtraction per contour, preserving existing saved face references.
