@@ -126,7 +126,11 @@ export async function testSketchEditor(browser, url) {
     await page.mouse.move(...drawAt(10, 6));
     await page.waitForFunction(() => document.querySelector("#progress").hidden);
     assert.ok(await page.locator('.sketch-live-dimensions #width').isVisible());
-    await page.locator("#width").fill("20 / 2");await page.locator("#height").fill("6");
+    await page.keyboard.type("20 / 2");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "width");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "height");
+    await page.keyboard.type("6");
     await page.locator("#width").press("Tab");assert.equal(await page.locator("#height").evaluate(n=>n===document.activeElement),true);
     await page.locator("#height").press("Shift+Tab");assert.equal(await page.locator("#width").evaluate(n=>n===document.activeElement),true);
     await page.waitForFunction(() => document.querySelector("#progress").hidden);
@@ -195,7 +199,9 @@ export async function testSketchEditor(browser, url) {
     await page.waitForFunction(()=>document.querySelector("#sketch-workspace")&&!document.querySelector("#apply").disabled);
     assert.ok(await page.locator("#sketch-workspace").isVisible());
     const editView = await canvas.boundingBox();
-    await page.mouse.click(editView.x + editView.width / 2 + 6 * editView.height / 60, editView.y + editView.height / 2);
+    // The edit now fits the rectangle and the circle (bounds [-19,-3]..[10,6]).
+    const fittedSpan = Math.hypot(29,9) * 1.25;
+    await page.mouse.click(editView.x + editView.width / 2 + 10.5 * editView.height / fittedSpan, editView.y + editView.height / 2 + 1.5 * editView.height / fittedSpan);
     await page.waitForFunction(() => document.querySelector("#sketch-status").textContent.startsWith("Line"));
     await page.locator("#cancel").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
     assert.equal(await page.locator("#workbench").getAttribute("value"), "solid");
@@ -206,14 +212,14 @@ export async function testSketchEditor(browser, url) {
     await page.locator("#features li").first().dblclick();
     await page.waitForFunction(() => document.querySelector("#sketch-workspace") && !document.querySelector("#apply").disabled);
     const view = await canvas.boundingBox();
-    const at = (x, y) => page.mouse.click(view.x + view.width / 2 + x * view.height / 60, view.y + view.height / 2 - y * view.height / 60);
+    const at = (x, y) => page.mouse.click(view.x + view.width / 2 + (x-10) * view.height / 25, view.y + view.height / 2 - y * view.height / 25);
     await at(10, 0);
     await page.waitForFunction(() => document.querySelector("#sketch-status").textContent.startsWith("Line"));
     await page.locator('#sketch-ribbon [data-constraint="horizontal"]').click();
     await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-dof").textContent === "3 DOF");
     await page.keyboard.press("Escape");
     // The constraint marker is centered on the line with a 12px screen-space offset.
-    await page.mouse.click(view.x + view.width / 2 + 10 * view.height / 60, view.y + view.height / 2 - 12);
+    await page.mouse.click(view.x + view.width / 2, view.y + view.height / 2 - 12);
     await page.keyboard.press("Delete");
     await page.waitForFunction(() => document.querySelector("#progress").hidden && document.querySelector("#sketch-dof").textContent === "4 DOF");
     await page.locator("#apply").click();

@@ -43,7 +43,7 @@ Below this row, one tabbed store browser combines Autosave, Recents, Local and a
 - **Flat preview list:** Autosave and Recents, showing document names, thumbnails and modification dates. Selecting a preview reopens the document from its stored path or browser storage ID without another upload.
 - **Tree and browser:** Local and cloud stores, with a folder tree occupying one quarter of the width on the left and the selected folder's browser occupying three quarters on the right.
 
-**Autosave** lists recovery documents with **Download**, **Delete** and **Save as...** actions. Delete removes the recovery archive and its listing from disk or IndexedDB. Save as... opens the store browser in save mode. Only after a successful destination write, remove the source autosave from both the list and storage and associate the document with the saved file. Download exports a copy and retains the autosave.
+**Autosave** lists recovery documents with **Download**, **Delete** and **Save as...** actions. Delete removes the recovery archive and its listing from disk or IndexedDB. Save as... opens the store browser in save mode. Only after a successful destination write, remove the source autosave from both the list and storage and associate the document with the saved file. Download exports a copy and retains the autosave. Autosaving stops after a successful Save; later edits require manual Save, including after reopening the saved file.
 
 **Recents** uses the same preview-list layout, with **Download**, **Remove from recents**, **Delete** and **Save as...** actions. Remove from recents clears only the listing. Delete requires confirmation and removes the underlying file and its listing. Save as... opens the same save modal; preserving the original is controlled by its checkbox.
 
@@ -170,3 +170,5 @@ See [Logs and console](logs_and_console.md) for more details.
 Thin line, displaying either current status or a progress bar for lengthy operations (e.g. timeline recalculation).
 
 See [Status line](status_line.md) for more details.
+
+Closing a saved document prompts only after committed changes or with an unfinished tool; use its current saved filename. Verify save/close without a prompt, later edits with a prompt, cancelled previews, failed writes, and renamed files.

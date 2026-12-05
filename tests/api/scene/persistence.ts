@@ -423,3 +423,41 @@ for(const kind of ["extrude","revolve"] as const) test(`${kind} removed caps nev
   else await assert.rejects(core.solid.revolve(profile,{type:"construction",axis:scene.construction.builtin.axes.y},{extent:{type:"fullCircle"}},{editFeature:feature.id}),/face.*(unavailable|exist)/i);
   assert.deepEqual(await scene.timeline.list(),before);equivalent(await geometry(scene),geometryBefore);
 });
+
+
+test("edge and vertex projections survive legacy recovery, cache-free rebuild and replay",async t=>{
+  const {core,scene}=await startCore(t,"persistent-projections");
+  const base=await rectangle(scene,[0,0],[20,12]);
+  const solid=await core.solid.extrude(base.profile,{length1:3});
+  const body=await scene.bodies.get(solid.newSolids[0]!.id),proxy=await scene.getProxyFor(solid.newSolids[0]!);
+  const vertices=await body.vertices.all();
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await sketch.projections.add({type:"edge",reference:proxy.edges[0]!.edge});
+  await sketch.projections.add({type:"vertex",reference:vertices[0]!.vertex});
+  await sketch.complete();
+  const expected=(await sketch.state()).entities;
+  const archive=(await scene.save()).file.base64;
+  const legacy=editArchive(archive,files=>{
+    const sketches=JSON.parse(strFromU8(files["sketches.json"]!));
+    for(const p of Object.values(sketches[sketch.id].projections) as {faces?:unknown}[])delete p.faces;
+    files["sketches.json"]=strToU8(JSON.stringify(sketches));
+    const doc=JSON.parse(strFromU8(files["document.json"]!));doc.engineFingerprint="legacy-projection-references";
+    files["document.json"]=strToU8(JSON.stringify(doc));
+    const cache=JSON.parse(strFromU8(files["scene.json"]!));
+    cache.sourceHash=createHash("sha256").update(files["document.json"]!).update(files["sketches.json"]!).digest("hex");
+    files["scene.json"]=strToU8(JSON.stringify(cache));
+  });
+  for(const initial of [archive,legacy]){
+    let saved=initial;
+    for(let i=0;i<3;i++){
+      const opened=await core.scene.open(saved),copy=opened.scene;
+      assert.equal((await copy.timeline.status()).branches[0]!.state,"upToDate");
+      const restored=await copy.sketches.get(sketch.id);
+      assert.ok((await restored.state()).projections.every(p=>!p.warning && p.faces!.length>=2));
+      equivalent(local((await restored.state()).entities,copy.id),local(expected,scene.id));
+      assert.equal((await copy.timeline.replay({branch:"main",after:null})).success,true);
+      saved=editArchive((await copy.save()).file.base64,files=>{delete files["scene.json"];});
+      await copy.close();
+    }
+  }
+});

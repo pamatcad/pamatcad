@@ -48,6 +48,7 @@ let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
   savedFile?: RecentDocument;
+  modified?: boolean;
   displayName?: string;
   recoveryId?: string;
   saveQueue?: Promise<void>;
@@ -103,7 +104,7 @@ const transport = editorTransport((method, params) => logCommand(method, method 
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
   const sceneId = params.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? params.edges?.[0]?.sceneId ?? activeDocument?.scene.id;
   const doc = sceneId ? documents.get(sceneId) : undefined;
-  if (doc) queueAutosave(doc);
+  if (doc) { doc.modified = true; queueAutosave(doc); controls(); }
 }, count => {
   pendingRequests = count;
   updateWaitingCursor();
@@ -136,7 +137,8 @@ function controls() {
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
   menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile);
-  documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled", color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
+  documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: `${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}`, color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
+  document.title = doc ? `PamatCAD · ${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}` : "PamatCAD";
   if (doc?.tool) {
     button("cancel").disabled = busy;
     button("apply").disabled = busy || (doc.tool === "sketch" ? !doc.sketchTool?.ready : !doc.solidTool?.ready);
@@ -373,6 +375,7 @@ function presentation(doc: EditorDocument): string {
   return JSON.stringify({view: doc === activeDocument ? viewport.captureView() : doc.view, hiddenObjects: [...doc.hiddenObjects], objectTab: doc.objectTab});
 }
 function queueAutosave(doc: EditorDocument) {
+  if (doc.savedFile) return;
   const archive = doc.scene.save(presentation(doc));
   // Observe immediately, even while an earlier storage write is pending.
   const captured = archive.then(value => ({value}), error => ({error}));
@@ -455,6 +458,7 @@ async function manualSave(as=false,folder?:string,doc=activeDocument) {
       const archive=await doc.scene.save(presentation(doc));
       const written=await documentStorage.write({archive,destination:choice.destination});
       doc.savedFile=written;
+      doc.modified=false;
       // Associate the durable destination before cleanup, so cleanup errors cannot lose it.
       if(doc.recoveryId){const recovery=doc.recoveryId;await documentStorage.delete(recovery);for(const other of documents.values())if(other.recoveryId===recovery)other.recoveryId=undefined;}
       if(previous&&previous.id!==written.id&&!choice.preserve){await documentStorage.delete(previous.id,false,written.id);for(const other of documents.values())if(other.savedFile?.id===previous.id)other.savedFile=written;}
@@ -551,7 +555,6 @@ function showDocument(doc?: EditorDocument) {
   if (!doc?.view) viewport.setCameraMode(mode);
   el("camera-modes").hidden = true;
   button("camera-mode").setAttribute("aria-expanded", "false");
-  document.title = doc ? `PamatCAD · ${doc.scene.name}` : "PamatCAD";
   status(doc?.status ?? "No open documents");
   if (!doc) browser.render(browser.initialTab, [], busy);
   drawLists();
@@ -604,8 +607,9 @@ async function closeDocument(id: string, confirmed=false) {
   if (busy || pendingPreview) return;
   const doc = documents.get(id);
   if (!doc) return;
-  const hasContent = doc.entries.length || doc.tool;
-  if (!confirmed && hasContent && !window.confirm(`Close "${doc.scene.name}" and discard its contents?`)) return;
+  const unsaved = doc.tool || (doc.savedFile ? doc.modified : doc.entries.length || doc.modified);
+  const name = doc.savedFile?.name ?? doc.displayName ?? doc.scene.name;
+  if (!confirmed && unsaved && !window.confirm(`Discard unsaved changes to "${name}"?`)) return;
   if (doc === activeDocument) saveDocument();
   await work(async () => {
     await doc.saveQueue;
@@ -737,12 +741,14 @@ async function beginSketch(editId?: string) {
     button("cancel").onclick = () => { void cancelTool(); };
     button("apply").onclick = () => work(async () => {
       const id = await tool.finish();
+      const saved = doc.featureEdit;
       doc.featureEdit = undefined;
       doc.hiddenObjects.delete(id);
       doc.selection = [];
       doc.objectTab = "Sketches";
       closeTool(false);
-      await refresh();
+      try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === id) + 1)); }
+      finally { await refresh(); }
       status("Sketch complete");
     });
     try {
@@ -801,6 +807,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
+      const saved = doc.featureEdit;
       if(feature.operation.type==="extrude" || feature.operation.type==="revolve" || feature.operation.type==="sweep") {
       const profiles = feature.operation.inputs.profile;
       for (const profile of Array.isArray(profiles) ? profiles : [profiles]) {
@@ -813,7 +820,8 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
       viewport.setVisibility(doc.hiddenObjects);
       doc.objectTab = kind==="construction"?"Construction":"Bodies";
       closeTool(false);
-      await refresh();
+      try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
+      finally { await refresh(); }
       status(`${kind === "construction" ? "Construction" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
     });
     try {

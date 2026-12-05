@@ -83,6 +83,7 @@ export async function testTimelineEditing(page) {
     await open(1, true);
     await page.locator("#length").fill("10 + 10"); await ready();
     await page.locator("#apply").click(); await idle();
+    assert.equal(await cursor(), "4", "Apply returns to the previous cursor");
     const changed = await sceneData();
     assert.equal(changed.entries.length, 4); assert.ok(Math.abs(changed.volumes[0] - 1500) < 1e-6);
     assert.equal(changed.features[0].operation.parameters.length1.expression, "10 + 10");
@@ -92,11 +93,14 @@ export async function testTimelineEditing(page) {
     await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "2 + 1");
     await page.locator("#length").fill("7"); await ready(); await page.locator("#apply").click(); await idle();
-    // This would make the later 5 mm cut a no-op; preserve the model and keep the editor open.
-    assert.match(await page.locator("#extrude-error").textContent(), /cut|material|target/i);
-    assert.equal(await cursor(), "2");
-    assert.equal((await sceneData()).features[1].operation.parameters.length1.expression, "2 + 1");
+    // The edit succeeds but the later cut fails; retain the valid prefix for repair.
+    assert.match(await page.locator("#status").textContent(), /cut|material|target/i);
+    assert.equal(await cursor(), "3");
+    assert.equal((await sceneData()).features[1].operation.parameters.length1.expression, "7");
+    await open(2);
     await page.locator("#length").fill("4"); await ready(); await page.locator("#apply").click(); await idle();
+    assert.equal(await cursor(), "3", "Repair returns to its starting boundary");
+    await page.locator('.timeline-boundary[data-after="4"]').click(); await idle();
     assert.ok(Math.abs((await sceneData()).volumes[0] - 1500) < 1e-6);
     await open(3);
     await page.locator("#length").fill("9"); await ready(); await page.locator("#apply").click(); await idle();
@@ -197,6 +201,7 @@ export async function testTimelineEditing(page) {
     assert.equal(await cursor(),"5"); assert.deepEqual(await renderedBodies(),previousBodies);
     assert.deepEqual(await page.evaluate(() => window.timelineEditCheck.viewport.selection),previousSelection);
     await page.locator('.timeline-boundary[aria-current="true"]').focus(); await page.keyboard.press("End"); await idle();
+    const recovery = await page.evaluate(async () => (await window.timelineEditCheck.sketchTool.scene.save()).file.base64);
     await open(2);
     await page.evaluate(async () => {
       const t = window.timelineEditCheck.sketchTool;
@@ -205,10 +210,13 @@ export async function testTimelineEditing(page) {
       await t.reload();
     });
     await ready(); await page.locator("#apply").click(); await idle();
-    assert.equal(await page.locator("#tool-panel").isVisible(),true,"A failed rebuild keeps the sketch editor open");
+    assert.equal(await page.locator("#tool-panel").isVisible(),false,"The committed sketch closes even when downstream replay fails");
     assert.equal(await cursor(),"3"); assert.deepEqual(await renderedBodies(),supportBodies);
-    await page.locator("#cancel").click(); await idle();
-    assert.equal(await cursor(),"6"); assert.deepEqual(await renderedBodies(),headBodies);
+    assert.match(await page.locator("#status").textContent(),/region|profile|unavailable|missing/i);
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => document.querySelector("#menu-upload").click());
+    await (await chooser).setFiles({name:"timeline-recovery.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(recovery,"base64")});
+    await page.waitForFunction(()=>document.querySelector('.timeline-boundary[aria-current="true"]')?.dataset.after==="6"&&document.querySelector("#progress").hidden);
     await open(2);
     await page.evaluate(async () => {
       const t = window.timelineEditCheck.sketchTool;

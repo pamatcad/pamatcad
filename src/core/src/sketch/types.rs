@@ -387,6 +387,9 @@ pub enum ProjectionSource {
 #[serde(rename_all = "camelCase")]
 pub struct SketchProjection {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub faces: Vec<FaceRef>,
     pub source: ProjectionSource,
     pub entities: Vec<SketchEntityRef>,
     pub warning: Option<String>,

@@ -328,8 +328,11 @@ export class FilletTool {
     } catch (error) {
       if (version === this.version && this.active && !this.disposed) {
         this.validVersion = -1; this.callbacks.preview();
-        this.failure.textContent = error instanceof Error ? error.message : String(error);
-        this.callbacks.status(this.failure.textContent); await this.scene.discardPreview();
+        const message = error instanceof Error ? error.message : String(error);
+        const inline = [...this.panel.querySelectorAll<HTMLElement>(".formula-field .field-error")]
+          .some(field => !field.hidden && field.getClientRects().length > 0 && field.textContent === message);
+        this.failure.textContent = inline ? "" : message;
+        this.callbacks.status(message); await this.scene.discardPreview();
       }
     } finally {
       if (this.disposed) await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));

@@ -10,13 +10,14 @@ async function testPersistenceEditor() {
     const result=find("console-output").lastElementChild.textContent;
     try{return JSON.parse(result);}catch{throw new Error(result);}
   };
-  const openHome=async()=>{find("document-home").click();await wait(()=>!find("document-home-panel").hidden&&find("document-home").getAttribute("aria-pressed")==="true","Home recents");};
+  const openHome=async()=>{find("document-home").click();await wait(()=>!find("document-home-panel").hidden&&find("document-home").getAttribute("aria-pressed")==="true"&&!document.querySelector('.store-browser[aria-busy="true"]'),"Home recents");};
   const native=!!window.__TAURI_INTERNALS__;
   const savedConfirm=window.confirm,savedFileMode=localStorage.getItem("pamatcad.ui.store-file-mode");window.confirm=()=>true;
   try {
     await wait(()=>find("menu-new")&&!find("menu-new").disabled,"New document enabled");find("menu-new").click();
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"Empty document");
     const name=find("document-tabs").querySelector('[aria-selected="true"]').textContent;
+    const unsavedId=find("document-tabs").querySelector('[aria-selected="true"]').dataset.document;
     const created=await run(`const width=await scene.parameters.add({name:"width",unit:"mm",formula:"10"});
       const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
       const rect=await s.primitives.add("rectangle",{from:[0,0],to:[10,5]});
@@ -47,13 +48,28 @@ async function testPersistenceEditor() {
     find("menu-save").click();
     await wait(()=>document.querySelector('.store-dialog .store-location')?.textContent&&!document.querySelector('.store-dialog .store-save button[type="submit"]').disabled,"Save browser ready");
     check(![...document.querySelectorAll('.store-dialog [role="tab"]')].some(tab=>["Recents","Autosave"].includes(tab.textContent)),"Save excludes flat lists");
+    const savedName=name+" saved";
+    document.querySelector('.store-dialog input[aria-label="Filename"]').value=savedName;
     document.querySelector('.store-dialog .store-save').requestSubmit();
     await wait(()=>find("status").textContent==="Document saved"&&!find("menu-new").disabled,"Manual save");
     check(find("menu-save").textContent==="Save","Saved file menu state");
+    check(document.title===`PamatCAD · ${savedName}`,"Window title uses the saved filename");
+    const prompts=[];window.confirm=message=>{prompts.push(message);return false;};
+    const savedTab=find("document-tabs").querySelector('[aria-selected="true"]');
+    const savedId=savedTab.dataset.document;
+    savedTab.closest('.document-tab-group').querySelector('.close-document').click();
+    await wait(()=>!find("document-tabs").querySelector(`[data-document="${savedId}"]`),"Close unchanged saved file");
+    check(prompts.length===0,"No discard prompt after saving");
     await openHome();
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
-    await wait(()=>document.querySelector('.recent-document[data-kind="manual"]'),"Recents saved file");
-    const manual=[...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector("strong").textContent===name);
+    await wait(()=>[...document.querySelectorAll('.recent-document[data-kind="manual"]')].some(card=>card.querySelector('strong').textContent===savedName),"Saved file available");
+    [...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector('strong').textContent===savedName).querySelector('.recent-open').click();
+    await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Reopen saved file");
+    window.confirm=()=>true;
+    await openHome();
+    [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
+    await wait(()=>document.querySelector('.recent-document[data-kind="manual"]')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Recents saved file");
+    const manual=[...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector("strong").textContent===savedName);
     check(manual,"Saved file listed in Recents");const manualId=manual.dataset.fileId;
     manual.querySelector(".store-more").click();
     [...document.querySelectorAll('.store-context-menu:popover-open button')].find(b=>b.textContent==="Download").click();
@@ -112,12 +128,31 @@ async function testPersistenceEditor() {
     else check(!await persistenceStoredFile(recovery),"Saved recovery removed from IndexedDB");
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Autosave").click();
     find("document-home-panel").querySelector('[data-home="close"]').click();
-    // A subsequent feature produces a new recoverable file, used by the browser reload test.
+    // Editing a saved file remains dirty but must not create another recovery.
     await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});return {ok:true};`);
+    window.confirm=message=>{prompts.push(message);return false;};
+    find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
+    check(prompts.length===1&&prompts[0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
+    window.confirm=()=>true;
+    await openHome();
+    await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"Saved edit storage settled");
+    check(![...document.querySelectorAll('.recent-document[data-kind="autosave"]')].some(card=>card.querySelector("strong").textContent===savedName),"Saved document edits do not create autosaves");
+    find("document-home-panel").querySelector('[data-home="close"]').click();
+    find("menu-save").click();
+    await wait(()=>find("status").textContent==="Document saved"&&!find("menu-new").disabled,"Save subsequent edits");
+    const reopenedId=find("document-tabs").querySelector('[aria-selected="true"]').dataset.document;
+    window.confirm=message=>{prompts.push(message);return false;};
+    find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
+    await wait(()=>!find("document-tabs").querySelector(`[data-document="${reopenedId}"]`)&&!find("menu-new").disabled,"Close saved edits");
+    check(prompts.length===1,"Manual Save clears the dirty state");window.confirm=()=>true;
+    // The independently opened, never-saved copy still supplies restart recovery.
+    find("document-tabs").querySelector(`[data-document="${unsavedId}"]`).click();
+    await wait(()=>find("document-tabs").querySelector('[aria-selected="true"]')?.dataset.document===unsavedId&&!find("js").disabled,"Unsaved copy selected");
+    await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});const s=await scene.sketches.get(${JSON.stringify(created.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(created.dimension)},{value:"width + 2"});await s.complete();await scene.timeline.seek((await scene.timeline.status()).head);await scene.timeline.recompute({scope:"active"});return {ok:true};`);
     await openHome();
     await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"New recovery preview");
     const latest=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===name);
-    check(latest&&latest.dataset.fileId!==recovery,"New edit creates a new recovery after deletion");
+    check(latest&&latest.dataset.fileId!==recovery,"The never-saved copy still autosaves");
     return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:created.body,sketch:created.sketch,parameter:created.parameter,expectedVolume:300};
   } finally {window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
 }

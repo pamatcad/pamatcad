@@ -585,7 +585,9 @@ impl Engine {
         let mut restored = false;
         let needs_fillet_references = staged.timelines[&id].operations.values().any(|operation|
             matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
-        if (current || needs_fillet_references)
+        let needs_projection_references = staged.timelines[&id].sketches.values().any(|sketch|
+            sketch.projections.values().any(|p| p.faces.is_empty() && matches!(p.source, ProjectionSource::Edge(_) | ProjectionSource::Vertex(_))));
+        if (current || needs_fillet_references || needs_projection_references)
             && evaluation
                 .as_ref()
                 .is_some_and(|e| e.source_hash == expected)
@@ -603,40 +605,32 @@ impl Engine {
                     .map(|(key, states)| {
                         let limit = staged.timelines[&id].branches.get(&key)
                             .ok_or_else(|| invalid("Unexpected evaluated branch"))?.cursor;
-                        let scenes = states
-                            .into_iter()
-                            .take(limit + 1)
-                            .map(|s| {
-                                s.restore(
-                                    &document.scene,
-                                    &staged,
-                                    &files,
-                                    &references,
-                                    &document.face_definitions,
-                                    &mut shapes,
-                                )
-                            })
-                            .collect::<Result<Vec<_>>>()?;
-                        let branch = staged.timelines[&id]
-                            .branches
-                            .get(&key)
-                            .ok_or_else(|| invalid("Unexpected evaluated branch"))?;
-                        if scenes.is_empty() || scenes.len() > branch.info.entries.len() + 1
-                            || scenes.iter().enumerate().any(|(i, s)| {
-                                s.timeline.len() != i
-                                    || s.timeline
-                                        .iter()
-                                        .zip(&branch.info.entries)
-                                        .any(|(a, b)| a.id() != b.id())
-                            })
-                        {
-                            return Err(invalid("Incomplete saved checkpoints"));
-                        }
-                        for i in 1..scenes.len() {
-                            let expected = named_boundary(&scenes[i-1], &scenes[i])?;
-                            if expected.bindings != scenes[i].face_topology.bindings {
-                                return Err(invalid("Saved face naming does not match the evaluated topology"));
+                        let branch = &staged.timelines[&id].branches[&key];
+                        let mut scenes = Vec::new();
+                        for saved in states.into_iter().take(limit + 1) {
+                            let restored = saved.restore(&document.scene, &staged, &files, &references,
+                                &document.face_definitions, &mut shapes).and_then(|scene| {
+                                let index = scenes.len();
+                                if scene.timeline.len() != index || scene.timeline.iter().zip(&branch.info.entries).any(|(a,b)| a.id() != b.id()) {
+                                    return Err(invalid("Incomplete saved checkpoints"));
+                                }
+                                if let Some(before) = scenes.last() {
+                                    if named_boundary(before, &scene)?.bindings != scene.face_topology.bindings {
+                                        return Err(invalid("Saved face naming does not match the evaluated topology"));
+                                    }
+                                }
+                                Ok(scene)
+                            });
+                            match restored {
+                                Ok(scene) => scenes.push(scene),
+                                // Recover references only from the verified prefix. A later
+                                // incompatible checkpoint must not invalidate earlier evidence.
+                                Err(_) if needs_projection_references && !scenes.is_empty() => break,
+                                Err(error) => return Err(error),
                             }
+                        }
+                        if scenes.is_empty() || scenes.len() > branch.info.entries.len() + 1 {
+                            return Err(invalid("Incomplete saved checkpoints"));
                         }
                         Ok((key, scenes))
                     })
@@ -666,7 +660,25 @@ impl Engine {
                             }
                         }
                     }
-                    if current && !needs_fillet_references && decoded.len() == document.branches.len() {
+                    if needs_projection_references {
+                        for (sketch_id, sketch) in &mut staged.timelines.get_mut(&id).unwrap().sketches {
+                            for projection in sketch.projections.values_mut().filter(|p| p.faces.is_empty() && matches!(p.source, ProjectionSource::Edge(_) | ProjectionSource::Vertex(_))) {
+                                let mut recovered: Option<Vec<FaceRef>> = None;
+                                for states in decoded.values() {
+                                    for pair in states.windows(2).filter(|pair| pair[1].timeline.last().is_some_and(|e| e.id() == sketch_id)) {
+                                        let mut faces = vec![];
+                                        if pair[0].projection_geometry(&projection.source, &mut faces, sketch.frame).is_err() { continue; }
+                                        if recovered.as_ref().is_some_and(|old| old.len() != faces.len() || old.iter().any(|face| !faces.contains(face))) {
+                                            return Err(invalid("Saved projection references conflict between branches"));
+                                        }
+                                        recovered = Some(faces);
+                                    }
+                                }
+                                if let Some(faces) = recovered { projection.faces = faces; }
+                            }
+                        }
+                    }
+                    if current && !needs_fillet_references && !needs_projection_references && decoded.len() == document.branches.len() {
                         let original = staged.timelines[&id].clone();
                         let mut histories = BTreeMap::new();
                         for (key, scenes) in decoded {

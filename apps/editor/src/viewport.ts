@@ -383,8 +383,7 @@ export class Viewport {
     this.renderer.autoClear = false;
     this.orthographic.up.set(0, 0, 1);
     this.perspective.up.copy(this.orthographic.up);
-    this.orbit = new OrbitControls(this.camera, canvas);
-    this.orbit.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: null };
+    this.orbit = this.createOrbitControls();
     // Capture cube gestures before sketch/handle editing can pick geometry behind it.
     canvas.addEventListener("pointerdown", e => {
       if (e.button !== 0 || !this.inGizmo(e)) return;
@@ -422,9 +421,6 @@ export class Viewport {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endGizmo, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
-    this.orbit.minZoom = 0.02;
-    this.orbit.maxZoom = 200;
-    this.orbit.addEventListener("change", () => this.render());
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.z = -0.02;
     this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
@@ -442,7 +438,6 @@ export class Viewport {
     host.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointercancel", clearHover);
-    this.orbit.addEventListener("start", clearHover);
     canvas.addEventListener("pointerdown", e=>{
       if(e.button!==0||this.sketchMode||this.filter!=="all")return;
       const hit=this.planeBorder(e);if(!hit)return;
@@ -778,6 +773,28 @@ export class Viewport {
       : this.perspectiveHomeDistance / this.orbit.getDistance();
   }
 
+  private createOrbitControls(previous?: OrbitControls) {
+    // OrbitControls caches camera.up at construction. Recreate it when that axis changes.
+    previous?.dispose();
+    const position = this.camera.position.clone(), quaternion = this.camera.quaternion.clone();
+    const orbit = new OrbitControls(this.camera, this.renderer.domElement);
+    this.camera.position.copy(position);
+    this.camera.quaternion.copy(quaternion);
+    orbit.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: null };
+    orbit.minZoom = previous?.minZoom ?? 0.02;
+    orbit.maxZoom = previous?.maxZoom ?? 200;
+    if (previous) {
+      orbit.target.copy(previous.target);
+      orbit.enabled = previous.enabled;
+      orbit.enableRotate = previous.enableRotate;
+      orbit.minDistance = previous.minDistance;
+      orbit.maxDistance = previous.maxDistance;
+    }
+    orbit.addEventListener("change", () => this.render());
+    orbit.addEventListener("start", () => { this.hoverPointer = undefined; this.setHover(); this.render(); });
+    return orbit;
+  }
+
   setCameraMode(mode: "orthographic" | "perspective") {
     const next = mode === "orthographic" ? this.orthographic : this.perspective;
     if (this.camera === next) return;
@@ -791,8 +808,11 @@ export class Viewport {
 
   private orient(direction: T.Vector3, zoom = this.viewZoom) {
     const normal = direction.clone().normalize();
-    // At a pole, a small Y offset keeps world X horizontal and world Y vertical.
-    if (Math.abs(normal.z) === 1) normal.setY(-0.000001).normalize();
+    // Avoid a singular lookAt only at a pole of the current orbit axis.
+    if (Math.abs(normal.dot(this.camera.up)) > 1 - 1e-12) {
+      const offset = Math.abs(normal.y) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0);
+      normal.addScaledVector(offset, -0.000001).normalize();
+    }
     let distance = this.perspectiveHomeDistance / zoom;
     if (this.camera === this.orthographic) {
       distance = Math.max(100, this.span * 2);
@@ -835,11 +855,35 @@ export class Viewport {
     this.sketchDisplay.inputs = inputs;
     this.render();
   }
-  alignSketch() {
+  alignSketch(fit?: SketchProxy) {
     if (!this.sketchFrame) return;
-    this.camera.up.fromArray(this.sketchFrame.v);
+    const normal = new T.Vector3(...this.sketchFrame.normal).normalize();
+    const up = new T.Vector3(0, 0, 1).addScaledVector(normal, -normal.z);
+    if (up.lengthSq() < 1e-12) up.set(0, 1, 0).addScaledVector(normal, -normal.y);
+    up.normalize();
+    if (!this.camera.up.equals(up)) {
+      this.camera.up.copy(up);
+      this.orbit = this.createOrbitControls(this.orbit);
+    }
     this.orbit.target.fromArray(this.sketchFrame.origin);
-    this.orient(new T.Vector3(...this.sketchFrame.normal));
+    if (fit) {
+      const bounds = new T.Box3();
+      for (const curve of fit.curves) for (const point of curve.points) bounds.expandByPoint(new T.Vector3(...point));
+      for (const point of fit.points) if (point.entity.id !== "origin") bounds.expandByPoint(new T.Vector3(...point.position));
+      if (!bounds.isEmpty()) {
+        bounds.getCenter(this.orbit.target);
+        const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
+        this.span = Math.max(12, bounds.getSize(new T.Vector3()).length() * 1.25 / Math.min(1, aspect));
+        this.orbit.minDistance = this.perspectiveHomeDistance / this.orbit.maxZoom;
+        this.orbit.maxDistance = this.perspectiveHomeDistance / this.orbit.minZoom;
+        this.camera.zoom = 1;
+        this.camera.updateProjectionMatrix();
+        this.orient(normal, 1);
+        this.resize();
+        return;
+      }
+    }
+    this.orient(normal);
   }
   showSketch(state: SketchState, proxy: SketchProxy, selected: Set<string>, options: SketchDisplayOptions, hover?: string) {
     this.sketchDisplayState = [state, proxy, selected, options, hover];
@@ -855,10 +899,13 @@ export class Viewport {
       span: this.span, zoom: this.camera.zoom, up: this.camera.up.toArray() };
   }
   restoreView(view: ViewState) {
+    const previousUp = this.camera.up.clone();
     this.camera = view.mode === "orthographic" ? this.orthographic : this.perspective;
     this.orbit.object = this.camera;
     this.span = view.span;
-    this.camera.up.fromArray(view.up ?? [0, 0, 1]);
+    const up = new T.Vector3(...(view.up ?? [0, 0, 1]));
+    this.camera.up.copy(up);
+    if (!previousUp.equals(up)) this.orbit = this.createOrbitControls(this.orbit);
     this.camera.position.fromArray(view.position);
     this.camera.zoom = view.zoom;
     this.orbit.target.fromArray(view.target);

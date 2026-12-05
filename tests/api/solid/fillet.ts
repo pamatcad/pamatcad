@@ -280,3 +280,44 @@ test("fillet rejects invalid radii and stale references atomically",async t=>{
   await core.solid.fillet([edge],{radius:1});
   await assert.rejects(core.solid.fillet([edge],{radius:1}),/revision/);
 });
+
+
+test("fillet removes a sub-tolerance strip at a joined rounded sweep",async t=>{
+  const {core,scene}=await startCore(t,"sweep-fillet-seam");
+  const baseSketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const corners: [number,number][]=[[-104.99999999651583,-83.99999999687223],[105.00000000348416,-83.99999999687223],[104.99999999651583,83.99999999687223],[-104.99999999653134,84.00000000312923]];
+  for(let i=0;i<4;i++)await baseSketch.primitives.add("line",{from:corners[i]!,to:corners[(i+1)%4]!});
+  await baseSketch.complete();const base={profile:await baseSketch.regions.only()};
+  const plate=await core.solid.extrude(base.profile,{length1:2.4});
+  const ref=plate.newSolids[0]!,body=await scene.bodies.get(ref.id);
+  const path=await scene.sketches.create(await plate.faces.endCap1({profile:base.profile}).only());
+  const outline=await path.primitives.add("rectangle",{from:[-104.9999999965162,-83.99999999687223],to:[-62.9999999965162,-41.99999999687223]});
+  await path.modifyCurves(outline.lines,{type:"fillet",radius:4});
+  const state=await path.state(),curves=state.entities.filter(e=>!e.construction && ["line","arc"].includes(e.geometry.type)).map(e=>({type:"sketch" as const,curve:e.reference}));
+  const right=state.entities.find(e=>e.geometry.type==="line"&&!e.construction&&[e.geometry.from,e.geometry.to].every(id=>{
+    const p=state.entities.find(p=>p.reference.id===id)!.geometry;return p.type==="point"&&Math.abs(p.position[0]+63)<1e-6;
+  }))!;
+  await path.complete();
+  const plane=await scene.construction.create({type:"pathPlane",path:{curves:[{type:"sketch",curve:right.reference}]},percentage:50});
+  const profile=await scene.sketches.create({sceneId:scene.id,id:plane.id});
+  const points: [number,number][]=[[0,0],[0,-4.65],[-2.15,-2.5],[-2.15,-.7],[-2.85,0]];
+  for(let i=0;i<points.length;i++)await profile.primitives.add("line",{from:points[i]!,to:points[(i+1)%points.length]!});
+  await profile.complete();
+  const swept=await core.solid.sweep(await profile.regions.only(),{curves},{mode:"auto"});
+  assert.equal(swept.operation.type,"sweep");
+  if(swept.operation.type==="sweep")assert.equal(swept.operation.resolvedMode,"join");
+  const proxy=await scene.getProxyFor(ref);
+  const edge=proxy.edges.find(e=>Array.from({length:e.pointCount},(_,i)=>Array.from(proxy.edgePoints.slice((e.firstPoint+i)*3,(e.firstPoint+i+1)*3))).every(p=>Math.abs(p[0]!+105)<1e-6&&Math.abs(p[1]!+84)<1e-6))!;
+  assert.ok(edge);await core.solid.fillet([edge.edge],{radius:4});
+  const expected=await volume(body);
+  for(let i=0;i<2;i++){
+    const properties=await Promise.all((await body.faces.all()).map(f=>body.faces.properties(f)));
+    assert.ok(properties.every(p=>p.areaMm2>1e-8),"No collapsed strip face remains");
+    const corner=properties.filter(p=>p.surface==="cylinder"&&p.centroid[0]<-100&&p.centroid[1]<-80&&p.areaMm2>10);
+    assert.equal(corner.length,1,JSON.stringify(corner));near(corner[0]!.areaMm2,2*Math.PI*7.05,1e-6);
+    assert.equal((await scene.timeline.replay({branch:"main",after:null})).success,true);near(await volume(body),expected,1e-6);
+  }
+  const files=unzipSync(Buffer.from((await scene.save()).file.base64,"base64"));delete files["scene.json"];
+  const copy=(await core.scene.open(Buffer.from(zipSync(files)).toString("base64"))).scene;
+  near(await volume(await copy.bodies.get(ref.id)),expected,1e-6);await copy.close();
+});

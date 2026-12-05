@@ -94,6 +94,9 @@ export async function testParameterAutocomplete(page) {
   await formula.fill(prefix+"wa");await suggestions.waitFor();await formula.press("Enter");
   assert.equal(await formula.inputValue(),prefix+"wall");assert.ok((await layout(formula)).rows>1);
   assert.equal(await formula.evaluate(e=>e.selectionStart),prefix.length+4,"Multiline completion keeps the caret after the inserted name");
+  await formula.fill("idth");await suggestions.waitFor();
+  assert.deepEqual(await suggestions.getByRole("option").allTextContents(),["panel_width_dimension5 mm","wall_width3 mm"]);
+  await formula.press("ArrowDown");await formula.press("Enter");assert.equal(await formula.inputValue(),"wall_width");
   await formula.fill("wa");await suggestions.waitFor();await formula.press("Escape");assert.equal(await suggestions.count(),0);assert.equal(await dialog.isVisible(),true);
   await formula.fill("wa + 1 mm");await formula.evaluate(e=>e.setSelectionRange(0,2));await formula.press("Control+Space");await suggestions.waitFor();
   await formula.press("ArrowDown");await formula.press("ArrowDown");await formula.press("Tab");assert.equal(await formula.inputValue(),"wall_width + 1 mm");
@@ -175,14 +178,17 @@ export async function testParameterAutocomplete(page) {
       assert.equal(await page.evaluate(()=>window.parameterSketch.tool),tool,"Accepting a name keeps the sketch tool open");
     }
     await page.evaluate(async()=>{
-      const t=window.parameterSketch;await t.queue;t.choose("move");t.selected.clear();t.selected.add(t.state.entities.find(e=>e.geometry.type==="line").reference.id);t.selectionChanged();t.moveInput="sketch-move-x";await t.handles();
+      const t=window.parameterSketch;await t.queue;t.choose("select");
+      const line=await t.sketch.primitives.add("line",{from:[50,50],to:[60,50]});await t.reload();
+      t.choose("move");t.selected.clear();t.selected.add(line.curves[0].id);t.selectionChanged();t.moveInput="sketch-move-x";await t.handles();
     });
     const move=page.locator("#sketch-move-x");await move.fill("thi");await suggestions.waitFor();await move.press("Enter");
     assert.equal(await move.inputValue(),"thickness");assert.equal(await page.evaluate(()=>window.parameterSketch.moveInput),"sketch-move-x","Completion keeps Move's numeric field open");
     await page.waitForFunction(()=>!window.parameterSketch.pending&&!window.parameterSketch.updateRunning&&!window.parameterSketch.previewQueued);
-    await page.evaluate(()=>{const t=window.parameterSketch;t.choose("line");t.points=[[30,30]];t.updateDimensions();});
-    const drawing=page.locator("#width");await drawing.fill("thi");await suggestions.waitFor();await drawing.press("Tab");assert.equal(await drawing.inputValue(),"thickness");assert.equal(await drawing.evaluate(e=>document.activeElement===e),true);
-    await drawing.fill("thi");await suggestions.waitFor();await drawing.press("Escape");assert.equal(await page.evaluate(()=>window.parameterSketch.tool),"line","Escape only closes completion");
+    await page.evaluate(()=>{const t=window.parameterSketch;t.choose("rectangle");t.points=[[30,30]];t.updateDimensions();});
+    const drawing=page.locator("#width");await drawing.fill("thi");await suggestions.waitFor();await drawing.press("Tab");assert.equal(await page.locator("#height").evaluate(e=>document.activeElement===e),true,"Tab accepts the parameter and advances to rectangle height");
+    await page.locator("#height").press("Shift+Tab");assert.equal(await drawing.evaluate(e=>document.activeElement===e),true);assert.equal(await drawing.inputValue(),"thickness","The width formula survives leaving and returning to the field");
+    await drawing.fill("thi");await suggestions.waitFor();await drawing.press("Escape");assert.equal(await page.evaluate(()=>window.parameterSketch.tool),"rectangle","Escape only closes completion");
     await page.locator("#cancel").click();await idle();
   } finally {await page.evaluate(()=>{window.restoreParameterSketch?.();delete window.restoreParameterSketch;delete window.parameterSketch;});}
   // Suggestions are local to the current document, including explicit invocation.

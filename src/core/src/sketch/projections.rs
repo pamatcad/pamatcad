@@ -4,6 +4,7 @@ impl Sketch {
         &mut self,
         id: Option<String>,
         source: ProjectionSource,
+        faces: Vec<FaceRef>,
         curves: Vec<(i32, Vec<f64>)>,
     ) -> Result<SketchProjection> {
         let id = id.unwrap_or_else(|| self.id("projection"));
@@ -99,6 +100,7 @@ impl Sketch {
         let projection = SketchProjection {
             id: id.clone(),
             source,
+            faces,
             entities: references,
             warning: None,
         };

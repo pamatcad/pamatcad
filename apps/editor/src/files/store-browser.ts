@@ -46,7 +46,7 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
   footer.append(filename,label,save);footer.hidden=options.mode!=="save";
   const location=document.createElement("small");location.className="store-location";location.hidden=true;
   host.append(tabs,error,content,footer,location);
-  let selected=options.mode==="save"?"local":"autosave", directory:StorageDirectory|undefined, root:StorageFolder|undefined, folder=options.folder;
+  let selected=options.mode==="save"?"local":options.mode==="home"?"recents":"autosave", directory:StorageDirectory|undefined, root:StorageFolder|undefined, folder=options.folder;
   const desktop=import.meta.env.MODE==="desktop";
   host.classList.toggle("store-desktop",desktop);
   let showHidden=false, fileMode=readUiSetting<string>("store-file-mode","3d"), filterValue="", sortValue="name";
@@ -131,7 +131,7 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
   function button(text:string,action:()=>Promise<void>|void){const b=document.createElement("button");b.type="button";b.textContent=text;b.onclick=()=>void run(async()=>{await action();});return b;}
   function renderTabs(){
     const clouds=readUiSetting<Cloud[]>("cloud-stores",[]);
-    const stores=[...(options.mode==="save"?[]:[{id:"autosave",name:"Autosave"},{id:"recents",name:"Recents"}]),{id:"local",name:"Local"},...clouds];
+    const stores=[...(options.mode==="save"?[]:options.mode==="home"?[{id:"recents",name:"Recents"},{id:"autosave",name:"Autosave"}]:[{id:"autosave",name:"Autosave"},{id:"recents",name:"Recents"}]),{id:"local",name:"Local"},...clouds];
     tabs.replaceChildren();
     for(const store of stores){
       const wrapper=document.createElement("div");wrapper.className="store-tab";
@@ -240,7 +240,7 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
     }catch(failure){if(current===generation){report(failure);if(selected==="local")content.append(button("Back to Local",async()=>{folder=undefined;root=undefined;await refresh();}));}}
   }
   footer.onsubmit=e=>{e.preventDefault();void run(async()=>{if(selected!=="local"||!directory)return;const name=documentName(filename.value);const destination=await storage.destination(directory.id,name);if(destination.exists&&!window.confirm(`Replace "${name}.pamatcad"?`))return;options.choose?.({destination:destination.id,preserve:!!options.saved&&preserve.checked});});};
-  const reset=()=>{showHidden=false;fileMode="3d";filterValue="";sortValue="name";selected=options.mode==="save"?"local":"autosave";renderTabs();void refresh();};window.addEventListener("pamatcad:reset-ui",reset);
+  const reset=()=>{showHidden=false;fileMode="3d";filterValue="";sortValue="name";selected=options.mode==="save"?"local":options.mode==="home"?"recents":"autosave";renderTabs();void refresh();};window.addEventListener("pamatcad:reset-ui",reset);
   renderTabs();
   return {refresh,suspend(){generation++;thumbnailGeneration++;thumbnailQueue=[];closeMenu();},dispose(){disposed=true;generation++;thumbnailGeneration++;thumbnailQueue=[];closeMenu();menu.remove();window.removeEventListener("pamatcad:reset-ui",reset);},report};
 }

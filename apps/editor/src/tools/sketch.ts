@@ -271,7 +271,7 @@ export class SketchTool {
       await this.reload();
       this.supportChooser(false);
       this.choose("select");
-      this.viewport.alignSketch();
+      this.viewport.alignSketch(this.proxy);
     }
     else if (support) {
       await this.setSupport(support);
@@ -1256,12 +1256,14 @@ export class SketchTool {
       return this.create();
     }
     const tool = this.tool, variant = this.variant;
+    let removedRelations = "";
     const entities = this.geometry(), curves = entities.filter(e => e.geometry.type !== "point").map(e => e.reference);
     if (this.tool === "split") {
       await this.sketch!.modifyCurves(curves, { type: "split" });
     }
     else if (this.tool === "rounding") {
-      await this.sketch!.modifyCurves(curves, { type: "fillet", radius: this.fieldSource("sketch-radius"), dimension: this.filletDimension }, { preview });
+      const result = await this.sketch!.modifyCurves(curves, { type: "fillet", radius: this.fieldSource("sketch-radius"), dimension: this.filletDimension }, { preview });
+      if (result.removedConstraints.length || result.removedDimensions.length) removedRelations = `Fillet removed ${result.removedConstraints.length} constraints and ${result.removedDimensions.length} dimensions that could not be retained.`;
     }
     else if (this.tool === "offset") {
       await this.sketch!.modifyCurves(curves, { type: "offset", id: this.editingOffset, mode: (["oneSided", "symmetric", "independent"] as const)[this.variant], distance1: this.fieldSource("sketch-offset"), annotations: [this.offsetPositions[0] ? { position: this.offsetPositions[0] } : null, this.offsetPositions[1] ? { position: this.offsetPositions[1] } : null], ...(this.variant === 2 ? { distance2: this.fieldSource("sketch-offset2") } : {}) }, { preview });
@@ -1273,6 +1275,7 @@ export class SketchTool {
     if (!preview) {
       this.selected.clear();
       this.choose(tool, variant);
+      if (removedRelations) this.hooks.status(removedRelations);
     }
   }
   private async handles() {
@@ -1854,6 +1857,12 @@ export class SketchTool {
           e.preventDefault();
           this.deleteSelected();
         }
+        return;
+      }
+      if (this.tool === "rectangle" && this.points.length && e.target === canvas && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9.(+-]$/.test(e.key)) {
+        const field = this.input("width");
+        e.preventDefault(); field.focus({preventScroll:true}); field.value = e.key;
+        field.dispatchEvent(new Event("input", {bubbles:true}));
         return;
       }
       if (e.key === "Tab" && (!editing.has(this.tool) || ["offset", "rounding", "scale"].includes(this.tool))) {

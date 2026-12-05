@@ -17,7 +17,12 @@ async function testFilletNative() {
   check(find("fillet").closest('[aria-label="Edit"]'),"Fillet belongs in Solid Edit");
   const edit=async()=>{[...document.querySelectorAll(".timeline-feature")].at(-1).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:200,clientY:500}));[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent.trim()==="Edit").click();await ready();};
   await edit();check(find("fillet-radius").value==="2 mm","Restore radius");
+  find("fillet-radius").value="unknown_radius";find("fillet-radius").dispatchEvent(new Event("input",{bubbles:true}));
+  await wait(()=>find("fillet-radius").getAttribute("aria-invalid")==="true"&&find("progress").hidden,"Invalid radius formula");
+  check(find("fillet-radius-error").textContent.includes("unknown_radius")&&!find("fillet-radius-error").hidden,"Formula error stays beside Radius");
+  check(find("fillet-error").textContent===""&&find("apply").disabled,"Formula error is not duplicated in the footer");
   find("fillet-radius").value="-1";find("fillet-radius").dispatchEvent(new Event("input",{bubbles:true}));await idle();check(find("apply").disabled,"Reject negative radius");
+  check(find("fillet-error").textContent.includes("positive"),"Non-formula validation stays in the footer");
   find("fillet-radius").value="1 mm";find("fillet-radius").dispatchEvent(new Event("input",{bubbles:true}));await ready();find("apply").click();await idle();
   const value=await run('return(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;');
   check(Math.abs(value-(1000-10*(1-Math.PI/4)))<1e-6,"Native fillet edited volume");

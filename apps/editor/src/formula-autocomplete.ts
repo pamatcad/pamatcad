@@ -120,7 +120,7 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
     }
     const nextRange = `${span.start}:${span.end}:${span.prefix}`;
     const activeName = nextRange === renderedRange ? matches[selected]?.name : undefined;
-    matches = available.filter(p => /^[a-z_][a-z0-9_]*$/.test(p.name) && p.name.startsWith(span.prefix))
+    matches = available.filter(p => /^[a-z_][a-z0-9_]*$/.test(p.name) && p.name.includes(span.prefix))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (!matches.length) { close(); return; }
     selected = Math.max(0, matches.findIndex(p => p.name === activeName));
@@ -168,6 +168,11 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
       forced = true; void load(); return;
     }
     if (!list.isConnected) return;
+    if (event.key === "Tab" && input.closest(".sketch-live-dimensions") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.shiftKey) close(); else accept(selected);
+      // Let the sketch's Tab handler move to the next dimension after completion.
+      return;
+    }
     if (["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === "Escape") { request++; close(); forced = false; }

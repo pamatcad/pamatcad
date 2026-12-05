@@ -100,7 +100,7 @@ export const lightTheme: ThemeDefinition = {
     sketch: "#d8e6ed",
     sketchEdge: "#6588a3",
     sketchHighlight: "#294f6d",
-    sketchProjected: "#667680",
+    sketchProjected: "#A00070",
     sketchRelated: "#c47a42",
     sketchPatternOutput: "#0072b2",
     sketchAnnotation: "#819099",

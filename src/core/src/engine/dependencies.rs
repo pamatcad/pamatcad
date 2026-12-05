@@ -182,6 +182,12 @@ impl Engine {
                     }
                     for projection in sketch.projections.values() {
                         let path = format!("projections.{}.source", projection.id);
+                        if !projection.faces.is_empty() {
+                            for face in &projection.faces {
+                                face_input(&mut graph, face, id, "projection", &path, &writers, &scene.face_topology, input_faces);
+                            }
+                            continue;
+                        }
                         match &projection.source {
                             ProjectionSource::SketchCurve(reference) => edge(
                                 &mut graph, &reference.sketch_id, id, "projection", &path, &reference.id,

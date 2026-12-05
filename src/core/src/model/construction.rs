@@ -56,6 +56,33 @@ fn rotate(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
 }
 
 impl Scene {
+    pub(crate) fn projection_geometry(&self, source: &ProjectionSource, faces: &mut Vec<FaceRef>, frame: PlaneFrame) -> Result<Vec<(i32, Vec<f64>)>> {
+        match source {
+            ProjectionSource::SketchCurve(curve) => {
+                let shape = self.construction_curve(&mut ConstructionCurve::Sketch { curve: curve.clone() })?;
+                kernel::sketch::project(&shape, 1, 0, frame)
+            }
+            ProjectionSource::Face(face) => {
+                let (body, slot) = self.resolve_face(face)?;
+                kernel::sketch::project(&body.shape, 0, slot, frame)
+            }
+            ProjectionSource::Edge(edge) => {
+                let mut input = ConstructionCurve::Edge { edge: edge.clone(), faces: faces.clone() };
+                let shape = self.construction_curve(&mut input)?;
+                let ConstructionCurve::Edge { faces: bound, .. } = input else { unreachable!() };
+                *faces = bound;
+                kernel::sketch::project(&shape, 1, 0, frame)
+            }
+            ProjectionSource::Vertex(vertex) => {
+                let mut input = ConstructionPointInput::Vertex { vertex: vertex.clone(), faces: faces.clone() };
+                let point = self.construction_point(&mut input)?;
+                let ConstructionPointInput::Vertex { faces: bound, .. } = input else { unreachable!() };
+                *faces = bound;
+                let delta = sub(point, frame.origin);
+                Ok(vec![(0, vec![dot(delta, frame.u), dot(delta, frame.v)])])
+            }
+        }
+    }
     fn construction_body<'a>(
         &'a self,
         scene: &str,

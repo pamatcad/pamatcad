@@ -78,3 +78,5 @@ try {
 } finally {core.close();}
 JS
 ```
+
+New editor sweeps start in Auto; editing preserves the stored mode, and omitted API modes retain New body. Verify touching geometry joins and disjoint geometry creates a body.

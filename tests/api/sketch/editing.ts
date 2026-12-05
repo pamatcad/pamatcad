@@ -693,3 +693,25 @@ test("repeated fixed constraints retain their ID and fixed values", async t => {
   assert.deepEqual(await sketch.constraints.add("fix", { points: line.points }), original);
   assert.deepEqual(await sketch.state(), reopened);
 });
+
+
+test("fillet preserves rectangle dimensions and constraints through width and radius edits", async t => {
+  const {core,scene}=await startCore(t,"dimensioned-round");
+  const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rect=await s.primitives.add("rectangle",{from:[0,0],to:[20,12]});
+  const width=await s.dimensions.add("length",{line:rect.lines[0]!,value:20,mode:"driving"});
+  const height=await s.dimensions.add("length",{line:rect.lines[1]!,value:12,mode:"driving"});
+  const before=await s.state();
+  await s.modifyCurves(rect.lines,{type:"fillet",radius:2},{preview:true});
+  assert.deepEqual(await s.state(),before);await scene.discardPreview();
+  const result=await s.modifyCurves(rect.lines,{type:"fillet",radius:2});
+  assert.deepEqual(result.removedConstraints,[]);assert.deepEqual(result.removedDimensions,[]);
+  let state=await s.state();
+  for(const c of before.constraints)assert.deepEqual(state.constraints.find(v=>v.id===c.id),c);
+  await s.dimensions.update(width.id,{value:24});
+  for(const d of state.dimensions.filter(d=>d.kind==="radius"))await s.dimensions.update(d.id,{value:3});
+  state=await s.state();
+  near(state.dimensions.find(d=>d.id===height.id)!.computed.value,12);
+  await s.complete();const f=await core.solid.extrude(await s.regions.only(),{length1:1});
+  near((await(await scene.bodies.get(f.newSolids[0]!.id)).properties()).volume.value,24*12-4*(9-9*Math.PI/4),1e-5);
+});

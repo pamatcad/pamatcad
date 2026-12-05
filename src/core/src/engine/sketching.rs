@@ -1048,58 +1048,18 @@ impl super::modeling::ModelingCommand for Operation {
     }
 }
 impl Engine {
-    fn projected_curves(
-        &self,
-        r: &SketchRef,
-        source: &ProjectionSource,
-    ) -> Result<Vec<(i32, Vec<f64>)>> {
-        let scene = self.scene(&r.scene_id)?;
-        let frame = self.sketch(r)?.frame;
-        let (body, kind, index) = match source {
-            ProjectionSource::SketchCurve(curve) => {
-                if curve.scene_id != r.scene_id {
-                    return Err(invalid("Projection source belongs to another scene"));
-                }
-                if curve.sketch_id == r.id {
-                    return Err(invalid("Project a curve from another completed sketch"));
-                }
-                let shape = scene.construction_curve(&mut ConstructionCurve::Sketch { curve: curve.clone() })?;
-                return crate::kernel::sketch::project(&shape, 1, 0, frame);
-            }
-            ProjectionSource::Face(face) => {
-                let (body, slot) = scene.resolve_face(face)?;
-                (body, 0, slot)
-            }
-            ProjectionSource::Edge(edge) => {
-                if edge.scene_id != r.scene_id {
-                    return Err(invalid("Projection source belongs to another scene"));
-                }
-                let body = scene
-                    .bodies
-                    .get(&edge.body_id)
-                    .filter(|b| b.revision.to_string() == edge.revision)
-                    .ok_or_else(|| invalid("Projection edge revision is unavailable"))?;
-                (body, 1, edge.edge_id)
-            }
-            ProjectionSource::Vertex(vertex) => {
-                if vertex.scene_id != r.scene_id {
-                    return Err(invalid("Projection source belongs to another scene"));
-                }
-                let body = scene
-                    .bodies
-                    .get(&vertex.body_id)
-                    .filter(|b| b.revision.to_string() == vertex.revision)
-                    .ok_or_else(|| invalid("Projection vertex revision is unavailable"))?;
-                (body, 2, vertex.vertex_id)
-            }
-        };
-        crate::kernel::sketch::project(&body.shape, kind, index, frame)
+    fn projected_curves(&self, r: &SketchRef, source: &ProjectionSource, faces: &mut Vec<FaceRef>) -> Result<Vec<(i32, Vec<f64>)>> {
+        if matches!(source, ProjectionSource::SketchCurve(curve) if curve.sketch_id == r.id) {
+            return Err(invalid("Project a curve from another completed sketch"));
+        }
+        self.scene(&r.scene_id)?.projection_geometry(source, faces, self.sketch(r)?.frame)
     }
     pub(super) fn project_geometry(&mut self, input: ProjectGeometry) -> Result<SketchProjection> {
         let input = self.scene(&input.sketch.scene_id)?.bind_faces(input)?;
-        let curves = self.projected_curves(&input.sketch, &input.source)?;
+        let mut faces = vec![];
+        let curves = self.projected_curves(&input.sketch, &input.source, &mut faces)?;
         self.update_sketch(&input.sketch, |sketch| {
-            sketch.set_projection(input.id, input.source, curves)
+            sketch.set_projection(input.id, input.source, faces, curves)
         })
     }
     pub(super) fn update_sketch_support(
@@ -1141,8 +1101,8 @@ impl Engine {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        for projection in projections {
-            let curves = self.projected_curves(r, &projection.source);
+        for mut projection in projections {
+            let curves = self.projected_curves(r, &projection.source, &mut projection.faces);
             if matches!(projection.source, ProjectionSource::Face(FaceRef::Named{..})) {
                 if let Err(error) = &curves { return Err(error.clone()); }
             }
@@ -1154,6 +1114,7 @@ impl Engine {
                 sketch.set_projection(
                     Some(projection.id.clone()),
                     projection.source.clone(),
+                    projection.faces.clone(),
                     curves,
                 )
             });

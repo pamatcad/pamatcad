@@ -33,7 +33,7 @@ export async function testFilletEditor(browser) {
       const p=v.camera.position.clone().set(...world).project(v.camera);return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};
     },world);
     const click=async world=>{const p=await point(world);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);await idle();};
-    await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:10});');
+    await run('await scene.parameters.add({name:"gridfinity_rounding",unit:"mm",formula:"2"});const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:10});');
     await page.locator("#toggle-output").click();
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[24,-32,23],target:[5,5,5],span:30,zoom:1});});
     assert.equal(await page.locator('#solid-ribbon [aria-label="Edit"] #fillet').count(),1);
@@ -57,7 +57,15 @@ export async function testFilletEditor(browser) {
     await click([5,5,10]);await ready();
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),4);
     await click([5,5,10]);await ready();assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),4);
+    await page.locator("#fillet-radius").fill("ro");
+    await page.waitForFunction(()=>document.querySelector('#fillet-radius').getAttribute('aria-invalid')==='true'&&document.querySelector('#progress').hidden);
+    assert.match(await page.locator("#fillet-radius-error").textContent(),/Unknown document dimension ro/);
+    assert.equal(await page.locator("#fillet-error").textContent(),"");assert.ok(await page.locator("#apply").isDisabled());
+    await page.getByRole("listbox",{name:"Parameter suggestions"}).getByRole("option").filter({hasText:"gridfinity_rounding"}).click();await ready();
+    assert.equal(await page.locator("#fillet-radius").inputValue(),"gridfinity_rounding");
+    assert.ok(await page.locator("#fillet-radius-error").isHidden());assert.equal(await page.locator("#fillet-error").textContent(),"");
     await page.locator("#fillet-radius").fill("100 mm");await idle();assert.ok(await page.locator("#apply").isDisabled());
+    assert.ok((await page.locator("#fillet-error").textContent()).length>0,"Geometry failures retain the footer message");
     await page.locator("#fillet-radius").fill("2 mm");await ready();
     await page.evaluate(()=>{
       const input=document.querySelector("#fillet-radius");

@@ -51,9 +51,15 @@ Fallbacks compose copy, feature-removal, fillet and Boolean history. Restore the
 
 # Errors
 
+In the editor, show formula validation beside its field without repeating the same message in the tool footer. Keep geometry/operation failures in the footer and Apply disabled until the preview is valid.
+
 `INVALID_PARAMETER`: empty/mixed-scene selection, nonpositive or incompatible radius, stale input edge, unsupported seed edge or impossible fillet. `NOT_FOUND`: missing body. Missing or ambiguous saved edge supports fail with a reference diagnostic. Kernel failures never publish partial shapes.
 
 # Test cases
+
+- Type an incomplete parameter name in Radius: show one inline error, keep completion available and Apply disabled. Selecting the suggested parameter clears the error and restores preview; invalid radii and geometry failures retain their footer messages. Check browser and native desktop.
+
+- Join a rounded rectangular sweep to a plate and fillet the aligned plate corner at the same radius. Remove sub-tolerance strip faces by width, merge coincident cylindrical surfaces, preserve face ancestry and volume, and repeat through replay/save/open. Preserve genuine steps for unequal radii.
 
 - Join a 10 × 10 mm rectangle extruded 10 mm upward to a second rectangle with sketch-level R2 corners extruded 5 mm downward. Fillet the four upper vertical edges at R2: require four continuous cylindrical sides, ten faces total, no edge at the join plane, and volume `15 * (100 - 4 * (4 - pi))`. Preview must leave the source unchanged. Original lower-face and generated-fillet references must resolve to the merged faces, survive radius edits, forced replay and cached/cache-free save/open on native/WASM. At upper R1.5 and R1.999 retain eight separate cylinders and the expected stepped volume.
 - Compare Every edge and Chain on a connected straight/arc selection in Start–end and Variable; require one global profile in Chain and a restart at each edge in Every edge. Keep disjoint selections and sharp corners separate. Restore Chaining on timeline Edit and save/open, preserve legacy reverse settings, and verify viewport editor positions/counts in browser and desktop. Compare Sharp/Smooth geometry and two transition lengths; show why Smooth has no effect for equal radii or disconnected/non-tangent selections.

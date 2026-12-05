@@ -499,12 +499,21 @@ impl Sketch {
                 )?);
             }
         }
+        // Keep the original line framework as construction geometry. Its endpoints
+        // retain overall dimensions and corner constraints while the trimmed lines
+        // follow it through collinearity, tangency and the new radius dimensions.
+        let retained: BTreeSet<String> = if fillet.is_some() {
+            modified.iter().filter_map(|(id, _, _)| id.as_ref())
+                .filter(|id| matches!(self.entities[*id].geometry, SketchGeometry::Line { .. }))
+                .cloned().collect()
+        } else { BTreeSet::new() };
         let mut removed = if operation == 1 {
             BTreeSet::new()
         } else {
             modified
                 .iter()
                 .filter_map(|(id, _, _)| id.clone())
+                .filter(|id| !retained.contains(id))
                 .collect::<BTreeSet<_>>()
         };
         let mut removed_ids = removed.iter().cloned().collect();
@@ -518,7 +527,7 @@ impl Sketch {
         let original_points = self
             .selected_entities(
                 &removed
-                    .iter()
+                    .iter().chain(retained.iter())
                     .map(|id| self.entity_ref(id))
                     .collect::<Vec<_>>(),
             )?
@@ -529,6 +538,15 @@ impl Sketch {
             })
             .map(|id| Ok((id.clone(), self.point_position(&id)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
+        for id in &retained {
+            self.entities.get_mut(id).unwrap().construction = true;
+        }
+        for id in original_points.keys().filter(|_| !retained.is_empty()) {
+            if !self.entities.values().any(|e| !e.construction && match &e.geometry {
+                SketchGeometry::Line { from, to } | SketchGeometry::Arc { from, to, .. } => from == id || to == id,
+                _ => false,
+            }) { self.entities.get_mut(id).unwrap().construction = true; }
+        }
         for id in &removed {
             self.entities.remove(id);
         }
@@ -614,6 +632,13 @@ impl Sketch {
                             envelope,
                         },
                     );
+                }
+            }
+            if let Some(source) = source.filter(|id| retained.contains(id)) {
+                for curve in &geometry.curves {
+                    self.add_constraint(ConstraintKind::Collinear, ConstraintParameters {
+                        points: vec![], curves: vec![self.entity_ref(&source), curve.clone()],
+                    })?;
                 }
             }
             created.extend(geometry.curves);

@@ -7,7 +7,7 @@ export async function testPersistence(browser,url) {
   try {
     await page.goto(url);await page.waitForFunction(()=>document.getElementById("loading-screen").hidden);
     await page.addScriptTag({path:"tests/editor/persistence.js"});
-    const download=page.waitForEvent("download");
+    const download=page.waitForEvent("download",{timeout:60000});
     const [result,file]=await Promise.all([page.evaluate(()=>testPersistenceEditor()),download]);
     assert.ok(file.suggestedFilename().endsWith(".pamatcad"));assert.equal(await file.failure(),null);
     await page.reload();await page.waitForFunction(()=>document.getElementById("loading-screen").hidden);

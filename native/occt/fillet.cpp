@@ -23,6 +23,7 @@
 #include <BRepTools_History.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <ShapeFix_FixSmallFace.hxx>
+#include <ShapeAnalysis_CheckSmallFace.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
@@ -769,9 +770,11 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
         // after construction, carrying both inherited and generated identities.
         bool collapsed = false;
         for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next()) {
-            GProp_GProps area;
-            BRepGProp::SurfaceProperties(face.Current(), area);
-            if (std::abs(area.Mass()) <= Precision::SquareConfusion()) { collapsed = true; break; }
+            ShapeAnalysis_CheckSmallFace analysis;
+            TopoDS_Edge first, second;
+            if (analysis.CheckStripFace(TopoDS::Face(face.Current()), first, second, Precision::Confusion())) {
+                collapsed = true; break;
+            }
         }
         if (collapsed) {
             ShapeFix_FixSmallFace repair;

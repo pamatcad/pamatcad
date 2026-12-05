@@ -16,7 +16,7 @@ async function testSweepEditorControls() {
   const edit=async()=>{window.sweepTestAction="Edit feature";[...document.querySelectorAll(".timeline-feature")].at(-1).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:200,clientY:500}));[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent.trim()==="Edit").click();await ready();};
   const volume=()=>run('return(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;');
   await wait(()=>find("sweep")&&!find("sweep").disabled,"Initialize Sweep");find("menu-new").click();await idle();
-  find("sweep").click();await idle();check(find("apply").disabled,"Missing geometry disables Apply");find("cancel").click();await idle();
+  find("sweep").click();await idle();check(find("apply").disabled,"Missing geometry disables Apply");check(find("sweep-mode").value==="auto","New Sweep defaults to Auto");find("cancel").click();await idle();
   await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[-2,-1],to:[2,1]});await s.complete();const p=await scene.sketches.create(scene.construction.builtin.planes.xz),l=await p.primitives.add("line",{from:[0,0],to:[0,20]});await p.complete();await core.solid.sweep(await s.regions.only(),{curves:[{type:"sketch",curve:l.curves[0]}]},{section:{type:"scale",endPercent:50}});');
   await edit();check(find("end-percent").value==="50","Restore taper percentage");
   for(const mode of ["frenet","fixedFrame","discrete","correctedFrenet"]){await change("sweep-orientation",mode);await ready();}

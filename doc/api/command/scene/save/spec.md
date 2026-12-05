@@ -32,7 +32,7 @@ Storage is provided through a platform-agnostic adapter. Autosave uses the adapt
 
 ## Preview, results and effects
 
-Every archive includes a fitted PNG thumbnail, including empty and sketch-only scenes. Publish archives and their recent metadata only after successful writes. The editor requests autosave after completed features/edits and committed parameter/timeline mutations, serializing writes per document. Failed/cancelled operations and previews do not autosave. A storage failure does not roll back a modeling commit.
+Every archive includes a fitted PNG thumbnail, including empty and sketch-only scenes. Publish archives and their recent metadata only after successful writes. For documents without a saved destination, the editor requests autosave after completed features/edits and committed parameter/timeline mutations, serializing writes per document. After the first successful Save, including subsequent reopening, edits require manual Save and never create recovery copies. Failed/cancelled operations and previews do not autosave. A storage failure does not roll back a modeling commit.
 
 New documents and web uploads use the autosave state until successfully saved to a chosen folder and filename. Retain the saved destination so subsequent Save updates the same file. On a successful save, remove the corresponding recovery archive and listing from disk or IndexedDB; coordinate queued writes so they cannot recreate the removed entry. Cancellation or failure retains recovery data and the previous destination. For a saved source file, Save as... follows the store browser's Preserve original file setting; never delete the source before the destination is successfully written or when source and destination are the same file. Rename changes the file in place and updates its document and recent-entry references.
 
@@ -50,6 +50,8 @@ Report unsupported schema, malformed/truncated archives, invalid source structur
 
 ## Test cases
 
+- Reopen archives containing edge and vertex sketch projections after an engine change and without evaluation caches. Preserve linked projections and a repair-free timeline. Recover legacy references from checksum-validated matching-revision checkpoints; never infer identity from new numeric slots.
+
 - Exercise the shared [face-reference regression cases](../../../../dev/face-references.md), including semantic geometry after reopen/rebuild and restored viewport selection.
 
 - Save/open a parameter-driven scene with multiple extrusions and revolves, constrained sketches, dependent faces and branches. Compare volumes, bounds, topology references, parameters, constraints and solve state before/after matching-version restore and version/fingerprint-mismatch rebuild.
@@ -59,7 +61,7 @@ Report unsupported schema, malformed/truncated archives, invalid source structur
 - Round-trip fixed geometry, construction-axis patterns and text frames; after opening, edit text size and pattern spacing, and verify fixed geometry, generated identities and rebuilt solids.
 - Verify `formatVersion: 1` and required face metadata; reject other format versions and incomplete source metadata without conversion or changes to the live scene.
 - Decode required PNG thumbnails for empty, sketch-only and solid scenes. Verify ZIP members, version/source checks, rebuilding without cached BREP, and corrupt/missing source rejection without partial publication.
-- End-to-end browser and desktop checks exercise the [store-browser](../../../../ui/index.md#store-browser-checks) and [File menu](../../../../ui/top_menu.md#file-menu-checks) requirements, feature and parameter autosave, restart/reload recovery, complete autosave deletion, and saved-destination reuse. Verify successful-save cleanup with pending autosave writes and recovery retention on cancellation/failure.
+- End-to-end browser and desktop checks exercise the [store-browser](../../../../ui/index.md#store-browser-checks) and [File menu](../../../../ui/top_menu.md#file-menu-checks) requirements, feature and parameter autosave, restart/reload recovery, complete autosave deletion, and saved-destination reuse. Verify successful-save cleanup with pending autosave writes, no new recovery after saved-file edits/reopening, retained dirty prompts and manual Save, and recovery retention on cancellation/failure.
 - Check cancelled dialogs, failed writes, preview/failed-operation exclusion, ordered autosaves, stale/repair branches and continued editing after restoration. Run the native/WASM API suites, browser suite and desktop smoke suite.
 
 ## History

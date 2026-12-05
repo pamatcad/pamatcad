@@ -30,7 +30,7 @@ Viewport changes share one render per animation frame. Handles retain their geom
 
 The source sketch is hidden after the extrude operation is complete. No bodies are selected after the extrude operation.
 
-Timeline → right-click → Edit reopens the saved extrusion, including formula bindings and all geometry inputs. The viewport shows its input boundary plus the live replacement preview. Apply replaces the feature and rebuilds subsequent commands atomically; Cancel restores the previous cursor, selection, and visibility. Closing a sketch clears temporary editing visibility before restoring the document's eye states.
+Timeline → right-click → Edit reopens the saved extrusion, including formula bindings and all geometry inputs. The viewport shows its input boundary plus the live replacement preview. Apply replaces the feature and attempts to replay to the previous cursor; downstream failures retain repairable history and show diagnostics; Cancel restores the previous cursor, selection, and visibility. Closing a sketch clears temporary editing visibility before restoring the document's eye states.
 
 # Topology and references
 
