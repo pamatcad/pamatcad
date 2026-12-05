@@ -693,6 +693,16 @@ h2 {
 #tool-panel .extrude-row :is(input, select, textarea) { width: 100%; max-width: none; min-width: 0; height: 32px; font: 400 12px/20px var(--font-family); font-variant-numeric: tabular-nums; }
 #tool-panel .extrude-row textarea { max-width: 100%; }
 #tool-panel .extrude-row select { padding-right: 4px; }
+#fillet-profile-track { position: relative; height: 72px; margin: 14px 8px 8px; border-bottom: 2px solid var(--field-border); touch-action: none; }
+#fillet-profile-curve { position: absolute; inset: 0 0 12px; width: 100%; height: 48px; pointer-events: none; }
+#fillet-profile-curve path { stroke: var(--foreground-strong); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+#fillet-profile-stops { position: absolute; inset: 0; pointer-events: none; }
+#tool-panel .fillet-stop { position: absolute; bottom: -7px; width: 14px; min-width: 14px; height: 14px; padding: 0; border: 1px solid var(--field-border); border-radius: 50%; transform: translateX(-50%); pointer-events: auto; touch-action: none; background: var(--field-background); }
+#tool-panel .fillet-stop[aria-pressed="true"] { background: var(--foreground-strong); border-color: var(--foreground-strong); }
+.fillet-point-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
+#tool-panel .fillet-point-actions button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.fillet-hint { font-size: 12px; line-height: 1.5; color: var(--foreground-muted); }
+#tool-panel :is(#fillet-radius-row, #fillet-end-row, #fillet-transition-row, #fillet-chaining-row, .fillet-point-row)[hidden] { display: none; }
 .extrude-selection { margin-top: 8px; }
 .extrude-label { display: block; margin-bottom: 4px; font-size: 12px; }
 .extrude-pick-group { display: flex; min-width: 0; }
@@ -709,8 +719,8 @@ h2 {
 .extrude-sides button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); font-weight: 500; }
 #tool-panel #side2 { margin-top: 12px; border-top: 1px solid var(--border); }
 #tool-panel .extrude-reverse { justify-content: flex-start; margin: 12px 0 0; font-size: 12px; }
-#tool-panel :is(#extrude-error, #revolve-error) { margin: 0; }
-#tool-panel :is(#extrude-error, #revolve-error):empty { display: none; }
+#tool-panel :is(#extrude-error, #revolve-error, #sweep-error) { margin: 0; }
+#tool-panel :is(#extrude-error, #revolve-error, #sweep-error):empty { display: none; }
 #tool-panel p,
 dialog p {
   color: var(--foreground-muted);
@@ -1200,3 +1210,7 @@ main { position: relative; }
 #pattern-result { display: block; font-size: 12px; }
 #sketch-pattern-actions { display: grid; grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 #tool-panel > .actions:has(> #sketch-pattern-actions:not([hidden])) > button { display: none; }
+
+#tool-panel .sweep-station { display: grid; gap: 8px; margin: 8px 0; }
+#tool-panel .sweep-remove-section { justify-self: end; }
+#sweep-compatibility:empty { display: none; }

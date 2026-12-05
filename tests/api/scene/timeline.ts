@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { rectangle, near } from "../../support/extrude.js";
+import { unzipSync, zipSync } from "fflate";
 
 test("timeline restores checkpoints two operations apart without evaluating and keeps the head", async t => {
   const {core, scene} = await startCore(t, "timeline-checkpoints");
@@ -25,8 +26,7 @@ test("timeline restores checkpoints two operations apart without evaluating and 
     assert.deepEqual(await scene.timeline.list(), entries);
   }
   assert.deepEqual(await body.faces.all(), originalFaces);
-  await assert.rejects(core.solid.extrude(profile, {length1: 1}), /timeline end/);
-  await assert.rejects(scene.sketches.create(scene.construction.builtin.planes.xy), /timeline end/);
+  assert.equal((await scene.timeline.status()).canCreate,true);
   await scene.timeline.seek(0);
   assert.deepEqual(await scene.bodies.all(), []);
   await assert.rejects(scene.sketches.get(profile.sketchId), /not found/i);
@@ -259,8 +259,8 @@ test("sketch editing rolls back geometry and keeps annotations and failed rebuil
   await assert.rejects(sketch.projections.add({type:"face",reference:face}), /No matching face/);
   await assert.rejects(scene.timeline.seek(0), /Finish or cancel/);
   await assert.rejects(sketch.edit(), /Finish or cancel/);
-  await assert.rejects(scene.sketches.create(scene.construction.builtin.planes.xy), /timeline end/);
-  await assert.rejects(core.solid.extrude(profile,{length1:2}), /timeline end/);
+  await assert.rejects(scene.sketches.create(scene.construction.builtin.planes.xy), /active sketch/);
+  await assert.rejects(core.solid.extrude(profile,{length1:2}), /active sketch/);
   await assert.rejects(core.solid.extrude(profile,{length1:2},{editFeature:feature.id}), /Finish or cancel/);
   await sketch.dimensions.update(dimension.id,{annotation:{position:[5,-8]}});
   await sketch.modifyCurves([], {type:"offsetAnnotation",id:offset.id,side:0,position:[25,8]});
@@ -530,4 +530,123 @@ test("forward parameter inputs cannot silently reuse an old value",async t=>{
   await assert.rejects(a.complete(),/needs.*before/);
   assert.equal((await a.state()).sketch.completed,false);
   await a.cancel();near((await a.dimensions.get(width.id)).computed.value,10);
+});
+
+test("timeline inserts solid operations at the displayed boundary and retains the unevaluated suffix",async t=>{
+  const {core,scene}=await startCore(t,"Timeline insertion");
+  const {profile}=await rectangle(scene),base=await core.solid.extrude(profile,{length1:10}),ref=base.newSolids[0]!;
+  const body=await scene.bodies.get(ref.id),tail=await core.solid.extrude(profile,{mode:"cut",length1:4});
+  const original=await scene.timeline.list();await scene.timeline.seek(2);
+  near((await body.properties()).volume.value,1000);
+  const proxy=await scene.getProxyFor(ref),edge=proxy.edges[0]!.edge;
+  await core.solid.fillet([edge],{radius:1},{preview:true});
+  near((await body.properties()).volume.value,1000);assert.deepEqual(await scene.timeline.list(),original);
+  await scene.discardPreview();
+  await assert.rejects(core.solid.fillet([edge],{radius:100}));assert.deepEqual(await scene.timeline.list(),original);
+  const evaluations=(await scene.cache.breakdown()).modelingEvaluations;
+  const fillet=await core.solid.fillet([edge],{radius:1});
+  let status=await scene.timeline.status();assert.equal(status.cursor,3);assert.equal(status.head,4);assert.equal(status.canCreate,true);
+  assert.deepEqual((await scene.timeline.list()).map(e=>e.id),[...original.slice(0,2).map(e=>e.id),fillet.id,tail.id]);
+  near((await body.properties()).volume.value,1000-10*(1-Math.PI/4));
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations+1);
+  const cut=await core.solid.extrude(profile,{mode:"cut",length1:1});
+  status=await scene.timeline.status();assert.equal(status.cursor,4);assert.equal(status.head,5);assert.equal(status.canCreate,true);
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations+2);
+  assert.deepEqual((await scene.timeline.list()).slice(-2).map(e=>e.id),[cut.id,tail.id]);
+  const saved=await scene.save();
+  for(const cached of [true,false]){
+    const files=unzipSync(Buffer.from(saved.file.base64,"base64"));if(!cached)delete files["scene.json"];
+    const opened=await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+    const restored=await opened.scene.timeline.status();assert.equal(restored.cursor,4);assert.equal(restored.head,5);assert.equal(restored.canCreate,true);
+    await opened.scene.timeline.seek(5);
+    near((await(await opened.scene.bodies.get(ref.id)).properties()).volume.value,600-6*(1-Math.PI/4),1e-5);
+    assert.deepEqual((await opened.scene.timeline.list()).map(e=>e.id),(await scene.timeline.list()).map(e=>e.id));
+  }
+});
+
+test("timeline inserts and cancels new sketches without exposing later geometry",async t=>{
+  const {core,scene}=await startCore(t,"Sketch insertion");
+  const {profile}=await rectangle(scene),base=await core.solid.extrude(profile,{length1:10});
+  const original=await scene.timeline.list();await scene.timeline.seek(0);
+  const cancelled=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  assert.equal((await scene.timeline.status()).canCreate,false);
+  await cancelled.primitives.add("circle",{center:[30,30],diameter:2});
+  await assert.rejects(core.solid.extrude(profile,{length1:1}),/active sketch/);
+  await cancelled.cancel();assert.equal((await scene.timeline.status()).canCreate,true);
+  assert.equal((await scene.timeline.status()).cursor,0);assert.deepEqual(await scene.timeline.list(),original);
+  await assert.rejects(core.solid.extrude(profile,{length1:1}));
+  const inserted=await rectangle(scene,[20,0],[30,10]);
+  assert.equal((await scene.timeline.status()).cursor,1);assert.equal((await scene.timeline.status()).canCreate,true);
+  assert.deepEqual(await scene.bodies.all(),[]);
+  const newBody=await core.solid.extrude(inserted.profile,{length1:5});
+  assert.equal((await scene.timeline.status()).cursor,2);assert.equal((await scene.timeline.status()).head,4);
+  assert.deepEqual(await scene.bodies.all(),newBody.newSolids);
+  await scene.timeline.seek(4);
+  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,1000);
+  near((await(await scene.bodies.get(newBody.newSolids[0]!.id)).properties()).volume.value,500);
+});
+
+test("timeline insertion preserves valid work when a later feature fails",async t=>{
+  const {core,scene}=await startCore(t,"Insertion before failure");
+  const {profile}=await rectangle(scene),base=await core.solid.extrude(profile,{length1:10}),ref=base.newSolids[0]!;
+  const proxy=await scene.getProxyFor(ref),fillet=await core.solid.fillet([proxy.edges[0]!.edge],{radius:1});
+  await scene.timeline.seek(2);
+  const cut=await core.solid.extrude(profile,{mode:"cut",length1:20});
+  assert.deepEqual(await scene.bodies.all(),[]);
+  await assert.rejects(scene.timeline.seek(4));
+  assert.equal((await scene.timeline.status()).cursor,3);assert.equal((await scene.timeline.status()).canCreate,true);
+  assert.deepEqual((await scene.timeline.list()).slice(-2).map(e=>e.id),[cut.id,fillet.id]);
+  const plane=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:2});assert.ok("id" in plane);
+  assert.equal((await scene.timeline.status()).cursor,4);assert.equal((await scene.timeline.list()).at(-2)!.id,plane.id);
+});
+
+test("timeline insertion updates shared prefixes and leaves branch-local continuations separate",async t=>{
+  const {core,scene}=await startCore(t,"Shared insertion");
+  const {profile}=await rectangle(scene),base=await core.solid.extrude(profile,{length1:10});
+  await core.solid.extrude(profile,{mode:"cut",length1:2});
+  const early=await scene.timeline.branches.create({after:null,name:"Early fork"});
+  const earlyPath=await scene.timeline.list();await scene.timeline.branches.activate("main");
+  const child=await scene.timeline.branches.create({after:base.id,name:"Child"});
+  const datum={type:"offsetPlane" as const,support:scene.construction.builtin.planes.xy,offset:1};
+  await scene.construction.create(datum);
+  await scene.timeline.seek(1);
+  const shared=await scene.construction.create(datum);assert.ok("id" in shared);
+  let status=await scene.timeline.status();assert.equal(status.cursor,2);assert.equal(status.canCreate,true);
+  for(const id of ["main",child.id])assert.equal(status.branches.find(b=>b.id===id)!.entries[1]!.id,shared.id);
+  assert.deepEqual(status.branches.find(b=>b.id===early.id)!.entries,earlyPath);
+  const marker=(await scene.timeline.list()).findIndex(e=>e.id===child.id);
+  await scene.timeline.seek(marker);
+  const atFork=await scene.construction.create({...datum,offset:2});assert.ok("id" in atFork);
+  status=await scene.timeline.status();assert.equal(status.branches.find(b=>b.id===child.id)!.fork,atFork.id);
+  const nextMarker=(await scene.timeline.list()).findIndex(e=>e.id===child.id);
+  await scene.timeline.seek(nextMarker+1);
+  const local=await scene.construction.create({...datum,offset:3});assert.ok("id" in local);
+  status=await scene.timeline.status();assert.ok(!status.branches.find(b=>b.id==="main")!.entries.some(e=>e.id===local.id));
+  await scene.timeline.branches.activate("main");
+  near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,800);
+  const opened=await core.scene.open((await scene.save()).file.base64);
+  await opened.scene.timeline.branches.activate(child.id);
+  assert.ok((await opened.scene.timeline.list()).some(e=>e.id===local.id));
+});
+
+test("timeline inserts a revolve and rejects forward sketch formulas atomically",async t=>{
+  const {core,scene}=await startCore(t,"Revolve insertion");
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy,{name:"later"});
+  const rectangle=await sketch.primitives.add("rectangle",{from:[2,0],to:[5,10]});
+  await sketch.dimensions.add("length",{line:rectangle.lines[0]!,name:"width",value:3,mode:"driving"});
+  await sketch.complete();
+  const tail=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:2});assert.ok("id" in tail);
+  await scene.timeline.seek(1);
+  const revolve=await core.solid.revolve(await sketch.regions.only(),{type:"global",axis:"y"});
+  assert.equal((await scene.timeline.status()).cursor,2);assert.equal((await scene.timeline.list()).at(-1)!.id,tail.id);
+  near((await(await scene.bodies.get(revolve.newSolids[0]!.id)).properties()).volume.value,210*Math.PI);
+  await scene.timeline.seek(0);
+  const original=await scene.timeline.list(),working=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const line=await working.primitives.add("line",{from:[0,0],to:[3,0]});
+  await working.dimensions.add("length",{line:line.curves[0]!,value:"sketches[later]dimension[width]",mode:"driving"});
+  await assert.rejects(working.complete(),/needs.*before/);
+  assert.deepEqual(await scene.timeline.list(),original);assert.equal((await scene.timeline.status()).cursor,0);
+  await working.cancel();assert.equal((await scene.timeline.status()).canCreate,true);
+  await scene.timeline.seek(3);
+  near((await(await scene.bodies.get(revolve.newSolids[0]!.id)).properties()).volume.value,210*Math.PI);
 });

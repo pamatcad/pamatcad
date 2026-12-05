@@ -7,6 +7,85 @@ import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatca
 import { startCore } from "../../support/core.js";
 import { near, rectangle } from "../../support/extrude.js";
 
+test("sketch curve projections follow source edits, preserve references and replay saved solids", async t => {
+  const {core,scene}=await startCore(t,"project-sketch-curves");
+  const source=await scene.sketches.create(scene.construction.builtin.planes.xy,{name:"source"});
+  const circle=await source.primitives.add("circle",{center:[7,4],diameter:10});
+  const diameter=await source.dimensions.add("diameter",{curve:circle.curves[0]!,name:"diameter",value:10,mode:"driving"});
+  const line=await source.primitives.add("line",{from:[0,-10],to:[20,-10],construction:true});
+  await source.complete();
+  const target=await scene.sketches.create(scene.construction.builtin.planes.xy,{name:"target"});
+  const rim=await target.projections.add({type:"sketchCurve",reference:circle.curves[0]!});
+  const segment=await target.projections.add({type:"sketchCurve",reference:line.curves[0]!});
+  let state=await target.state();
+  const projectedCircle=state.entities.find(e=>e.projected&&e.geometry.type==="circle")!;
+  const projectedLine=state.entities.find(e=>e.projected&&e.geometry.type==="line")!;
+  assert.equal(projectedCircle.geometry.type,"circle");assert.equal(projectedLine.geometry.type,"line");
+  if(projectedLine.geometry.type==="line") {
+    const {from,to}=projectedLine.geometry;
+    assert.deepEqual(state.entities.find(e=>e.reference.id===from)?.geometry,{type:"point",position:[0,-10]});
+    assert.deepEqual(state.entities.find(e=>e.reference.id===to)?.geometry,{type:"point",position:[20,-10]});
+  }
+  const radius=await target.dimensions.add("radius",{curve:projectedCircle.reference,name:"radius",mode:"driven"});
+  const before=await target.state();
+  await assert.rejects(target.drag(projectedLine.reference,{position:[5,5]}),/read-only/);
+  assert.deepEqual(await target.state(),before);
+  await target.complete();
+  assert.ok((await scene.dependencies()).edges.some(e=>e.source===source.id&&e.target===target.id&&e.role==="projection"));
+  const solid=await core.solid.extrude(await target.regions.only(),{length1:3,mode:"newBody"});
+  const body=await scene.bodies.get(solid.newSolids[0]!.id);
+  near((await body.properties()).volume.value,75*Math.PI);
+  await source.edit();
+  const beforeCycle=await source.state();
+  await assert.rejects(source.dimensions.update(diameter.id,{value:"sketches[target]dimension[radius]"}),/cycle/);
+  assert.deepEqual(await source.state(),beforeCycle);
+  await source.dimensions.update(diameter.id,{value:14});await source.complete();
+  await scene.timeline.seek((await scene.timeline.status()).head);
+  state=await target.state();
+  assert.deepEqual(state.projections.map(p=>p.entities),[rim.entities,segment.entities]);
+  assert.ok(state.projections.every(p=>p.warning===null));
+  near(state.dimensions.find(d=>d.id===radius.id)!.computed.value,7);
+  near((await body.properties()).volume.value,147*Math.PI);
+  const opened=await core.scene.open((await scene.save()).file.base64),restored=opened.scene;
+  const restoredSketch=await restored.sketches.get(target.id);
+  const expected=JSON.parse(JSON.stringify(state,(key,value)=>key==="sceneId"&&value===scene.id?restored.id:value));
+  for(let i=0;i<2;i++) {
+    await restored.timeline.replay({branch:(await restored.timeline.status()).branch,after:null});
+    near((await (await restored.bodies.get(body.id)).properties()).volume.value,147*Math.PI);
+    const current=await restoredSketch.state();
+    assert.deepEqual(current.entities,expected.entities);assert.deepEqual(current.projections,expected.projections);
+  }
+  await restored.close();
+});
+
+test("sketch projection validates references, projects rotated planes and repairs missing curves", async t => {
+  const {core,scene}=await startCore(t,"project-sketch-validation");
+  const source=await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const line=await source.primitives.add("line",{from:[1,2],to:[9,6]});
+  const replacement=await source.primitives.add("line",{from:[2,3],to:[12,7]});
+  await source.complete();
+  const target=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const own=await target.primitives.add("line",{from:[1,1],to:[2,1]});
+  const other=await core.scene.create("other");
+  const before=await target.state();
+  for(const reference of [own.curves[0]!,{...line.curves[0]!,sceneId:other.id},{...line.curves[0]!,id:"missing"}]) {
+    await assert.rejects(target.projections.add({type:"sketchCurve",reference}));
+    assert.deepEqual(await target.state(),before);
+  }
+  const projection=await target.projections.add({type:"sketchCurve",reference:line.curves[0]!});
+  const points=(await target.state()).entities.filter(e=>e.projected&&e.geometry.type==="point").map(e=>e.geometry);
+  assert.deepEqual(points,[{type:"point",position:[1,0]},{type:"point",position:[9,0]}]);
+  await target.complete();
+  await source.edit();await source.remove(line.curves.map(c=>c.id));await source.complete();
+  await scene.timeline.seek((await scene.timeline.status()).head);
+  assert.match((await target.state()).projections[0]!.warning!,/cached projection/i);
+  await target.edit();await target.projections.update(projection.id,{type:"sketchCurve",reference:replacement.curves[0]!});
+  assert.equal((await target.state()).projections[0]!.warning,null);
+  assert.deepEqual((await target.state()).projections[0]!.entities,projection.entities);
+  await target.complete();
+  await other.close();
+});
+
 test("circular projections retain centers, tangent constraints and radius dimensions through source edits", async t => {
   const {core,scene}=await startCore(t,"project-circle");
   const source=await scene.sketches.create(scene.construction.builtin.planes.xy);

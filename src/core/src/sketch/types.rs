@@ -381,6 +381,7 @@ pub enum ProjectionSource {
     Face(FaceRef),
     Edge(EdgeRef),
     Vertex(VertexRef),
+    SketchCurve(LineRef),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

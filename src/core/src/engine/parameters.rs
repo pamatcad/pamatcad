@@ -182,7 +182,29 @@ fn rewrite_operation(
         return;
     }
     if let Operation::Fillet { parameters, .. } = operation {
-        rewrite_formula(&mut parameters.radius,None,old,next);
+        use crate::protocol::{FilletRadiusType, FilletConnection};
+        match parameters.radius_type {
+            FilletRadiusType::Constant | FilletRadiusType::StartEnd => {
+                rewrite_formula(&mut parameters.radius,None,old,next);
+                if parameters.radius_type == FilletRadiusType::StartEnd {
+                    if let Some(radius) = &mut parameters.end_radius { rewrite_formula(radius,None,old,next); }
+                }
+            },
+            FilletRadiusType::PerEdge => {
+                for radius in &mut parameters.edge_radii { rewrite_formula(radius,None,old,next); }
+                if let FilletConnection::Smooth { transition_size } = &mut parameters.connection { rewrite_formula(transition_size,None,old,next); }
+            },
+            FilletRadiusType::Variable => for point in &mut parameters.control_points { rewrite_formula(&mut point.radius,None,old,next); },
+        }
+        return;
+    }
+    if let Operation::Sweep { parameters, .. } = operation {
+        rewrite_formula(&mut parameters.placement.rotation, None, old, next);
+        match &mut parameters.section {
+            SweepSection::Scale { end_percent } => rewrite_formula(end_percent, None, old, next),
+            SweepSection::Sections { sections } => for station in sections { rewrite_formula(&mut station.percentage, None, old, next); },
+            SweepSection::Constant => {},
+        }
         return;
     }
     if let Operation::Revolve { parameters, .. } = operation {
@@ -507,7 +529,7 @@ impl Engine {
         }
         let (mut rebuilt, report) = self
             .evaluate_timeline(id, &active, &definitions, before_cursor.unwrap_or(definitions.timeline.len()), None)
-            .map_err(|(error, _)| error)?;
+            .map_err(|(error, _, _)| error)?;
         rebuilt.next_id = rebuilt.next_id.max(next_id);
         // Prepare the complete working edit and return cursor before publishing anything.
         let mut edit_view = None;

@@ -56,6 +56,7 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 
 # Test cases
 
+- Edit a revolve of rectangle (2,0)–(5,10) about Y using two-sided formulas `turn` / `turn * 2`, and repeat with both formulas negated. After Apply, change `turn` from 30° to 20°: retain both parameter dependency edges and update volume from 52.5π to 35π. Recalculate and repeated replay must retain 35π.
 - Exercise the shared [face-reference regression cases](../../../../dev/face-references.md), including semantic geometry after reopen/rebuild and restored viewport selection.
 
 - Revolve an XY rectangle (0,0)–(5,10) about Y: cylinder volume 250π, no full-turn caps. Rectangle (2,0)–(5,10): hollow cylinder volume 210π. Circle centered (5,0), radius 2 about Y: torus volume 40π². Repeat using the public command stream and compare volumes, effects, and references.

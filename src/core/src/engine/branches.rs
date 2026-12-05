@@ -147,7 +147,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();
@@ -458,7 +458,7 @@ impl Engine {
                 self.publish_branch_result(id, branch, &definitions, &mut rebuilt, &report);
                 Ok(report)
             }
-            Err((error, report)) => {
+            Err((error, report, _)) => {
                 let info = &mut self
                     .timelines
                     .get_mut(id)
@@ -882,7 +882,7 @@ impl Engine {
                     self.next_revision = rebuilt.next_revision;
                     prepared.push((branch.clone(), definitions, rebuilt, report));
                 }
-                Err((error, _)) => {
+                Err((error, _, _)) => {
                     (self.next_id, self.next_revision) = counters;
                     return Err(error);
                 }
@@ -947,7 +947,7 @@ impl Engine {
         self.suppress_timeline_log = true;
         let result = self.evaluate_timeline(id, &branch, &definitions, after, None);
         self.suppress_timeline_log = suppressed;
-        let (mut rebuilt, _) = result.map_err(|(error, _)| error)?;
+        let (mut rebuilt, _) = result.map_err(|(error, _, _)| error)?;
         self.modeling_evaluations += rebuilt.modeling_evaluations;
         let mut scene = rebuilt.scenes.remove(id).unwrap();
         scene

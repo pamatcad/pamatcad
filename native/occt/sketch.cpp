@@ -296,7 +296,15 @@ extern "C" int pamat_sketch_project(const PamatShape* body,int kind,size_t index
         for(const auto& shape:edges){
             double first,last;Handle(Geom_Curve) source=BRep_Tool::Curve(TopoDS::Edge(shape),first,last);
             if(source.IsNull())continue;
-            Handle(Geom_Curve) projected=GeomProjLib::ProjectOnPlane(source,plane,axes.Direction(),true);
+            // Project finite line endpoints directly: preserving a foreshortened
+            // line's parameterization otherwise converts its infinite carrier to a spline.
+            if(GeomAdaptor_Curve(source,first,last).GetType()==GeomAbs_Line){
+                const auto a=source->Value(first).Transformed(local),b=source->Value(last).Transformed(local);
+                const double data[]={a.X(),a.Y(),b.X(),b.Y()};
+                if(std::hypot(a.X()-b.X(),a.Y()-b.Y())<1e-7)sink(context,0,data,2);else sink(context,1,data,4);
+                continue;
+            }
+            Handle(Geom_Curve) projected=GeomProjLib::ProjectOnPlane(new Geom_TrimmedCurve(source,first,last),plane,axes.Direction(),true);
             if(projected.IsNull()){
                 const auto a=source->Value(first).Transformed(local),b=source->Value(last).Transformed(local);
                 if(std::hypot(a.X()-b.X(),a.Y()-b.Y())>1e-7)throw std::runtime_error("Could not project edge");
@@ -327,8 +335,7 @@ extern "C" int pamat_sketch_curve_proxy(const double* frame,const PamatSketchCur
 
 // The curve encoding already supplies exact conics and rational/fit splines.
 // Work in sketch coordinates so the returned poses are independent of support plane.
-void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
-    const double* distances,size_t samples,double* poses,double* length,bool* closed) {
+std::vector<std::pair<size_t,bool>> order_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool* closed,double* length) {
         const size_t count=edges.size();
         if(edges.empty())throw std::invalid_argument("Select a connected path");
         constexpr double tolerance=1e-7;
@@ -375,6 +382,14 @@ void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent
             for(auto& segment:ordered)segment.second=!segment.second;
         }
         *length=0;for(double size:lengths)*length+=size;
+        return ordered;
+}
+void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
+    const double* distances,size_t samples,double* poses,double* length,bool* closed) {
+        const auto ordered=order_path(edges,reverse,closed,length);
+        std::vector<double> lengths;
+        for(const auto& edge:edges){BRepAdaptor_Curve curve(edge);lengths.push_back(GCPnts_AbscissaPoint::Length(curve,1e-7));}
+        constexpr double tolerance=1e-7;
         for(size_t i=0;i<samples;++i) {
             if(!std::isfinite(distances[i])||distances[i]<0||distances[i]>*length+tolerance)
                 throw std::invalid_argument("Pattern distance exceeds the path length");

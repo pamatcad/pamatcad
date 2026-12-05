@@ -8,6 +8,28 @@ import { startCore } from "../../../support/core.js";
 import { rectangle, circle, near, volume } from "../../../support/extrude.js";
 const y:RevolveAxis={type:"global",axis:"y"};
 
+test("edited revolve formulas retain dependencies and invalidate cached geometry",async t=>{
+  for(const signed of [false,true]){
+    const {core,scene}=await startCore(t,"edited revolve bindings");
+    const turn=await scene.parameters.add({name:"turn",unit:"deg",formula:"30"});
+    const {profile}=await rectangle(scene,[2,0],[5,10]);
+    const extent={type:"partial" as const,sides:"twoSides" as const,angle1:"turn",angle2:"turn * 2"};
+    const feature: import("@pamatcad/sdk").RevolveFeature=await core.solid.revolve(profile,y,{extent});
+    await core.solid.revolve(profile,y,{extent:{...extent,angle1:signed?"-(turn)":"turn",angle2:signed?"-(turn * 2)":"turn * 2"}},{editFeature:feature.id});
+    const body=await scene.bodies.get(feature.newSolids[0]!.id);
+    near(await volume(body),52.5*Math.PI);
+    const edges=(await scene.dependencies()).edges.filter(e=>e.source===turn.id&&e.target===feature.id);
+    assert.deepEqual(edges.map(e=>e.inputPath).sort(),["parameters.extent.angle1","parameters.extent.angle2"]);
+    await scene.parameters.update(turn.id,{formula:"20"});
+    near(await volume(body),35*Math.PI);
+    await scene.timeline.recompute({scope:"active"});near(await volume(body),35*Math.PI);
+    for(let i=0;i<2;i++){
+      await scene.timeline.replay({branch:(await scene.timeline.status()).branch,after:null});
+      near(await volume(body),35*Math.PI);
+    }
+  }
+});
+
 test("revolve Auto modes, explicit targets and Boolean effects preserve body identities",async t=>{
   const {core,scene}=await startCore(t,"revolve modes");const {profile}=await rectangle(scene,[0,0],[5,10]);
   const base=await core.solid.revolve(profile,y,{mode:"auto"});assert.equal(base.operation.resolvedMode,"newBody");

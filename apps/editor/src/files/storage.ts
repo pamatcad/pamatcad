@@ -7,22 +7,46 @@ export type RecentDocument = {
   modifiedAt: number;
   openedAt: number;
   thumbnail: string;
+  parent?: string;
 };
 export type StoredDocument = { entry: RecentDocument; base64: string };
 export type SaveDocument = { archive: SavedArchive; recoveryId?: string; destination?: string };
+export type StorageFolder = { id: string; name: string; parent: string | null };
+export type StorageDirectory = StorageFolder & { folders: StorageFolder[]; files: RecentDocument[] };
+export type BrowseOptions = { showHidden?: boolean };
 
-/** Runtime-owned destinations. Save without a destination selects managed recovery storage. */
+// Add formats here as their readers become available; unknown files remain browsable.
+export const documentFormats = [{ id: "pamatcad", extensions: ["pamatcad"] }] as const;
+export function documentFormat(entry: RecentDocument) {
+  if (!entry.id.startsWith("file:")) return documentFormats[0];
+  const extension = entry.id.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase();
+  return documentFormats.find(format => format.extensions.some(value => value === extension));
+}
+
+/** Runtime-owned destinations; archives retain the shared public format. */
 export interface DocumentStorage {
-  chooseSave(name: string): Promise<string | null>;
   chooseOpen(): Promise<StoredDocument | null>;
   write(save: SaveDocument): Promise<RecentDocument>;
   read(id: string): Promise<StoredDocument>;
   remember(entry: RecentDocument): Promise<void>;
   list(): Promise<RecentDocument[]>;
-  remove(entry: RecentDocument): Promise<void>;
+  forget(id: string): Promise<void>;
+  delete(id: string, folder?: boolean, preserve?: string): Promise<void>;
+  browse(id?: string, options?: BrowseOptions): Promise<StorageDirectory>;
+  createFolder(parent: string, name: string): Promise<void>;
+  renameFolder(id: string, name: string): Promise<StorageFolder>;
+  thumbnail?(id: string): Promise<string>;
+  destination(parent: string, name: string): Promise<{id:string;exists:boolean}>;
+  rename(id: string, name: string): Promise<RecentDocument>;
+  download(entry: RecentDocument): Promise<void>;
 }
 
-/** Platform selection lives only at the composition boundary. */
+export function documentName(name: string, stripExtension = true): string {
+  const value = stripExtension ? name.trim().replace(/\.pamatcad$/i, "") : name.trim();
+  if (!value || value === "." || value === ".." || /[\\/\x00-\x1f<>:"|?*]/.test(value) || /[. ]$/.test(value)) throw new Error("Enter a valid filename.");
+  return value;
+}
+
 export async function createDocumentStorage(): Promise<DocumentStorage> {
   return import.meta.env.MODE === "desktop"
     ? new (await import("./native-storage")).NativeDocumentStorage()

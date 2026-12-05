@@ -21,7 +21,7 @@ pub(super) fn fingerprint(value: &Value) -> String {
                                 | "warning"
                                 | "frame"
                                 | "completed"
-                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis" | "resolved" | "guide"
+                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis" | "resolved" | "guide" | "chains"
                         )
                     })
                     .map(|(k, v)| (k.clone(), clean(v)))
@@ -183,6 +183,9 @@ impl Engine {
                     for projection in sketch.projections.values() {
                         let path = format!("projections.{}.source", projection.id);
                         match &projection.source {
+                            ProjectionSource::SketchCurve(reference) => edge(
+                                &mut graph, &reference.sketch_id, id, "projection", &path, &reference.id,
+                            ),
                             ProjectionSource::Face(reference) => {
                                 face_input(&mut graph, reference, id, "projection", &path, &writers, &scene.face_topology, input_faces)
                             }
@@ -280,18 +283,35 @@ impl Engine {
                         body_input(&mut graph,&selected.edge.body_id,id,"edge","inputs.edges",&writers);
                         for face in &selected.faces { face_input(&mut graph,face,id,"edge","inputs.edges.faces",&writers,&scene.face_topology,input_faces); }
                     }
-                    formula_inputs(&mut graph,&parameters.radius,id,"parameters.radius");
+                    match parameters.radius_type {
+                        FilletRadiusType::Constant | FilletRadiusType::StartEnd => {
+                            formula_inputs(&mut graph,&parameters.radius,id,"parameters.radius");
+                            if parameters.radius_type == FilletRadiusType::StartEnd {
+                                if let Some(radius) = &parameters.end_radius { formula_inputs(&mut graph,radius,id,"parameters.endRadius"); }
+                            }
+                        },
+                        FilletRadiusType::PerEdge => {
+                            for (i, radius) in parameters.edge_radii.iter().enumerate() { formula_inputs(&mut graph,radius,id,&format!("parameters.edgeRadii[{i}]")); }
+                            if let FilletConnection::Smooth { transition_size } = &parameters.connection { formula_inputs(&mut graph,transition_size,id,"parameters.connection.transitionSize"); }
+                        },
+                        FilletRadiusType::Variable => for (i, point) in parameters.control_points.iter().enumerate() { formula_inputs(&mut graph,&point.radius,id,&format!("parameters.controlPoints[{i}].radius")); },
+                    }
                     for body in &feature.affected_solids {
                         if let Some(previous)=writers.get(&body.id) { edge(&mut graph,previous,id,"bodyVersion","effects",&body.id); }
                         writers.insert(body.id.clone(),id.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } => {
                     let stored = &scene.features[id];
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
                         Operation::Construction{..} | Operation::Fillet{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
+                        Operation::Sweep {inputs,parameters,..} => {
+                            construction_inputs(&mut graph, &serde_json::to_value(&inputs.path).unwrap(), id, "inputs.path", &writers, &scene.face_topology, input_faces);
+                            construction_inputs(&mut graph, &serde_json::to_value(parameters).unwrap(), id, "parameters", &writers, &scene.face_topology, input_faces);
+                            (inputs.profile.clone(), &inputs.targets, parameters.mode, false)
+                        },
                         Operation::Revolve {inputs,parameters,..} => {
                             let regions = match &inputs.profile {
                                 RevolveProfiles::Sketch(r) => scene.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
@@ -326,7 +346,7 @@ impl Engine {
                     };
                     graph.nodes.push(DependencyNode {
                         id: id.clone(),
-                        kind: if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
+                        kind: if matches!(feature.operation,Operation::Sweep{..}) {"sweep"} else if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
                         label: id.clone(),
                         feature: Some(id.clone()),
                         definition_version: fingerprint(
@@ -464,10 +484,10 @@ impl Engine {
                             "all bodies at input boundary",
                         );
                     }
-                    for body in stored
-                        .faces_by_body
-                        .keys()
-                        .chain(feature.removed_solids.iter().map(|b| &b.id))
+                    // Output identities survive source-only archive loading;
+                    // evaluated face-slot maps do not exist until rebuilding.
+                    let outputs = feature.new_solids.iter().chain(&feature.affected_solids).map(|b| &b.id);
+                    for body in outputs.clone().chain(feature.removed_solids.iter().map(|b| &b.id))
                     {
                         if let Some(previous) = writers.get(body) {
                             edge(&mut graph, previous, id, "bodyVersion", "effects", body);
@@ -476,7 +496,7 @@ impl Engine {
                     for removed in &feature.removed_solids {
                         writers.remove(&removed.id);
                     }
-                    for body in stored.faces_by_body.keys() {
+                    for body in outputs {
                         writers.insert(body.clone(), id.clone());
                     }
                 }
@@ -563,7 +583,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
             serde_json::to_value(&scene.features[id].data.operation).unwrap()
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -595,7 +615,7 @@ pub(super) fn evaluation_key(
             },
             "construction" if construction.axes.iter().any(|a|a.reference.id==edge.reference) => serde_json::to_value(&construction.axes.iter().find(|a|a.reference.id==edge.reference).unwrap().geometry).unwrap(),
             "construction" if construction.points.iter().any(|p|p.reference.id==edge.reference) => serde_json::to_value(construction.points.iter().find(|p|p.reference.id==edge.reference).unwrap().position).unwrap(),
-            "profile" | "axis" | "construction" if sketches.contains_key(&edge.source) => {
+            "profile" | "axis" | "construction" | "projection" if sketches.contains_key(&edge.source) => {
                 Value::String(sketches[&edge.source].revision.to_string())
             }
             _ => bodies

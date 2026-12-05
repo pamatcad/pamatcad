@@ -4,15 +4,21 @@ import type { ScreenshotMode } from "./screenshot";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { open: () => void; save: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
+export function initMenu(actions: { open: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
     <details>
       <summary aria-controls="file-menu-items" aria-expanded="false">File</summary>
       <div class="menu-items" id="file-menu-items">
-        <button id="menu-new" type="button" data-action="new">New scene</button>
-        <button id="menu-open" type="button" data-action="open">Open…</button>
+        <button id="menu-new" type="button" data-action="new">New</button>
+        <button id="menu-open" type="button" data-action="open">Open</button>
+        <button id="menu-upload" type="button" data-action="upload">Upload...</button>
+        <button id="menu-save-as" type="button" data-action="saveAs">Save as...</button>
+        <button id="menu-rename" type="button" data-action="rename">Rename...</button>
+        <button id="menu-delete" type="button" data-action="delete">Delete...</button>
+        <button id="menu-close" type="button" data-action="close">Close...</button>
+        <button id="menu-download" type="button" data-action="download">Download...</button>
         <button id="menu-save" type="button" data-action="save">Save…</button>
       </div>
     </details>
@@ -39,6 +45,8 @@ export function initMenu(actions: { open: () => void; save: () => void; graph: (
       </div>
     </details>`;
   nav.hidden = native;
+  nav.querySelector("#menu-upload")!.after(nav.querySelector("#menu-save")!);
+  let nativeState="", nativeQueue=Promise.resolve();
   const menus = [...nav.querySelectorAll("details")];
   const topMenus = [...nav.querySelectorAll<HTMLDetailsElement>(":scope > details")];
   const captures = [...nav.querySelectorAll<HTMLButtonElement>('[data-action^="screenshot-"]')];
@@ -82,6 +90,10 @@ export function initMenu(actions: { open: () => void; save: () => void; graph: (
     if (id === "cache-breakdown") actions.cache();
     if (id === "new" && !newScene.disabled) actions.newScene();
     if (id === "open" && !newScene.disabled) actions.open();
+    if (["upload","saveAs","rename","delete","close","download"].includes(id)) {
+      const control=nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`);
+      if(control&&!control.disabled&&!control.hidden)actions[id as "upload"|"saveAs"|"rename"|"delete"|"close"|"download"]();
+    }
     if (id === "save" && !nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled) actions.save();
     if (id === "reset-ui" && !resetUi.disabled) actions.resetUi();
     const mode = id.slice("screenshot-".length);
@@ -121,7 +133,7 @@ export function initMenu(actions: { open: () => void; save: () => void; graph: (
     const menu = event.target.closest("details");
     if (!menu) return;
     const summary = menu.querySelector("summary")!;
-    const buttons = [...menu.querySelectorAll<HTMLElement>(":scope > .menu-items > button:not(:disabled), :scope > .menu-items > details > summary")];
+    const buttons = [...menu.querySelectorAll<HTMLElement>(":scope > .menu-items > button:not(:disabled):not([hidden]), :scope > .menu-items > details > summary")];
     const parent = menu.parentElement?.closest("details");
     if (event.key === "Escape") {
       event.preventDefault();
@@ -165,7 +177,11 @@ export function initMenu(actions: { open: () => void; save: () => void; graph: (
       .catch((failure) => console.error("Could not connect the application menu", failure));
   }
   return {
-    setBusy(busy: boolean, hasDocument = true) {
+    setBusy(busy: boolean, hasDocument = true, saved = false) {
+      const save=nav.querySelector<HTMLButtonElement>("#menu-save")!;save.textContent=saved?"Save":"Save...";
+      for(const id of ["upload","saveAs","rename","delete","close","download"]){const item=nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!;item.hidden=id==="upload"?native:id==="close"?saved:!saved||(id==="download"&&native);item.disabled=busy||(id!=="upload"&&!hasDocument);}
+      if(native){const state=JSON.stringify({busy,hasDocument,saved});if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",{busy,hasDocument,saved});}).catch(error=>console.error("Could not update File menu",error));}}
+
       newScene.disabled = resetUi.disabled = busy;
       nav.querySelector<HTMLButtonElement>("#menu-open")!.disabled = busy;
       nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled = busy || !hasDocument;

@@ -18,6 +18,8 @@ For user convenience the origin (xy/xz/yz) planes become visible during sketch c
 
 # General UI considerations
 
+Plane names sit just inside each plane's local upper-left corner (`minU`, `maxV`), retaining readable text size through zoom, perspective and plane resizing. Navigator branches and visibility buttons remain usable during sketch editing for bodies, construction geometry and other sketches; the active sketch stays visible. Project accepts individual curves of other completed sketches. Verify actual curve picking, independent and group visibility toggles, retained drawing drafts, and label placement after view or plane-bound changes.
+
 ## Interactions
 
 Sketch elements are selected by clicking on them. In case when there are two geometries (two lines on one another, or two overlapping points), double-click opens a small popup listing all selectable geometries at sketch point, hovering over the list items highlights the geometry.

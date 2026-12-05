@@ -122,7 +122,7 @@ impl Scene {
             }
         }
     }
-    fn construction_curve(&self, input: &mut ConstructionCurve) -> Result<Shape> {
+    pub(crate) fn construction_curve(&self, input: &mut ConstructionCurve) -> Result<Shape> {
         match input {
             ConstructionCurve::Sketch { curve } => {
                 let sketch = self

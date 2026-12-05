@@ -3,6 +3,8 @@ pub use construction::*;
 mod timeline;
 mod fillet;
 pub use fillet::*;
+mod sweep;
+pub use sweep::*;
 mod revolve;
 pub use revolve::*;
 mod parameters;
@@ -560,6 +562,9 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Sweep { inputs: SweepInputs, parameters: Box<SweepParameters>,
+        #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
     Fillet { inputs: FilletInputs, parameters: Box<FilletParameters> },
     Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
@@ -617,6 +622,7 @@ pub enum FeatureResult {
 pub type ExtrudeFeature = Feature;
 pub type ExtrudePreview = FeaturePreview;
 pub type ExtrudeResult = FeatureResult;
+pub type SweepResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 pub type FilletResult = FeatureResult;
 
@@ -625,6 +631,7 @@ pub type FilletResult = FeatureResult;
 pub enum TimelineEntry {
     Sketch { id: String },
     Extrude { id: String },
+    Sweep { id: String },
     Revolve { id: String },
     Fillet { id: String },
     Branch { id: String },
@@ -633,7 +640,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -642,6 +649,7 @@ impl Feature {
         match self.operation {
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
+            Operation::Sweep { .. } => TimelineEntry::Sweep { id: self.id.clone() },
             Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
             Operation::Extrude { .. } => TimelineEntry::Extrude {
                 id: self.id.clone(),
@@ -993,6 +1001,9 @@ api! {
     SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
+    SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep",
+    SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
+    SweepFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.sweep.faces.only",
     SolidRevolve(ModelingRequest<Revolve>) -> RevolveResult = "solid.revolve",
     RevolveFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.revolve.faces.all",
     RevolveFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.revolve.faces.only",
@@ -1059,7 +1070,9 @@ pub fn typescript() -> String {
         PrimitiveData::decl(),
         GeometryData::decl(),
         Primitive::decl(),
-        [FilletEdge::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
+            FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),
         ExtrudeMode::decl(),
         ExtrudeType::decl(),
@@ -1133,6 +1146,9 @@ pub fn typescript() -> String {
         "export type FilletFeature = Feature & { operation: Extract<Operation, { type: \"fillet\" }> };\n",
         "export type FilletPreview = FeaturePreview & { operation: FilletFeature[\"operation\"] };\n",
         "export type FilletResult = FilletFeature | FilletPreview;\n",
+        "export type SweepFeature = Feature & { operation: Extract<Operation, { type: \"sweep\" }> };\n",
+        "export type SweepPreview = FeaturePreview & { operation: SweepFeature[\"operation\"] };\n",
+        "export type SweepResult = SweepFeature | SweepPreview;\n",
         "export type RevolveFeature = Feature & { operation: Extract<Operation, { type: \"revolve\" }> };\n",
         "export type RevolvePreview = FeaturePreview & { operation: RevolveFeature[\"operation\"] };\n",
         "export type RevolveResult = RevolveFeature | RevolvePreview;\n",

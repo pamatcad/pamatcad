@@ -153,6 +153,11 @@ impl Engine {
                     .ok_or_else(|| invalid("Referenced sketch does not exist"))?
             };
             path.push(id.to_owned());
+            for projection in sketch.projections.values() {
+                if let ProjectionSource::SketchCurve(curve) = &projection.source {
+                    visit(&curve.sketch_id, scene, candidate, path, done)?;
+                }
+            }
             let dependencies = sketch
                 .dimensions
                 .values()
@@ -312,6 +317,10 @@ impl Engine {
         self.validate_dimension_dependencies(&sketch)?;
         for operation in self.timelines[&input.sketch.scene_id].operations.values() {
             match operation {
+                Operation::Sweep { inputs, parameters, .. } => {
+                    for region in inputs.profile.regions() { sketch.retain_profile(region); }
+                    if let SweepSection::Sections { sections } = &parameters.section { for section in sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } } }
+                },
                 Operation::Extrude { inputs, .. } => for region in inputs.profile.regions() { sketch.retain_profile(region); },
                 Operation::Revolve { inputs, .. } => match &inputs.profile {
                     RevolveProfiles::Region(region) => sketch.retain_profile(region),
@@ -330,6 +339,15 @@ impl Engine {
             .any(|e| matches!(e,TimelineEntry::Sketch{id}if id==&sketch.data.id))
         {
             let data = sketch.data.clone();
+            if self.timeline_views.contains_key(&data.scene_id) {
+                let mut staged = self.insertion_stage(&data.scene_id)?;
+                let scene = staged.scenes.get_mut(&data.scene_id).unwrap();
+                scene.timeline.push(TimelineEntry::Sketch { id: data.id.clone() });
+                scene.sketches.insert(data.id.clone(), sketch);
+                staged.checkpoint(&data.scene_id)?;
+                self.publish_insertion(&data.scene_id, staged)?;
+                return Ok(data);
+            }
             let scene = self.scenes.get_mut(&data.scene_id).unwrap();
             scene.timeline.push(TimelineEntry::Sketch {
                 id: data.id.clone(),
@@ -872,16 +890,21 @@ impl Engine {
         match self.evaluate_timeline(scene_id, &branch, &definitions, through, None) {
             Ok((mut rebuilt, report)) => {
                 // Publish only fully evaluated definitions, preserving formula bindings.
+                for id in &changed {
+                    if let Some(evaluated) = rebuilt.scenes[scene_id].features.get(id) {
+                        std::rc::Rc::make_mut(definitions.features.get_mut(id).unwrap()).data.operation = evaluated.data.operation.clone();
+                    }
+                }
                 self.publish_shared_definitions(scene_id, &definitions, &changed);
                 self.publish_branch_result(scene_id, &branch, &definitions, &mut rebuilt, &report);
                 Ok(())
             }
-            Err((error, _)) => Err(error),
+            Err((error, _, _)) => Err(error),
         }
     }
 
     pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>)
-        -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport)> {
+        -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport, Engine)> {
         use super::modeling::ModelingCommand;
         let graph = Self::graph_for_scene(&definitions, self.histories.get(scene_id));
         let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
@@ -901,7 +924,7 @@ impl Engine {
                     let message = format!("{target} needs {source} before it ({})",edge.input_path);
                     report.diagnostics.push(FeatureDiagnostic {feature:target.into(),kind:"failed".into(),input_path:Some(edge.input_path.clone()),message:message.clone()});
                     self.log_timeline(scene_id,branch,Some(target),"error",&message);
-                    return Err((CoreError::new(ErrorCode::InvalidState,message),report));
+                    return Err((CoreError::new(ErrorCode::InvalidState,message),report,rebuilt));
                 }
             }
         }
@@ -944,7 +967,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features[id].data;
                         let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
                         rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
@@ -961,7 +984,9 @@ impl Engine {
                 for feature in blocked { if feature != id { report.diagnostics.push(FeatureDiagnostic {feature, kind: "blocked".into(), input_path: None, message: format!("Blocked by {id}")}); } }
                 self.log_timeline(scene_id, branch, Some(id), "error", format!("Failed {id}: {}. Last successful geometry retained.", error.message));
                 for diagnostic in report.diagnostics.iter().filter(|d| d.kind == "blocked") { self.log_timeline(scene_id, branch, Some(&diagnostic.feature), "warning", &diagnostic.message); }
-                return Err((error, report));
+                // Archive loading can retain the successful prefix. Editing
+                // callers still discard it to preserve atomic replacement.
+                return Err((error, report, rebuilt));
             }
             if reuse { report.reused.push(id.into()); } else { report.evaluated.push(id.into()); }
             self.log_timeline(scene_id, branch, Some(id), "info", if reuse {format!("Reused {id}: inputs unchanged")} else {format!("Recomputed {id}: {}",if forced {"explicit replay"} else {&reason})});
@@ -988,6 +1013,7 @@ impl super::modeling::ModelingCommand for Operation {
         match self {
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
+            Operation::Sweep { inputs, .. } => inputs.scene_id(),
             Operation::Revolve { inputs, .. } => inputs.profile.scene_id().ok_or_else(|| invalid("Missing revolve profile")),
             Operation::Extrude { inputs, .. } => match &inputs.profile {
                 Profiles::Face(f) => Ok(f.scene_id()),
@@ -1008,6 +1034,7 @@ impl super::modeling::ModelingCommand for Operation {
         match self {
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
+            Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {
                 inputs, parameters, ..
@@ -1029,6 +1056,16 @@ impl Engine {
         let scene = self.scene(&r.scene_id)?;
         let frame = self.sketch(r)?.frame;
         let (body, kind, index) = match source {
+            ProjectionSource::SketchCurve(curve) => {
+                if curve.scene_id != r.scene_id {
+                    return Err(invalid("Projection source belongs to another scene"));
+                }
+                if curve.sketch_id == r.id {
+                    return Err(invalid("Project a curve from another completed sketch"));
+                }
+                let shape = scene.construction_curve(&mut ConstructionCurve::Sketch { curve: curve.clone() })?;
+                return crate::kernel::sketch::project(&shape, 1, 0, frame);
+            }
             ProjectionSource::Face(face) => {
                 let (body, slot) = scene.resolve_face(face)?;
                 (body, 0, slot)

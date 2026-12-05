@@ -25,8 +25,17 @@ export async function testTimeline(page) {
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6", "Feature selection leaves cursor unchanged");
   assert.equal(await page.locator('#features .timeline-feature[aria-pressed="true"]').count(), 1);
   await page.locator('.timeline-boundary[data-after="2"]').click(); await idle();
-  assert.equal(await page.locator("#new-sketch").isDisabled(), true);
+  assert.equal(await page.locator("#new-sketch").isEnabled(), true);
+  assert.equal(await page.locator("#fillet").isEnabled(), true);
   assert.equal(await page.locator("#features li").count(), 6);
+  await page.addScriptTag({path: "tests/editor/rectangle.js"});
+  await page.locator("#new-sketch").click(); await idle();
+  await page.evaluate(() => chooseSketchPlane("XY"));
+  await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+  await page.locator("#cancel").click(); await idle();
+  assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "2");
+  assert.equal(await page.locator("#features li").count(), 6);
+  assert.equal(await page.locator("#new-sketch").isEnabled(), true);
   await page.locator('.timeline-boundary[aria-current="true"]').focus();
   await page.keyboard.press("Home"); await idle();
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "0");

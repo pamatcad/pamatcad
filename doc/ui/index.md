@@ -32,7 +32,49 @@ See [Top menu](top_menu.md) for full menu structure.
 
 #### Tab bar
 
-List open scenes. Each "new scene" opens a tab. Home lists recent documents with thumbnails, modification dates and Saved/Autosave labels. Entries reopen from their path or browser storage ID. Remove deletes an autosave completely; Remove from recents only hides a manual save. Home preserves open tabs. See [Save and open](../api/command/scene/save/spec.md).
+List open scenes. Each new document opens a tab. Highlight Home while its view is active; opening Home preserves document tabs. See [Home and store browser](#home-and-store-browser) and [Save and open](../api/command/scene/save/spec.md).
+
+#### Home and store browser
+
+The first row contains **New document** and **Open...** on desktop or **Upload...** on web. New document creates a document tab; desktop Open... opens a document through the store browser, and web Upload... selects a `.pamatcad` file from the device. An upload opens as an autosaved document until saved to a chosen folder and filename.
+
+Below this row, one tabbed store browser combines Autosave, Recents, Local and added cloud stores. It supports two tab layouts:
+
+- **Flat preview list:** Autosave and Recents, showing document names, thumbnails and modification dates. Selecting a preview reopens the document from its stored path or browser storage ID without another upload.
+- **Tree and browser:** Local and cloud stores, with a folder tree occupying one quarter of the width on the left and the selected folder's browser occupying three quarters on the right.
+
+**Autosave** lists recovery documents with **Download**, **Delete** and **Save as...** actions. Delete removes the recovery archive and its listing from disk or IndexedDB. Save as... opens the store browser in save mode. Only after a successful destination write, remove the source autosave from both the list and storage and associate the document with the saved file. Download exports a copy and retains the autosave.
+
+**Recents** uses the same preview-list layout, with **Download**, **Remove from recents**, **Delete** and **Save as...** actions. Remove from recents clears only the listing. Delete requires confirmation and removes the underlying file and its listing. Save as... opens the same save modal; preserving the original is controlled by its checkbox.
+
+**Local** is the main storage: a virtual folder tree in IndexedDB on web, or the local filesystem starting in the user's home directory on desktop. Support browsing, creating, renaming and deleting folders and files, filtering and sorting. Folder rename preserves browser IDs and updates desktop recent/open-document paths. Folders have a Rename/Remove menu; confirm recursive removal. Keep scroll positions while navigating; show folder icons in the right pane and spacing before the file grid. Saving chooses a folder in the platform's Local store and a filename. Filter by name and sort files by name or modification date in either direction. New file creates a blank document and opens Save in the selected folder. Confirm overwrites and folder deletion, including all contents; reject conflicting rename destinations.
+
+**Add a cloud store** is a button available only in Home; it shows an alert saying **not implemented**. Existing cloud placeholder tabs show **Coming soon** and have a right-click **Remove** menu. They cannot open or save files.
+
+Home New document/Open/Upload and Back to editor look like buttons. Local has a toolbar above the right-hand folders/files pane: a vertical-ellipsis menu and Up icon at its left edge, then a right-aligned single-row filter textarea and Sort. The folder tree starts alongside the toolbar and spans the full browser height. The menu contains New folder, New file (outside Save), and on desktop a checked Show hidden files and folders item plus Show… → 3D files / All files radio choices. Show the path in small selectable text at the very bottom, below Save controls in modals. Folder icons have transparent interiors. File actions appear in a bottom-right vertical-ellipsis menu, also available on right-click and keyboard context-menu invocation. Reserve space so Modified never overlaps the menu control; do not show action rows or inline Delete folder controls. Use the same context-menu interaction for folders.
+
+Desktop Local defaults to hiding hidden files/folders; the menu toggle exposes them. Always order the right pane as recognized 3D files, folders, then other files. 3D files mode (default) hides other files; All files includes them below folders. Apply the selected sort within each file group. Initially recognize only `.pamatcad`, with extensible format detection/readers. In All files mode, unsupported files have download/delete actions but cannot open as PamatCAD documents. Use the platform-native sorting dropdown. Extract embedded thumbnails in a separate worker process with bounded requests, independently of directory listing and storage writes; cache by path, modification time and size, including missing previews. Stop queued work and ignore late results after navigation. Thumbnail errors must not block browsing.
+
+Each store has an editable color; Autosave defaults to pinkish and Local to green. Show a small dot in that color before the store name in store-browser tabs and before the filename in open document tabs. Document dots follow the document's current store, including after saving an autosave elsewhere. Persist color choices across reload/restart.
+
+Use the same store browser in modals:
+
+- **Open:** includes Autosave, Recents and storage tabs; choosing a document opens it.
+- **Save / Save as:** includes storage destinations only, excluding Autosave and Recents. Choose a folder and specify a filename before saving; the cloud placeholder is not a destination. For a saved source file, Save as... includes a **Preserve original file** checkbox, checked by default: checked keeps the source file; unchecked deletes it only after successfully writing a different destination. This option does not apply to autosaves, which are always removed after a successful save. The open document becomes associated with the destination.
+
+Cancellation or a failed write preserves the source document, autosave and existing saved files. Report storage errors without publishing a successful save or closing the document. See the [File menu](top_menu.md) for actions by document state.
+
+#### Store-browser checks
+
+- Verify file ellipsis/right-click menus expose identical actions, keyboard dismissal works, and Modified does not overlap the control. Verify folder Rename/Remove menus in both panes, collision rejection, and no inline Delete folder action. Folder navigation preserves tree scroll; folder renaming preserves IDs on web and updates open-document/recent paths on desktop.
+- Desktop: verify hidden entries are initially absent and appear with the menu toggle; 3D files mode shows .pamatcad files above folders and hides other files; All files adds other files below folders. Verify the toolbar menu/submenu, keyboard access, bottom path, transparent folder icons, and native Sort styling. Extract thumbnails for unindexed archives, reuse cached previews, invalidate changed files, tolerate invalid/missing/oversized previews, and navigate while previews are pending without stale updates.
+
+- Verify Home highlighting and preserved document tabs, platform-specific first-row buttons, both tab layouts and the one-quarter/three-quarter split.
+- Verify previews, dates, reopening without upload, autosave Download/Delete/Save as..., and cleanup on disk and IndexedDB only after a successful save. Pending autosave writes must not recreate a removed recovery entry.
+- Verify Recents Remove from recents leaves the file intact, Delete confirms before deleting it, and Save as... preserves or deletes a saved source according to its checkbox, checked by default. Autosaves are always removed after a successful save. Verify cancellation/failure and saving to the current destination without deleting it.
+- Create, browse, filter, sort and delete folders/files in browser Local storage and the desktop filesystem; choose a folder and filename when saving. Verify persistence across reload/restart and migration of existing browser files into Local’s root without changing their IDs or contents.
+- Verify modal tab inclusion/exclusion, hidden Add a cloud store in modals, its exact not implemented alert on Home, and removal of existing cloud placeholders without affecting Local.
+- Verify editable store colors in both store-browser and document tabs, including persistence and destination changes. Verify web uploads enter Autosave, and cancellation, missing files, storage quota/permission errors and failed saves do not lose the source or a previous valid file.
 
 #### Ribbon area
 

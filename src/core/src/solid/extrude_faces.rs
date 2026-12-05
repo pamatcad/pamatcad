@@ -6,7 +6,7 @@ use crate::{
 };
 
 impl Scene {
-    pub(crate) fn feature_faces_for(&self, query: &ExtrudeFaceQuery, revolve: bool) -> Result<Vec<FaceRef>> {
+    pub(crate) fn feature_faces_for(&self, query: &ExtrudeFaceQuery, operation: &str) -> Result<Vec<FaceRef>> {
         let feature = self.features.get(&query.feature).ok_or_else(|| {
             CoreError::new(
                 ErrorCode::NotFound,
@@ -14,8 +14,9 @@ impl Scene {
             )
         })?;
         let (profile,double) = match &feature.data.operation {
-            Operation::Extrude {inputs,parameters,..} if !revolve => (inputs.profile.clone(),parameters.extrusion_type()!=ExtrudeType::OneSide),
-            Operation::Revolve {inputs,parameters,..} if revolve => {
+            Operation::Sweep { inputs, .. } if operation == "sweep" => (inputs.profile.clone(), false),
+            Operation::Extrude {inputs,parameters,..} if operation == "extrude" => (inputs.profile.clone(),parameters.extrusion_type()!=ExtrudeType::OneSide),
+            Operation::Revolve {inputs,parameters,..} if operation == "revolve" => {
                 let regions=match &inputs.profile {
                     RevolveProfiles::Sketch(r)=>self.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
                     RevolveProfiles::Region(r)=>vec![r.clone()],RevolveProfiles::Regions(rs)=>rs.clone(),

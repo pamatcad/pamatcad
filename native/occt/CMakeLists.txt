@@ -30,13 +30,24 @@ ExternalProject_Add(occt_build
   DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
   PATCH_COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/same-domain-frames.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
   CMAKE_ARGS ${occt_options}
   BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release --parallel ${PAMATCAD_BUILD_JOBS}
   INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config Release
   LOG_CONFIGURE TRUE LOG_BUILD TRUE LOG_INSTALL TRUE LOG_OUTPUT_ON_FAILURE TRUE)
-ExternalProject_Add_StepDependencies(occt_build patch "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake")
+ExternalProject_Add_StepDependencies(occt_build patch
+  "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/patches/same-domain-frames.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/sweep_validation.hxx")
 
-add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp extrusion.cpp revolution.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
+add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp extrusion.cpp revolution.cpp sweep.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
 target_compile_features(pamatcad_occt PRIVATE cxx_std_17)
 target_include_directories(pamatcad_occt SYSTEM PRIVATE "${occt_install}/include/opencascade")
 add_dependencies(pamatcad_occt occt_build)

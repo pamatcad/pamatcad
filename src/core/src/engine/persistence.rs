@@ -254,7 +254,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                 let f = scene
                     .features
                     .get(id)
@@ -533,7 +533,7 @@ impl Engine {
                                 .clone(),
                         );
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                         scene.features.insert(
                             id.clone(),
                             Rc::new(StoredFeature {
@@ -583,7 +583,9 @@ impl Engine {
                 serde_json::to_string(&value).ok()
             });
         let mut restored = false;
-        if current
+        let needs_fillet_references = staged.timelines[&id].operations.values().any(|operation|
+            matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
+        if (current || needs_fillet_references)
             && evaluation
                 .as_ref()
                 .is_some_and(|e| e.source_hash == expected)
@@ -640,12 +642,38 @@ impl Engine {
                     })
                     .collect();
                 if let Ok(decoded) = decoded {
-                    if decoded.len() == document.branches.len() {
+                    // Early fillet edits persisted numbered picks but kept their
+                    // input geometry in the evaluated checkpoints. Bind those
+                    // picks against the exact saved revision, never a new BREP's
+                    // numbering. Geometry and face history above are validated
+                    // even when an engine change requires rebuilding the model.
+                    if needs_fillet_references {
+                        for (feature, operation) in &mut staged.timelines.get_mut(&id).unwrap().operations {
+                            let Operation::Fillet { inputs, .. } = operation else { continue };
+                            for selected in inputs.edges.iter_mut().filter(|e| e.faces.is_empty()) {
+                                let mut recovered: Option<Vec<FaceRef>> = None;
+                                for states in decoded.values() {
+                                    for pair in states.windows(2).filter(|pair| pair[1].timeline.last().is_some_and(|e| e.id() == feature)) {
+                                        let mut candidate = selected.clone();
+                                        if candidate.bind(&pair[0]).is_err() { continue; }
+                                        if recovered.as_ref().is_some_and(|faces| faces.len() != candidate.faces.len() || faces.iter().any(|face| !candidate.faces.contains(face))) {
+                                            return Err(invalid("Saved fillet edge references conflict between branches"));
+                                        }
+                                        recovered = Some(candidate.faces);
+                                    }
+                                }
+                                if let Some(faces) = recovered { selected.faces = faces; }
+                            }
+                        }
+                    }
+                    if current && !needs_fillet_references && decoded.len() == document.branches.len() {
                         let original = staged.timelines[&id].clone();
                         let mut histories = BTreeMap::new();
                         for (key, scenes) in decoded {
                             staged.histories.remove(&id);
                             staged.timelines.get_mut(&id).unwrap().active = key.clone();
+                            // A failed first feature has only the empty checkpoint.
+                            staged.scenes.insert(id.clone(), scenes[0].clone());
                             for scene in scenes.into_iter().skip(1) {
                                 staged.scenes.insert(id.clone(), scene);
                                 staged.checkpoint(&id)?;
@@ -680,7 +708,9 @@ impl Engine {
                             full.face_successors = scene.face_successors;
                             full.face_topology = scene.face_topology;
                             b.scene = full;
-                            if history.through() < b.info.entries.len() { b.info.state = BranchState::Stale; }
+                            if history.through() < b.info.entries.len() && b.info.state != BranchState::Failed {
+                                b.info.state = BranchState::Stale;
+                            }
                             b.history = history;
                         }
                         restored = true;
@@ -689,6 +719,10 @@ impl Engine {
             }
         }
         if !restored {
+            if staged.timelines[&id].operations.values().any(|operation|
+                matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty()))) {
+                return Err(invalid("Fillet edge revision has changed; saved topology cannot recover this selection"));
+            }
             staged.histories.clear();
             super::parameters::evaluate_parameters(
                 &id,
@@ -696,10 +730,31 @@ impl Engine {
             )?;
             for key in document.branches.keys() {
                 let definitions = staged.branch_definitions(&id, key)?;
-                let (mut rebuilt, report) = staged
-                    .evaluate_timeline(&id, key, &definitions, staged.timelines[&id].branches[key].cursor, Some(0))
-                    .map_err(|(error, _)| error)?;
+                let cursor = staged.timelines[&id].branches[key].cursor;
+                let (mut rebuilt, mut report) = match staged.evaluate_timeline(&id, key, &definitions, cursor, Some(0)) {
+                    Ok(result) => result,
+                    Err((_, report, mut rebuilt)) => {
+                        // Keep only completed checkpoints, never a partially
+                        // modified sketch or body from the failed operation.
+                        let through = report.evaluated.len() + report.reused.len();
+                        let prefix = rebuilt.checkpoint_scene(&id, through)?;
+                        rebuilt.scenes.insert(id.clone(), prefix);
+                        let history = rebuilt.histories.remove(&id).unwrap_or_default().prefix(through);
+                        rebuilt.histories.insert(id.clone(), history);
+                        (rebuilt, report)
+                    }
+                };
+                if report.success {
+                    // A saved repair cursor may precede the known failure. Do
+                    // not clear its diagnostics without evaluating that feature.
+                    report.diagnostics.extend(document.branches[key].diagnostics.iter().filter(|d|
+                        definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i >= cursor)
+                    ).cloned());
+                }
                 staged.publish_branch_result(&id, key, &definitions, &mut rebuilt, &report);
+                if report.diagnostics.iter().any(|d| d.kind == "failed") {
+                    staged.timelines.get_mut(&id).unwrap().branches.get_mut(key).unwrap().info.state = BranchState::Failed;
+                }
             }
         }
         let active = document.active_branch;
@@ -708,16 +763,17 @@ impl Engine {
         staged.scenes.insert(id.clone(), branch.scene.clone());
         staged.histories.insert(id.clone(), branch.history);
         for (key, cursor) in document.cursors {
-            staged
+            let branch = staged
                 .timelines
                 .get_mut(&id)
                 .unwrap()
                 .branches
                 .get_mut(&key)
-                .ok_or_else(|| invalid("Unknown cursor branch"))?
-                .cursor = cursor;
+                .ok_or_else(|| invalid("Unknown cursor branch"))?;
+            branch.cursor = if branch.info.state == BranchState::Failed { cursor.min(branch.history.through()) } else { cursor };
         }
         let cursor = staged.timelines[&id].branches[&active].cursor;
+        staged.timeline_views.remove(&id);
         if cursor < branch.scene.timeline.len() {
             let view = staged.checkpoint_scene(&id, cursor)?;
             staged.timeline_views.insert(id.clone(), view);
@@ -767,7 +823,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Fillet{id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet{id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let stored = &after.features[id];

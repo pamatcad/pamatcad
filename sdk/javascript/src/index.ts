@@ -1,5 +1,5 @@
 export { Core } from "./client.js";
-export type { FilletEdge, FilletParameters, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
+export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";
 export { Scene } from "./scene.js";
@@ -38,3 +38,6 @@ export type { AxisRef, ConstructionAxis, Axes } from "./generated/protocol.js";
 export type { SavedArchive, OpenedArchive, SaveScene, OpenScene } from "./generated/protocol.js";
 
 export type { Construction, ConstructionKind, ConstructionPlane, ConstructionPoint, PointRef, PlaneDisplay, ConstructionDefinition, ConstructionGuide, ConstructionGeometry, ConstructionCurve, ConstructionPointInput, ConstructionCircle, ConstructionPath, CreateConstruction, Feature } from "./generated/protocol.js";
+
+export type { SweepFeature } from "./client.js";
+export type { SweepParameters, SweepOrientation, SweepSection, SweepPlacement, SweepStation, SweepAlignment, SweepContact, SweepCorrespondence, SweepTransition, SweepPreview, SweepResult } from "./generated/protocol.js";

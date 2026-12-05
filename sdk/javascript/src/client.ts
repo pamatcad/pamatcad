@@ -1,3 +1,4 @@
+import type { SweepParameters, SweepFeature as WireSweepFeature, SweepPreview, ConstructionPath } from "./generated/protocol.js";
 import type { RevolveAxis, RevolveParameters, RevolveProfiles, RevolveFeature as WireRevolveFeature, RevolvePreview } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import type { ExtrudeFeature as WireExtrudeFeature, ExtrudeFaceSelector, ExtrudeParameters, ExtrudePreview, LineRef, ProfileRef, Profiles, SceneUnits } from "./generated/protocol.js";
@@ -6,6 +7,9 @@ import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
+
+type SweepOptions = SweepParameters & { targets?: Body[] };
+export type SweepFeature = WireSweepFeature & { readonly faces: ReturnType<typeof extrudeFaces> };
 
 type RevolveOptions = RevolveParameters & { targets?: Body[] };
 export type RevolveFeature = WireRevolveFeature & { readonly faces: ReturnType<typeof extrudeFaces> };
@@ -22,7 +26,7 @@ type FeatureFor<P extends Profiles, O extends ExtrudeOptions> = Omit<ExtrudeFeat
   );
 };
 
-function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, command: "extrude" | "revolve" = "extrude") {
+function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, command: "extrude" | "revolve" | "sweep" = "extrude") {
   function select(profile: ProfileRef, selector: ExtrudeFaceSelector) {
     const query = { feature, profile, selector };
     return {
@@ -84,12 +88,22 @@ export class Core {
         return Object.defineProperty({...result},"faces",{value:extrudeFaces(transport,result.id,two,"revolve")}) as RevolveFeature;
       });
     }
+    function sweep(profile: Profiles, path: ConstructionPath, options?: SweepOptions, execution?: {preview?:false;editFeature?:string}): Promise<SweepFeature>;
+    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions, execution: {preview:true;editFeature?:string}): Promise<SweepPreview>;
+    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions = {}, execution?: {preview?:boolean;editFeature?:string}) {
+      const {targets,...parameters}=options;
+      return transport.request("solid.sweep",{profile,path,parameters,...execution,targets:targets?.map(({sceneId,id})=>({sceneId,id}))}).then(result=>{
+        if (!("id" in result)) return result;
+        if (result.operation.type !== "sweep") throw new Error("Expected a Sweep result");
+        return Object.defineProperty({...result},"faces",{value:extrudeFaces(transport,result.id,false,"sweep")}) as SweepFeature;
+      });
+    }
     function fillet(edges: FilletEdge[], parameters: FilletParameters, execution?: {preview?:false;editFeature?:string}): Promise<FilletFeature>;
     function fillet(edges: FilletEdge[], parameters: FilletParameters, execution: {preview:true;editFeature?:string}): Promise<FilletPreview>;
     function fillet(edges: FilletEdge[], parameters: FilletParameters, execution?: {preview?:boolean;editFeature?:string}) {
       return transport.request("solid.fillet", {edges, parameters, ...execution});
     }
-    this.solid = { extrude, revolve, fillet };
+    this.solid = { extrude, revolve, fillet, sweep };
   }
 
   static async connect(url: string): Promise<Core> {

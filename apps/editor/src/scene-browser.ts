@@ -49,6 +49,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
   let activeTab: BrowserTab = initialTab;
   let nodes: TreeNode[] = [];
   let disabled = false;
+  let selectionDisabled = false;
   let documentKey = "default";
   let focusedId: string | undefined;
   const selectedByDocument = new Map<string, string | undefined>();
@@ -214,7 +215,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       label.dataset.nodeId = node.id;
       label.dataset.action = "select";
       label.title = node.label;
-      label.disabled = disabled;
+      label.disabled = disabled || selectionDisabled;
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
@@ -292,11 +293,12 @@ export function initSceneBrowser(callbacks: Callbacks) {
     event.preventDefault();
   };
 
-  function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default") {
+  function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default", nextSelectionDisabled = false) {
     if (!content.hidden) scrollByDocument.set(documentKey + "/" + activeTab, content.scrollTop);
     activeTab = tab;
     nodes = nextNodes;
     disabled = nextDisabled;
+    selectionDisabled = nextSelectionDisabled;
     if (documentKey !== nextDocumentKey) focusedId = undefined;
     documentKey = nextDocumentKey;
     const state = expanded();

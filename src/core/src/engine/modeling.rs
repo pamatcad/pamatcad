@@ -18,6 +18,7 @@ pub(super) struct PreviewOverlay {
 
 pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
     fn scene_id(&self) -> Result<&str>;
+    fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
     fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
 }
@@ -138,17 +139,17 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
             }
             Some(self.feature_input_boundary(&scene_id, boundary)?)
         } else {
-            self.require_head(&scene_id)?;
+            self.require_creation(&scene_id)?;
             None
         };
-        let command = input.as_ref().unwrap_or(self.scene(&scene_id)?).bind_faces(request.command)?;
+        let command = request.command.bind_references(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
         let preview = request.preview.unwrap_or(false);
         if preview {
             self.previews.remove(&(session, scene_id.clone()));
@@ -168,13 +169,22 @@ impl Engine {
             return Ok(FeatureResult::Preview(result));
         }
         self.invalidate_previews(&scene_id);
-        let previous = self.scenes[&scene_id].clone();
-        let feature = self.commit_changes(scene_id.clone(), changes)?;
-        if let Err(error) = self.checkpoint(&scene_id) {
-            self.scenes.insert(scene_id, previous);
-            self.trim_cache();
-            return Err(error);
-        }
+        let feature = if self.timeline_views.contains_key(&scene_id) {
+            let mut staged = self.insertion_stage(&scene_id)?;
+            let feature = staged.commit_changes(scene_id.clone(), changes)?;
+            staged.checkpoint(&scene_id)?;
+            self.publish_insertion(&scene_id, staged)?;
+            feature
+        } else {
+            let previous = self.scenes[&scene_id].clone();
+            let feature = self.commit_changes(scene_id.clone(), changes)?;
+            if let Err(error) = self.checkpoint(&scene_id) {
+                self.scenes.insert(scene_id, previous);
+                self.trim_cache();
+                return Err(error);
+            }
+            feature
+        };
         if let Operation::Construction { definition, .. } = &feature.operation {
             let doc = self.timelines.get_mut(&scene_id).unwrap();
             let prefix = format!("{} ", definition.name());

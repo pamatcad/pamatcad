@@ -5,8 +5,61 @@ import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatca
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { startCore } from "../../support/core.js";
 import { block, near, volume, circle, rectangle } from "../../support/extrude.js";
+
+test("edited numbered fillet picks persist names and legacy archives recover from validated input topology",async t=>{
+  const {core,scene}=await startCore(t,"Fillet archive recovery");
+  const {body,ref}=await block(core,scene,0,10),proxy=await scene.getProxyFor(ref),raw=[proxy.edges[0]!.edge];
+  const created=await core.solid.fillet(raw,{radius:1});
+  await core.solid.fillet(raw,{radius:2},{editFeature:created.id});
+  const expected=await volume(body),saved=await scene.save();
+  const files=unzipSync(Buffer.from(saved.file.base64,"base64")),document=JSON.parse(Buffer.from(files["document.json"]!).toString());
+  assert.equal(document.features[created.id].operation.inputs.edges[0].faces.length,2);
+  const rebuilt={...files};delete rebuilt["scene.json"];
+  const opened=await core.scene.open(Buffer.from(zipSync(rebuilt)).toString("base64"));
+  near(await volume(await opened.scene.bodies.get(ref.id)),expected);
+
+  // Recreate the old save bug using the same public-model archive format.
+  delete document.features[created.id].operation.inputs.edges[0].faces;
+  document.engineFingerprint="previous-fillet-build";
+  files["document.json"]=Buffer.from(JSON.stringify(document));
+  const evaluation=JSON.parse(Buffer.from(files["scene.json"]!).toString());
+  evaluation.sourceHash=createHash("sha256").update(files["document.json"]!).update(files["sketches.json"]!).digest("hex");
+  files["scene.json"]=Buffer.from(JSON.stringify(evaluation));
+  const recovered=await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  assert.equal(recovered.rebuilt,true);
+  near(await volume(await recovered.scene.bodies.get(ref.id)),expected);
+  const clean=unzipSync(Buffer.from((await recovered.scene.save()).file.base64,"base64"));
+  const repaired=JSON.parse(Buffer.from(clean["document.json"]!).toString());
+  assert.equal(repaired.features[created.id].operation.inputs.edges[0].faces.length,2);
+  delete clean["scene.json"];
+  const repeat=await core.scene.open(Buffer.from(zipSync(clean)).toString("base64"));
+  near(await volume(await repeat.scene.bodies.get(ref.id)),expected);
+
+  for(const damage of ["cache","hash","geometry","revision"]){
+    const broken={...files};
+    if(damage==="cache")delete broken["scene.json"];
+    if(damage==="hash")broken["scene.json"]=Buffer.from(JSON.stringify({...evaluation,sourceHash:"wrong"}));
+    if(damage==="geometry")delete broken[evaluation.branches.main[2].bodies[0].geometry];
+    if(damage==="revision"){
+      const wrong=structuredClone(document);wrong.features[created.id].operation.inputs.edges[0].revision="unrelated";
+      broken["document.json"]=Buffer.from(JSON.stringify(wrong));
+      broken["scene.json"]=Buffer.from(JSON.stringify({...evaluation,sourceHash:createHash("sha256").update(broken["document.json"]!).update(broken["sketches.json"]!).digest("hex")}));
+    }
+    await assert.rejects(core.scene.open(Buffer.from(zipSync(broken)).toString("base64")),/revision/);
+    near(await volume(body),expected);
+  }
+  // A fresh engine can reuse the same numeric revisions. That coincidence must
+  // never authorize a legacy numbered pick without its saved topology.
+  const fresh=process.env.PAMATCAD_TEST_RUNTIME==="wasm"
+    ? await (await import("../../support/wasm.js")).startWasmCore(t,"Fresh fillet recovery engine",true)
+    : await startCore(t,"Fresh fillet recovery engine");
+  const uncached={...files};delete uncached["scene.json"];
+  await assert.rejects(fresh.core.scene.open(Buffer.from(zipSync(uncached)).toString("base64")),/revision/);
+  await assert.rejects(core.solid.fillet([{...raw[0]!,revision:"stale"}],{radius:1},{editFeature:created.id}),/revision/);
+});
 
 test("fillet single edge preserves the body, exact volume, preview isolation and replay", async t => {
   const {core,scene}=await startCore(t,"fillet single edge");
@@ -42,6 +95,63 @@ test("fillet single edge preserves the body, exact volume, preview isolation and
   const restored=await rebuilt.scene.bodies.get(ref.id);
   near(await volume(restored),1000-40*(1-Math.PI/4));
   assert.deepEqual((await restored.faces.all()).map(f=>"faceKey" in f?f.faceKey:null),faces.map(f=>"faceKey" in f?f.faceKey:null));
+});
+
+test("fillet merges matching sketch rounds and preserves both face origins",async t=>{
+  const {core,scene}=await startCore(t,"Fillet face unification");
+  const {body,ref}=await block(core,scene,0,10);
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rectangle=await sketch.primitives.add("rectangle",{from:[0,0],to:[10,10]});
+  await sketch.modifyCurves(rectangle.lines,{type:"fillet",radius:2});
+  await sketch.complete();
+  await core.solid.extrude(await sketch.regions.only(),{length1:-5,mode:"join"});
+  const initial=await volume(body),proxy=await scene.getProxyFor(ref);
+  const lower=(await Promise.all((await body.faces.all()).map(async face=>({face,p:await body.faces.properties(face)}))))
+    .filter(({p})=>p.surface==="cylinder").map(({face})=>face);
+  assert.equal(lower.length,4);
+  const edges=proxy.edges.filter(e=>e.pointCount===2&&
+    Math.abs(proxy.edgePoints[e.firstPoint*3+2]!-proxy.edgePoints[(e.firstPoint+1)*3+2]!)>9.99).map(e=>e.edge);
+  assert.equal(edges.length,4);
+  const preview=await core.solid.fillet(edges,{radius:2},{preview:true});
+  assert.equal((await scene.getProxyFor(ref,{preview:true,revision:preview.revision})).faces.length,10);
+  near(await volume(body),initial);await scene.discardPreview();
+  const feature=await core.solid.fillet(edges,{radius:2});
+  const expected=15*(100-4*(4-Math.PI));near(await volume(body),expected);
+  const merged=await scene.getProxyFor(ref);assert.equal(merged.faces.length,10);
+  assert.ok(!merged.edges.some(e=>Array.from({length:e.pointCount},(_,i)=>merged.edgePoints[(e.firstPoint+i)*3+2]!)
+    .every(z=>Math.abs(z)<1e-6)),"The join plane has no remaining edge");
+  const aliases=[];
+  for(const face of lower){
+    assert.ok("faceKey" in face);
+    const p=await body.faces.properties(face);assert.equal(p.surface,"cylinder");near(p.areaMm2,15*Math.PI);near(p.centroid[2],2.5);
+    const mergedFace=merged.faces.find(f=>f.faceKeys.includes(face.faceKey))!;
+    assert.ok(mergedFace.faceKeys.length>=2,"Original and generated face names share the merged face");
+    aliases.push(...mergedFace.faceKeys.map(faceKey=>({sceneId:scene.id,bodyId:ref.id,faceKey})));
+  }
+  for(const radius of [1.5,1.999]){
+    await core.solid.fillet(feature.operation.inputs.edges,{radius},{editFeature:feature.id});
+    const separate=await Promise.all((await body.faces.all()).map(f=>body.faces.properties(f)));
+    assert.equal(separate.filter(p=>p.surface==="cylinder").length,8);
+    near(await volume(body),5*(100-4*(4-Math.PI))+10*(100-radius**2*(4-Math.PI)));
+    for(const face of lower)near((await body.faces.properties(face)).areaMm2,5*Math.PI);
+    for(const face of aliases)assert.equal((await body.faces.properties(face)).surface,"cylinder");
+  }
+  await core.solid.fillet(feature.operation.inputs.edges,{radius:2},{editFeature:feature.id});
+  const faces=await body.faces.all();
+  for(let i=0;i<2;i++){
+    assert.ok((await scene.timeline.replay({branch:"main",after:null})).success);
+    near(await volume(body),expected);assert.deepEqual(await body.faces.all(),faces);
+    for(const face of aliases)near((await body.faces.properties(face)).areaMm2,15*Math.PI);
+  }
+  const saved=await scene.save();
+  for(const cached of [true,false]){
+    const files=unzipSync(Buffer.from(saved.file.base64,"base64"));if(!cached)delete files["scene.json"];
+    const opened=await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+    assert.equal(opened.rebuilt,!cached);
+    const restored=await opened.scene.bodies.get(ref.id);near(await volume(restored),expected);
+    assert.deepEqual((await restored.faces.all()).map(f=>"faceKey" in f?f.faceKey:null),faces.map(f=>"faceKey" in f?f.faceKey:null));
+    for(const face of aliases)near((await restored.faces.properties({...face,sceneId:opened.scene.id})).areaMm2,15*Math.PI);
+  }
 });
 
 test("fillet all box edges names spherical corners and edits with parameters and upstream geometry",async t=>{
@@ -117,7 +227,13 @@ test("saved fillet public commands replay through the native CLI server",{skip:p
   const first=await startCore(t,"fillet command replay"),transport=await WebSocketTransport.connect(first.url);t.after(()=>transport.close());
   const core=new Core({async request(method,params){commands.push(JSON.parse(JSON.stringify({method,params})));const result=await transport.request(method,params);responses.push(result);return result;},close(){transport.close();}});
   const scene=await core.scene.create("replay"),{ref,body}=await block(core,scene,0,10);
-  const p=await scene.getProxyFor(ref);await core.solid.fillet([p.edges[0]!.edge],{radius:2});await body.properties();await body.faces.all();
+  const p=await scene.getProxyFor(ref);let f=await core.solid.fillet([p.edges[0]!.edge],{radius:2});
+  for(const parameters of [
+    {radius:1,radiusType:"perEdge" as const,edgeRadii:[1.5],connection:{type:"smooth" as const,transitionSize:2}},
+    {radius:1,radiusType:"startEnd" as const,endRadius:2},
+    {radius:1,radiusType:"variable" as const,controlPoints:[{position:0,radius:1},{position:.5,radius:2},{position:1,radius:1}]},
+  ])f=await core.solid.fillet(f.operation.inputs.edges,parameters,{editFeature:f.id});
+  await body.properties();await body.faces.all();
   const dir=await mkdtemp(join(tmpdir(),"pamatcad-fillet-"));t.after(()=>rm(dir,{recursive:true,force:true}));
   const path=join(dir,"fillet.jsonl");await writeFile(path,commands.map(c=>JSON.stringify(c)).join("\n"));
   const second=await startCore(t,"fillet command replay"),target=await WebSocketTransport.connect(second.url);t.after(()=>target.close());

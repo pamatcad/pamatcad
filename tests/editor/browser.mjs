@@ -1,3 +1,4 @@
+if (!process.env.PAMATCAD_EDITOR_TEST || process.env.PAMATCAD_EDITOR_TEST === "persistence") await import("./store-browser.mjs");
 import { testCursorProfiles } from "./cursor-profiles.mjs";
 import { testConstructionEditor } from "./construction.mjs";
 import assert from "node:assert/strict";
@@ -11,6 +12,7 @@ import { testEditorTheme } from "./theme.mjs";
 import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
+import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testFilletEditor } from "./fillet.mjs";
@@ -55,6 +57,8 @@ try {
     await testToolInputs(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "persistence") {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
+    await testSweepEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "fillet") {
     await testFilletEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
@@ -87,7 +91,7 @@ try {
 
   // Draw and select through the actual canvas in a fresh document.
   await page.getByText("File", { exact: true }).click();
-  await page.getByRole("button", { name: "New scene" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
   await page.waitForFunction(() => document.querySelector("#features").children.length === 0);
   await page.getByRole("button", { name: "New sketch" }).click();
   await page.evaluate(() => chooseSketchPlane("XY"));
@@ -122,7 +126,7 @@ try {
   await clickAt(0.55, 0.35);
   const drawingDocument = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
   await page.getByText("File", { exact: true }).click();
-  await page.getByRole("button", { name: "New scene", exact: true }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
   await page.waitForFunction((id) => document.querySelector('#document-tabs [aria-selected="true"]')?.getAttribute("data-document") !== id && !document.querySelector("#menu-new").disabled, drawingDocument);
   await page.locator(`#document-tabs [data-document="${drawingDocument}"]`).click();
   assert.ok(await page.getByRole("button", { name: "Finish sketch" }).isDisabled(), "Keep the draft waiting for its second corner");
@@ -161,7 +165,7 @@ try {
 
   await chooseProjection("Orthographic");
   await page.getByText("File", { exact: true }).click();
-  await page.getByRole("button", { name: "New scene" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
   await page.waitForFunction(() => document.querySelector("#features").children.length === 0);
   const logs = page.locator("#log summary");
   const start = await logs.count();
@@ -250,6 +254,7 @@ try {
   await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testRevolvePicking(browser);
   await testFilletEditor(browser);
+  await testSweepEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
   await testToolInputs(browser);

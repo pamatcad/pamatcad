@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { unzipSync,zipSync,strFromU8,strToU8 } from "fflate";
+const require=createRequire(resolve("apps/editor/package.json"));
+const {createServer}=await import(require.resolve("vite"));
+
+export async function testSweepEditor(browser) {
+  const server=await createServer({root:resolve("apps/editor"),configFile:resolve("apps/editor/vite.config.ts"),mode:"web",server:{host:"127.0.0.1",port:0,watch:null,hmr:false},logLevel:"error"});await server.listen();
+  const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];page.on("pageerror",error=>errors.push(String(error)));
+  try {
+    await page.goto("http://127.0.0.1:"+server.httpServer.address().port);
+    await page.waitForFunction(()=>document.querySelector("#sweep")&&!document.querySelector("#sweep").disabled);
+    await page.addScriptTag({content:await readFile(new URL("./sweep.js",import.meta.url),"utf8")});
+    console.log(await page.evaluate(()=>testSweepEditorControls()));
+    await page.evaluate(async()=>{const {Viewport}=await import("/src/viewport.ts"),original=Viewport.prototype.setSketches;Viewport.prototype.setSketches=function(...args){window.sweepViewport=this;return original.apply(this,args);};});
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    await page.locator("#js").fill('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[-2,-1],to:[2,1]});await s.complete();const p=await scene.sketches.create(scene.construction.builtin.planes.xz);await p.primitives.add("line",{from:[0,0],to:[0,20]});await p.complete();');await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>!document.querySelector("#js").disabled&&document.querySelectorAll(".timeline-feature").length===2);
+    await page.locator("#toggle-output").click();await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();await page.locator("#sweep").click();
+    await page.waitForFunction(()=>document.querySelector("#progress").hidden,undefined,{polling:50});await page.locator("#home").click();
+    const p=await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const v=window.sweepViewport;v.camera.updateMatrixWorld();const r=document.querySelector("#model-canvas").getBoundingClientRect(),p=v.camera.position.clone().set(0,0,10).project(v.camera);return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};});
+    await page.mouse.click(p.x,p.y);await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden,undefined,{polling:50});
+    assert.match(await page.locator("#pick-path").textContent(),/Sketch 2/);
+    await page.locator("#sweep-section").selectOption("scale");await page.locator("#end-percent").fill("50");await page.waitForFunction(()=>!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden,undefined,{polling:50});
+    if(process.env.PAMATCAD_SWEEP_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_SWEEP_SCREENSHOT});
+    await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#progress").hidden&&document.querySelector("#tool-panel").hidden);assert.equal(await page.locator(".timeline-feature").count(),3);
+    assert.deepEqual(errors,[]);console.log("Sweep viewport profile/path selection and percentage preview passed");
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    const setup=await page.evaluate(async url=>(await import(url)).reportedSweep.toString(),"/@fs/"+resolve("tests/support/sweep.ts"));
+    if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`const reportedSweep=${setup};const a=await reportedSweep(scene,"roundedCircle");await core.solid.sweep(a.profile,a.spine,{placement:{rotation:90}});return "fold-recovery-ready";`);
+    await page.locator("#js").press("Enter");await page.waitForFunction(()=>!document.querySelector("#js").disabled&&document.querySelector("#console-output").lastElementChild?.textContent.includes("fold-recovery-ready"));
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden);
+    await page.locator("#rotation").fill("0");await page.waitForFunction(()=>document.querySelector("#sweep-error")?.textContent.includes("section folds back through a bend")&&document.querySelector("#progress").hidden);
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#rotation").fill("90");await page.waitForFunction(()=>!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden);
+    await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#progress").hidden&&document.querySelector("#tool-panel").hidden);
+    assert.deepEqual(errors,[]);console.log("Sweep folded-section rejection disables Apply and recovers after rotation");
+    await page.locator("#js").fill('return JSON.stringify({file:(await scene.save()).file.base64,volume:(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value});');
+    await page.locator("#js").press("Enter");await page.waitForFunction(()=>!document.querySelector("#js").disabled);
+    const saved=JSON.parse(await page.locator("#console-output > :last-child").textContent()),files=unzipSync(Buffer.from(saved.file,"base64"));
+    const document=JSON.parse(strFromU8(files["document.json"])),feature=Object.values(document.features).find(f=>f.operation.type==="sweep");
+    feature.operation.parameters.placement.rotation=0;document.engineFingerprint="earlier-sweep-engine";
+    files["document.json"]=strToU8(JSON.stringify(document));
+    const tabs=await page.locator('#document-tabs [role="tab"]').count(),chooser=page.waitForEvent("filechooser");
+    await page.evaluate(()=>document.querySelector("#menu-upload").click());
+    await(await chooser).setFiles({name:"failed-sweep.pamatcad",mimeType:"application/vnd.pamatcad+zip",buffer:Buffer.from(zipSync(files))});
+    await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length>count&&document.querySelector("#progress").hidden,tabs);
+    const failed=page.locator(`.timeline-feature[data-feature="${feature.id}"]`);
+    assert.equal(await failed.getAttribute("data-diagnostic"),"failed");
+    assert.match(await failed.getAttribute("aria-label"),/section folds back/);
+    assert.equal(await failed.locator(".timeline-diagnostic").count(),1);
+    await failed.click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector("#sweep-error")?.textContent.includes("section folds back")&&document.querySelector("#progress").hidden);
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#rotation").fill("90");await page.waitForFunction(()=>!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden);
+    await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#progress").hidden&&document.querySelector("#tool-panel").hidden);
+    assert.equal(await failed.getAttribute("data-diagnostic"),"");
+    await page.locator("#js").fill('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;');
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(volume=>!document.querySelector("#js").disabled&&Math.abs(Number(document.querySelector("#console-output").lastElementChild?.textContent)-volume)<1e-6,saved.volume);
+    assert.deepEqual(errors,[]);console.log("Sweep archive opens with a failed feature and repairs through the timeline editor");
+  } catch(error){await page.screenshot({path:"/private/tmp/pamatcad-sweep-ui-failure.png"});throw error;}finally{await context.close();await server.close();}
+}

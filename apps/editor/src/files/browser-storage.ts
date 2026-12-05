@@ -1,88 +1,167 @@
-import type { DocumentStorage, RecentDocument, SaveDocument, StoredDocument } from "./storage";
+import { documentName, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageFolder, type StorageDirectory } from "./storage";
 
 type Stored = RecentDocument & { file: Blob; listed: boolean };
-type WriteHandle = { createWritable(): Promise<{write(data:Blob):Promise<void>;close():Promise<void>;abort():Promise<void>}> };
-type PickerWindow = Window & { showSaveFilePicker?: (options: unknown) => Promise<WriteHandle> };
 
 export class BrowserDocumentStorage implements DocumentStorage {
   private database?: Promise<IDBDatabase>;
   private openDatabase() { return this.database ??= new Promise<IDBDatabase>((resolve,reject) => {
-    const request=indexedDB.open("pamatcad-documents",1);
-    request.onupgradeneeded=()=>request.result.createObjectStore("files",{keyPath:"id"});
-    request.onsuccess=()=>{request.result.onversionchange=()=>request.result.close();resolve(request.result);};
-    request.onerror=()=>reject(request.error);
-    request.onblocked=()=>reject(new Error("Close other PamatCAD tabs to update document storage."));
+    const request = indexedDB.open("pamatcad-documents", 2);
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("files")) request.result.createObjectStore("files", {keyPath:"id"});
+      if (!request.result.objectStoreNames.contains("folders")) request.result.createObjectStore("folders", {keyPath:"id"});
+    };
+    request.onsuccess = () => { if(blocked){request.result.close();return;} request.result.onversionchange = () => { request.result.close(); this.database = undefined; }; resolve(request.result); };
+    request.onerror = () => { this.database = undefined; reject(request.error); };
+    request.onblocked = () => {blocked=true;this.database=undefined;reject(new Error("Close other PamatCAD tabs to update document storage."));};
   }); }
-  private destinations=new Map<string,{name:string;handle?:WriteHandle}>();
-  private uploads=new Map<string,Stored>();
-
-  private async transaction<T>(mode: IDBTransactionMode, action:(store:IDBObjectStore)=>IDBRequest<T>):Promise<T> {
-    const db=await this.openDatabase();
-    return new Promise((resolve,reject)=>{
-      const transaction=db.transaction("files",mode), request=action(transaction.objectStore("files"));
-      transaction.oncomplete=()=>resolve(request.result);
-      transaction.onerror=transaction.onabort=()=>reject(transaction.error??request.error??new Error("Document storage failed."));
+  private async transaction<T>(mode: IDBTransactionMode, action:(store:IDBObjectStore)=>IDBRequest<T>, table="files"):Promise<T> {
+    const db = await this.openDatabase();
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction(table, mode), request = action(tx.objectStore(table));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error ?? request.error ?? new Error("Document storage failed."));
     });
   }
-  async chooseSave(name:string):Promise<string|null> {
-    const filename=(name||"Untitled").replace(/\.pamatcad$/i,"")+".pamatcad";
-    // Invoke the picker synchronously in the user's click, before producing the archive.
-    let handle:WriteHandle|undefined;
-    try {
-      const picker=(window as PickerWindow).showSaveFilePicker;
-      if(picker) handle=await picker.call(window,{suggestedName:filename,types:[{description:"PamatCAD document",accept:{"application/zip":[".pamatcad"]}}]});
-    } catch(error) {if(error instanceof DOMException&&error.name==="AbortError")return null;throw error;}
-    const id=crypto.randomUUID();this.destinations.set(id,{name:filename,handle});return id;
+  private metadata({file:_,listed:__,...entry}:Stored):RecentDocument { return entry; }
+  private async base64(blob:Blob):Promise<string> {
+    return new Promise((resolve,reject) => { const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result).split(",")[1]); reader.onerror=()=>reject(reader.error); reader.readAsDataURL(blob); });
   }
   async chooseOpen():Promise<StoredDocument|null> {
-    const file=await new Promise<File|null>(resolve=>{
-      const input=document.createElement("input");input.type="file";input.accept=".pamatcad";
-      input.onchange=()=>resolve(input.files?.[0]??null);input.oncancel=()=>resolve(null);input.click();
+    const file = await new Promise<File|null>(resolve => {
+      const input=document.createElement("input"); input.type="file"; input.accept=".pamatcad";
+      input.onchange=()=>resolve(input.files?.[0]??null); input.oncancel=()=>resolve(null); input.click();
     });
-    if(!file)return null;
-    const entry:Stored={id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"manual",modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:"",file,listed:false};
-    this.uploads.set(entry.id,entry);
-    return {entry,base64:await this.base64(file)};
+    if (!file) return null;
+    // Publish only after the engine has validated the uploaded archive.
+    return {entry:{id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"autosave",modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:""},base64:await this.base64(file)};
   }
-  private async base64(blob:Blob):Promise<string> {
-    return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
+  async browse(id="root"):Promise<StorageDirectory> {
+    const folders = await this.transaction<StorageFolder[]>("readonly",s=>s.getAll(),"folders");
+    const current = id==="root" ? {id,name:"Local",parent:null} : folders.find(f=>f.id===id);
+    if (!current) throw new Error("This folder no longer exists.");
+    const files = await this.transaction<Stored[]>("readonly",s=>s.getAll());
+    return {...current,folders:folders.filter(f=>f.parent===id),files:files.filter(f=>f.kind==="manual"&&(f.parent??"root")===id).map(f=>this.metadata(f))};
+  }
+  async createFolder(parent:string,name:string):Promise<void> {
+    name=documentName(name,false);
+    const directory=await this.browse(parent);
+    if(directory.folders.some(f=>f.name===name)) throw new Error("A folder with that name already exists.");
+    await this.transaction("readwrite",s=>s.add({id:crypto.randomUUID(),name,parent}),"folders");
+  }
+  async destination(parent:string,name:string):Promise<{id:string;exists:boolean}> {
+    name=documentName(name);
+    const directory=await this.browse(parent);
+    const existing=directory.files.find(f=>f.name===name);
+    return {id:existing?.id ?? `new:${encodeURIComponent(parent)}:${encodeURIComponent(name)}`,exists:!!existing};
+  }
+  async renameFolder(id:string,name:string):Promise<StorageFolder> {
+    name=documentName(name,false);
+    if(id==="root")throw new Error("Cannot rename the Local root.");
+    const db=await this.openDatabase();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction("folders","readwrite"),folders=tx.objectStore("folders"),request=folders.getAll();
+      let renamed:StorageFolder, failure:Error|undefined;
+      tx.oncomplete=()=>resolve(renamed);tx.onerror=tx.onabort=()=>reject(failure??tx.error??new Error("Rename failed."));
+      request.onsuccess=()=>{
+        const all=request.result as StorageFolder[],current=all.find(f=>f.id===id);
+        if(!current||all.some(f=>f.id!==id&&f.parent===current.parent&&f.name===name)){
+          failure=new Error(current?"A folder with that name already exists.":"The folder no longer exists.");tx.abort();return;
+        }
+        renamed={...current,name};folders.put(renamed);
+      };
+    });
   }
   async write({archive,recoveryId,destination}:SaveDocument):Promise<RecentDocument> {
-    const picked=destination?this.destinations.get(destination):undefined;
-    if(destination&&!picked)throw new Error("Save destination is no longer available.");
-    const bytes=Uint8Array.from(atob(archive.file.base64),c=>c.charCodeAt(0));
-    const file=new Blob([bytes],{type:archive.file.mediaType});
-    if(picked?.handle) {
-      const stream=await picked.handle.createWritable();
-      try{await stream.write(file);await stream.close();}catch(error){await stream.abort().catch(()=>{});throw error;}
+    let previous:Stored|undefined, parent:string|undefined, name=archive.name??"Untitled", id=destination??recoveryId??crypto.randomUUID();
+    if(destination?.startsWith("new:")) {
+      const parts=destination.split(":"); parent=decodeURIComponent(parts[1]); name=documentName(decodeURIComponent(parts[2]));
+      const directory=await this.browse(parent);
+      if(directory.files.some(f=>f.name===name)) throw new Error("A file with that name was created. Choose the destination again.");
+      id=crypto.randomUUID();
+    } else if(destination) {
+      previous=await this.transaction<Stored|undefined>("readonly",s=>s.get(destination));
+      if(!previous||previous.kind!=="manual") throw new Error("The saved destination no longer exists.");
+      parent=previous.parent??"root"; name=previous.name;
     }
+    const file=new Blob([Uint8Array.from(atob(archive.file.base64),c=>c.charCodeAt(0))],{type:archive.file.mediaType});
     const now=Date.now();
-    const entry:Stored={id:destination??recoveryId??crypto.randomUUID(),name:archive.name??picked?.name.replace(/\.pamatcad$/i,"")??"Untitled",kind:destination?"manual":"autosave",modifiedAt:now,openedAt:now,thumbnail:`data:image/png;base64,${archive.thumbnail.base64}`,file,listed:true};
-    await this.transaction("readwrite",store=>store.put(entry));
-    if(picked&&!picked.handle) {
-      const url=URL.createObjectURL(file),link=document.createElement("a");link.href=url;link.download=picked.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60_000);
-    }
-    if(destination)this.destinations.delete(destination);
+    const entry:Stored={id,name,kind:destination?"manual":"autosave",parent,modifiedAt:now,openedAt:now,thumbnail:`data:image/png;base64,${archive.thumbnail.base64}`,file,listed:true};
+    const db=await this.openDatabase();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["files","folders"],"readwrite"), files=tx.objectStore("files");
+      let failure:Error|undefined;
+      tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(failure??tx.error??new Error("Save failed."));
+      const fail=(message:string)=>{failure=new Error(message);tx.abort();};
+      const put=()=>{try{files.put(entry);}catch(error){failure=error instanceof Error?error:new Error(String(error));tx.abort();}};
+      const write=()=>{
+        if(destination?.startsWith("new:")){
+          const all=files.getAll();all.onsuccess=()=>{if((all.result as Stored[]).some(f=>f.kind==="manual"&&(f.parent??"root")===parent&&f.name===name)){fail("A file with that name was created. Choose the destination again.");return;}put();};
+        }else if(destination){
+          const current=files.get(destination);current.onsuccess=()=>{const file=current.result as Stored|undefined;if(!file){fail("The saved destination no longer exists.");return;}entry.name=file.name;entry.parent=file.parent;put();};
+        }else put();
+      };
+      if(parent&&parent!=="root"){const folder=tx.objectStore("folders").get(parent);folder.onsuccess=()=>folder.result?write():fail("The destination folder no longer exists.");}else write();
+    });
     return this.metadata(entry);
   }
-  private metadata({file:_,listed:__,...entry}:Stored):RecentDocument{return entry;}
   async read(id:string):Promise<StoredDocument> {
-    const stored=await this.transaction<Stored|undefined>("readonly",store=>store.get(id));
-    if(!stored)throw new Error("This document is no longer in browser storage.");
-    return {entry:this.metadata(stored),base64:await this.base64(stored.file)};
+    const entry=await this.transaction<Stored|undefined>("readonly",s=>s.get(id));
+    if(!entry) throw new Error("This document is no longer in browser storage.");
+    return {entry:this.metadata(entry),base64:await this.base64(entry.file)};
   }
   async remember(entry:RecentDocument):Promise<void> {
-    const stored=this.uploads.get(entry.id)??await this.transaction<Stored|undefined>("readonly",store=>store.get(entry.id));
-    if(!stored)throw new Error("The document is no longer available.");
-    await this.transaction("readwrite",store=>store.put({...stored,...entry,openedAt:Date.now(),listed:true}));this.uploads.delete(entry.id);
+    const stored=await this.transaction<Stored|undefined>("readonly",s=>s.get(entry.id));
+    if(!stored) throw new Error("The document is no longer available.");
+    await this.transaction("readwrite",s=>s.put({...stored,...entry,openedAt:Date.now(),listed:true}));
   }
   async list():Promise<RecentDocument[]> {
-    const files=await this.transaction<Stored[]>("readonly",store=>store.getAll());
-    return files.filter(file=>file.listed).map(file=>this.metadata(file)).sort((a,b)=>b.openedAt-a.openedAt);
+    const files=await this.transaction<Stored[]>("readonly",s=>s.getAll());
+    return files.filter(f=>f.listed||f.kind==="autosave").map(f=>this.metadata(f)).sort((a,b)=>b.openedAt-a.openedAt);
   }
-  async remove(entry:RecentDocument):Promise<void> {
-    const stored=await this.transaction<Stored|undefined>("readonly",store=>store.get(entry.id));
-    if(stored?.kind==="autosave") {await this.transaction("readwrite",store=>store.delete(entry.id));return;}
-    if(stored)await this.transaction("readwrite",store=>store.put({...stored,listed:false}));
+  async forget(id:string):Promise<void> {
+    const db=await this.openDatabase();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction("files","readwrite"),files=tx.objectStore("files"),request=files.get(id);
+      tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(tx.error??new Error("Could not update Recents."));
+      request.onsuccess=()=>{if(request.result)files.put({...request.result,listed:false});};
+    });
+  }
+  async delete(id:string,folder=false,preserve?:string):Promise<void> {
+    if(id===preserve)return;
+    if(!folder) { await this.transaction("readwrite",s=>s.delete(id)); return; }
+    if(id==="root") throw new Error("Cannot delete the Local root.");
+    const db=await this.openDatabase();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["folders","files"],"readwrite");
+      tx.oncomplete=()=>resolve(); tx.onerror=tx.onabort=()=>reject(tx.error??new Error("Deletion failed."));
+      const folders=tx.objectStore("folders"), files=tx.objectStore("files"), request=folders.getAll();
+      request.onsuccess=()=>{
+        const ids=new Set([id]); let count=0;
+        while(count!==ids.size){count=ids.size;for(const f of request.result as StorageFolder[])if(f.parent&&ids.has(f.parent))ids.add(f.id);}
+        for(const key of ids)folders.delete(key);
+        const all=files.getAll();all.onsuccess=()=>{for(const f of all.result as Stored[])if(f.parent&&ids.has(f.parent))files.delete(f.id);};
+      };
+    });
+  }
+  async rename(id:string,name:string):Promise<RecentDocument> {
+    name=documentName(name);
+    const db=await this.openDatabase();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction("files","readwrite"),files=tx.objectStore("files"),request=files.getAll();
+      let renamed:Stored, failure:Error|undefined;
+      tx.oncomplete=()=>resolve(this.metadata(renamed));tx.onerror=tx.onabort=()=>reject(failure??tx.error??new Error("Rename failed."));
+      request.onsuccess=()=>{
+        const entries=request.result as Stored[],stored=entries.find(f=>f.id===id);
+        if(!stored){failure=new Error("The file no longer exists.");tx.abort();return;}
+        if(entries.some(f=>f.id!==id&&f.kind===stored.kind&&(f.parent??"root")===(stored.parent??"root")&&f.name===name)){failure=new Error("A file with that name already exists.");tx.abort();return;}
+        renamed={...stored,name};files.put(renamed);
+      };
+    });
+  }
+  async download(entry:RecentDocument):Promise<void> {
+    const stored=await this.transaction<Stored|undefined>("readonly",s=>s.get(entry.id));
+    if(!stored)throw new Error("The file no longer exists.");
+    const url=URL.createObjectURL(stored.file),link=document.createElement("a");link.href=url;link.download=entry.name+".pamatcad";link.click();setTimeout(()=>URL.revokeObjectURL(url),60_000);
   }
 }

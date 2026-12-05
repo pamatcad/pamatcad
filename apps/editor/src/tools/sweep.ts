@@ -1,0 +1,178 @@
+import type { BodyProxy, Scene, SketchProxy, Transport, Parameters, ConstructionPath, ConstructionCurve, SweepOrientation, SweepSection, ProfileRef, Profiles, RevolveAxis, Formula, AngleUnit, ScalarUnit, Feature } from "@pamatcad/sdk";
+import { FormulaInput } from "../formula-input";
+import { accepts, type SelectionFilter, type SelectionItem } from "../selection";
+import { GeometrySelector, selectGeometry } from "../geometry-selector";
+import type { ToolHandle } from "../tool-handles";
+import reverseIcon from "../icons/reverse-direction.svg?raw";
+
+type Request = Parameters<"solid.sweep">;
+type Callbacks = { changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+
+export class SweepTool {
+  private inputs: Record<string, SelectionItem[]> = {};
+  private selectors = new Map<string, GeometrySelector>();
+  private formulas = new Map<string, FormulaInput>();
+  private savedPaths = new Map<string, ConstructionPath>();
+  private savedAxis?: RevolveAxis;
+  private stations: string[] = [];
+  private nextStation = 0;
+  private slot = "profiles";
+  private version = 0;
+  private previewPending = false;
+  private active = true;
+  private disposed = false;
+  private validVersion = -1;
+  private request?: Request;
+  private previewTask?: Promise<void>;
+  private failure: HTMLElement;
+  editFeature?: string;
+
+  constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
+    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
+    this.failure=panel.querySelector("#sweep-error")!;
+    this.formulas.set("rotation",new FormulaInput(this.field("rotation"),"angle",scene,()=>this.change()));
+    this.formulas.set("end-percent",new FormulaInput(this.field("end-percent"),"scalar",scene,()=>this.change()));
+    for(const slot of ["profiles","path","guide","axis","frame","support","targets"])this.addSelector(slot);
+    for(const select of panel.querySelectorAll("select"))select.onchange=()=>{
+      if(select.id==="sweep-section" && select.value==="sections" && !this.stations.length)this.addStation();
+      this.change();
+    };
+    for(const name of ["path","guide"]){const button=this.field<HTMLButtonElement>(name+"-reverse");button.innerHTML=reverseIcon;
+      button.onclick=()=>{button.setAttribute("aria-pressed",String(button.getAttribute("aria-pressed")!=="true"));this.change();};}
+    this.field<HTMLButtonElement>("add-section").onclick=()=>{this.addStation();this.change();};
+    this.updateForm();
+  }
+  private field<E extends HTMLElement & {value:string}=HTMLTextAreaElement>(id:string){return this.panel.querySelector<E>("#"+id)!;}
+  private value(id:string){return this.field(id).value;}
+  private addSelector(slot:string){
+    this.inputs[slot]=[];
+    this.selectors.set(slot,new GeometrySelector(this.panel,slot,()=>{this.slot=slot;this.updateForm();this.callbacks.changed();},()=>{
+      this.inputs[slot]=[];this.savedPaths.delete(slot);if(slot==="axis")this.savedAxis=undefined;this.slot=slot;this.change();
+    }));
+  }
+  private addStation(percentage: Formula<ScalarUnit>=100){
+    const slot="section-"+this.nextStation++;this.stations.push(slot);
+    const row=document.createElement("div");row.className="sweep-station";row.id=slot+"-row";
+    row.innerHTML=`<div class="extrude-pick-group"><button id="pick-${slot}" class="extrude-pick" type="button" data-tooltip="Select section profile" aria-label="Select section profile"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select section profile…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-${slot}" class="extrude-clear" type="button" data-tooltip="Clear section profile" aria-label="Clear section profile">×</button></div><label class="extrude-row formula-field"><span>Position (%)</span><textarea id="${slot}-position" rows="1" aria-label="Section position (%)" data-tooltip="Position along the path; the last section must be at 100%">100</textarea></label><button class="sweep-remove-section" type="button" data-tooltip="Remove section">Remove section</button>`;
+    this.panel.querySelector("#sweep-sections")!.append(row);this.addSelector(slot);
+    const formula=new FormulaInput(this.field(slot+"-position"),"scalar",this.scene,()=>this.change());formula.load(percentage);this.formulas.set(slot,formula);
+    row.querySelector<HTMLButtonElement>(".sweep-remove-section")!.onclick=()=>{
+      this.stations=this.stations.filter(s=>s!==slot);delete this.inputs[slot];this.selectors.delete(slot);this.formulas.delete(slot);row.remove();
+      if(this.slot===slot)this.slot="profiles";this.change();
+    };
+    return slot;
+  }
+  get selection(){return this.inputs[this.slot]??[];}
+  get profiles(){return this.inputs.profiles;}
+  get pending(){return this.previewPending;}
+  get ready(){return !this.pending && this.validVersion===this.version && !!this.request;}
+  get filter():SelectionFilter {
+    return this.slot==="profiles" || this.slot.startsWith("section-")?"profiles":this.slot==="path"||this.slot==="guide"?"curves":this.slot==="axis"?"axis":this.slot==="frame"?"support":this.slot==="support"?"faces":"bodies";
+  }
+  async seed(selection:SelectionItem[]){
+    for(const item of selection){this.slot=item.kind==="sketchCurve"||item.kind==="edge"?"path":"profiles";await this.select(item,true,true);}
+    this.slot=this.inputs.profiles.length?"path":"profiles";this.change();
+  }
+  async select(item?:SelectionItem,additive=false,seed=false){
+    if(this.disposed || item&&!accepts(this.filter,item))return;
+    let items=item?[item]:[];
+    if(item?.kind==="sketch")items=(this.sketches.get(item.id)?.regions??[]).map(r=>({kind:"region",ref:r.region}));
+    const multi=["profiles","path","guide","support","targets"].includes(this.slot);
+    this.inputs[this.slot]=selectGeometry(this.inputs[this.slot]??[],items,additive,multi,seed);
+    this.savedPaths.delete(this.slot);if(this.slot==="axis")this.savedAxis=undefined;
+    if(!seed)this.change();
+  }
+  private profileItems(profile: Profiles|ProfileRef):SelectionItem[]{
+    return (Array.isArray(profile)?profile:[profile]).map(p=>"sketchId"in p?{kind:"region",ref:p}:{kind:"face",ref:p,revision:this.bodies.get(p.bodyId)?.revision??""});
+  }
+  private loadPath(slot:string,path:ConstructionPath){
+    this.inputs[slot]=path.curves.map(c=>c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge});
+    this.savedPaths.set(slot,path);this.field(slot+"-reverse").setAttribute("aria-pressed",String(!!path.reverse));
+  }
+  async load(feature:Feature){
+    if(feature.operation.type!=="sweep")throw new Error("Expected a Sweep feature");this.editFeature=feature.id;
+    const {inputs,parameters:p}=feature.operation;
+    this.inputs.profiles=this.profileItems(inputs.profile);this.loadPath("path",inputs.path);
+    const orientation=p.orientation??{type:"correctedFrenet"};this.field("sweep-orientation").value=orientation.type;
+    if(orientation.type==="fixedFrame"&&orientation.frame){const f=orientation.frame;this.inputs.frame="bodyId"in f?[{kind:"face",ref:f,revision:this.bodies.get(f.bodyId)?.revision??""}]:[{kind:"plane",id:f.id}];}
+    if(orientation.type==="fixedBinormal"){
+      const axis=orientation.axis;this.savedAxis=axis;
+      this.inputs.axis=axis.type==="construction"?[{kind:"axis",ref:axis.axis}]:axis.type==="global"?[{kind:"axis",ref:this.scene.construction.builtin.axes[axis.axis]}]:axis.type==="sketchLine"?[{kind:"sketchCurve",ref:axis.line}]:[{kind:"edge",ref:axis.edge}];
+    }
+    if(orientation.type==="supportSurface")this.inputs.support=orientation.faces.map(ref=>({kind:"face",ref,revision:this.bodies.get(ref.bodyId)?.revision??""}));
+    if(orientation.type==="guide"){this.loadPath("guide",orientation.path);this.field("guide-contact").value=orientation.contact??"none";this.field("guide-correspondence").value=orientation.correspondence??"length";}
+    this.field("sweep-alignment").value=p.placement?.alignment??"normalToPath";this.formulas.get("rotation")!.load(p.placement?.rotation??0);
+    const section=p.section??{type:"constant"};this.field("sweep-section").value=section.type;
+    if(section.type==="scale")this.formulas.get("end-percent")!.load(section.endPercent);
+    if(section.type==="sections")for(const station of section.sections){const slot=this.addStation(station.percentage);this.inputs[slot]=this.profileItems(station.profile);}
+    this.field("sweep-transition").value=p.transition??"transformed";this.field("sweep-mode").value=p.mode??"newBody";
+    this.inputs.targets=(inputs.targets??[]).map(b=>({kind:"body",id:b.id}));this.field("target-scope").value=inputs.targets?"selected":"all";
+    this.slot="profiles";this.change();
+  }
+  private updateForm(){
+    const orientation=this.value("sweep-orientation"),section=this.value("sweep-section"),mode=this.value("sweep-mode");
+    const show=(id:string,visible:boolean)=>{this.panel.querySelector<HTMLElement>("#"+id)!.hidden=!visible;};
+    for(const [slot,visible]of [["frame",orientation==="fixedFrame"],["axis",orientation==="fixedBinormal"],["support",orientation==="supportSurface"],["guide",orientation==="guide"],["targets",mode!=="newBody"&&this.value("target-scope")==="selected"]]as const){show(slot+"-selection",visible);if(this.slot===slot&&!visible)this.slot="profiles";}
+    show("scale-fields",section==="scale");show("sections-fields",section==="sections");show("targets-section",mode!=="newBody");
+    if(this.slot.startsWith("section-")&&section!=="sections")this.slot="profiles";
+    const incompatible=orientation==="guide"&&section==="scale"?"Guide orientation controls sizing; choose Constant or Multiple sections.":orientation==="guide"&&this.value("guide-contact")==="border"&&section==="sections"?"Contact on border requires one section.":this.value("sweep-transition")==="round"&&this.value("sweep-alignment")==="preserve"?"Round corners require perpendicular alignment.":"";
+    this.panel.querySelector("#sweep-compatibility")!.textContent=incompatible;
+    for(const[slot,selector]of this.selectors)selector.update(this.inputs[slot],slot===this.slot,this.sketches,this.bodies);
+    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":"Select closed sketch regions or planar faces.";
+  }
+  private change(){this.version++;this.validVersion=-1;this.failure.textContent="";this.updateForm();this.callbacks.changed();this.previewTask=this.preview();}
+  private path(slot:string):ConstructionPath {
+    const saved=this.savedPaths.get(slot);
+    const curves:ConstructionCurve[]=saved?saved.curves:this.inputs[slot].map(i=>{if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
+    if(!curves.length)throw new Error(`Select the ${slot} path.`);
+    return{curves,reverse:this.field(slot+"-reverse").getAttribute("aria-pressed")==="true"};
+  }
+  private profile(slot:string):Profiles {
+    const items=this.inputs[slot];if(!items.length)throw new Error("Select a closed profile.");
+    if(items.every(i=>i.kind==="region"))return items.map(i=>i.ref);
+    if(items.every(i=>i.kind==="face"))return items.map(i=>i.ref);
+    throw new Error("Select either sketch regions or planar faces for a profile.");
+  }
+  private async build():Promise<Request>{
+    const profile=this.profile("profiles"),path=this.path("path");
+    let orientation:SweepOrientation;const type=this.value("sweep-orientation") as SweepOrientation["type"];
+    if(type==="fixedFrame"){const item=this.inputs.frame[0];orientation={type,...(item?.kind==="plane"?{frame:{sceneId:this.scene.id,id:item.id}}:item?.kind==="face"?{frame:item.ref}:{})};}
+    else if(type==="fixedBinormal"){
+      const item=this.inputs.axis[0];let axis=this.savedAxis;
+      if(!axis)axis=item?.kind==="axis"?{type:"construction",axis:item.ref}:item?.kind==="sketchCurve"?{type:"sketchLine",line:item.ref}:item?.kind==="edge"?{type:"edge",edge:item.ref}:undefined;
+      if(!axis)throw new Error("Select the binormal direction.");orientation={type,axis};
+    }else if(type==="supportSurface")orientation={type,faces:this.inputs.support.filter(i=>i.kind==="face").map(i=>i.ref)};
+    else if(type==="guide")orientation={type,path:this.path("guide"),contact:this.value("guide-contact")as"none"|"contact"|"border",correspondence:this.value("guide-correspondence")as"length"|"normalPlane"};
+    else orientation={type};
+    await this.formulas.get("rotation")!.evaluate();
+    let section:SweepSection={type:"constant"};
+    if(this.value("sweep-section")==="scale"){await this.formulas.get("end-percent")!.evaluate();section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};}
+    if(this.value("sweep-section")==="sections"){
+      const sections=[];for(const slot of this.stations){await this.formulas.get(slot)!.evaluate();const value=this.profile(slot),p=Array.isArray(value)?value[0]!:value;if(Array.isArray(value)&&value.length!==1)throw new Error("Choose one profile per section.");sections.push({profile:p,percentage:this.formulas.get(slot)!.expression as Formula<ScalarUnit>});}
+      section={type:"sections",sections};
+    }
+    const mode=this.value("sweep-mode") as "auto"|"newBody"|"join"|"cut"|"intersect";
+    const targets=mode!=="newBody"&&this.value("target-scope")==="selected"?this.inputs.targets.filter(i=>i.kind==="body").map(i=>({sceneId:this.scene.id,id:i.id})):undefined;
+    if(targets&&!targets.length)throw new Error("Select target bodies or choose All bodies.");
+    return{profile,path,parameters:{orientation,section,placement:{alignment:this.value("sweep-alignment")as"normalToPath"|"preserve",rotation:this.formulas.get("rotation")!.expression as Formula<AngleUnit>},transition:this.value("sweep-transition")as"transformed"|"miter"|"round",mode},...(targets?{targets}:{}),...(this.editFeature?{editFeature:this.editFeature}:{})};
+  }
+  private async preview(){
+    if(this.pending||!this.active||this.disposed)return;const version=this.version;this.previewPending=true;this.callbacks.changed();
+    try{
+      const request=await this.build();if(version!==this.version||!this.active||this.disposed)return;
+      const result=await this.transport.request("solid.sweep",{...request,preview:true});
+      if(!("revision"in result)||result.operation.type!=="sweep")throw new Error("Expected a Sweep preview");
+      if(version!==this.version||!this.active||this.disposed)return;
+      const meshes=await Promise.allSettled([...result.newSolids,...result.affectedSolids].map(body=>this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
+      if(version!==this.version||!this.active||this.disposed)return;
+      const proxies=meshes.map(m=>{if(m.status==="rejected")throw m.reason;return m.value;});
+      this.request=request;this.validVersion=version;this.callbacks.preview(proxies,result.removedSolids.map(b=>b.id));this.callbacks.status("Sweep preview");
+    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.validVersion=-1;this.callbacks.preview();this.failure.textContent=error instanceof Error?error.message:String(error);this.callbacks.status(this.failure.textContent);await this.scene.discardPreview();}}
+    finally{if(this.disposed)await this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));this.previewPending=false;this.callbacks.changed();if(version!==this.version)this.previewTask=this.preview();}
+  }
+  async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.sweep",this.request);}
+  async cancel(){this.close(false);await this.previewTask;await this.scene.discardPreview();}
+  suspend(){this.active=false;this.version++;}
+  resume(){this.active=true;this.updateForm();this.change();}
+  close(discard=true){this.disposed=true;this.version++;this.callbacks.handles();if(discard&&!this.previewPending)void this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));}
+}

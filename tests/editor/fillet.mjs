@@ -88,12 +88,41 @@ export async function testFilletEditor(browser) {
       for(const value of ["3 mm","100 mm","1 mm","2 mm"]){input.value=value;input.dispatchEvent(new Event("input",{bubbles:true}));}
     });await ready();
     const original=await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
-    await page.getByText("File",{exact:true}).click();await page.getByRole("button",{name:"New scene",exact:true}).click();await idle();
+    await page.getByText("File",{exact:true}).click();await page.getByRole("button",{name:"New",exact:true}).click();await idle();
     assert.ok(await page.locator("#tool-panel").isHidden());
     assert.equal(await page.evaluate(()=>window.filletViewport.preview.children.length),0);
     await page.locator(`#document-tabs [data-document="${original}"]`).click();await ready();
     assert.equal(await page.locator("#fillet-radius").inputValue(),"2 mm");
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),1);
+    // Panel and viewport inputs edit the same formula in every radius type.
+    await page.locator("#fillet-canvas-radius").fill("1.5 mm");await ready();
+    assert.equal(await page.locator("#fillet-radius").inputValue(),"1.5 mm");
+    await page.locator("#fillet-radius-type").selectOption("perEdge");await ready();
+    assert.equal(await page.locator("#fillet-edge-radii textarea").count(),1);
+    await page.locator("#fillet-edge-radii textarea").fill("1.25 mm");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').inputValue(),"1.25 mm");
+    await page.locator("#fillet-connection").selectOption("smooth");await page.locator("#fillet-transition-size").fill("2 mm");await ready();
+    assert.match(await page.locator("#fillet-connection-hint").textContent(),/No transition/);
+    await page.locator("#fillet-radius-type").selectOption("startEnd");await page.locator("#fillet-end-radius").fill("2 mm");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
+    assert.equal(await page.locator("#fillet-chaining").inputValue(),"chain");
+    await page.locator("#fillet-chaining").selectOption("everyEdge");await ready();
+    await page.locator("#fillet-radius-type").selectOption("variable");await ready();
+    assert.equal(await page.locator("#fillet-smoothing").inputValue(),"0.5");
+    await page.locator("#fillet-add-point").click();await ready();
+    assert.equal(await page.locator(".fillet-stop").count(),3);
+    await page.locator(".fillet-point-row:visible textarea").fill("2.5 mm");await ready();
+    await page.locator("#fillet-point-position").fill("60");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),3);
+    const stop=page.locator('.fillet-stop[aria-pressed="true"]'),bounds=await stop.boundingBox(),track=await page.locator("#fillet-profile-track").boundingBox();
+    await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();
+    await page.mouse.move(track.x+track.width*.45,bounds.y+bounds.height/2,{steps:5});await page.mouse.up();await ready();
+    assert.ok(Math.abs(Number(await page.locator("#fillet-point-position").inputValue())-45)<1);
+    await page.locator("#fillet-smoothing").fill("2");await idle();assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#fillet-smoothing").fill("0.5");await ready();
+    await page.screenshot({path:"/tmp/pamatcad-fillet-variable-tool.png"});
+    await page.locator("#fillet-delete-point").click();await ready();assert.equal(await page.locator(".fillet-stop").count(),2);
+    await page.locator("#fillet-radius-type").selectOption("constant");await page.locator("#fillet-radius").fill("2 mm");await ready();
     await page.mouse.move(900,800);
     await page.screenshot({path:"/tmp/pamatcad-fillet-tool.png"});
     await page.locator("#apply").click();await idle();
@@ -105,11 +134,33 @@ export async function testFilletEditor(browser) {
     await page.locator("#fillet-radius").fill("1 mm");await ready();await page.locator("#apply").click();await idle();
     assert.equal(await page.evaluate(()=>window.filletViewport.filter),"all");
     assert.ok(await page.evaluate(()=>window.filletViewport.bodies.children.every(b=>b.material.every(m=>m.visible))));
+    // Roll back one operation and insert a fillet through the actual ribbon.
+    await page.getByText("File",{exact:true}).click();await page.getByRole("button",{name:"New",exact:true}).click();await idle();
+    await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:10});await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:12});');
+    await page.locator("#toggle-output").click();
+    await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[24,-32,23],target:[5,5,5],span:30,zoom:1});});
+    await page.locator('.timeline-boundary[data-after="2"]').click();await idle();
+    assert.ok(await page.locator("#fillet").isEnabled());assert.ok(await page.locator("#new-sketch").isEnabled());
+    await page.locator("#fillet").click();await idle();
+    await page.locator("#fillet-radius").fill("0.5 mm");await click(hidden);await ready();
+    await page.locator("#cancel").click();await idle();
+    assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"),"2");
+    assert.equal(await page.locator(".timeline-feature").count(),3);
+    await page.locator("#fillet").click();await idle();
+    await ready();assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),1);
+    await page.locator("#apply").click();await idle();
+    assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"),"3");
+    assert.equal(await page.locator(".timeline-feature").count(),4);
+    assert.ok(await page.locator("#fillet").isEnabled(),"Stale successors leave the current prefix editable");
+    await page.screenshot({path:"/tmp/pamatcad-timeline-insertion.png"});
+    await page.locator('.timeline-boundary[data-after="4"]').click();await idle();
+    assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"),"4");
+    assert.equal(await page.locator(".timeline-feature").count(),4);
     // Build the scenario through public commands, then exercise the real file/tool flow.
     const holeArchive = await run(`const fixture=await (${holePlate.toString()})(core);const file=(await fixture.scene.save()).file.base64;await fixture.scene.close();return file;`);
     await page.locator("#toggle-output").click();
     const chooser=page.waitForEvent("filechooser");
-    await page.evaluate(()=>document.getElementById("menu-open").click());
+    await page.evaluate(()=>document.getElementById("menu-upload").click());
     await(await chooser).setFiles({name:"hole-contact.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(holeArchive,"base64")});
     await page.waitForFunction(()=>window.filletViewport.bodies.children[0]?.proxy.edges.length===24&&document.querySelector("#progress").hidden);
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[65,-80,70],target:[0,0,2.5],span:64,zoom:1});});
@@ -135,7 +186,7 @@ export async function testFilletEditor(browser) {
     const slotArchive = await run(`const fixture=await (${slotPlate.toString()})(core);const file=(await fixture.scene.save()).file.base64;await fixture.scene.close();return file;`);
     await page.locator("#toggle-output").click();
     const slotChooser=page.waitForEvent("filechooser");
-    await page.evaluate(()=>document.getElementById("menu-open").click());
+    await page.evaluate(()=>document.getElementById("menu-upload").click());
     await(await slotChooser).setFiles({name:"slot-contact.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(slotArchive,"base64")});
     await page.waitForFunction(()=>window.filletViewport.bodies.children[0]?.proxy.edges.length===24&&
       !window.filletViewport.bodies.children[0].proxy.edges.some(e=>e.closed)&&document.querySelector("#progress").hidden);
@@ -150,7 +201,31 @@ export async function testFilletEditor(browser) {
     assert.ok(Math.abs(await run('return(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;')-2283.27615177)<.0001);
     await page.locator("#toggle-output").click();
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    // Two tangent-connected picks share one profile, or get one profile each.
+    await page.locator("#fillet-radius").fill("0.5 mm");await ready();
+    await click([-7.949952036,4.054273483,5]);await ready();
+    assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),2);
+    await page.locator("#fillet-radius-type").selectOption("startEnd");
+    await page.locator("#fillet-end-radius").fill("1 mm");await ready();
+    await page.locator("#fillet-chaining").selectOption("chain");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
+    await page.locator("#fillet-chaining").selectOption("everyEdge");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),4);
+    await page.locator("#fillet-radius-type").selectOption("variable");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),4);
+    await page.locator("#fillet-chaining").selectOption("chain");await ready();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
+    await page.locator("#fillet-radius-type").selectOption("perEdge");await ready();
+    for(const input of await page.locator("#fillet-edge-radii textarea").all()){await input.fill("0.5 mm");await ready();}
+    await page.locator("#fillet-connection").selectOption("smooth");await ready();
+    assert.match(await page.locator("#fillet-connection-hint").textContent(),/No transition/);
+    await page.locator("#fillet-edge-radii textarea").nth(1).fill("1 mm");await ready();
+    assert.match(await page.locator("#fillet-connection-hint").textContent(),/Smooth transitions at 1 tangent junction/);
+    await page.screenshot({path:"/tmp/pamatcad-fillet-smooth-connection.png"});
     await page.locator("#clear-edges").click();await idle();
+    assert.match(await page.locator("#fillet-connection-hint").textContent(),/Select tangent-connected edges/);
+    await page.locator("#fillet-radius-type").selectOption("constant");await idle();
+    await page.locator("#fillet-radius").fill("3 mm");await idle();
     await click([5,0,5]);await ready();
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),8);
     await page.mouse.move(900,800);
@@ -158,6 +233,22 @@ export async function testFilletEditor(browser) {
     await page.locator("#apply").click();await idle();
     assert.ok(Math.abs(await run('return(await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;')-2062.92943)<.0001);
     await page.locator("#toggle-output").click();
+    // Persist and restore a variable profile through the actual timeline tool.
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    await page.locator("#fillet-radius-type").selectOption("variable");await ready();
+    await page.evaluate(()=>{
+      for(const field of document.querySelectorAll("#fillet-point-radii textarea")){field.value="1 mm";field.dispatchEvent(new Event("input",{bubbles:true}));}
+    });await ready();
+    await page.locator("#fillet-add-point").click();await ready();
+    await page.locator(".fillet-point-row:visible textarea").fill("1.2 mm");await ready();
+    await page.screenshot({path:"/tmp/pamatcad-fillet-variable-slot.png"});
+    await page.locator("#apply").click();await idle();
+    assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),0);
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.equal(await page.locator("#fillet-radius-type").inputValue(),"variable");assert.equal(await page.locator(".fillet-stop").count(),3);
+    assert.equal(await page.locator("#fillet-chaining").inputValue(),"chain");
+    assert.equal(await page.locator("#fillet-smoothing").inputValue(),"0.5");
+    await page.locator("#cancel").click();await idle();assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),0);
     assert.deepEqual(errors,[]);
     await page.screenshot({path:"/tmp/pamatcad-fillet-editor.png"});
     console.log("Fillet picking, preview, Apply/Cancel, timeline Edit, hole/slot intersections and selected-edge sharp stops passed");

@@ -11,7 +11,7 @@ export async function testDocumentTabs(browser, url) {
   const create = async () => {
     const count = (await order()).length;
     await page.getByText("File", { exact: true }).click();
-    await page.getByRole("button", { name: "New scene", exact: true }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
     await page.waitForFunction((count) => document.querySelectorAll('#document-tabs [role="tab"]').length === count + 1 && !document.querySelector("#menu-new").disabled, count);
     return active();
   };

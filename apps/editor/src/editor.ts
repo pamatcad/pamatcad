@@ -6,6 +6,8 @@ import faviconUrl from "../../../doc/media/logo.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
+import sweepIcon from "./icons/sweep.svg?raw";
+import { SweepTool } from "./tools/sweep";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
 import { Core, Sketch, type Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
@@ -18,8 +20,9 @@ import { initStatusLine } from "./status-line";
 import { initMenu } from "./menu";
 import { captureScreenshot, saveScreenshot } from "./screenshot";
 import { initDocumentTabs } from "./documents";
-import { createDocumentStorage, type DocumentStorage, type StoredDocument } from "./files/storage";
+import { createDocumentStorage, type DocumentStorage, type StoredDocument, type RecentDocument } from "./files/storage";
 import { initHome } from "./files/home";
+import { storeDialog, storeColor, promptName, type StoreActions, type SaveChoice } from "./files/store-browser";
 import { resetUiSettings } from "./ui-settings";
 import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
@@ -44,6 +47,8 @@ let pendingRequests = 0;
 let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
+  savedFile?: RecentDocument;
+  displayName?: string;
   recoveryId?: string;
   saveQueue?: Promise<void>;
   workbench: Workbench;
@@ -56,13 +61,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool | FilletTool | ConstructionTool;
+  solidTool?: ExtrudeTool | RevolveTool | SweepTool | FilletTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "fillet" | "construction";
+  tool?: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -92,7 +97,7 @@ const status = (text: string) => {
 const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
   const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId:string}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.fillet", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.fillet", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -112,33 +117,33 @@ function updateWaitingCursor() {
 function controls() {
   updateWaitingCursor();
   const doc = activeDocument;
-  const historical = !!doc?.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head;
-  const stale = !!doc?.timelineStatus?.branches.some(b => b.id === doc.timelineStatus!.branch && b.state !== "upToDate");
-  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, ((historical || stale) && !doc?.sketchTool) || busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
+  const unavailable = !doc?.timelineStatus?.canCreate;
+  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, (unavailable && !doc?.sketchTool) || busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
   button("parameters").disabled = busy || !doc || !!doc.sketchTool?.blocking;
-  button("new-sketch").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
-  button("extrude").disabled = historical || stale || busy || pendingPreview || !doc || !!doc.tool;
+  button("new-sketch").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
+  button("extrude").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("revolve").disabled = button("extrude").disabled;
+  button("sweep").disabled = button("extrude").disabled;
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
   for(const command of document.querySelectorAll<HTMLButtonElement>("[data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"], ["fillet", "fillet"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["fillet", "fillet"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
   el("progress").hidden = !busy && !pendingPreview;
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
-  menu?.setBusy(busy || pendingPreview, !!doc);
-  documentTabs?.render([...documents.values()].map(({ scene }) => ({ id: scene.id, name: scene.name ?? "Untitled" })), activeDocument?.scene.id, busy || pendingPreview);
+  menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile);
+  documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled", color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
   if (doc?.tool) {
     button("cancel").disabled = busy;
     button("apply").disabled = busy || (doc.tool === "sketch" ? !doc.sketchTool?.ready : !doc.solidTool?.ready);
   }
 }
 
-async function work(fn: () => Promise<void>) {
+async function work(fn: () => Promise<void>, rethrow = false) {
   if (busy) return;
   busy = true;
   controls();
@@ -147,6 +152,7 @@ async function work(fn: () => Promise<void>) {
   } catch (e) {
     status(message(e));
     appendOutput(message(e), true);
+    if (rethrow) throw e;
   } finally {
     const doc = activeDocument;
     if (doc) {
@@ -176,6 +182,12 @@ function drawSelection() {
     if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
     viewport.setVisibility(hidden);
   }
+  if(doc?.solidTool instanceof SweepTool) {
+    const hidden=new Set(doc.hiddenObjects);
+    if(doc.solidTool.editFeature)for(const item of doc.solidTool.profiles)if(item.kind==="region")hidden.delete(item.ref.sketchId);
+    if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
+    viewport.setVisibility(hidden);
+  }
   viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? "all");
   drawLists();
   controls();
@@ -199,7 +211,7 @@ function treeNodes(): TreeNode[] {
   const doc = activeDocument;
   if (!doc) return [];
   const leaf = (id: string, label: string, kind: "body" | "sketch" | "plane" | "axis" | "point"): TreeNode => ({
-    id, label, kind, visible: !doc.hiddenObjects.has(id),
+    id, label, kind, visible: doc.sketchTool?.sketch?.id === id || !doc.hiddenObjects.has(id),
     selected: currentSelection().some((item) => selectionOwner(item) === id),
   });
   let children: TreeNode[] = [];
@@ -208,7 +220,7 @@ function treeNodes(): TreeNode[] {
     ...leaf(entry.id, "Sketch " + (i + 1), "sketch"),
     children: (doc.sketches.get(entry.id)?.regions ?? []).map(({ region }, index) => ({
       id: region.id, label: "Region " + (index + 1), kind: "region" as const,
-      visible: !doc.hiddenObjects.has(entry.id), selected: currentSelection().some((item) =>
+      visible: doc.sketchTool?.sketch?.id === entry.id || !doc.hiddenObjects.has(entry.id), selected: currentSelection().some((item) =>
         item.kind === "region" && item.ref.id === region.id),
     })),
   }));
@@ -229,7 +241,7 @@ function treeNodes(): TreeNode[] {
 
 function drawLists() {
   const doc = activeDocument;
-  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy || !!(doc?.sketchTool && !doc.sketchTool.pickingSupport && !doc.sketchTool.pickingPatternAxis), doc?.scene.id);
+  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, !!(doc?.sketchTool && !doc.sketchTool.pickingSupport && !doc.sketchTool.pickingPatternAxis));
   if (!doc) {
     timeline?.render("", [], undefined, undefined, true);
     updateSceneTree([]);
@@ -367,7 +379,7 @@ function queueAutosave(doc: EditorDocument) {
   doc.saveQueue = (doc.saveQueue ?? Promise.resolve()).then(async () => {
     const result = await captured;
     if ("error" in result) throw result.error;
-    const entry = await documentStorage.write({archive: result.value, recoveryId: doc.recoveryId});
+    const entry = await documentStorage.write({archive: {...result.value, name: doc.savedFile?.name ?? doc.displayName ?? result.value.name}, recoveryId: doc.recoveryId});
     doc.recoveryId = entry.id;
     if (home.visible) await home.refresh();
   }).catch(error => {
@@ -376,29 +388,110 @@ function queueAutosave(doc: EditorDocument) {
     if (activeDocument === doc) status(text);
   });
 }
-async function manualSave() {
-  const doc = activeDocument;
-  if (!doc || busy || pendingPreview) return;
-  // Pick first: browser dialogs require the originating user activation.
-  try {
-    const destination = await documentStorage.chooseSave(doc.scene.name ?? "Untitled");
-    if (!destination) return;
-    await work(async () => {
-      const archive = await doc.scene.save(presentation(doc));
-      await documentStorage.write({archive, destination});
-      status("Document saved");
-      if (home.visible) await home.refresh();
-    });
-  } catch (error) { status("Save failed: " + message(error)); appendOutput(message(error), true); }
+const storeActions: StoreActions = {
+  open: async entry => { if (!busy && !pendingPreview) await openStored(await documentStorage.read(entry.id)); },
+  delete: deleteStored,
+  saveAs: async entry => {
+    const opened = [activeDocument, ...documents.values()].find(doc => doc && (doc.savedFile?.id === entry.id || doc.recoveryId === entry.id));
+    if (opened) await manualSave(true, undefined, opened);
+    else {
+      const choice = await storeDialog(documentStorage, storeActions, {mode:"save",name:entry.name,saved:entry.kind==="manual"});
+      if (!choice) return;
+      await work(async () => {
+        const source = await documentStorage.read(entry.id);
+        const restored = await core.scene.open(source.base64);
+        try {
+          const archive = await restored.scene.save(restored.presentation ?? undefined);
+          const written = await documentStorage.write({archive, destination:choice.destination});
+          if (entry.id !== written.id && (entry.kind === "autosave" || !choice.preserve)) await documentStorage.delete(entry.id,false,written.id);
+        } finally { await restored.scene.close(); }
+      }, true);
+    }
+  },
+  create: async folder => { await newScene(); if (folder) await manualSave(true, folder); },
+  renameFolder: async (id,name) => {
+    if(busy||pendingPreview)throw new Error("Wait for the current operation to finish.");
+    const affected=[...documents.values()].filter(doc=>doc.savedFile&&["/","\\"].some(separator=>doc.savedFile!.id.startsWith(id+separator)));
+    let renamed: Awaited<ReturnType<typeof documentStorage.renameFolder>>;
+    await work(async()=>{
+      await Promise.all(affected.map(doc=>doc.saveQueue));
+      renamed=await documentStorage.renameFolder(id,name);
+      for(const doc of affected)doc.savedFile={...doc.savedFile!,id:renamed.id+doc.savedFile!.id.slice(id.length)};
+    },true);
+    return renamed!;
+  },
+  deleteFolder: async id => {
+    if(busy||pendingPreview)return;
+    if (!window.confirm("Delete this folder and all files and folders inside it?")) return;
+    const ids = new Set<string>();
+    const collect = async (folder:string) => {const dir=await documentStorage.browse(folder,{showHidden:true});for(const file of dir.files)ids.add(file.id);for(const child of dir.folders)await collect(child.id);};
+    await collect(id);
+    const affected=[...documents.values()].filter(doc=>doc.savedFile&&ids.has(doc.savedFile.id));
+    await work(async()=>{await Promise.all(affected.map(doc=>doc.saveQueue));await documentStorage.delete(id,true);for(const doc of affected){if(doc.recoveryId)await documentStorage.delete(doc.recoveryId);doc.recoveryId=undefined;}},true);
+    for(const doc of affected)await closeDocument(doc.scene.id,true);
+  },
+};
+async function deleteStored(entry:RecentDocument) {
+  if (busy || pendingPreview || !window.confirm(`Delete "${entry.name}"?`)) return;
+  const affected=[...documents.values()].filter(doc=>doc.savedFile?.id===entry.id||doc.recoveryId===entry.id);
+  await work(async()=>{
+    await Promise.all(affected.map(doc=>doc.saveQueue));
+    await documentStorage.delete(entry.id);
+    for(const doc of affected){if(doc.recoveryId&&doc.recoveryId!==entry.id)await documentStorage.delete(doc.recoveryId);doc.recoveryId=undefined;}
+  },true);
+  for(const doc of affected)await closeDocument(doc.scene.id,true);
 }
-async function openStored(read: StoredDocument) {
+async function openStoreBrowser() {
+  if (!busy && !pendingPreview) await storeDialog(documentStorage,storeActions,{mode:"open"});
+}
+async function manualSave(as=false,folder?:string,doc=activeDocument) {
+  if (!doc || busy || pendingPreview) return;
+  try {
+    const choice:SaveChoice|null = !as && doc.savedFile ? {destination:doc.savedFile.id,preserve:true} : await storeDialog(documentStorage,storeActions,{mode:"save",name:doc.savedFile?.name??doc.displayName??doc.scene.name??"Untitled",saved:!!doc.savedFile,folder});
+    if(!choice)return;
+    await work(async()=>{
+      await Promise.all([...documents.values()].filter(other=>other===doc||!!doc.recoveryId&&other.recoveryId===doc.recoveryId).map(other=>other.saveQueue));
+      const previous=doc.savedFile;
+      const archive=await doc.scene.save(presentation(doc));
+      const written=await documentStorage.write({archive,destination:choice.destination});
+      doc.savedFile=written;
+      // Associate the durable destination before cleanup, so cleanup errors cannot lose it.
+      if(doc.recoveryId){const recovery=doc.recoveryId;await documentStorage.delete(recovery);for(const other of documents.values())if(other.recoveryId===recovery)other.recoveryId=undefined;}
+      if(previous&&previous.id!==written.id&&!choice.preserve){await documentStorage.delete(previous.id,false,written.id);for(const other of documents.values())if(other.savedFile?.id===previous.id)other.savedFile=written;}
+      if(home.visible)await home.refresh();
+      status("Document saved");
+    },true);
+  } catch(error){status("Save failed: "+message(error));appendOutput(message(error),true);}
+}
+async function renameFile() {
+  const doc=activeDocument;if(!doc?.savedFile||busy||pendingPreview)return;
+  const name=await promptName("Rename file",doc.savedFile.name);if(!name)return;
+  await work(async()=>{await doc.saveQueue;const old=doc.savedFile!;const renamed=await documentStorage.rename(old.id,name);for(const other of documents.values())if(other.savedFile?.id===old.id)other.savedFile=renamed;if(home.visible)await home.refresh();});
+}
+async function discardAutosave() {
+  const doc=activeDocument;if(!doc||doc.savedFile||busy||pendingPreview)return;
+  if(!window.confirm(`Close "${doc.displayName??doc.scene.name}" and discard its autosave?`))return;
+  await work(async()=>{
+    await doc.saveQueue;
+    const recovery=doc.recoveryId;
+    await Promise.all([...documents.values()].filter(other=>other===doc||!!recovery&&other.recoveryId===recovery).map(other=>other.saveQueue));
+    if(recovery){await documentStorage.delete(recovery);for(const other of documents.values())if(other.recoveryId===recovery)other.recoveryId=undefined;}
+  },true);
+  await closeDocument(doc.scene.id,true);
+}
+async function downloadFile() {
+  const doc=activeDocument;if(!doc?.savedFile||busy||pendingPreview)return;
+  await work(async()=>{await doc.saveQueue;const archive=await doc.scene.save(presentation(doc));const temporary=await documentStorage.write({archive:{...archive,name:doc.savedFile!.name}});try{await documentStorage.download(temporary);}finally{await documentStorage.delete(temporary.id);}});
+}
+async function openStored(read: StoredDocument, upload=false) {
   if (busy || pendingPreview) return;
   await work(async () => {
     const opened = await core.scene.open(read.base64);
     saveDocument();
     const doc: EditorDocument = {scene: opened.scene, workbench:"solid", entries:[], sketches:new Map(), proxies:new Map(), selection:[], objectTab:browser.initialTab,
       hiddenObjects:new Set(Object.values(opened.scene.construction.builtin.planes).map(p=>p.id)),drawing:false,previewBodies:[],previewRemoved:[],panel:[],status:opened.rebuilt?"Document rebuilt":"Document opened",
-      recoveryId:read.entry.kind==="autosave"?read.entry.id:undefined};
+      savedFile:read.entry.kind==="manual"?read.entry:undefined, displayName:read.entry.name,
+      recoveryId:!upload&&read.entry.kind==="autosave"?read.entry.id:undefined};
     if (opened.presentation) {
       try {
         const saved = JSON.parse(opened.presentation) as {view?:ViewState;hiddenObjects?:string[];objectTab?:BrowserTab};
@@ -410,13 +503,13 @@ async function openStored(read: StoredDocument) {
       } catch { /* Presentation never prevents opening a valid model. */ }
     }
     documents.set(doc.scene.id, doc);showDocument(doc);await refresh();
-    await documentStorage.remember({...read.entry,name:doc.scene.name??read.entry.name,thumbnail:`data:image/png;base64,${opened.thumbnail.base64}`});
+    if(upload){queueAutosave(doc);await doc.saveQueue;}else await documentStorage.remember({...read.entry,thumbnail:`data:image/png;base64,${opened.thumbnail.base64}`});
     status(doc.status);
-  });
+  }, true);
 }
 async function openFile() {
   if (busy || pendingPreview) return;
-  try {const file=await documentStorage.chooseOpen();if(file)await openStored(file);}
+  try {const file=await documentStorage.chooseOpen();if(file)await openStored(file,!desktop);}
   catch(error){status("Open failed: "+message(error));appendOutput(message(error),true);}
 }
 async function showHome() {
@@ -497,7 +590,7 @@ async function newScene() {
     const created = await core.scene.create("Untitled " + (++nextDocument));
     saveDocument();
     const doc: EditorDocument = { workbench: "solid", scene: created, entries: [], sketches: new Map(), selection: [],
-      proxies: new Map(), objectTab: browser.initialTab,
+      proxies: new Map(), objectTab: browser.initialTab, timelineStatus: await created.timeline.status(),
       hiddenObjects: new Set(Object.values(created.construction.builtin.planes).map((plane) => plane.id)),
       drawing: false, previewBodies: [], previewRemoved: [], panel: [], status: "Ready" };
     documents.set(created.id, doc);
@@ -507,12 +600,12 @@ async function newScene() {
   if (doc?.solidTool) doc.solidTool.resume();
 }
 
-async function closeDocument(id: string) {
+async function closeDocument(id: string, confirmed=false) {
   if (busy || pendingPreview) return;
   const doc = documents.get(id);
   if (!doc) return;
   const hasContent = doc.entries.length || doc.tool;
-  if (hasContent && !window.confirm(`Close "${doc.scene.name}" and discard its contents?`)) return;
+  if (!confirmed && hasContent && !window.confirm(`Close "${doc.scene.name}" and discard its contents?`)) return;
   if (doc === activeDocument) saveDocument();
   await work(async () => {
     await doc.saveQueue;
@@ -531,27 +624,30 @@ async function closeDocument(id: string) {
 
 function changeVisibility(id: string, visible: boolean) {
   const doc = activeDocument;
-  if (!doc || busy || doc.tool === "sketch") return;
+  if (!doc || busy) return;
   const regions = [...doc.sketches.values()].flatMap((s) => s.regions ?? []);
   const owner = regions.find((r) => r.region.id === id)?.region.sketchId ?? id;
   const visit = (node: TreeNode, inherited = false) => {
     const change = inherited || node.id === owner;
     if (change && ["body", "sketch", "plane", "axis", "point"].includes(node.kind)) {
+      if (node.id === doc.sketchTool?.sketch?.id) return;
       if (visible) doc.hiddenObjects.delete(node.id); else doc.hiddenObjects.add(node.id);
       if (!visible) doc.selection = doc.selection.filter((item) => selectionOwner(item) !== node.id);
     }
     node.children?.forEach((child) => visit(child, change));
   };
   treeNodes().forEach((node) => visit(node));
-  viewport.setVisibility(doc.hiddenObjects);
+  const hidden = new Set(doc.hiddenObjects);
+  if (doc.sketchTool?.sketch) hidden.delete(doc.sketchTool.sketch.id);
+  viewport.setVisibility(hidden);
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "fillet" | "construction") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
-  if (name === "extrude" || name === "revolve" || name === "fillet") {
+  if (name === "extrude" || name === "revolve" || name === "sweep" || name === "fillet") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
     icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
     icon.removeAttribute("aria-labelledby");
@@ -599,7 +695,7 @@ async function cancelTool() {
 async function beginSketch(editId?: string) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
-  if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
+  if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   await work(async () => {
     const initial = doc.selection[0];
     const support: SketchSupport | undefined = initial?.kind === "plane"
@@ -669,10 +765,10 @@ async function beginSketch(editId?: string) {
   });
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "fillet" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
+async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
-  if (!editId && doc.timelineStatus && doc.timelineStatus.cursor !== doc.timelineStatus.head) { status("Return to the timeline end before editing"); return; }
+  if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   await work(async () => {
     const initial = doc.selection;
     const feature = editId ? await doc.scene.features.get(editId) : undefined;
@@ -701,11 +797,11 @@ async function beginSolid(kind: "extrude" | "revolve" | "fillet" | "construction
     const tool = kind === "construction"
       ? new ConstructionTool(el("tool-panel"),doc.scene,feature?.operation.type==="construction"?feature.operation.definition.type:constructionKind!,doc.sketches,doc.proxies,
         {...callbacks,preview(geometry,start,extent) {if(activeDocument===doc&&doc.solidTool===tool)viewport.setConstructionPreview(geometry,start,extent);}})
-      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
+      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
-      if(feature.operation.type==="extrude" || feature.operation.type==="revolve") {
+      if(feature.operation.type==="extrude" || feature.operation.type==="revolve" || feature.operation.type==="sweep") {
       const profiles = feature.operation.inputs.profile;
       for (const profile of Array.isArray(profiles) ? profiles : [profiles]) {
         if ("sketchId" in profile) doc.hiddenObjects.add(profile.sketchId);
@@ -718,7 +814,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "fillet" | "construction
       doc.objectTab = kind==="construction"?"Construction":"Bodies";
       closeTool(false);
       await refresh();
-      status(`${kind === "construction" ? "Construction" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "construction" ? "Construction" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
     });
     try {
       if (feature) {
@@ -803,6 +899,7 @@ export async function startEditor() {
   document.querySelector<HTMLImageElement>(".wordmark")!.src = wordmarkUrl;
   document.querySelector("#extrude img")!.outerHTML = extrudeIcon;
   document.querySelector("#revolve img")!.outerHTML = revolveIcon;
+  document.querySelector("#sweep img")!.outerHTML = sweepIcon;
   document.querySelector("#fillet img")!.outerHTML = filletIcon;
   document.querySelector("#new-sketch img")!.outerHTML = sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg")) icon.setAttribute("aria-hidden", "true");
@@ -826,6 +923,7 @@ export async function startEditor() {
   button("sketch-view").onclick = () => viewport.alignSketch();
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  button("sweep").onclick = () => { void beginSolid("sweep"); };
   button("fillet").onclick = () => { void beginSolid("fillet"); };
   initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
   viewport.onPlaneResize=async(plane,display)=>{
@@ -885,7 +983,7 @@ export async function startEditor() {
   browser = initSceneBrowser({
     onTab(tab) {
       if (activeDocument) activeDocument.objectTab = tab;
-      browser.render(tab, treeNodes(), busy || !!(activeDocument?.sketchTool && !activeDocument.sketchTool.pickingSupport && !activeDocument.sketchTool.pickingPatternAxis), activeDocument?.scene.id);
+      drawLists();
     },
     onSelect(id, additive) {
       const doc = activeDocument;
@@ -904,20 +1002,9 @@ export async function startEditor() {
     onVisibility: changeVisibility,
   });
   documentStorage = await createDocumentStorage();
-  home = initHome(documentStorage, {
-    open: async entry => { if (!busy && !pendingPreview) await openStored(await documentStorage.read(entry.id)); },
-    remove: async entry => {
-      const affected = [...documents.values()].filter(doc => doc.recoveryId === entry.id);
-      const removed = Promise.all(affected.map(doc => doc.saveQueue)).then(async () => {
-        await documentStorage.remove(entry);
-        for (const doc of affected) doc.recoveryId = undefined;
-      });
-      // Edits made while removal is pending save to a new recovery after deletion.
-      for (const doc of affected) doc.saveQueue = removed.catch(() => {});
-      await removed;
-    },
-    create: () => {void newScene();}, upload: () => {void openFile();}, close: () => home.hide(),
-  });
+  home = initHome(documentStorage, {...storeActions, upload:()=>{void openFile();}, openDialog:()=>{void openStoreBrowser();},close:()=>home.hide()});
+  window.addEventListener("pamatcad:store-colors",controls);
+  window.addEventListener("pamatcad:reset-ui",controls);
   documentTabs = initDocumentTabs({ home: () => {void showHome();}, activate: activateDocument, close: (id) => { void closeDocument(id); }, create: () => { void newScene(); }, reorder: reorderDocument });
   await initOutputDock(runConsole, status);
   timeline = initTimeline({
@@ -949,6 +1036,7 @@ export async function startEditor() {
       if (!doc || busy || pendingPreview || doc.tool) return;
       if (doc.entries.find(entry => entry.id === id)?.type === "construction") { void beginSolid("construction", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "fillet") { void beginSolid("fillet", id); return; }
+      if (doc.entries.find(entry => entry.id === id)?.type === "sweep") { void beginSolid("sweep", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "revolve") { void beginSolid("revolve", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "extrude") { void beginSolid("extrude", id); return; }
       void beginSketch(id);
@@ -958,14 +1046,14 @@ export async function startEditor() {
     if (activeDocument) { activeDocument.timelineSelected = id; activeDocument.timelineRelated = related; drawLists(); }
   }, id => {
     if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
-    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
+    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "sweep" ? "sweep" : activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
   });
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
     void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();doc.timelineSelected=feature;drawLists();});
   });
-  menu = initMenu({ open: () => {void openFile();}, save: () => {void manualSave();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
+  menu = initMenu({ open: () => {void openStoreBrowser();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);
     } catch (error) {
@@ -988,7 +1076,7 @@ export async function startEditor() {
     const doc = activeDocument;
     if (e.defaultPrevented || e.target instanceof Element && e.target.closest("dialog")) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {e.preventDefault();void manualSave();return;}
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {e.preventDefault();void openFile();return;}
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {e.preventDefault();void openStoreBrowser();return;}
     if (home.visible) {if(e.key==="Escape")home.hide();return;}
     if (!cameraModes.hidden) {
       if (e.key === "Escape") {
@@ -1006,7 +1094,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "fillet" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

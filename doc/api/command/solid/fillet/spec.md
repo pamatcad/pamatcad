@@ -4,17 +4,17 @@ Fillet
 
 # Short Description
 
-Round selected solid edges with one radius.
+Round selected solid edges with constant, per-edge, start–end or variable radii.
 
 # Description
 
 Solid → Edit → Fillet opens the tool window. Click edges to toggle selection; click a face to add all its boundary edges, including holes, without duplicates. Clear removes the selection. Hidden edges can be picked through faces and highlighted through the solid while this tool is active; visible edges take priority where candidates overlap. Hidden bodies remain excluded. Existing edge/face selections seed the tool.
 
-Enter one positive radius using a length, formula or document parameter. Preview and Apply use the same operation. Apply replaces the selected bodies in place; Cancel restores the original display. Timeline Edit restores the original inputs and radius.
+Choose Radius type: Constant, Per edge, Start–end or Variable. Length inputs accept formulas and document parameters and have synchronized in-scene editors. Per edge lists the selected edges and their radii. Start–end shows endpoint editors; Start–end and Variable provide Chaining: Every edge / Chain; Variable provides a gradient-style position strip with draggable, addable and removable interior control points, position/radius editors and Smoothing. Preview and Apply use the same operation. Apply replaces the selected bodies in place; Cancel restores the original display. Timeline Edit restores the inputs and settings.
 
 # Scope
 
-Solid edge fillets with circular sections and one constant radius. Round only explicitly selected edges, with sharp stops where a selection ends at a tangent junction. Tangent-chain selection is deferred. Unsupported terminations fail atomically rather than rounding unselected edges.
+Solid edge fillets with circular sections and editable radius profiles. Round only explicitly selected edges, with sharp stops where a selection ends at a tangent junction. Start–end and Variable measure the profile by arc length. Chaining defaults to Chain, spanning each connected selected tangent chain; Every edge restarts the profile on each selected edge. Disconnected chains receive the same profile independently. Tangent-chain selection is deferred. Unsupported terminations fail atomically rather than rounding unselected edges.
 
 When direct construction fails, straight through-cutouts between opposing parallel planar caps may use temporary removal and restoration. Use the actual cutout boundaries, including circular holes and slots, to round selected rims on wider temporary support and intersect with independently rounded convex outer edges. Preserve the requested radius; overlapping rounds may meet along a crease rather than a tangent join. Unsupported configurations fail atomically.
 
@@ -28,7 +28,14 @@ Round sharp edges with an editable, dependency-tracked operation.
 
 # Parameters
 
-`parameters.radius` is a positive `Formula<LengthUnit>` following the shared formula units and magnitude limits. One radius applies to every selected edge. Execution accepts the shared `preview` and `editFeature` fields.
+`parameters.radiusType` defaults to `constant`; omitted settings preserve existing constant-radius saves and API calls. Radii and transition sizes are positive `Formula<LengthUnit>` values following shared units and magnitude limits. Execution accepts shared `preview` and `editFeature` fields.
+
+- `constant`: `radius` applies to every selected edge.
+- `perEdge`: `edgeRadii` contains one radius per input edge, in the same order. Equal duplicate inputs are deduplicated together; conflicting duplicate radii are rejected. `connection` defaults to `{type:"sharp"}`. Sharp preserves each constant radius and forms a step at unequal-radius tangent junctions. `{type:"smooth",transitionSize:...}` varies radius only within a region centered on each unequal-radius tangent junction. The size is total arc length, half on each adjacent edge. Reject regions extending past a selected edge or overlapping another region. Within the region use `RA + (RB-RA)*(6t^5-15t^4+10t^3)`; outside it preserve the nominal edge radius. Equal-radius junctions need no transition. The editor indicates when Smooth has no unequal-radius tangent junctions to affect.
+- `startEnd`: `radius` and `endRadius` define linear variation over the selected edge or tangent chain. `reverse` defaults to false and remains supported for saved/API operations; the editor uses the Chaining selector in its place. Closed chains require equal endpoint radii.
+- `variable`: `controlPoints` are strictly increasing `{position,radius}` pairs, with normalized arc-length positions from 0 to 1, including both endpoints. Endpoint positions are fixed; interior points can move or be removed. `smoothing` is in [0,1], default 0.5. Blend piecewise linear interpolation L and shape-preserving cubic Hermite interpolation H as `(1-smoothing)*L+smoothing*H`. Use PCHIP slopes, with cyclic endpoint slopes on closed chains. Values interpolate the entered radii without overshoot; only smoothing 1 guarantees continuous radius slope at the points. Closed chains require equal seam radii. `reverse` reverses the profile while retaining its chain origin.
+
+`chaining` accepts `chain` (default) or `everyEdge` in Start–end and Variable. Chain order and direction follow source topology, independently of selection order. Evaluated `inputs.chains` describes the ordered input-edge indices, curve directions and lengths for positioning viewport controls; recomputation derives it again from the selected geometry. `radius` remains the common/default radius field in all modes; only active-mode radius expressions create dependencies.
 
 # Preview, results and effects
 
@@ -38,6 +45,8 @@ Return the standard feature or preview result with affected bodies. Preserve bod
 
 Carry modified and surviving faces through OCCT history. Name generated strip and corner faces by the feature and their original supporting face identities. Splits use the existing boundary ancestry rules. Persistent references follow [Face references](../../../../dev/face-references.md).
 
+After construction, unify adjacent faces and edges lying on the same surface or curve, using existing modeling tolerances. Remove collapsed strip topology at exact contact before unification. Apply this cleanup to every radius type and construction path. Preserve original and generated references through repair and merging; tangent surfaces with different supporting geometry remain separate.
+
 Fallbacks compose copy, feature-removal, fillet and Boolean history. Restore the original hole cuts and accept only one valid, positive-volume solid. Do not repair a failure by accepting an open shell, perturbing the radius or increasing modeling tolerances. Symmetric transition fragments can remain ambiguous under the shared face-naming contract; reject persistent selection of such fragments rather than guessing.
 
 # Errors
@@ -45,6 +54,14 @@ Fallbacks compose copy, feature-removal, fillet and Boolean history. Restore the
 `INVALID_PARAMETER`: empty/mixed-scene selection, nonpositive or incompatible radius, stale input edge, unsupported seed edge or impossible fillet. `NOT_FOUND`: missing body. Missing or ambiguous saved edge supports fail with a reference diagnostic. Kernel failures never publish partial shapes.
 
 # Test cases
+
+- Join a 10 × 10 mm rectangle extruded 10 mm upward to a second rectangle with sketch-level R2 corners extruded 5 mm downward. Fillet the four upper vertical edges at R2: require four continuous cylindrical sides, ten faces total, no edge at the join plane, and volume `15 * (100 - 4 * (4 - pi))`. Preview must leave the source unchanged. Original lower-face and generated-fillet references must resolve to the merged faces, survive radius edits, forced replay and cached/cache-free save/open on native/WASM. At upper R1.5 and R1.999 retain eight separate cylinders and the expected stepped volume.
+- Compare Every edge and Chain on a connected straight/arc selection in Start–end and Variable; require one global profile in Chain and a restart at each edge in Every edge. Keep disjoint selections and sharp corners separate. Restore Chaining on timeline Edit and save/open, preserve legacy reverse settings, and verify viewport editor positions/counts in browser and desktop. Compare Sharp/Smooth geometry and two transition lengths; show why Smooth has no effect for equal radii or disconnected/non-tangent selections.
+- Edit a fillet with fresh numbered picks, then save and rebuild after a cache/build mismatch; require named supports in the stored definition. Recover legacy definitions missing supports only from checksum-validated saved topology at the matching input revision. Re-save without caches and rebuild; reject missing, corrupt or conflicting recovery evidence without publishing a scene. Use generated archives, never checked-in fixtures.
+
+- Exercise all four radius types on programmatically built boxes and slot plates in native and WASM. Verify section radii/removed volume for linear profiles and per-edge constants, exact control radii, reversal and selection-order independence. Confirm unequal per-edge Sharp radii form steps, Smooth transitions fit their requested total length and blend without overshoot, and overlapping/oversized regions fail atomically. Cover a partial tangent chain, a closed chain and the existing hole/slot fallback with radius profiles.
+- Validate smoothing 0, 0.5 and 1, normalized control-point bounds/order, positive radii, duplicate selections with conflicting radii and closed seam agreement. Preserve old constant calls/saves and constant-radius regression geometry. Exercise active formulas, parameter rename/upstream edits, repeated previews/replay, cached/cache-free save/open and face-reference stability.
+- Editor: all radius-type controls, per-edge list and viewport fields, Chaining, control-point creation/deletion/dragging, position/radius inputs, default smoothing 0.5, Sharp/Smooth connection and transition-size validation. Verify panel/viewport formula synchronization, stable focus during preview, camera movement, cancellation cleanup and restored timeline settings on browser and desktop.
 
 - Fillet one 10 mm edge of a 10 mm cube at radius 2 mm. Expect volume `1000 - 40 * (1 - pi/4)`, a valid solid and a cylindrical blend face. Repeat previews and replay; compare geometry and body identity.
 - Fillet connected box edges and all edges bounding one face; verify valid corner transitions. Add the same edge twice and compare with a single selection. Cover a circular edge and a concave edge.
@@ -66,3 +83,6 @@ Initial constant-radius solid fillet, verified with native/WASM shape regression
 Added validated fallbacks for exact hole contact and intersecting convex rounds, with source-face history retained through intermediate operations.
 Generalized temporary support to actual through-cutout boundaries in their cap frame. Sharp stops trim removed material at selected endpoints; partial concave contours and terminations that cannot isolate the complete selected blend remain unsupported.
 Reduced fallback Booleans by intersecting rounded supports directly and batching sharp-stop splitting/subtraction per contour, preserving existing saved face references.
+Added Constant, Per edge, Start–end and Variable radius controls with synchronized viewport inputs. Selected tangent chains use exact arc-length radius laws; per-edge connections support sharp steps or sized quintic transitions. Smoothing defaults to 0.5. Covered native/WASM geometry, formulas, rebuilding and browser/desktop editing with programmatic test geometry.
+Added Every edge / Chain for Start–end and Variable, Smooth junction feedback, and endpoint-history handling for varying profiles. Fillet edits bind persistent supports before storage; legacy numbered picks recover only from validated saved topology at the matching revision.
+Added final same-domain unification with collapsed-strip cleanup and preserved original/generated face ancestry. Patched OCCT 8.0.1's signed parameter-frame rotation during unification. Verified matching and unequal stacked rounds, replay/save/open, native/WASM regressions and browser face selection.

@@ -251,6 +251,105 @@ impl ArtifactCache {
 }
 
 impl Engine {
+    pub(super) fn can_create(&self, id: &str) -> bool {
+        let Some(doc) = self.timelines.get(id) else { return false };
+        let branch = &doc.branches[&doc.active];
+        let cursor = self.evaluation_cursor(id, &doc.active);
+        !self.sketch_edits.contains_key(id)
+            && cursor <= self.histories.get(id).map_or(0, TimelineHistory::through)
+            && !branch.info.diagnostics.iter().any(|d|
+                matches!(d.kind.as_str(), "failed" | "blocked" | "missingReference")
+                && branch.info.entries.iter().position(|e| e.id() == d.feature).is_some_and(|i| i < cursor))
+    }
+
+    pub(super) fn require_creation(&self, id: &str) -> Result<()> {
+        self.scene(id)?;
+        if !self.can_create(id) {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Finish the active sketch or repair the current timeline state before adding geometry"));
+        }
+        Ok(())
+    }
+
+    // Stage against the displayed prefix. No definitions, branch paths or
+    // committed geometry change until publish_insertion has validated the result.
+    pub(super) fn insertion_stage(&self, id: &str) -> Result<Engine> {
+        let scene = self.scene(id)?.clone();
+        let cursor = scene.timeline.len();
+        let mut staged = Engine { next_id: self.next_id, next_revision: self.next_revision,
+            glyph_cache: self.glyph_cache.clone(), ..Engine::default() };
+        staged.scenes.insert(id.into(), scene);
+        staged.histories.insert(id.into(), self.histories.get(id).cloned().unwrap_or_default().prefix(cursor));
+        Ok(staged)
+    }
+
+    pub(super) fn publish_insertion(&mut self, id: &str, mut staged: Engine) -> Result<()> {
+        let evaluated = &staged.scenes[id];
+        let entry = evaluated.timeline.last().unwrap().clone();
+        let cursor = evaluated.timeline.len() - 1;
+        let doc = &self.timelines[id];
+        let active = doc.active.clone();
+        let mut owner = active.clone();
+        while let Some(parent) = &doc.branches[&owner].info.parent {
+            let marker = doc.branches[&owner].info.entries.iter().position(|e| e.id() == owner).unwrap();
+            if cursor > marker { break; }
+            owner = parent.clone();
+        }
+        let mut affected = BTreeSet::from([owner]);
+        loop {
+            let previous = affected.len();
+            for (key, branch) in &doc.branches {
+                if branch.info.parent.as_ref().is_some_and(|parent| affected.contains(parent))
+                    && branch.info.entries.iter().position(|e| e.id() == key).is_some_and(|marker| cursor <= marker) {
+                    affected.insert(key.clone());
+                }
+            }
+            if affected.len() == previous { break; }
+        }
+        let mut prepared = BTreeMap::new();
+        for key in &affected {
+            let mut definitions = self.branch_definitions(id, key)?;
+            if !definitions.timeline.iter().take(cursor).map(TimelineEntry::id)
+                .eq(evaluated.timeline.iter().take(cursor).map(TimelineEntry::id)) {
+                return Err(CoreError::new(ErrorCode::InvalidState, "Insertion would change an inconsistent shared branch prefix"));
+            }
+            definitions.timeline.insert(cursor, entry.clone());
+            if let Some(sketch) = evaluated.sketches.get(entry.id()) { definitions.sketches.insert(entry.id().into(), sketch.clone()); }
+            if let Some(feature) = evaluated.features.get(entry.id()) { definitions.features.insert(entry.id().into(), feature.clone()); }
+            let graph = Self::graph_for_scene(&definitions, Some(&doc.branches[key].history));
+            for dependency in &graph.edges {
+                let owner = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.feature.as_deref());
+                if owner(&dependency.target) == Some(entry.id()) {
+                    if let Some(source) = owner(&dependency.source).filter(|source| *source != entry.id()) {
+                        if definitions.timeline.iter().position(|e| e.id() == source).is_some_and(|i| i >= cursor) {
+                            return Err(CoreError::new(ErrorCode::InvalidState, format!("{} needs {source} before it ({})", entry.id(), dependency.input_path)));
+                        }
+                    }
+                }
+            }
+            prepared.insert(key.clone(), definitions);
+        }
+        let doc = self.timelines.get_mut(id).unwrap();
+        if let Some(sketch) = evaluated.sketches.get(entry.id()) { doc.sketches.insert(entry.id().into(), sketch.clone()); }
+        if let Some(feature) = evaluated.features.get(entry.id()) { doc.operations.insert(entry.id().into(), feature.data.operation.clone()); }
+        for (key, definitions) in &prepared {
+            let branch = doc.branches.get_mut(key).unwrap();
+            branch.scene = definitions.clone();
+            branch.info.entries = definitions.timeline.clone();
+            if branch.info.parent.is_some() {
+                let marker = definitions.timeline.iter().position(|e| e.id() == key).unwrap();
+                branch.info.fork = marker.checked_sub(1).map(|i| definitions.timeline[i].id().to_owned());
+            }
+            branch.history = branch.history.clone().prefix(cursor);
+            if branch.cursor >= cursor { branch.cursor += 1; }
+            branch.info.state = BranchState::Stale;
+            branch.info.changed.push(entry.id().into());
+            branch.info.diagnostics.clear();
+        }
+        let report = RecomputeReport { branch: active.clone(), success: true, evaluated: vec![entry.id().into()], reused: vec![], diagnostics: vec![] };
+        self.publish_branch_result(id, &active, &prepared[&active], &mut staged, &report);
+        Ok(())
+    }
+
     pub(super) fn require_head(&self, id: &str) -> Result<()> {
         if self.timelines.get(id).is_some_and(|doc| doc.branches[&doc.active].info.state != BranchState::UpToDate) {
             return Err(CoreError::new(ErrorCode::InvalidState, "Recalculate or repair this branch before adding geometry"));
@@ -331,6 +430,7 @@ impl Engine {
             .get(id)
             .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
         Ok(TimelineStatus {
+            can_create: self.can_create(id),
             head: scene.timeline.len(),
             cursor: self
                 .timeline_views
@@ -705,7 +805,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());

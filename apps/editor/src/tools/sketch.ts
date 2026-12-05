@@ -763,9 +763,9 @@ export class SketchTool {
     }
     if (this.tool === "project") {
       const item = hit.item;
-      if (item?.kind === "face" || item?.kind === "edge" || item?.kind === "vertex") {
+      if (item?.kind === "face" || item?.kind === "edge" || item?.kind === "vertex" || item?.kind === "sketchCurve") {
         this.run(async () => {
-          const source = item.kind === "face" ? { type: "face" as const, reference: item.ref } : item.kind === "edge" ? { type: "edge" as const, reference: item.ref } : { type: "vertex" as const, reference: item.ref };
+          const source = item.kind === "sketchCurve" ? { type: "sketchCurve" as const, reference: item.ref } : item.kind === "face" ? { type: "face" as const, reference: item.ref } : item.kind === "edge" ? { type: "edge" as const, reference: item.ref } : { type: "vertex" as const, reference: item.ref };
           if (this.repairingProjection) {
             await this.sketch!.projections.update(this.repairingProjection, source);
           }

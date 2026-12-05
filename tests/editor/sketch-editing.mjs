@@ -143,7 +143,7 @@ export async function testSketchProjections(page) {
   },xy);
   try{
     await page.locator("#new-sketch").click();await page.evaluate(()=>chooseSketchPlane("XY"));await idle();
-    await page.evaluate(async()=>{const t=window.projectionCheck.tool;await t.sketch.primitives.add("circle",{center:[-10,0],diameter:20});await t.reload();});await idle();
+    await page.evaluate(async()=>{const t=window.projectionCheck.tool;await t.sketch.primitives.add("circle",{center:[-10,0],diameter:20});window.projectionCheck.line=await t.sketch.primitives.add("line",{from:[10,0],to:[25,0],construction:true});await t.reload();});await idle();
     await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#extrude").disabled);
     await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();
     await page.locator("#extrude").click();await page.locator("#length").fill("8 mm");await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
@@ -166,6 +166,53 @@ export async function testSketchProjections(page) {
     const radius=await page.evaluate(()=>window.projectionCheck.tool.state.dimensions.find(d=>d.kind==="radius"));assert.ok(radius);assert.equal(radius.parameters.curve.id,circle.reference.id);assert.equal(radius.parameters.mode,"driven");assert.equal(radius.computed.value,10);
     await page.keyboard.press("Escape");await page.mouse.move(40,100);await page.screenshot({path:"/private/tmp/pamatcad-circle-projection.png"});
     console.log("Projection: cylinder rim picking, one circle/center, center selection, Tangent and driven radius passed");
+    const row=name=>page.locator("#object-list").getByRole("button",{name,exact:true});
+    await page.locator("#sketches-tab").click();await row("Show Sketch 1").click();await idle();
+    await page.locator('[data-tool="project"]').click();await page.mouse.click(...await screen([17,0]));await idle();
+    const projectedLine=await page.evaluate(()=>window.projectionCheck.tool.state.projections.find(p=>p.source.type==="sketchCurve"));
+    assert.ok(projectedLine,"Picking an existing sketch line creates a linked projection");
+    assert.equal(projectedLine.source.reference.id,await page.evaluate(()=>window.projectionCheck.line.curves[0].id));
+    const labels=await page.evaluate(()=>{
+      const v=window.projectionCheck.tool.viewport,view=v.captureView(),samples=[];
+      for(const mode of ["orthographic","perspective"])for(const zoom of [0.5,2]) {
+        v.restoreView({...view,mode,zoom});v.renderFrame();
+        for(const plane of v.construction.children) {
+          const label=plane.children.find(c=>c.isSprite),d=plane.userData.object.display;
+          samples.push({position:label.position.toArray(),center:label.center.toArray(),width:d.maxU-d.minU,height:d.maxV-d.minV});
+        }
+      }
+      v.restoreView(view);return samples;
+    });
+    for(const label of labels) {
+      assert.deepEqual(label.center,[0,1]);
+      assert.ok(label.position[0]<0&&label.position[0]>=-label.width/2&&label.position[1]>0&&label.position[1]<=label.height/2,"Labels stay inside the plane's local upper-left through zoom and perspective changes");
+    }
+    await row("Hide Sketch 1").click();await idle();
+    assert.ok(await page.evaluate(ids=>window.projectionCheck.tool.proxy.curves.some(c=>c.projected&&ids.includes(c.entity.id)),projectedLine.entities.map(e=>e.id)),"Hiding the source retains its projected line");
+    await page.keyboard.press("Escape");await page.locator('[data-tool="line"]').click();
+    await page.mouse.click(...await screen([6,-6]));await idle();
+    const draft=await page.evaluate(()=>window.projectionCheck.tool.points);
+    await page.locator("#bodies-tab").click();await row("Hide Body 1").click();await idle();
+    assert.ok(await page.evaluate(()=>window.projectionCheck.tool.viewport.bodies.children.every(b=>!b.visible)));
+    await row("Show Body 1").click();await idle();
+    assert.ok(await page.evaluate(()=>window.projectionCheck.tool.viewport.bodies.children.some(b=>b.visible)));
+    await page.locator("#construction-tab").click();
+    if (await row("Hide Origin").isVisible()) { await row("Hide Origin").click(); await idle(); }
+    await row("Show Origin").click();await idle();
+    assert.ok(await page.evaluate(()=>window.projectionCheck.tool.viewport.construction.children.every(p=>p.visible)));
+    await row("Hide Origin").click();await idle();
+    assert.ok(await page.evaluate(()=>window.projectionCheck.tool.viewport.construction.children.every(p=>!p.visible)&&window.projectionCheck.tool.viewport.axes.children.every(a=>!a.visible)));
+    await row("Show XY plane").click();await idle();
+    assert.ok(await page.evaluate(()=>window.projectionCheck.tool.viewport.construction.children.find(p=>p.userData.object.name==="XY").visible));
+    assert.deepEqual(await page.evaluate(()=>window.projectionCheck.tool.points),draft,"Visibility toggles retain an unfinished drawing");
+    await page.keyboard.press("Escape");await idle();
+    await page.screenshot({path:"/private/tmp/pamatcad-sketch-projection-visibility.png"});
+    await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await idle();
+    await page.locator("#sketches-tab").click();await row("Hide Sketch 2").click();await idle();
+    assert.ok(await row("Hide Sketch 2").isVisible(),"The active sketch stays visible");
+    await page.locator("#cancel").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
+    console.log("Sketch curve projection and navigator visibility preserve the active sketch and drawing draft");
   }catch(error){console.error(await page.evaluate(()=>({state:window.projectionCheck.tool.state,selection:[...window.projectionCheck.tool.selected],error:document.querySelector('#sketch-error')?.textContent})));await page.screenshot({path:"/private/tmp/pamatcad-projection-failure.png"});throw error;}
   finally{await page.evaluate(()=>{window.projectionCheck.restore();window.projectionCheck.tool.escape();delete window.projectionCheck;});await page.setViewportSize(originalViewport);}
 }

@@ -2,6 +2,7 @@
 
 mod fonts;
 mod documents;
+mod thumbnails;
 use documents::{document_choose_file, document_storage};
 mod memory;
 
@@ -132,21 +133,42 @@ fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
     app.exit(if success { 0 } else { 1 });
 }
 
+#[tauri::command]
+fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool) -> Result<(), String> {
+    let menu = app.menu().ok_or("Application menu is unavailable")?;
+    let item = menu.get("file").ok_or("File menu is unavailable")?;
+    let file = item.as_submenu().ok_or("File menu is not a submenu")?;
+    for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
+    let mut entries = vec![("new", "New"), ("open", "Open"), ("save", if saved { "Save" } else { "Save..." })];
+    if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
+    else { entries.push(("close", "Close...")); }
+    for (id, text) in entries {
+        let enabled = !busy && (has_document || id == "new" || id == "open");
+        let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
+        file.append(&item).map_err(|e|e.to_string())?;
+    }
+    Ok(())
+}
+
 fn main() {
+    if thumbnails::run_worker() { return; }
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![list_fonts, load_font, execute, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, document_storage, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![list_fonts, load_font, execute, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, document_storage, update_file_menu, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
                 let dock = include_str!("../../../../tests/editor/output.js");
                 let documents = include_str!("../../../../tests/editor/documents.js");
                 let persistence = include_str!("../../../../tests/editor/persistence.js");
+                let persistence_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("persistence");
                 let construction = include_str!("../../../../tests/editor/construction.js");
                 let construction_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("construction");
                 let fillet = include_str!("../../../../tests/editor/fillet.js");
                 let fillet_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("fillet");
+                let sweep = include_str!("../../../../tests/editor/sweep.js");
+                let sweep_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("sweep");
                 let revolve = include_str!("../../../../tests/editor/revolve.js");
                 let screenshots = include_str!("../../../../tests/editor/screenshots.js");
                 let revolve_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("revolve");
@@ -155,19 +177,20 @@ fn main() {
                     {documents}
                     {screenshots}
                     {revolve}
+                    {sweep}
                     {fillet}
                     {construction}
                     {persistence}
                     setTimeout(() => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false,
-                      report:'Desktop smoke timed out: '+document.getElementById('status')?.textContent+'; '+document.getElementById('console-output')?.textContent}}), 120000);
-                    ({fillet_only} ? testFilletNative() : {construction_only} ? testConstructionNative() : {revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
+                      report:'Desktop smoke timed out: '+(window.sweepTestAction||'')+'; '+document.getElementById('status')?.textContent+'; '+document.getElementById('console-output')?.textContent}}), 120000);
+                    ({persistence_only} ? testPersistenceEditor() : {sweep_only} ? testSweepEditorControls() : {fillet_only} ? testFilletNative() : {construction_only} ? testConstructionNative() : {revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
                       const screenshots = await testScreenshotEditor();
                       await testOutputDock();
                       const fonts = await window.__TAURI_INTERNALS__.invoke('list_fonts');
                       if (!fonts.length) throw new Error('No native fonts were listed');
                       const font = await window.__TAURI_INTERNALS__.invoke('load_font', {{id: fonts[0].id}});
                       if (!font.fontBase64 || !Number.isInteger(font.fontIndex)) throw new Error('Native font bytes/face index missing');
-                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), ...(await testFilletNative()), ...(await testConstructionNative()), ...(await testPersistenceEditor()), screenshots, installedFonts: fonts.length}};
+                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), ...(await testFilletNative()), ...(await testSweepEditorControls()), ...(await testConstructionNative()), ...(await testPersistenceEditor()), screenshots, installedFonts: fonts.length}};
                     }})).then(
                       result => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:true, report:JSON.stringify(result)}}),
                       error => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false, report:String(error)}})
@@ -185,7 +208,8 @@ fn main() {
         open_project,
         save_screenshot,
         document_choose_file,
-        document_storage
+        document_storage,
+        update_file_menu
     ]);
     builder
         .manage(Host::default())
@@ -240,8 +264,8 @@ fn main() {
             }
         })
         .menu(|app| {
-            let file = SubmenuBuilder::new(app, "File")
-                .text("new", "New scene")
+            let file = SubmenuBuilder::with_id(app, "file", "File")
+                .text("new", "New")
                 .text("open", "Open…")
                 .text("save", "Save…")
                 .build()?;
@@ -282,7 +306,7 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

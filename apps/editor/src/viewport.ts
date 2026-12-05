@@ -993,7 +993,8 @@ export class Viewport {
       label.renderOrder=3;
       label.raycast=()=>{};
       label.userData.planeLabel = plane.name;
-      label.position.z = 0.001;
+      label.center.set(0, 1);
+      label.position.set((minU-maxU)/2, (maxV-minV)/2, 0.001);
       node.add(label);
       styleProfile(node, this.theme);
       node.visible = !this.hidden.has(id);
@@ -1015,7 +1016,7 @@ export class Viewport {
   private updatePointStyles() {
     for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
       const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
-      point.visible=!this.hidden.has(selectionOwner(item))&&!this.sketchMode&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
+      point.visible=!this.hidden.has(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
       const overlay=item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
@@ -1188,7 +1189,14 @@ export class Viewport {
     this.construction.scale.setScalar(1);
     for (const plane of this.construction.children) for (const label of plane.children) if (label instanceof T.Sprite) {
       const image=label.material.map!.image as HTMLCanvasElement;
-      label.scale.set(image.width*pixel/2,image.height*pixel/2,1);
+      const {minU,maxU,minV,maxV}=(plane.userData.object as ConstructionPlane).display;
+      label.position.set((minU-maxU)/2, (maxV-minV)/2, 0.001);
+      const depth=-plane.localToWorld(label.position.clone()).applyMatrix4(this.camera.matrixWorldInverse).z;
+      const size=this.camera instanceof T.PerspectiveCamera
+        ? 2*Math.max(this.camera.near,depth)*Math.tan(T.MathUtils.degToRad(this.camera.fov/2))/this.camera.zoom/h : this.pixelLength;
+      label.position.x+=Math.min(size*3,(maxU-minU)/2);
+      label.position.y-=Math.min(size*3,(maxV-minV)/2);
+      label.scale.set(image.width*size/2,image.height*size/2,1);
     }
     this.construction.updateMatrixWorld(true);
     for (const axis of this.axes.children) for (const label of axis.children) if (label instanceof T.Sprite) {

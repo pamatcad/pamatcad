@@ -21,7 +21,7 @@ export type ToolHandle = {
   unit: FormulaUnit;
   /** World travel per input unit (one half for symmetric total length). */
   factor?: number;
-  style?: "thin" | "move";
+  style?: "thin" | "move" | "label";
   value2?: number;
   activate?(): void;
   begin?(): void;
@@ -273,7 +273,25 @@ export class ToolHandles {
   }
 
   update() {
+    const occupied: { x: number; y: number; width: number; height: number }[] = [];
     for (const supplied of this.items) {
+      if (supplied.style === "label") {
+        const origin = new T.Vector3(...supplied.origin), p = this.project(origin);
+        for (const { element, offset } of supplied.inputs ?? []) {
+          const width = element.offsetWidth || 112, height = element.offsetHeight || 24;
+          const x = Math.max(width/2+4, Math.min(this.canvas.clientWidth-width/2-4, p.x+offset[0]));
+          let y = Math.max(height/2+4, Math.min(this.canvas.clientHeight-height/2-4, p.y+offset[1]));
+          for (let attempt = 0; attempt < this.items.length; ++attempt) {
+            if (!occupied.some(b => Math.abs(b.x-x) < (b.width+width)/2+4 && Math.abs(b.y-y) < (b.height+height)/2+4)) break;
+            const next = y + height + 6;
+            y = next < this.canvas.clientHeight-height/2-4 ? next : Math.max(height/2+4, p.y-(attempt+1)*(height+6));
+          }
+          occupied.push({x,y,width,height});
+          element.style.left = x+"px"; element.style.top = y+"px";
+          element.hidden = origin.clone().project(this.camera()).z > 1;
+        }
+        continue;
+      }
       if (supplied.style === "move") { this.updateMove(supplied); continue; }
       const item = this.drag?.handle.id === supplied.id && !this.drag.reposition ? this.drag.handle : supplied;
       const origin = new T.Vector3(...item.origin), direction = new T.Vector3(...item.direction).normalize();

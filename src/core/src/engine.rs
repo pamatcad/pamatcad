@@ -168,7 +168,7 @@ impl Engine {
             }
             Request::SketchCreate(input) => {
                 let input = self.scene(input.plane.scene_id())?.bind_faces(input)?;
-                self.require_head(input.plane.scene_id())?;
+                self.require_creation(input.plane.scene_id())?;
                 let frame = match &input.plane {
                     SketchSupport::Plane(plane) => {
                         if !self.scene(&plane.scene_id)?.has_plane(plane) {
@@ -194,11 +194,16 @@ impl Engine {
                     sketch.data.name.as_deref(),
                 )?;
                 let data = sketch.data.clone();
-                self.scenes
-                    .get_mut(&data.scene_id)
-                    .unwrap()
-                    .sketches
-                    .insert(data.id.clone(), sketch);
+                if let Some(previous_view) = self.timeline_views.get(&data.scene_id).cloned() {
+                    let mut working = previous_view.clone();
+                    working.sketches.insert(data.id.clone(), sketch);
+                    self.timeline_views.insert(data.scene_id.clone(), working);
+                    self.sketch_edits.insert(data.scene_id.clone(), timeline::SketchEdit {
+                        sketch: data.id.clone(), previous_view: Some(previous_view),
+                    });
+                } else {
+                    self.scenes.get_mut(&data.scene_id).unwrap().sketches.insert(data.id.clone(), sketch);
+                }
                 self.invalidate_previews(&data.scene_id);
                 Ok(Response::SketchCreate(data))
             }
@@ -438,6 +443,7 @@ impl Engine {
                 self.sketch(&input.sketch)?.only_region()?,
             )),
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
+            Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),
             Request::SolidExtrude(input) => self
                 .execute_modeling(session, input)
@@ -451,12 +457,12 @@ impl Engine {
             )),
             Request::ExtrudeFacesAll(input) => Ok(Response::ExtrudeFacesAll(
                 self.scene(input.profile.scene_id())?
-                    .feature_faces_for(&input,false)?,
+                    .feature_faces_for(&input,"extrude")?,
             )),
             Request::ExtrudeFaceOnly(input) => {
                 let matches = self
                     .scene(input.profile.scene_id())?
-                    .feature_faces_for(&input,false)?;
+                    .feature_faces_for(&input,"extrude")?;
                 match matches.as_slice() {
                     [face] => Ok(Response::ExtrudeFaceOnly(face.clone())),
                     [] => Err(CoreError::new(
@@ -469,14 +475,23 @@ impl Engine {
                     )),
                 }
             }
+            Request::SweepFacesAll(input) => Ok(Response::SweepFacesAll(self.scene(input.profile.scene_id())?.feature_faces_for(&input, "sweep")?)),
+            Request::SweepFaceOnly(input) => {
+                let faces = self.scene(input.profile.scene_id())?.feature_faces_for(&input, "sweep")?;
+                match faces.as_slice() {
+                    [face] => Ok(Response::SweepFaceOnly(face.clone())),
+                    [] => Err(CoreError::new(ErrorCode::NotFound, "No surviving Sweep face matches the selector")),
+                    _ => Err(CoreError::new(ErrorCode::AmbiguousFace, "Multiple Sweep faces match the selector")),
+                }
+            }
             Request::RevolveFacesAll(input) => Ok(Response::RevolveFacesAll(
                 self.scene(input.profile.scene_id())?
-                    .feature_faces_for(&input,true)?,
+                    .feature_faces_for(&input,"revolve")?,
             )),
             Request::RevolveFaceOnly(input) => {
                 let matches = self
                     .scene(input.profile.scene_id())?
-                    .feature_faces_for(&input,true)?;
+                    .feature_faces_for(&input,"revolve")?;
                 match matches.as_slice() {
                     [face] => Ok(Response::RevolveFaceOnly(face.clone())),
                     [] => Err(CoreError::new(

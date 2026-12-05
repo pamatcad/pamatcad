@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 export async function testPersistence(browser,url) {
   const page=await browser.newPage({viewport:{width:1280,height:840},acceptDownloads:true});
@@ -33,8 +34,9 @@ export async function testPersistence(browser,url) {
     await run(`const profile=await (await scene.sketches.get(${JSON.stringify(result.sketch)})).regions.only();await core.solid.extrude(profile,{length1:2,mode:"newBody"},{preview:true});await scene.discardPreview();try{await core.solid.extrude(profile,{length1:"unknownLength"});throw new Error("Expected failure");}catch(error){if(error.message==="Expected failure")throw error;}return "Excluded previews and failures";`);
     await page.waitForFunction(()=>document.querySelector("#console-output > :last-child")?.textContent==='Excluded previews and failures');
     await flush();assert.deepEqual(await stored(),before,"Previews and rejected operations do not autosave");
-    await page.evaluate(()=>{window.showSaveFilePicker=async()=>{window.persistenceCancelled=true;throw new DOMException("Cancelled","AbortError");};document.getElementById("menu-save").click();});
-    await page.waitForFunction(()=>window.persistenceCancelled);
+    await page.evaluate(()=>document.getElementById("menu-save").click());
+    await page.locator('.store-dialog .store-location').waitFor();
+    await page.locator('.store-dialog-close').click();
     assert.deepEqual(await stored(),before,"Cancelled picker preserves recovery");
     await page.evaluate(()=>{
       window.persistencePut=IDBObjectStore.prototype.put;
@@ -50,17 +52,173 @@ export async function testPersistence(browser,url) {
     await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"15"});return "Storage recovered";`);
     await flush();assert.notDeepEqual(await stored(),before,"Later writes recover after storage failure");
 
-    // Open the downloaded manual archive through the real File Open flow.
+    // Upload the downloaded archive; it enters Autosave until explicitly saved.
     const tabs=await page.locator('#document-tabs [role="tab"]').count();
     const chooser=page.waitForEvent("filechooser");
-    await page.evaluate(()=>document.getElementById("menu-open").click());
+    await page.evaluate(()=>document.getElementById("menu-upload").click());
     await (await chooser).setFiles(await file.path());
     await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length>count&&!document.getElementById("js").disabled,tabs);
     await run(`return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value;`);
     await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-280)<1e-6);
     await page.getByRole("button",{name:"Home",exact:true}).click();
-    await page.locator('.recent-document[data-kind="manual"]').first().waitFor();
-    if(process.env.PAMATCAD_PERSISTENCE_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT});
-    console.log("Persistence: geometry, constraints, deletion, reload, File Open, cancellation, and storage failure recovery passed");
+    await page.locator('.recent-document[data-kind="autosave"]').first().waitFor();
+    const storedByName=async name=>page.evaluate(async name=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open("pamatcad-documents");request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result;const all=db.transaction("files").objectStore("files").getAll();all.onsuccess=()=>{resolve(all.result.filter(f=>f.kind==="manual"&&f.name===name).map(({file,...metadata})=>({...metadata,size:file.size})));db.close();};};
+    }),name);
+    const action=async id=>page.evaluate(id=>document.getElementById(id).click(),id);
+    const saveDialog=async(name,{copy=false,preserve=true}={})=>{
+      await action(copy?"menu-save-as":"menu-save");await page.locator('.store-dialog .store-location').waitFor();
+      await page.locator('.store-dialog input[aria-label="Filename"]').fill(name);
+      const bounds=await page.locator('.store-dialog').boundingBox(),heading=await page.locator('.store-dialog h2').boundingBox(),submit=await page.locator('.store-dialog .store-save button[type="submit"]').boundingBox();
+      assert.ok(bounds.width>900&&heading.y>=bounds.y&&submit.y+submit.height<=bounds.y+bounds.height,"Save heading and controls stay within the wide modal");
+      const path=await page.locator('.store-dialog .store-location').boundingBox();assert.ok(path.y>=submit.y+submit.height,'Path is at the bottom, below Save controls');
+      const panes=await page.locator('.store-dialog .store-split').boundingBox(),tree=await page.locator('.store-dialog .store-tree').boundingBox();
+      assert.ok(Math.abs(tree.width-(panes.width-16)/4)<1,"Folder tree occupies one quarter of the split");
+
+      if(copy){assert.equal(await page.locator('.store-dialog .store-save input[type="checkbox"]').isChecked(),true);await page.locator('.store-dialog .store-save input[type="checkbox"]').setChecked(preserve);}
+      if(copy&&process.env.PAMATCAD_PERSISTENCE_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT.replace(/\.png$/,'-save.png')});
+    };
+    await page.getByRole('button',{name:'Back to editor',exact:true}).click();
+    await saveDialog("Stored model");
+    await page.locator('.store-dialog').getByRole('button',{name:'Local browser actions',exact:true}).click();
+    await page.locator('.store-dialog').getByRole('menuitem',{name:'New folder',exact:true}).click();
+    await page.locator('.store-name-dialog input').fill('Projects');await page.locator('.store-name-dialog').getByRole('button',{name:'OK',exact:true}).click();
+    await page.locator('.store-dialog .store-folder').getByRole('button',{name:'Projects',exact:true}).click();
+    await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    const original=(await storedByName('Stored model'))[0];assert.ok(original.parent&&original.parent!=='root');
+    assert.equal(await page.locator('#menu-save').textContent(),'Save');assert.equal(await page.locator('#menu-close').isHidden(),true);
+    await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"16"});return "Changed saved document";`);
+    await page.evaluate(()=>{window.originalStorePut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,...args){if(this.name==='files'&&value.kind==='manual')throw new DOMException('Simulated full store','QuotaExceededError');return window.originalStorePut.call(this,value,...args);};});
+    try {
+      await action('menu-save');await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('Save failed:')&&!document.getElementById('menu-new').disabled);
+      assert.equal((await storedByName('Stored model'))[0].modifiedAt,original.modifiedAt);
+    } finally {await page.evaluate(()=>{IDBObjectStore.prototype.put=window.originalStorePut;delete window.originalStorePut;});}
+    await action('menu-save');await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    assert.equal(await page.locator('.store-dialog').count(),0);assert.equal((await storedByName('Stored model'))[0].id,original.id);
+    assert.ok((await storedByName('Stored model'))[0].modifiedAt>original.modifiedAt);
+    await saveDialog('Copy',{copy:true});await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    assert.equal((await storedByName('Stored model')).length,1);assert.equal((await storedByName('Copy')).length,1);
+    await saveDialog('Moved',{copy:true,preserve:false});await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    assert.equal((await storedByName('Copy')).length,0);assert.equal((await storedByName('Moved')).length,1);
+    await action('menu-rename');await page.locator('.store-name-dialog input').fill('Renamed');await page.locator('.store-name-dialog button[type="submit"]').click();
+    await page.waitForFunction(()=>document.querySelector('#document-tabs [aria-selected="true"]').textContent==='Renamed');
+    assert.equal((await storedByName('Moved')).length,0);assert.equal((await storedByName('Renamed')).length,1);
+    const renamedId=(await storedByName('Renamed'))[0].id;
+    await saveDialog('Renamed',{copy:true,preserve:false});page.once('dialog',dialog=>dialog.accept());
+    await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    assert.equal((await storedByName('Renamed'))[0].id,renamedId);
+
+    await page.getByRole('button',{name:'Home',exact:true}).click();
+    assert.equal(await page.locator('#document-home').getAttribute('aria-pressed'),'true');
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Local$/}).click();
+    await page.locator('#document-home-panel .store-location').waitFor();
+    await page.locator('input[aria-label="Local color"]').fill('#218744');await page.locator('input[aria-label="Local color"]').dispatchEvent('change');
+    assert.equal(await page.locator('#document-tabs [aria-selected="true"] .store-dot').evaluate(e=>e.style.background),'rgb(33, 135, 68)');
+    page.once('dialog',dialog=>{assert.equal(dialog.message(),'not implemented');void dialog.accept();});
+    await page.getByRole('button',{name:'Add a cloud store',exact:true}).click();
+    assert.equal(await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Cloud/}).count(),0);
+    // Existing placeholders from older versions remain removable.
+    await page.evaluate(()=>localStorage.setItem('pamatcad.ui.cloud-stores',JSON.stringify([{id:'cloud-test',name:'Cloud 1'}])));
+    await page.locator('input[aria-label="Local color"]').dispatchEvent('change');
+    await action('menu-save-as');await page.locator('.store-dialog .store-location').waitFor();
+    assert.equal(await page.locator('.store-dialog').getByRole('button',{name:'Add a cloud store',exact:true}).count(),0);
+    await page.locator('.store-dialog [role="tab"]').filter({hasText:/^Cloud 1$/}).click();assert.equal(await page.locator('.store-dialog .store-save button[type="submit"]').isDisabled(),true);
+    await page.locator('.store-dialog-close').click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Cloud 1$/}).click({button:'right'});
+    await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Remove',exact:true}).click();
+    assert.equal(await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Cloud 1$/}).count(),0);
+    await page.getByRole('button',{name:'Back to editor',exact:true}).click();
+    page.once('dialog',dialog=>dialog.dismiss());await action('menu-delete');assert.equal((await storedByName('Renamed')).length,1);
+    page.once('dialog',dialog=>dialog.accept());await action('menu-delete');await page.waitForFunction(()=>!document.getElementById('menu-new').disabled);
+    assert.equal((await storedByName('Renamed')).length,0);
+    await page.reload();await page.waitForFunction(()=>document.getElementById('loading-screen').hidden);await page.getByRole('button',{name:'Home',exact:true}).click();
+    assert.equal(await page.locator('input[aria-label="Local color"]').inputValue(),'#218744');
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Local$/}).click();
+    await page.locator('#document-home-panel .store-folder').getByRole('button',{name:'Projects',exact:true}).waitFor();
+    await page.locator('#document-home-panel .store-folder').getByRole('button',{name:'Projects',exact:true}).click();
+    await page.getByRole('button',{name:'Local browser actions',exact:true}).click();
+    await page.getByRole('menuitem',{name:'New file',exact:true}).click();await page.locator('.store-dialog .store-location').waitFor();
+    await page.locator('.store-dialog input[aria-label="Filename"]').fill('Blank');await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
+    const blank=(await storedByName('Blank'))[0];assert.equal(blank.parent,original.parent);
+    await page.getByRole('button',{name:'Home',exact:true}).click();await page.locator('.store-folder-browser [data-file-id="'+blank.id+'"]').waitFor();
+    await page.getByRole('textbox',{name:'Filter files and folders',exact:true}).fill('not found');assert.equal(await page.locator('.store-folder-browser .recent-document').count(),0);
+    await page.getByRole('textbox',{name:'Filter files and folders',exact:true}).fill('');await page.getByRole('combobox',{name:'Sort files',exact:true}).selectOption('name-desc');
+    assert.deepEqual(await page.locator('.store-folder-browser .recent-document strong').allTextContents(),['Stored model','Blank']);
+    const blankCard=page.locator('.store-folder-browser [data-file-id="'+blank.id+'"]');
+    const {modified,more}=await blankCard.evaluate(card=>({modified:card.querySelector('time').getBoundingClientRect().toJSON(),more:card.querySelector('.store-more').getBoundingClientRect().toJSON()}));
+    assert.ok(modified.x+modified.width<=more.x||modified.y+modified.height<=more.y,'Modified does not overlap the action control');
+    await blankCard.locator('.store-more').click();
+    const menu=page.locator('.store-context-menu:popover-open');
+    const menuLabels=await menu.getByRole('menuitem').allTextContents();
+    await page.keyboard.press('Escape');assert.equal(await menu.count(),0);
+    assert.equal(await blankCard.locator('.store-more').evaluate(el=>el===document.activeElement),true);
+    await blankCard.click({button:'right'});assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),menuLabels);
+    if(process.env.PAMATCAD_PERSISTENCE_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT.replace(/\.png$/,'-menu.png')});
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Up',exact:true}).click();await page.locator('.store-folder').filter({hasText:'Projects'}).waitFor();
+    const projects=page.locator('.store-folder').filter({hasText:'Projects'});
+    await projects.getByRole('button',{name:'Projects folder actions',exact:true}).click();
+    await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Rename...',exact:true}).click();
+    await page.locator('.store-name-dialog input').fill('Models');await page.locator('.store-name-dialog button[type="submit"]').click();
+    await page.locator('.store-folder').getByRole('button',{name:'Models',exact:true}).waitFor();
+    assert.equal((await storedByName('Blank'))[0].parent,original.parent,'Folder rename preserves browser IDs');
+    assert.equal(await page.getByRole('button',{name:'Delete folder',exact:true}).count(),0);
+    await page.locator('.store-folder').filter({hasText:'Models'}).click({button:'right'});
+    page.once('dialog',dialog=>dialog.accept());await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Remove',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.store-browser[aria-busy="true"]'));
+    assert.equal((await storedByName('Stored model')).length,0);assert.equal((await storedByName('Blank')).length,0);
+    assert.equal(await page.locator('#document-tabs [role="tab"]').filter({hasText:/^Blank$/}).count(),0);
+    await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result,tx=db.transaction('folders','readwrite');for(let i=0;i<40;i++)tx.objectStore('folders').put({id:'scroll-'+i,name:'Folder '+String(i).padStart(2,'0'),parent:'root'});tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>reject(tx.error);};
+    }));
+    if(!await page.locator('#document-home-panel').isVisible())await page.getByRole('button',{name:'Home',exact:true}).click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Recents$/}).click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Local$/}).click();
+    const tree=page.locator('#document-home-panel .store-tree');
+    if(await tree.getByRole('button',{name:'Expand Local',exact:true}).count())await tree.getByRole('button',{name:'Expand Local',exact:true}).click();
+    await tree.getByRole('button',{name:'Folder 39',exact:true}).waitFor();
+    const scroll=await tree.evaluate(el=>{el.scrollTop=220;return el.scrollTop;});assert.ok(scroll>0);
+    await tree.getByRole('button',{name:'Folder 10',exact:true}).evaluate(el=>el.click());
+    await page.waitForFunction(()=>document.querySelector('.store-tree .selected')?.textContent==='Folder 10'&&!document.querySelector('.store-browser[aria-busy="true"]'));
+    assert.equal(await tree.evaluate(el=>el.scrollTop),scroll,'Folder changes retain tree scroll');
+    await page.getByRole('button',{name:'Up',exact:true}).click();
+    await page.evaluate(()=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result,tx=db.transaction('folders','readwrite');for(let i=0;i<40;i++)tx.objectStore('folders').delete('scroll-'+i);tx.oncomplete=()=>{db.close();resolve();};};}));
+    if(process.env.PAMATCAD_PERSISTENCE_SCREENSHOT){if(!await page.locator('#document-home-panel').isVisible())await page.getByRole('button',{name:'Home',exact:true}).click();await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Local$/}).click();await page.locator('#document-home-panel .store-location').waitFor();await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT});}
+    if(await page.locator('#document-home-panel').isVisible())await page.getByRole('button',{name:'Back to editor',exact:true}).click();
+    if(!await page.locator('#js').isVisible())await page.locator('#toggle-output').click();
+    const closingName=await page.locator('#document-tabs [aria-selected="true"]').textContent();
+    // Keep a real IndexedDB writer pending while the first autosave and Close are requested.
+    await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open('pamatcad-documents');request.onerror=()=>reject(request.error);request.onsuccess=()=>{
+        const db=request.result,tx=db.transaction('files','readwrite'),store=tx.objectStore('files');window.releaseStoreLock=false;
+        const hold=()=>{const r=store.get('hold');r.onsuccess=()=>{if(!window.releaseStoreLock)hold();};};hold();tx.oncomplete=()=>db.close();resolve();
+      };
+    }));
+    try {
+      await run('await scene.parameters.add({name:"pendingSave",unit:"mm",formula:"1"});return "Pending recovery";');
+      const count=await page.locator('#document-tabs [role="tab"]').count();page.once('dialog',dialog=>dialog.accept());await action('menu-close');
+      await page.evaluate(()=>{window.releaseStoreLock=true;});
+      await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length===count-1&&!document.getElementById('menu-new').disabled,count);
+      assert.equal(await page.evaluate(name=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result,all=db.transaction('files').objectStore('files').getAll();all.onsuccess=()=>{resolve(all.result.filter(f=>f.kind==='autosave'&&f.name===name).length);db.close();};};}),closingName),0);
+    } finally {await page.evaluate(()=>{window.releaseStoreLock=true;});}
+    const legacy=await browser.newPage();
+    try {
+      await legacy.goto(url);await legacy.waitForFunction(()=>document.getElementById('loading-screen').hidden);
+      await legacy.evaluate(async base64=>new Promise((resolve,reject)=>{
+        const request=indexedDB.open('pamatcad-documents',1);request.onupgradeneeded=()=>request.result.createObjectStore('files',{keyPath:'id'});request.onerror=()=>reject(request.error);
+        request.onsuccess=()=>{const db=request.result,tx=db.transaction('files','readwrite');tx.objectStore('files').put({id:'legacy-file',name:'Legacy',kind:'manual',modifiedAt:Date.now(),openedAt:Date.now(),thumbnail:'',listed:false,file:new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))])});tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>reject(tx.error);};
+      }),(await readFile(await file.path())).toString('base64'));
+      await legacy.getByRole('button',{name:'Home',exact:true}).click();await legacy.locator('[role="tab"]').filter({hasText:/^Local$/}).click();
+      await legacy.locator('[data-file-id="legacy-file"] .recent-open').click();await legacy.waitForFunction(()=>!document.getElementById('menu-new').disabled&&document.querySelector('#document-tabs [aria-selected="true"]').textContent==='Legacy');
+      assert.equal(await legacy.locator('#menu-save').textContent(),'Save');
+      assert.equal(await legacy.evaluate(()=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result;resolve(db.version);db.close();};})),2);
+    } finally {await legacy.close();}
+    console.log("Persistence: archive editing, folders, migration, save/copy/move, rename/delete, upload/download, colors, cancellation and write failures passed");
+  }catch(error){
+    console.error(await page.evaluate(()=>({status:document.getElementById('status')?.textContent,errors:[...document.querySelectorAll('.home-error')].filter(e=>!e.hidden).map(e=>e.textContent),output:document.getElementById('console-output')?.textContent.slice(-1200)})));
+    await page.screenshot({path:'/tmp/pamatcad-persistence-failure.png'});throw error;
   }finally{await page.close();}
 }

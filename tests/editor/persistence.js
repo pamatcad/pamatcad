@@ -1,4 +1,4 @@
-// Shared browser/native end-to-end persistence scenario. Only platform pickers are substituted.
+// Shared browser/native end-to-end persistence scenario using the store browser.
 async function testPersistenceEditor() {
   const find=id=>document.getElementById(id);
   const check=(value,message)=>{if(!value)throw new Error(message);};
@@ -10,12 +10,11 @@ async function testPersistenceEditor() {
     const result=find("console-output").lastElementChild.textContent;
     try{return JSON.parse(result);}catch{throw new Error(result);}
   };
-  const openHome=async()=>{find("document-home").click();await wait(()=>!find("document-home-panel").hidden&&find("document-home-panel").querySelector(".recent-document"),"Home recents");};
+  const openHome=async()=>{find("document-home").click();await wait(()=>!find("document-home-panel").hidden&&find("document-home").getAttribute("aria-pressed")==="true","Home recents");};
   const native=!!window.__TAURI_INTERNALS__;
-  const savedPicker=window.showSaveFilePicker;
-  if(!native)window.showSaveFilePicker=undefined; // Exercise the actual download fallback and IndexedDB writes.
+  const savedConfirm=window.confirm,savedFileMode=localStorage.getItem("pamatcad.ui.store-file-mode");window.confirm=()=>true;
   try {
-    await wait(()=>!find("menu-new").disabled,"New document enabled");find("menu-new").click();
+    await wait(()=>find("menu-new")&&!find("menu-new").disabled,"New document enabled");find("menu-new").click();
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"Empty document");
     const name=find("document-tabs").querySelector('[aria-selected="true"]').textContent;
     const created=await run(`const width=await scene.parameters.add({name:"width",unit:"mm",formula:"10"});
@@ -29,6 +28,7 @@ async function testPersistenceEditor() {
       const state=await s.state();return {sketch:s.id,support:support.id,cap,dimension:dimension.id,parameter:width.id,body:base.newSolids[0].id,constraints:state.constraints.length,dof:state.status.degreesOfFreedom,volumes:await Promise.all((await scene.bodies.all()).map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))};`);
     check(created.volumes.length===3,"Three independent solids");
     await openHome();
+    await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"Autosave preview");
     const card=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===name);
     check(card,"Committed features autosave");const recovery=card.dataset.fileId;
     await card.querySelector("img").decode();check(card.querySelector("img").naturalWidth===512,"Generated thumbnail");
@@ -42,29 +42,85 @@ async function testPersistenceEditor() {
       return {properties:await body.faces.properties(face),support:(await(await scene.sketches.get(${JSON.stringify(created.support)})).state()).sketch.plane,faces:proxy.faces};`);
     check(restoredFace.support.faceKey===created.cap.faceKey&&restoredFace.properties.centroid[2]===5,"Semantic support survives reopening");
     check(restoredFace.faces.some(f=>f.face.faceKey===created.cap.faceKey&&f.faceKeys.includes(created.cap.faceKey)),"Restored viewport faces retain their semantic identities");
-    const modified=await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"12"});const s=await scene.sketches.get(${JSON.stringify(created.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(created.dimension)},{value:"width + 2"});await s.complete();return {volume:(await (await scene.bodies.get(${JSON.stringify(created.body)})).properties()).volume.value,width:(await s.dimensions.get(${JSON.stringify(created.dimension)})).computed.value};`);
+    const modified=await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"12"});const s=await scene.sketches.get(${JSON.stringify(created.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(created.dimension)},{value:"width + 2"});await s.complete();await scene.timeline.recompute({scope:"active"});await scene.timeline.seek((await scene.timeline.status()).head);return {volume:(await (await scene.bodies.get(${JSON.stringify(created.body)})).properties()).volume.value,width:(await s.dimensions.get(${JSON.stringify(created.dimension)})).computed.value};`);
     check(Math.abs(modified.volume-280)<1e-6&&Math.abs(modified.width-14)<1e-7,"Restored constraints and parameters remain editable");
-    find("menu-save").click();await wait(()=>find("status").textContent==="Document saved","Manual save");
+    find("menu-save").click();
+    await wait(()=>document.querySelector('.store-dialog .store-location')?.textContent&&!document.querySelector('.store-dialog .store-save button[type="submit"]').disabled,"Save browser ready");
+    check(![...document.querySelectorAll('.store-dialog [role="tab"]')].some(tab=>["Recents","Autosave"].includes(tab.textContent)),"Save excludes flat lists");
+    document.querySelector('.store-dialog .store-save').requestSubmit();
+    await wait(()=>find("status").textContent==="Document saved"&&!find("menu-new").disabled,"Manual save");
+    check(find("menu-save").textContent==="Save","Saved file menu state");
     await openHome();
+    [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
+    await wait(()=>document.querySelector('.recent-document[data-kind="manual"]'),"Recents saved file");
     const manual=[...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector("strong").textContent===name);
-    check(manual&&manual.querySelector(".recent-remove").textContent==="Remove from recents","Manual save removal label");
-    const manualId=manual.dataset.fileId;
-    manual.querySelector(".recent-remove").click();await wait(()=>!document.querySelector(`[data-file-id="${CSS.escape(manualId)}"]`),"Remove manual recent");
+    check(manual,"Saved file listed in Recents");const manualId=manual.dataset.fileId;
+    manual.querySelector(".store-more").click();
+    [...document.querySelectorAll('.store-context-menu:popover-open button')].find(b=>b.textContent==="Download").click();
+    await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"Download complete");
+    manual.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:200,clientY:200}));
+    [...document.querySelectorAll('.store-context-menu:popover-open button')].find(b=>b.textContent==="Remove from recents").click();
+    await wait(()=>!document.querySelector(`[data-file-id="${CSS.escape(manualId)}"]`),"Remove manual recent");
+    if(native){
+      const invoke=request=>window.__TAURI_INTERNALS__.invoke("document_storage",{request});
+      const stored=await invoke({type:"read",id:manualId});
+      const preview=await invoke({type:"thumbnail",id:manualId});
+      check(preview.startsWith("data:image/png;base64,")&&preview===stored.entry.thumbnail,"Worker extracts archive thumbnail");
+      check(await invoke({type:"thumbnail",id:manualId})===preview,"Thumbnail cache reused");
+      const local=await invoke({type:"browse"});
+      const unindexed=local.id+"/Thumbnail.pamatcad";
+      await invoke({type:"download",id:manualId,destination:unindexed.slice(5)});
+      check(await invoke({type:"thumbnail",id:unindexed})===preview,"Unindexed archive preview extracted");
+      await invoke({type:"write",base64:btoa("PK\x03\x04invalid"),thumbnail:"",name:"Thumbnail",destination:unindexed.slice(5)});
+      check(await invoke({type:"thumbnail",id:unindexed})==="","Changed invalid archive invalidates thumbnail cache");
+      await invoke({type:"download",id:manualId,destination:unindexed.slice(5)});
+      check(await invoke({type:"thumbnail",id:unindexed})===preview,"Changed valid archive recovers its thumbnail");
+      await invoke({type:"delete",id:unindexed,folder:false});
+      await invoke({type:"createFolder",parent:local.id,name:".hidden"});
+      await invoke({type:"write",base64:stored.base64,thumbnail:"",name:"notes",destination:local.id.slice(5)+"/A-notes.txt"});
+      [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Local").click();
+      await wait(()=>document.querySelector('.store-toolbar-menu')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Desktop browser menu");
+      const menuItem=(role,label)=>[...document.querySelectorAll(`.store-context-menu:popover-open [role="${role}"]`)].find(b=>b.textContent.replace('✓','')===label);
+      const display=async label=>{
+        document.querySelector('.store-toolbar-menu').click();menuItem('menuitem','Show...').click();menuItem('menuitemradio',label).click();
+        await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"File display updated");
+      };
+      await display('3D files');
+      document.querySelector('.store-toolbar-menu').click();
+      check(menuItem('menuitemcheckbox','Show hidden files and folders').getAttribute('aria-checked')==='false',"Hidden entries default off");
+      document.querySelector('.store-context-menu:popover-open').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!document.querySelector('.store-folders')?.textContent.includes('.hidden'),"Hidden folders omitted");
+      const names=()=>[...document.querySelectorAll('.store-folder-browser .recent-document strong')].map(e=>e.textContent);
+      check(!names().includes("A-notes.txt"),"3D mode hides other files");
+      await display('All files');
+      check(names().at(-1)==="A-notes.txt","Other files stay after 3D files and folders");
+      document.querySelector('.store-toolbar-menu').click();menuItem('menuitemcheckbox','Show hidden files and folders').click();
+      await wait(()=>document.querySelector('.store-folders')?.textContent.includes('.hidden'),"Hidden folder menu toggle");
+      const groups=[...document.querySelector('.store-folder-browser').children].map(el=>el.className);
+      check(groups[0].includes('store-models')&&groups[1]==='store-folders'&&groups[2].includes('store-other-files'),"3D files, folders, other files order");
+      const sort=document.querySelector('[aria-label="Sort files"]'),reference=document.createElement('select');reference.style.all='revert';reference.innerHTML='<option>Name A–Z</option>';document.body.append(reference);
+      const style=getComputedStyle(sort),nativeStyle=getComputedStyle(reference);
+      check(style.padding===nativeStyle.padding&&style.minHeight===nativeStyle.minHeight&&style.borderTopWidth===nativeStyle.borderTopWidth,"Sort uses native sizing and borders");reference.remove();
+      const capture=document.querySelector('[data-action="screenshot-app"]');capture.click();
+      await wait(()=>!capture.disabled,"Native browser screenshot");
+      await invoke({type:"delete",id:local.id+"/.hidden",folder:true});
+      await invoke({type:"delete",id:local.id+"/A-notes.txt",folder:false});
+    }
     if(native){const stored=await window.__TAURI_INTERNALS__.invoke("document_storage",{request:{type:"read",id:manualId}});check(stored.base64.length>100,"Manual file remains on disk");}
     else {const stored=await persistenceStoredFile(manualId);check(stored&&!stored.listed&&stored.file.size>100,"Manual file remains in IndexedDB");}
-    const recoveryCard=document.querySelector(`[data-file-id="${CSS.escape(recovery)}"]`);check(recoveryCard,"Latest recovery is retained separately");
-    recoveryCard.querySelector(".recent-remove").click();await wait(()=>!document.querySelector(`[data-file-id="${CSS.escape(recovery)}"]`),"Delete autosave");
-    if(native){let gone=false;try{await window.__TAURI_INTERNALS__.invoke("document_storage",{request:{type:"read",id:recovery}});}catch{gone=true;}check(gone,"Recovery file removed from disk");}
-    else check(!await persistenceStoredFile(recovery),"Recovery file removed from IndexedDB");
+    if(native){let gone=false;try{await window.__TAURI_INTERNALS__.invoke("document_storage",{request:{type:"read",id:recovery}});}catch{gone=true;}check(gone,"Saved recovery removed from disk");}
+    else check(!await persistenceStoredFile(recovery),"Saved recovery removed from IndexedDB");
+    [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Autosave").click();
     find("document-home-panel").querySelector('[data-home="close"]').click();
     // A subsequent feature produces a new recoverable file, used by the browser reload test.
     await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});return {ok:true};`);
     await openHome();
+    await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"New recovery preview");
     const latest=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===name);
     check(latest&&latest.dataset.fileId!==recovery,"New edit creates a new recovery after deletion");
     return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:created.body,sketch:created.sketch,parameter:created.parameter,expectedVolume:300};
-  } finally {if(!native)window.showSaveFilePicker=savedPicker;}
+  } finally {window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
 }
 function persistenceStoredFile(id) {
-  return new Promise((resolve,reject)=>{const open=indexedDB.open("pamatcad-documents",1);open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,request=db.transaction("files").objectStore("files").get(id);request.onsuccess=()=>{resolve(request.result);db.close();};request.onerror=()=>reject(request.error);};});
+  return new Promise((resolve,reject)=>{const open=indexedDB.open("pamatcad-documents");open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,request=db.transaction("files").objectStore("files").get(id);request.onsuccess=()=>{resolve(request.result);db.close();};request.onerror=()=>reject(request.error);};});
 }

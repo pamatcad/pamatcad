@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="title" stroke-linecap="round" stroke-linejoin="round">
+<title id="title">Sweep</title>
+<path class="icon-surface-fill icon-solid-edge" d="M4 27V18C4 10 10 6 18 6h6v7h-5c-5 0-8 3-8 8v6Z" fill="#ced3d5" stroke="#65727b" stroke-width="1.6"/>
+<path class="icon-surface-fill icon-solid-edge" d="M4 18C4 10 10 6 18 6h6l4-3h-6C14 3 8 7 8 15Z" fill="#ced3d5" stroke="#65727b" stroke-width="1.6"/>
+<path class="icon-preview-fill icon-solid-edge" d="M11 27v-6c0-5 3-8 8-8h5l4-3h-5c-5 0-8 3-8 8v6Z" fill="#aebec3" stroke="#65727b" stroke-width="1.6"/>
+<path class="icon-selection-fill icon-selection-edge" d="m24 6 4-3v7l-4 3Z" fill="#c0d8cc" stroke="#487561" stroke-width="1.6"/>
+<path class="icon-handle-edge" d="M19 27v-6c0-2 2-4 4-4h5m-3-3 3 3-3 3" fill="none" stroke="#815a36" stroke-width="1.7"/>
+</svg>

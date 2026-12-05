@@ -437,6 +437,10 @@ impl Scene {
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
             Operation::Construction {..} | Operation::Fillet {..} => (vec![], false),
+            Operation::Sweep { inputs, .. } => (match &inputs.profile {
+                Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
+                p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),
+            }, false),
             Operation::Extrude {
                 inputs, parameters, ..
             } => (

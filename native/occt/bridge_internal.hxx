@@ -49,6 +49,7 @@ static int checked(Operation operation, char* error, size_t error_size) noexcept
 }
 
 
+std::vector<std::pair<size_t,bool>> order_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool* closed,double* length);
 void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
     const double* distances,size_t samples,double* poses,double* length,bool* closed);
 TopoDS_Shape construction_subshape(const PamatShape* body,bool vertex,size_t id,const size_t* slots,size_t count);

@@ -131,7 +131,7 @@ export function initDocumentTabs(actions: {
     document.getElementById(next.id)?.focus();
   };
   return {
-    render(documents: { id: string; name: string }[], active: string | undefined, busy: boolean) {
+    render(documents: { id: string; name: string; color: string }[], active: string | undefined, busy: boolean) {
       const groups = [...tabs.querySelectorAll<HTMLElement>(".document-tab-group")];
       const structureChanged = groups.length !== documents.length || documents.some(({ id, name }, i) =>
         groups[i]?.dataset.tabId !== id || groups[i]?.querySelector<HTMLButtonElement>('[role="tab"]')?.title !== name);
@@ -168,6 +168,10 @@ export function initDocumentTabs(actions: {
       }));
       const buttons = [...tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       for (const tab of buttons) {
+        const color = documents.find(doc=>doc.id===tab.dataset.document)?.color;
+        let dot=tab.querySelector<HTMLElement>(".store-dot");
+        if(!dot){dot=document.createElement("span");dot.className="store-dot";dot.setAttribute("aria-hidden","true");tab.prepend(dot);}
+        dot.style.background=color??"";
         const selected = tab.dataset.document === active;
         const group = tab.parentElement!;
         group.dataset.active = String(selected);

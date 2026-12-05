@@ -13,6 +13,7 @@ pub struct FeatureQuery {
 pub struct TimelineStatus {
     pub cursor: usize,
     pub head: usize,
+    pub can_create: bool,
     pub revision: String,
     pub branch: String,
     pub branches: Vec<BranchInfo>,

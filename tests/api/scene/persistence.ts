@@ -5,6 +5,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { type Scene } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { rectangle, near } from "../../support/extrude.js";
+import { reportedSweep } from "../../support/sweep.js";
 
 function editArchive(base64: string, edit: (files: Record<string, Uint8Array>) => void) {
   const files = unzipSync(Buffer.from(base64, "base64")); edit(files);
@@ -30,6 +31,98 @@ function equivalent(actual: unknown, expected: unknown, path = "geometry"): void
   assert.deepEqual(actual,expected);
 }
 function local(value: unknown, scene: string) { return JSON.parse(JSON.stringify(value).replaceAll(scene, "scene")); }
+
+test("archives open failed Sweep features at the valid prefix and retain repairable history",async t=>{
+  const {core,scene}=await startCore(t,"Failed Sweep archive");
+  const baseProfile=await rectangle(scene,[40,0],[42,3]);
+  const base=await core.solid.extrude(baseProfile.profile,{length1:4});
+  const other=await scene.timeline.branches.create({after:base.id,name:"Independent"});
+  await core.solid.extrude(baseProfile.profile,{length1:1,mode:"cut"});
+  await scene.timeline.branches.activate("main");
+  const a=await reportedSweep(scene,"roundedCircle");
+  const sweep=await core.solid.sweep(a.profile,a.spine,{placement:{rotation:90}});
+  const body=await scene.bodies.get(sweep.newSolids[0]!.id),expected=await body.properties();
+  const faces=await body.faces.all();let support=faces[0]!;
+  for(const face of faces)if((await body.faces.properties(face)).surface==="cylinder"){support=face;break;}
+  assert.equal((await body.faces.properties(support)).surface,"cylinder");
+  const dependent=await scene.construction.create({type:"tangentPlane",face:support,angle:0});
+  assert.ok("id"in dependent);
+  const entries=await scene.timeline.list(),boundary=entries.findIndex(e=>e.id===sweep.id);
+  const saved=await scene.save();
+  // Simulate a feature accepted by an earlier kernel, using the normal archive.
+  const failing=editArchive(saved.file.base64,files=>{
+    const d=JSON.parse(strFromU8(files["document.json"]!));
+    d.features[sweep.id].operation.parameters.placement.rotation=0;
+    d.engineFingerprint="earlier-sweep-engine";
+    files["document.json"]=strToU8(JSON.stringify(d));
+  });
+  const opened=await core.scene.open(failing);assert.equal(opened.rebuilt,true);
+  const recovery=(await opened.scene.save()).file.base64;
+  for(const archive of [failing,recovery,editArchive(recovery,files=>{delete files["scene.json"];})]){
+    const copy=(await core.scene.open(archive)).scene,status=await copy.timeline.status();
+    assert.deepEqual(await copy.timeline.list(),entries);
+    assert.equal(status.cursor,boundary);assert.equal(status.canCreate,true);
+    const branch=status.branches.find(b=>b.id==="main")!;
+    assert.equal(branch.state,"failed");
+    assert.ok(branch.diagnostics.some(d=>d.feature===sweep.id&&d.kind==="failed"&&d.message.includes("section folds back")));
+    assert.ok(branch.diagnostics.some(d=>d.feature===dependent.id&&d.kind==="blocked"));
+    assert.equal(status.branches.find(b=>b.id===other.id)!.state,"upToDate");
+    assert.deepEqual((await copy.bodies.all()).map(b=>b.id),[base.newSolids[0]!.id]);
+    near((await(await copy.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,24);
+    assert.equal((await(await copy.sketches.get(a.sketch.id)).regions.all()).length,1);
+    assert.equal((await copy.features.get(sweep.id)).id,sweep.id);
+    await assert.rejects(copy.timeline.seek(status.head),/section folds back/);
+    assert.equal((await copy.timeline.status()).cursor,boundary);
+    await copy.timeline.branches.activate(other.id);
+    near((await(await copy.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,18);
+    await copy.timeline.branches.activate("main");
+    assert.equal((await copy.timeline.status()).cursor,boundary);
+    const feature=await copy.features.get(sweep.id);assert.equal(feature.operation.type,"sweep");
+    if(feature.operation.type!=="sweep")throw Error("Expected Sweep");
+    await core.solid.sweep(feature.operation.inputs.profile,feature.operation.inputs.path,{placement:{rotation:90}},{editFeature:sweep.id});
+    await copy.timeline.seek(status.head);
+    assert.equal((await copy.timeline.status()).branches.find(b=>b.id==="main")!.state,"upToDate");
+    assert.equal((await copy.timeline.status()).branches.find(b=>b.id==="main")!.diagnostics.length,0);
+    const repaired=await copy.bodies.get(sweep.newSolids[0]!.id);
+    near((await repaired.properties()).volume.value,expected.volume.value,1e-6);
+    assert.equal((await repaired.faces.all()).length,8);
+    assert.ok((await copy.construction.list()).planes.some(p=>p.reference.id===dependent.id));
+    const again=(await core.scene.open((await copy.save()).file.base64)).scene;
+    assert.equal((await again.timeline.status()).branches.find(b=>b.id==="main")!.state,"upToDate");
+    near((await(await again.bodies.get(sweep.newSolids[0]!.id)).properties()).volume.value,expected.volume.value,1e-6);
+    await again.close();await copy.close();
+  }
+  await opened.scene.close();
+  assert.equal((await scene.timeline.status()).branches.find(b=>b.id==="main")!.state,"upToDate");
+});
+
+test("archives retain a failed first feature with an empty repair checkpoint",async t=>{
+  const {core,scene}=await startCore(t,"Empty repair checkpoint");
+  const plane=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:1});
+  assert.ok("id"in plane);
+  const other=await scene.timeline.branches.create({after:null,name:"Independent solid"});
+  const {profile}=await rectangle(scene);await core.solid.extrude(profile,{length1:2});
+  await scene.timeline.branches.activate("main");
+  const archive=editArchive((await scene.save()).file.base64,files=>{
+    const d=JSON.parse(strFromU8(files["document.json"]!));
+    d.features[plane.id].operation.definition.offset="unavailableLength";
+    files["document.json"]=strToU8(JSON.stringify(d));delete files["scene.json"];
+  });
+  let opened=await core.scene.open(archive);
+  for(let i=0;i<3;i++){
+    const copy=opened.scene,status=await copy.timeline.status();
+    assert.equal(status.cursor,0);assert.equal(status.canCreate,true);
+    assert.equal((await copy.bodies.all()).length,0);
+    assert.ok((await copy.timeline.list()).some(e=>e.id===plane.id));
+    assert.equal(status.branches.find(b=>b.id==="main")!.state,"failed");
+    assert.ok(status.branches.find(b=>b.id==="main")!.diagnostics.some(d=>d.feature===plane.id&&d.kind==="failed"));
+    await copy.timeline.branches.activate(other.id);assert.equal((await copy.bodies.all()).length,1);
+    await copy.timeline.branches.activate("main");assert.equal((await copy.bodies.all()).length,0);
+    const saved=(await copy.save()).file.base64;
+    if(i<2)opened=await core.scene.open(i===0?saved:editArchive(saved,files=>{delete files["scene.json"];}));
+    await copy.close();
+  }
+});
 
 test("pamatcad archives restore and rebuild multiple extrusions, revolves, parameters and editable constraints", async t => {
   const { core, scene } = await startCore(t, "Persistent model");

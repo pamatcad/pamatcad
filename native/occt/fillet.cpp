@@ -13,12 +13,17 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepTools_History.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <ShapeFix_FixSmallFace.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
@@ -27,6 +32,8 @@
 #include <cmath>
 #include <exception>
 #include <memory>
+#include <set>
+#include "fillet_law.hxx"
 
 namespace {
 using ShapeGroups = std::vector<TopTools_IndexedMapOfShape>;
@@ -38,9 +45,10 @@ struct FilletBuild {
     ShapeGroups faces, sources, blends;
 };
 
-static FilletBuild follow(const FilletBuild& input, BRepBuilderAPI_MakeShape& operation) {
+template <typename Modified>
+static FilletBuild follow(const FilletBuild& input, const TopoDS_Shape& shape, Modified modified) {
     FilletBuild result;
-    result.shape = operation.Shape();
+    result.shape = shape;
     TopTools_IndexedMapOfShape members;
     TopExp::MapShapes(result.shape, members);
     const auto groups = [&](const ShapeGroups& from) {
@@ -51,7 +59,7 @@ static FilletBuild follow(const FilletBuild& input, BRepBuilderAPI_MakeShape& op
                 if (index) to[i].Add(members(index));
             };
             keep(source);
-            for (const auto& changed : operation.Modified(source)) keep(changed);
+            for (const auto& changed : modified(source)) keep(changed);
         }
         return to;
     };
@@ -59,6 +67,12 @@ static FilletBuild follow(const FilletBuild& input, BRepBuilderAPI_MakeShape& op
     result.sources = groups(input.sources);
     result.blends = groups(input.blends);
     return result;
+}
+
+static FilletBuild follow(const FilletBuild& input, BRepBuilderAPI_MakeShape& operation) {
+    return follow(input, operation.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+        return operation.Modified(source);
+    });
 }
 
 static FilletBuild copied(const FilletBuild& input) {
@@ -80,8 +94,180 @@ static void require_solid(FilletBuild& result) {
 }
 
 static FilletBuild combine(const FilletBuild& left, const FilletBuild& right, bool cut);
+static std::vector<TopoDS_Face> supports(const TopoDS_Shape& body, const TopoDS_Shape& source);
 
-static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_t>& ids, double radius) {
+struct ChainEdge { size_t id; bool reversed; double length; };
+struct RadiusChain { std::vector<ChainEdge> edges; bool closed; };
+
+static size_t fillet_source(const FilletBuild& input, const TopoDS_Shape& shape) {
+    for (size_t i = 0; i < input.sources.size(); ++i) if (input.sources[i].Contains(shape)) return i;
+    throw std::invalid_argument("Fillet contour lost its original topology");
+}
+
+static double edge_length(const TopoDS_Edge& edge) {
+    BRepAdaptor_Curve curve(edge);
+    return GCPnts_AbscissaPoint::Length(curve);
+}
+
+static std::vector<RadiusChain> radius_chains(const PamatShape& body, const FilletBuild& input,
+    std::vector<size_t> ids, const char* const* names, size_t name_count, bool every_edge) {
+    const auto key = [&](const TopoDS_Shape& shape) {
+        std::vector<std::string> keys;
+        for (const auto& face : supports(body.value, shape)) {
+            const auto slot = body.selectable_slots[body.faces.FindIndex(face)];
+            if (slot >= name_count || !names[slot][0]) throw std::invalid_argument("Fillet chain lost its supporting face identity");
+            keys.emplace_back(names[slot]);
+        }
+        std::sort(keys.begin(), keys.end());
+        std::string result;
+        for (const auto& k : keys) result += k + "\n";
+        return result;
+    };
+    std::sort(ids.begin(), ids.end(), [&](size_t a, size_t b) { return key(input.sources[a](1)) < key(input.sources[b](1)); });
+    BRepFilletAPI_MakeFillet layout(input.shape);
+    std::set<size_t> selected(ids.begin(), ids.end());
+    for (const auto id : ids) layout.Add(TopoDS::Edge(input.sources[id](1)));
+    std::vector<RadiusChain> result;
+    for (int c = 1; c <= layout.NbContours(); ++c) {
+        const int count = layout.NbEdges(c);
+        const bool closed = layout.Closed(c);
+        std::vector<ChainEdge> contour;
+        for (int e = 1; e <= count; ++e) {
+            const auto edge = layout.Edge(c, e);
+            contour.push_back({fillet_source(input, edge), edge.Orientation() == TopAbs_REVERSED, edge_length(edge)});
+        }
+        const bool all = std::all_of(contour.begin(), contour.end(), [&](const auto& e) { return selected.count(e.id); });
+        if (all) result.push_back({contour, closed});
+        else for (int start = 0; start < count; ++start) {
+            if (!selected.count(contour[start].id) || ((closed || start > 0) && selected.count(contour[(start+count-1)%count].id))) continue;
+            RadiusChain chain{{}, false};
+            for (int e = start; e < start+count && (closed || e < count) && selected.count(contour[e%count].id); ++e) chain.edges.push_back(contour[e%count]);
+            result.push_back(std::move(chain));
+        }
+    }
+    if (every_edge) {
+        std::vector<RadiusChain> individual;
+        for (const auto& chain : result) for (const auto& edge : chain.edges) {
+            const auto shape = TopoDS::Edge(input.sources[edge.id](1));
+            individual.push_back({{edge}, TopExp::FirstVertex(shape).IsSame(TopExp::LastVertex(shape))});
+        }
+        result = std::move(individual);
+    }
+    const auto vertex_key = [&](const ChainEdge& item, bool start) {
+        auto edge = TopoDS::Edge(input.sources[item.id](1));
+        edge.Orientation(item.reversed ? TopAbs_REVERSED : TopAbs_FORWARD);
+        return key(start ? TopExp::FirstVertex(edge, true) : TopExp::LastVertex(edge, true));
+    };
+    for (auto& chain : result) {
+        if (chain.closed && chain.edges.size() > 1) {
+            const auto first = std::min_element(chain.edges.begin(), chain.edges.end(), [&](const auto& a, const auto& b) { return vertex_key(a, true) < vertex_key(b, true); });
+            std::rotate(chain.edges.begin(), first, chain.edges.end());
+        }
+        const bool reverse = chain.closed ? (chain.edges.size() == 1 ? chain.edges[0].reversed :
+            key(input.sources[chain.edges.front().id](1)) > key(input.sources[chain.edges.back().id](1))) :
+            vertex_key(chain.edges.front(), true) > vertex_key(chain.edges.back(), false);
+        if (reverse) { std::reverse(chain.edges.begin(), chain.edges.end()); for (auto& e : chain.edges) e.reversed = !e.reversed; }
+    }
+    return result;
+}
+
+static EdgeProfiles radius_profiles(const std::vector<RadiusChain>& chains, const std::map<size_t, double>& radii,
+    int mode, const std::vector<double>& points, double smoothing, bool reverse, double transition) {
+    EdgeProfiles result;
+    for (const auto& chain : chains) {
+        double length = 0;
+        for (const auto& e : chain.edges) length += e.length;
+        RadiusProfile profile;
+        if (mode >= 2) {
+            if (chain.closed && points[1] != points.back()) throw std::invalid_argument("A closed tangent chain needs equal start and end radii");
+            profile = radius_interpolation(points, length, mode == 2 ? 0 : smoothing, chain.closed);
+            if (reverse) {
+                std::reverse(profile.begin(), profile.end());
+                for (auto& p : profile) { const double a = p.first; p.first = length-p.last; p.last = length-a; std::reverse(p.poles.begin(), p.poles.end()); }
+            }
+        } else {
+            double offset = 0;
+            for (size_t i = 0; i < chain.edges.size(); ++i) {
+                const auto& e = chain.edges[i]; const double r = radii.at(e.id);
+                const double previous = radii.at(chain.edges[(i+chain.edges.size()-1)%chain.edges.size()].id);
+                const double next = radii.at(chain.edges[(i+1)%chain.edges.size()].id);
+                const double a = transition > 0 && (i > 0 || chain.closed) && previous != r ? transition/2 : 0;
+                const double b = transition > 0 && (i+1 < chain.edges.size() || chain.closed) && next != r ? transition/2 : 0;
+                if (a+b > e.length + Precision::Confusion()) throw std::invalid_argument("Transition regions overlap or exceed an edge; enter a smaller transition size");
+                if (a > 0) profile.push_back(radius_slice({offset-a, offset+a, {previous,previous,previous,r,r,r}}, offset, offset+a));
+                if (e.length-a-b > 1e-10) profile.push_back(radius_linear(offset+a, offset+e.length-b, r, r));
+                if (b > 0) profile.push_back(radius_slice({offset+e.length-b, offset+e.length+b, {r,r,r,next,next,next}}, offset+e.length-b, offset+e.length));
+                offset += e.length;
+            }
+        }
+        double offset = 0;
+        for (const auto& e : chain.edges) {
+            auto& target = result[e.id];
+            for (const auto& p : profile) {
+                const double a = std::max(offset, p.first), b = std::min(offset+e.length, p.last);
+                if (b-a <= 1e-10) continue;
+                auto piece = radius_slice(p, a, b);
+                piece.first -= offset; piece.last -= offset;
+                if (e.reversed) { const double start = piece.first; piece.first = e.length-piece.last; piece.last = e.length-start; std::reverse(piece.poles.begin(), piece.poles.end()); }
+                target.push_back(piece);
+            }
+            std::sort(target.begin(), target.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            offset += e.length;
+        }
+    }
+    return result;
+}
+
+static RadiusProfile contour_profile(const FilletBuild& input, const ChFiDS_Spine& spine, const EdgeProfiles& profiles) {
+    RadiusProfile result;
+    double offset = 0;
+    for (int i = 1; i <= spine.NbEdges(); ++i) {
+        const auto edge = spine.Edges(i);
+        auto pieces = profiles.at(fillet_source(input, edge));
+        const double length = edge_length(edge);
+        if (edge.Orientation() == TopAbs_REVERSED) {
+            std::reverse(pieces.begin(), pieces.end());
+            for (auto& p : pieces) { const double a = p.first; p.first = length-p.last; p.last = length-a; std::reverse(p.poles.begin(), p.poles.end()); }
+        }
+        for (auto p : pieces) { p.first += offset; p.last += offset; result.push_back(p); }
+        offset += length;
+    }
+    return result;
+}
+
+static EdgeProfiles extend_profiles(const FilletBuild& input, BRepFilletAPI_MakeFillet& fillet, int c,
+    const EdgeProfiles& profiles, const TopTools_IndexedMapOfShape& selected) {
+    auto result = profiles;
+    const int count = fillet.NbEdges(c);
+    const bool closed = fillet.Closed(c);
+    const auto value = [&](int e, bool start) {
+        const auto edge = fillet.Edge(c, e+1);
+        const auto& p = profiles.at(fillet_source(input, edge));
+        return start != (edge.Orientation() == TopAbs_REVERSED) ? p.front().poles.front() : p.back().poles.back();
+    };
+    for (int start = 0; start < count; ++start) {
+        if (selected.Contains(fillet.Edge(c, start+1)) || ((closed || start > 0) && !selected.Contains(fillet.Edge(c, (start+count-1)%count+1)))) continue;
+        std::vector<int> gap; double length = 0;
+        for (int e = start; e < start+count && (closed || e < count) && !selected.Contains(fillet.Edge(c, e%count+1)); ++e) {
+            gap.push_back(e%count); length += edge_length(fillet.Edge(c, e%count+1));
+        }
+        const int before = (start+count-1)%count, after = (gap.back()+1)%count;
+        const double a = !closed && start == 0 ? value(after, true) : value(before, false);
+        const double b = !closed && gap.back() == count-1 ? a : value(after, true);
+        const RadiusPiece bridge{0, length, {a,a,a,b,b,b}};
+        double offset = 0;
+        for (int e : gap) {
+            const auto edge = fillet.Edge(c, e+1);
+            const double size = edge_length(edge);
+            auto p = radius_slice(bridge, offset, offset+size); p.first = 0; p.last = size;
+            if (edge.Orientation() == TopAbs_REVERSED) std::reverse(p.poles.begin(), p.poles.end());
+            result[fillet_source(input, edge)] = {p}; offset += size;
+        }
+    }
+    return result;
+}
+
+static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_t>& ids, double radius, const EdgeProfiles* profiles = nullptr) {
     const auto base = copied(input);
     BRepFilletAPI_MakeFillet fillet(base.shape);
     TopTools_IndexedMapOfShape selected;
@@ -92,6 +278,35 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
         selected.Add(edge);
         if (!fillet.Contour(edge)) fillet.Add(radius, edge);
         if (!fillet.Contour(edge)) throw std::invalid_argument("Could not start a fillet on the selected edge");
+    }
+    if (profiles) for (int c = 1; c <= fillet.NbContours(); ++c) {
+        const int count = fillet.NbEdges(c); const bool closed = fillet.Closed(c);
+        const auto picked = [&](int i) { return selected.Contains(fillet.Edge(c, i%count+1)); };
+        const auto value = [&](int i, bool start) {
+            const auto edge = fillet.Edge(c, i%count+1);
+            const auto& p = profiles->at(fillet_source(base, edge));
+            return start != (edge.Orientation() == TopAbs_REVERSED) ? p.front().poles.front() : p.back().poles.back();
+        };
+        std::vector<bool> breaks(count, false); bool split = false;
+        for (int i = 0; i < count; ++i) {
+            if (i == 0 && !closed) { breaks[i] = true; continue; }
+            const int previous = (i+count-1)%count;
+            breaks[i] = !picked(previous) || !picked(i);
+            if (!breaks[i] && std::abs(value(previous, false)-value(i, true)) > 1e-10) { breaks[i] = true; split = true; }
+        }
+        if (!split) continue;
+        std::vector<size_t> others;
+        for (const auto id : ids) if (fillet.Contour(TopoDS::Edge(base.sources[id](1))) != c) others.push_back(id);
+        auto result = others.empty() ? base : round_edges(base, others, radius, profiles);
+        for (int start = 0; start < count; ++start) if (breaks[start] && picked(start)) {
+            std::vector<size_t> run;
+            for (int i = start; i < start+count && (closed || i < count) && picked(i) && (i == start || !breaks[i%count]); ++i)
+                run.push_back(fillet_source(base, fillet.Edge(c, i%count+1)));
+            const auto rounded = round_edges(base, run, radius, profiles);
+            const auto removed = combine(base, rounded, true);
+            result = combine(result, removed, true);
+        }
+        require_solid(result); return result;
     }
     // OCCT grows tangent contours even when only one edge was added. Split the
     // removed material only where selected and unselected edges meet. Split a
@@ -110,11 +325,12 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
         else for (int e = 1; e <= fillet.NbEdges(c); ++e) complete.push_back(source_id(fillet.Edge(c, e)));
     }
     if (!partial.empty()) {
-        auto result = complete.empty() ? base : round_edges(base, complete, radius);
+        auto result = complete.empty() ? base : round_edges(base, complete, radius, profiles);
         for (const int contour : partial) {
             std::vector<size_t> chain;
             for (int e = 1; e <= fillet.NbEdges(contour); ++e) chain.push_back(source_id(fillet.Edge(contour, e)));
-            const auto rounded = round_edges(base, chain, radius);
+            const auto extended = profiles ? extend_profiles(base, fillet, contour, *profiles, selected) : EdgeProfiles{};
+            const auto rounded = round_edges(base, chain, radius, profiles ? &extended : nullptr);
             const auto added = combine(rounded, base, true);
             TopTools_IndexedMapOfShape added_solids;
             TopExp::MapShapes(added.shape, TopAbs_SOLID, added_solids);
@@ -162,6 +378,15 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
             auto pieces = follow(split_input, split);
             TopTools_IndexedMapOfShape solids, chosen;
             TopExp::MapShapes(pieces.shape, TopAbs_SOLID, solids);
+            const auto covered_length = [&](size_t id, const TopoDS_Shape& solid) {
+                BRepAlgoAPI_Common common;
+                TopTools_ListOfShape edges, volumes;
+                edges.Append(base.sources[id](1)); volumes.Append(solid);
+                common.SetArguments(edges); common.SetTools(volumes); common.SetNonDestructive(true); common.Build();
+                if (!common.IsDone() || common.HasErrors()) throw std::invalid_argument("Could not check the fillet endpoint boundary");
+                GProp_GProps properties; BRepGProp::LinearProperties(common.Shape(), properties);
+                return properties.Mass();
+            };
             for (const auto& solid : solids) {
                 TopTools_IndexedMapOfShape faces;
                 TopExp::MapShapes(solid, TopAbs_FACE, faces);
@@ -169,6 +394,16 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
                 for (const auto id : chain) for (const auto& face : pieces.blends[id]) if (faces.Contains(face)) {
                     if (selected.Contains(base.sources[id](1))) wanted = true;
                     else unwanted = true;
+                }
+                // Variable-radius envelopes can cross a source face boundary
+                // before their spine reaches the junction. Face ancestry alone
+                // cannot identify the endpoint-plane cells in that case.
+                if (profiles && wanted && unwanted) {
+                    wanted = unwanted = false;
+                    for (const auto id : chain) if (covered_length(id, solid) > Precision::Confusion()) {
+                        if (selected.Contains(base.sources[id](1))) wanted = true;
+                        else unwanted = true;
+                    }
                 }
                 if (wanted && unwanted) throw std::invalid_argument("Sharp stop would round an unselected edge");
                 if (wanted) chosen.Add(solid);
@@ -189,12 +424,21 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
             // Coincident planes can cut separate contour pieces. Attribute each
             // stop only to the strip incident to its original endpoint vertex.
             for (const auto& [vertex, edge] : endpoints) {
-                TopTools_IndexedMapOfShape strip_edges, caps;
+                TopTools_IndexedMapOfShape strip_edges, endpoint_vertices, caps;
                 for (const auto& face : pieces.blends[edge]) TopExp::MapShapes(face, TopAbs_EDGE, strip_edges);
+                if (profiles) for (const auto& descendant : pieces.sources[edge])
+                    TopExp::MapShapes(descendant, TopAbs_VERTEX, endpoint_vertices);
                 for (const auto& face : pieces.blends[vertex]) {
                     TopTools_IndexedMapOfShape boundary;
                     TopExp::MapShapes(face, TopAbs_EDGE, boundary);
                     for (const auto& edge : boundary) if (strip_edges.Contains(edge)) { caps.Add(face); break; }
+                    // A varying envelope can cross onto the neighboring strip
+                    // before its spine reaches the stop. The original endpoint
+                    // still belongs to the cap, even when strip ancestry differs.
+                    if (profiles && !caps.Contains(face)) {
+                        TopExp::MapShapes(face, TopAbs_VERTEX, boundary);
+                        for (const auto& point : endpoint_vertices) if (boundary.Contains(point)) { caps.Add(face); break; }
+                    }
                 }
                 pieces.blends[vertex] = caps;
             }
@@ -204,6 +448,12 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
                 return sum;
             };
             for (const auto id : chain) if (selected.Contains(base.sources[id](1))) {
+                if (profiles) {
+                    const double expected = edge_length(TopoDS::Edge(base.sources[id](1)));
+                    if (std::abs(covered_length(id, pieces.shape)-expected) > std::max(1e-6, expected*1e-7))
+                        throw std::invalid_argument("Endpoint planes would trim the selected fillet spine");
+                    continue;
+                }
                 const double expected = area(removed.blends[id]);
                 if (expected <= 0 || std::abs(area(pieces.blends[id]) - expected) > std::max(1e-9, expected * 1e-8))
                     throw std::invalid_argument("Endpoint planes would trim the selected fillet");
@@ -213,17 +463,23 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
         require_solid(result);
         return result;
     }
-    fillet.Build();
-    if (!fillet.IsDone()) {
+    std::unique_ptr<ProfileFillet> variable;
+    if (profiles) {
+        std::vector<TopoDS_Edge> edges;
+        for (const auto id : ids) edges.push_back(TopoDS::Edge(base.sources[id](1)));
+        variable = std::make_unique<ProfileFillet>(base.shape, edges, [&](const ChFiDS_Spine& spine) { return contour_profile(base, spine, *profiles); });
+    } else fillet.Build();
+    if (!variable && !fillet.IsDone()) {
         if (fillet.NbFaultyVertices()) throw std::invalid_argument("Could not join fillets at a corner; try a smaller radius");
         throw std::invalid_argument("Could not fillet the selected edges at this radius");
     }
-    auto result = follow(base, fillet);
+    BRepBuilderAPI_MakeShape& operation = variable ? static_cast<BRepBuilderAPI_MakeShape&>(*variable) : fillet;
+    auto result = follow(base, operation);
     require_solid(result);
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(result.shape, TopAbs_FACE, faces);
     for (size_t i = 0; i < base.sources.size(); ++i) for (const auto& source : base.sources[i])
-        for (const auto& face : fillet.Generated(source)) {
+        for (const auto& face : operation.Generated(source)) {
             const int index = faces.FindIndex(face);
             if (index) result.blends[i].Add(faces(index));
         }
@@ -370,7 +626,7 @@ static bool convex_planar_edge(const TopoDS_Shape& body, const TopoDS_Edge& edge
 }
 
 static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& original_input,
-                            const std::vector<size_t>& ids, double radius) {
+                            const std::vector<size_t>& ids, double radius, const EdgeProfiles* profiles = nullptr) {
     const auto original_cutouts = through_cutouts(original_body.value);
     if (original_cutouts.walls.IsEmpty()) throw std::invalid_argument("No supported through-cutout intersection");
     // Work in the cap's frame so Boolean contact calculations do not depend on
@@ -415,7 +671,7 @@ static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& 
     if (tool_solids.IsEmpty()) throw std::invalid_argument("Could not preserve the original cutouts");
     auto outside = original;
     if (!outer.empty()) {
-        outside = round_edges(filled, outer, radius);
+        outside = round_edges(filled, outer, radius, profiles);
         // The rounded carrier already excludes the cutouts. Restore them here
         // only when there are no rim rounds to intersect below.
         if (inner.empty()) outside = combine(outside, tools, true);
@@ -440,7 +696,7 @@ static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& 
     blank.faces.resize(input.faces.size()); blank.sources.resize(input.sources.size()); blank.blends.resize(input.blends.size());
     auto carrier = combine(blank, tools, true);
     require_solid(carrier);
-    const auto rounded = round_edges(carrier, inner, radius);
+    const auto rounded = round_edges(carrier, inner, radius, profiles);
     auto result = combine(outside, rounded, false);
     require_solid(result);
     return restore(result);
@@ -462,11 +718,14 @@ extern "C" int pamat_fillet_edge(const PamatShape* body, size_t id, const size_t
     }, error, error_size);
 }
 
-extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, size_t count, double radius,
+extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const double* radii, size_t count,
+    int mode, const double* points, size_t point_count, double smoothing, int reverse, int every_edge, double transition,
+    const char* const* names, size_t name_count,
     PamatShape** output, void (*generated)(void*, size_t, int, const size_t*, size_t), void* context,
+    void (*chain_sink)(void*, size_t, int, size_t, int, double), void* chain_context,
     char* error, size_t error_size) {
     return checked([&] {
-        if (!count || !std::isfinite(radius) || radius <= 0)
+        if (!count)
             throw std::invalid_argument("Fillet needs selected edges and a positive radius");
         FilletBuild input;
         input.shape = body->value; input.faces = body->named_faces;
@@ -479,18 +738,62 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, size_t co
         std::vector<size_t> selected(ids, ids + count);
         for (const auto id : selected) if (id >= static_cast<size_t>(edges.Extent()))
             throw std::invalid_argument("Fillet edge is unavailable");
+        double radius = 0;
+        std::map<size_t, double> values;
+        for (size_t i = 0; i < count; ++i) {
+            if (!std::isfinite(radii[i]) || radii[i] <= 0) throw std::invalid_argument("Fillet radius must be positive");
+            values[ids[i]] = radii[i]; radius = std::max(radius, radii[i]);
+        }
+        auto chains = radius_chains(*body, input, selected, names, name_count, mode >= 2 && every_edge);
+        for (size_t i = 0; i < chains.size(); ++i) for (const auto& edge : chains[i].edges)
+            chain_sink(chain_context, i, chains[i].closed, edge.id, edge.reversed, edge.length);
+        const auto profiles = radius_profiles(chains, values, mode, std::vector<double>(points, points+2*point_count), smoothing, reverse != 0, transition);
+        bool constant = true;
+        for (const auto& [id, pieces] : profiles) for (const auto& p : pieces) for (double r : p.poles) {
+            constant &= std::abs(r-radii[0]) <= 1e-12; radius = std::max(radius, r);
+        }
+        const auto* law = constant ? nullptr : &profiles;
         FilletBuild built;
         std::exception_ptr failure;
-        try { built = round_edges(input, selected, radius); }
+        try { built = round_edges(input, selected, radius, law); }
         catch (const Standard_Failure&) { failure = std::current_exception(); }
         catch (const std::runtime_error&) { failure = std::current_exception(); }
         catch (const std::invalid_argument&) { failure = std::current_exception(); }
         if (failure) {
-            try { built = fallback(*body, input, selected, radius); }
+            try { built = fallback(*body, input, selected, radius, law); }
             catch (const Standard_Failure&) { std::rethrow_exception(failure); }
             catch (const std::runtime_error&) { std::rethrow_exception(failure); }
             catch (const std::invalid_argument&) { std::rethrow_exception(failure); }
         }
+        // A newly rounded face may continue an existing surface. Unify only
+        // after construction, carrying both inherited and generated identities.
+        bool collapsed = false;
+        for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next()) {
+            GProp_GProps area;
+            BRepGProp::SurfaceProperties(face.Current(), area);
+            if (std::abs(area.Mass()) <= Precision::SquareConfusion()) { collapsed = true; break; }
+        }
+        if (collapsed) {
+            ShapeFix_FixSmallFace repair;
+            repair.Init(built.shape);
+            repair.SetPrecision(Precision::Confusion());
+            repair.SetMaxTolerance(Precision::Confusion());
+            repair.FixStripFace();
+            const auto history = repair.Context()->History();
+            built = follow(built, repair.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+                return history->Modified(source);
+            });
+        }
+        ShapeUpgrade_UnifySameDomain simplify(built.shape, true, true, false);
+        simplify.SetLinearTolerance(Precision::Confusion());
+        simplify.SetAngularTolerance(Precision::Angular());
+        simplify.SetSafeInputMode(true);
+        simplify.AllowInternalEdges(false);
+        simplify.Build();
+        built = follow(built, simplify.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+            return simplify.History()->Modified(source);
+        });
+        require_solid(built);
         auto result = std::make_unique<PamatShape>();
         result->value = built.shape; result->named_faces = std::move(built.faces);
         result->historical_slots = body->historical_slots;

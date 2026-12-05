@@ -1,5 +1,7 @@
 mod fillet;
 mod revolve;
+mod sweep;
+pub(crate) use sweep::SweepOptions;
 mod construction;
 use crate::error::{CoreError, ErrorCode, Result};
 use crate::{

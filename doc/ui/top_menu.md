@@ -1,9 +1,19 @@
 # Top menu definition
 
 - File
-  - New Scene - opens new tab
-  - Open — opens a `.pamatcad` document in a tab.
-  - Save — opens a destination picker; browser download fallback where a picker is unavailable. Ctrl/Cmd+O and Ctrl/Cmd+S invoke Open and Save.
+  - New — creates a document in a new tab.
+  - Open — opens the [store browser](index.md#home-and-store-browser) in an open-document modal.
+  - Upload... — web only; selects a `.pamatcad` file from the device.
+  - Document actions follow the above items and depend on the active document:
+    - Autosave, on both platforms:
+      - Save... — opens the store browser in save mode to choose a destination folder and filename.
+      - Close... — discards the document and its autosave, then closes it.
+    - Saved file:
+      - Save — updates the current file without a destination prompt.
+      - Save as... — opens the store browser in save mode.
+      - Rename... — renames the file in its current folder.
+      - Delete... — asks for confirmation, then deletes the file and closes it.
+      - Download... — web only; downloads a `.pamatcad` copy.
   - Settings - see [Settings](top_menu/settings.md)
 - Tools
   - Capture screenshot — PNG at the display's native pixel density, with menus closed; browser download on web, Save As on desktop.
@@ -13,6 +23,14 @@
 - Help
   - Reset UI - reset all saved UI data, including toolbar states, positions, dialog customizations etc
   - About - small dialog window with app version, occt version and a link to github
+
+Ctrl/Cmd+O invokes Open; Ctrl/Cmd+S invokes Save... for an autosaved document and Save for a saved file. Document actions are unavailable without an active document. Save modals exclude Autosave and Recents; all store-browser modals omit Add a cloud store. Download does not change the document's storage association.
+
+## File menu checks
+
+- Verify action order, labels and availability for autosaved/saved documents on desktop and web, including shortcuts and the transition after a successful save.
+- Verify destination selection, in-place Save/Rename, confirmed Delete, autosave discard on Close, and web Upload/Download. Cancellation or failure preserves the open document and existing files; download leaves its storage association unchanged.
+- Exercise the shared [store-browser checks](index.md#store-browser-checks).
 
 ## Screenshot checks
 
