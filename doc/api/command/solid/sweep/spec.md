@@ -63,6 +63,7 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 - Exercise the validation work limit with a pathological offset spline profile; after failure, verify unchanged history and a successful subsequent modeling command in the same engine.
 - New/Join/Cut/Intersect/Auto and explicit targets; edit early/final Sweep, downstream sketches supported by generated faces, source edits, branch/cache transitions, formula dependencies, save/open and public-command CLI replay with repeatable geometry and references.
 - Browser/desktop: profile/path/guide/support/axis/frame picking and Shift selection, conditional fields, initial rotation and percentage formulas, changing each mode with live previews, errors/recovery, Apply/Cancel, timeline edit, document switching, and compact window layout. Generate editable demonstration scenes using public commands and runtime save files.
+- Select a joined Sweep in the timeline and verify only its surviving faces are highlighted. Clicking outside clears the highlight and leaves the timeline cursor and modeling selection unchanged.
 
 # History
 

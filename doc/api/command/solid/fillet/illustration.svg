@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Rounding an edge with a fillet</title>
+  <desc id="desc">A highlighted sharp edge on a block becomes a rounded transition between its top and front faces.</desc>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 104 118 68 200 102 120 138Z" fill="#d0e9e6" stroke="#234b58" stroke-width="2"/>
+    <path d="M38 104 120 138v72l-82-34Z" fill="#a9cbd2" stroke="#234b58" stroke-width="2"/>
+    <path d="M120 138 200 102v72l-80 36Z" fill="#6a9eae" stroke="#234b58" stroke-width="2"/>
+    <path d="M38 104 120 138" fill="none" stroke="#a64a20" stroke-width="4"/>
+    <path d="M217 138h40m-9-7 9 7-9 7" fill="none" stroke="#70858c" stroke-width="2"/>
+    <path d="M319 95 379 68 461 102 401 129Z" fill="#d0e9e6" stroke="#234b58" stroke-width="2"/>
+    <path d="M299 123 381 157v53l-82-34Z" fill="#a9cbd2" stroke="#234b58" stroke-width="2"/>
+    <path d="M381 157 C381 145 389 134 401 129 L461 102v72l-80 36Z" fill="#6a9eae" stroke="#234b58" stroke-width="2"/>
+    <path d="M319 95 401 129 C389 134 381 145 381 157 L299 123 C299 111 307 100 319 95Z" fill="#8bbabf" stroke="#234b58" stroke-width="2"/>
+    <path d="M305 109 387 143" fill="none" stroke="#a64a20" stroke-width="2" stroke-dasharray="5 5"/>
+  </g>
+</svg>

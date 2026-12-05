@@ -28,6 +28,42 @@ export async function testSweepEditor(browser) {
     await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#progress").hidden&&document.querySelector("#tool-panel").hidden);assert.equal(await page.locator(".timeline-feature").count(),3);
     assert.deepEqual(errors,[]);console.log("Sweep viewport profile/path selection and percentage preview passed");
     await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const xy = scene.construction.builtin.planes.xy;
+      const base = await scene.sketches.create(xy);
+      await base.primitives.add("rectangle", {from:[-5,-5], to:[5,5]});
+      await base.complete();
+      await core.solid.extrude(await base.regions.only(), {length1:10});
+      const section = await scene.sketches.create(xy);
+      await section.primitives.add("rectangle", {from:[-2,-1], to:[2,1]});
+      await section.complete();
+      const path = await scene.sketches.create(scene.construction.builtin.planes.xz);
+      const line = await path.primitives.add("line", {from:[0,0], to:[0,20]});
+      await path.complete();
+      const joined = await core.solid.sweep(await section.regions.only(), {curves:[{type:"sketch", curve:line.curves[0]}]}, {mode:"join"});
+      return joined.id;
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll(".timeline-feature").length === 5 && document.querySelector("#progress").hidden);
+    const joined = page.locator(".timeline-feature").last();
+    await joined.click();
+    await page.waitForFunction(() => {
+      const [body] = window.sweepViewport.bodies.children;
+      return body?.geometry.groups.some(group => group.materialIndex === 1);
+    });
+    assert.deepEqual(await page.evaluate(() => {
+      const viewport = window.sweepViewport;
+      const [body] = viewport.bodies.children;
+      return [viewport.bodies.children.length, body.userData.selected, body.geometry.groups.some(group => group.materialIndex === 0), viewport.selection.length];
+    }), [1, false, true, 0], "Only the swept faces of the joined body are highlighted");
+    await page.locator("#status").click();
+    assert.equal(await joined.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "5");
+    assert.equal(await page.evaluate(() => window.sweepViewport.bodies.children[0].geometry.groups.some(group => group.materialIndex === 1)), false);
+    console.log("Joined Sweep timeline highlights only generated faces and clears on click away");
+
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
     const setup=await page.evaluate(async url=>(await import(url)).reportedSweep.toString(),"/@fs/"+resolve("tests/support/sweep.ts"));
     if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
     await page.locator("#js").fill(`const reportedSweep=${setup};const a=await reportedSweep(scene,"roundedCircle");await core.solid.sweep(a.profile,a.spine,{placement:{rotation:90}});return "fold-recovery-ready";`);

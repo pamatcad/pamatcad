@@ -346,6 +346,20 @@ export class Viewport {
   private sketchDisplay = new SketchDisplay(() => this.render());
   private sketchDisplayState?: [SketchState, SketchProxy, Set<string>, SketchDisplayOptions, string?];
   private selection: SelectionItem[] = [];
+  private timelineHighlight: SelectionItem[] = [];
+  private timelineRevealed = new Set<string>();
+
+  private get displayedSelection() {
+    return this.timelineHighlight.length ? [...this.selection, ...this.timelineHighlight] : this.selection;
+  }
+
+  private isTemporarilyRevealed(id: string) {
+    return this.hidden.has(id) && this.timelineRevealed.has(id);
+  }
+
+  private referenceVisible(id: string) {
+    return !this.hidden.has(id) || this.timelineRevealed.has(id);
+  }
   private hover?: SelectionItem;
   private hoverPointer?: PointerEvent;
   private filter: SelectionFilter = "all";
@@ -561,7 +575,7 @@ export class Viewport {
       if (candidates.length) return {kind:"edge",ref:candidates[0].ref};
     }
     if(["all","points"].includes(this.filter)) {
-      const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible),false);
+      const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible && !this.isTemporarilyRevealed(selectionOwner(n.userData.item))),false);
       const nearest=hits[0]?.distance??Infinity;
       const point=points.find(p=>p.distance<=nearest+tolerance*2 || this.filter==="points"&&p.object.userData.item.kind==="sketchPoint");
       if(point)return point.object.userData.item as SelectionItem;
@@ -575,11 +589,11 @@ export class Viewport {
       }
     }
     const sketch = ["all", "profiles", "regions"].includes(this.filter)
-      ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible), false)[0] : undefined;
+      ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.sketch)), false)[0] : undefined;
     const nearest = hits[0];
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
     if (["all","axis","curves","circle","points"].includes(this.filter)) {
-      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible), false)[0];
+      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
       if (curve && (!hit || curve.distance < hit.distance - tolerance ||
         ((["axis","curves","circle"].includes(this.filter) || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
         (!sketch || curve.distance <= sketch.distance + tolerance)) return {kind: "sketchCurve", ref: curve.object.userData.entity};
@@ -591,7 +605,7 @@ export class Viewport {
       return { kind: "region", ref: sketch.object.userData.region };
     }
     const axisHits = ["all", "axis"].includes(this.filter)
-      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible), false) : [];
+      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
     const axis=axisHits.find(hit=>hit.object.userData.overlay)??axisHits[0];
     if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance || this.filter === "axis" && axis.distance <= hit.distance + tolerance)
       && (!sketch || axis.distance < sketch.distance - tolerance))) return {kind: "axis", ref: axis.object.userData.axis};
@@ -603,7 +617,7 @@ export class Viewport {
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
       if (range) return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
     } else {
-      const plane = ["all", "support"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible), false)[0] : undefined;
+      const plane = ["all", "support"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.plane)), false)[0] : undefined;
       if (plane) return { kind: "plane", id: plane.object.userData.plane };
     }
   }
@@ -620,9 +634,10 @@ export class Viewport {
       styleProfile(profile, this.theme);
     }
     this.highlightSketchCurves();
+    const selection = this.displayedSelection;
     for (const solid of [...this.bodies.children, ...this.preview.children]) if (solid instanceof SolidDisplay &&
       ((previous && selectionOwner(previous) === solid.proxy.body.id) || (item && selectionOwner(item) === solid.proxy.body.id))) {
-      solid.highlight(solid.parent === this.bodies ? this.selection : [], this.filter === "fillet" && solid.parent === this.preview ? undefined : item);
+      solid.highlight(solid.parent === this.bodies ? selection : [], this.filter === "fillet" && solid.parent === this.preview ? undefined : item);
     }
     for (const plane of this.construction.children) if (plane instanceof T.Mesh) {
       plane.userData.hovered = item?.kind === "plane" && item.id === plane.userData.plane;
@@ -631,13 +646,14 @@ export class Viewport {
   }
 
   private highlightAxes() {
+    const selection = this.displayedSelection;
     for (const node of this.axes.children) if (node instanceof T.Line) {
       const id = node.userData.axis.id;
       const display = this.sketchDisplayState, pattern = display?.[0].patterns.find(p => p.id === display[3].patternHighlight);
       const directions = display?.[3].patternDirections ?? (pattern?.parameters.type === "grid" ? pattern.parameters.directions : []);
       const input = directions.some(d => d.axis?.id === id);
-      const selected = input || id==="construction-preview" || this.selection.some(item => item.kind === "axis" && item.ref.id === id);
-      node.visible = input || !this.hidden.has(id);
+      const selected = input || id==="construction-preview" || selection.some(item => item.kind === "axis" && item.ref.id === id);
+      node.visible = input || this.referenceVisible(id);
       const hovered = this.hover?.kind === "axis" && this.hover.ref.id === id;
       const color = input ? this.theme.colors.geometrySelected : selected ? this.theme.colors.highlight : this.theme.colors[node.userData.color as keyof ThemeDefinition["colors"]];
       node.material.color.set(color);
@@ -649,9 +665,10 @@ export class Viewport {
   }
 
   private highlightSketchCurves() {
+    const selection = this.displayedSelection;
     for (const line of this.sketchCurves.children) if (line instanceof T.Line) {
       const key = selectionKey({kind: "sketchCurve", ref: line.userData.entity});
-      const selected = this.selection.some(item => selectionKey(item) === key || item.kind === "sketch" && item.id === line.userData.sketch);
+      const selected = selection.some(item => selectionKey(item) === key || item.kind === "sketch" && item.id === line.userData.sketch);
       const hovered = this.hover && selectionKey(this.hover) === key;
       const material = line.material as T.LineBasicMaterial;
       let stroke = line.children.find(child => child instanceof LineSegments2) as LineSegments2 | undefined;
@@ -917,10 +934,8 @@ export class Viewport {
   setVisibility(hidden: Set<string>) {
     this.hidden = new Set(hidden);
     this.updatePointStyles();
-    for (const node of this.sketches.children) node.visible = !hidden.has(node.userData.sketch);
-    for (const node of this.sketchCurves.children) node.visible = !hidden.has(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
-    for (const node of this.axes.children) node.visible = !hidden.has(node.userData.axis.id);
-    for (const node of this.construction.children) node.visible = !hidden.has(node.userData.plane);
+    this.updateReferenceVisibility();
+    for (const node of this.axes.children) node.visible = this.referenceVisible(node.userData.axis.id);
     for (const node of this.bodies.children) {
       if (node instanceof SolidDisplay) {
         node.filletOverlay(this.filter === "fillet", this.previewHidden.has(node.proxy.body.id));
@@ -931,6 +946,12 @@ export class Viewport {
       if (node instanceof SolidDisplay) node.visible = !hidden.has(node.proxy.body.id);
     }
     this.render();
+  }
+
+  private updateReferenceVisibility() {
+    for (const node of this.sketches.children) node.visible = this.referenceVisible(node.userData.sketch);
+    for (const node of this.sketchCurves.children) node.visible = this.referenceVisible(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
+    for (const node of this.construction.children) node.visible = this.referenceVisible(node.userData.plane);
   }
   setConstruction(planes: ConstructionPlane[], axes: ConstructionAxis[] = [], points:ConstructionPoint[] = [], remember=true, previewExtent?:ArrayLike<number>) {
     if(remember)this.constructionObjects={planes,axes,points};
@@ -1011,14 +1032,14 @@ export class Viewport {
       line.userData.axis = axis.reference;
       line.userData.overlay=overlay;
       line.userData.color = Math.abs(direction.x) === 1 ? "axisX" : Math.abs(direction.y) === 1 ? "axisY" : Math.abs(direction.z) === 1 ? "axisZ" : "constructionEdge";
-      line.visible = !this.hidden.has(axis.reference.id);
+      line.visible = this.referenceVisible(axis.reference.id);
       this.axes.add(line);
     }
     this.highlightAxes();
     discard(this.construction);
     for (const plane of planes) {
       const id=plane.reference.id, {minU,maxU,minV,maxV}=plane.display;
-      const node = rectangleObject({from:[minU,minV],to:[maxU,maxV]},this.selection.some(s=>s.kind==="plane"&&s.id===id),this.theme);
+      const node = rectangleObject({from:[minU,minV],to:[maxU,maxV]},this.displayedSelection.some(s=>s.kind==="plane"&&s.id===id),this.theme);
       const frame=plane.frame;
       node.position.fromArray(frame.origin).addScaledVector(new T.Vector3(...frame.u),(minU+maxU)/2).addScaledVector(new T.Vector3(...frame.v),(minV+maxV)/2);
       node.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...frame.u),new T.Vector3(...frame.v),new T.Vector3(...frame.normal)));
@@ -1044,7 +1065,7 @@ export class Viewport {
       label.position.set((minU-maxU)/2, (maxV-minV)/2, 0.001);
       node.add(label);
       styleProfile(node, this.theme);
-      node.visible = !this.hidden.has(id);
+      node.visible = this.referenceVisible(id);
       this.construction.add(node);
     }
     this.updatePointStyles();
@@ -1061,9 +1082,10 @@ export class Viewport {
     node.position.fromArray(position);node.userData.item=item;group.add(node);
   }
   private updatePointStyles() {
+    const selection = this.displayedSelection;
     for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
-      const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
-      point.visible=!this.hidden.has(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
+      const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
+      point.visible=this.referenceVisible(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
       const overlay=item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
@@ -1117,20 +1139,25 @@ export class Viewport {
     this.setSelection(this.selection);
   }
 
-  setSelection(selection: SelectionItem[], filter: SelectionFilter = this.filter) {
+  setSelection(selection: SelectionItem[], filter: SelectionFilter = this.filter, timelineHighlight = this.timelineHighlight) {
     this.selection = selection;
+    this.timelineHighlight = timelineHighlight;
+    this.timelineRevealed = new Set(timelineHighlight.filter(item =>
+      item.kind === "sketch" || item.kind === "plane" || item.kind === "axis" || item.kind === "point").map(selectionOwner));
     this.filter = filter;
+    const displayed = this.displayedSelection;
     if (this.hover && !accepts(filter, this.hover)) this.hover = undefined;
+    this.updateReferenceVisibility();
     this.highlightAxes();
     this.updatePointStyles();
     this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) {
       solid.filletOverlay(filter === "fillet", this.previewHidden.has(solid.proxy.body.id));
       solid.visible = !this.hidden.has(solid.proxy.body.id) && (filter === "fillet" || !this.previewHidden.has(solid.proxy.body.id));
-      solid.highlight(selection, this.hover);
+      solid.highlight(displayed, this.hover);
     }
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) solid.highlight([], filter === "fillet" ? undefined : this.hover);
-    const keys = new Set(selection.map(selectionKey));
+    const keys = new Set(displayed.map(selectionKey));
     for (const profile of this.sketches.children) if (profile instanceof T.Mesh) {
       profile.userData.selected = keys.has("sketch:" + profile.userData.sketch) ||
         keys.has(selectionKey({ kind: "region", ref: profile.userData.region }));
@@ -1149,13 +1176,14 @@ export class Viewport {
 
   setBodies(records: Map<string, BodyProxy>) {
     this.setHover();
+    const selection = this.displayedSelection;
     const present = new Set<string>();
     for (const child of [...this.bodies.children]) {
       if (!(child instanceof SolidDisplay)) continue;
       const id = child.proxy.body.id;
       if (child.proxy === records.get(id)) {
         present.add(id);
-        child.highlight(this.selection);
+        child.highlight(selection);
       } else {
         child.removeFromParent();
         discard(child);
@@ -1164,7 +1192,7 @@ export class Viewport {
     for (const [id, proxy] of records) {
       if (present.has(id)) continue;
       const solid = new SolidDisplay(proxy, false, this.theme);
-      solid.highlight(this.selection);
+      solid.highlight(selection);
       this.bodies.add(solid);
     }
     this.setVisibility(this.hidden);

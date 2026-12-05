@@ -4,6 +4,15 @@ export async function testTimeline(page) {
   await testTimelineRendering(page);
   const idle = () => page.waitForFunction(() => document.querySelector("#progress").hidden, {timeout: 60000});
   await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
+  await page.evaluate(async () => {
+    const { Viewport } = await import("/src/viewport.ts");
+    const setBodies = Viewport.prototype.setBodies;
+    Viewport.prototype.setBodies = function (...args) {
+      window.timelineViewport = this;
+      Viewport.prototype.setBodies = setBodies;
+      return setBodies.apply(this, args);
+    };
+  });
   const sceneId = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
   // Use the same public console command path that an interactive script uses.
   await page.evaluate(() => {
@@ -21,10 +30,36 @@ export async function testTimeline(page) {
   assert.equal(await page.locator("#features .timeline-feature svg").count(), 6);
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6");
   assert.equal(await page.locator("#features .timeline-feature").first().getAttribute("data-tooltip").then(Boolean), true);
-  await page.locator("#features .timeline-feature").nth(1).click(); await idle();
+  // The cut creates the bottom face, so look at the body from below.
+  await page.evaluate(() => {
+    const viewport = window.timelineViewport;
+    viewport.restoreView({ ...viewport.captureView(), position: [24, -32, -23], target: [5, 5, 8], span: 30, zoom: 1 });
+  });
+  const canvas = page.locator("#model-canvas");
+  const unhighlighted = await canvas.screenshot();
+  const lastFeature = page.locator("#features .timeline-feature").last();
+  const highlighted = expected => page.waitForFunction(expected =>
+    window.timelineViewport.bodies.children.some(body => body.visible && body.geometry.groups.some(group => group.materialIndex === 1)) === expected, expected);
+  await lastFeature.click();
+  await highlighted(true);
+  assert.ok(await page.evaluate(() => window.timelineViewport.bodies.children.every(body => !body.userData.selected && body.geometry.groups.some(group => group.materialIndex === 0))));
+  assert.deepEqual(await page.evaluate(() => window.timelineViewport.selection), [], "Timeline highlight is separate from modeling selection");
+  assert.ok(!(await canvas.screenshot()).equals(unhighlighted), "Highlight changes the rendered body");
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6", "Feature selection leaves cursor unchanged");
   assert.equal(await page.locator('#features .timeline-feature[aria-pressed="true"]').count(), 1);
+  await page.locator("#status").click();
+  await highlighted(false);
+  assert.equal(await lastFeature.getAttribute("aria-pressed"), "false", "Clicking outside clears timeline focus");
+  assert.ok((await canvas.screenshot()).equals(unhighlighted), "Clicking away restores the previous rendering");
+  await page.locator("#features .timeline-feature").nth(1).click();
+  await highlighted(true);
+  await lastFeature.click();
+  await highlighted(true);
   await page.locator('.timeline-boundary[data-after="2"]').click(); await idle();
+  await highlighted(false);
+  assert.equal(await lastFeature.getAttribute("aria-pressed"), "true", "Seeking keeps focus on the feature beyond the cursor");
+  await page.locator("#features .timeline-feature").nth(1).click();
+  await highlighted(true);
   assert.equal(await page.locator("#new-sketch").isEnabled(), true);
   assert.equal(await page.locator("#fillet").isEnabled(), true);
   assert.equal(await page.locator("#features li").count(), 6);

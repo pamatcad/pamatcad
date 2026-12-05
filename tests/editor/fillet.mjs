@@ -136,6 +136,10 @@ export async function testFilletEditor(browser) {
     await page.locator("#apply").click();await idle();
     const result=await run('const b=await scene.bodies.get((await scene.bodies.all())[0].id);return {volume:(await b.properties()).volume.value,feature:(await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.type};');
     assert.equal(result.feature,"fillet");assert.ok(Math.abs(result.volume-(1000-40*(1-Math.PI/4)))<1e-6);
+    await page.locator(".timeline-feature").last().click();
+    await page.waitForFunction(() => window.filletViewport.bodies.children[0]?.geometry.groups.some(group => group.materialIndex === 1));
+    assert.ok(await page.evaluate(() => window.filletViewport.bodies.children[0].geometry.groups.some(group => group.materialIndex === 0)));
+    await page.locator("#status").click();
     await page.locator("#toggle-output").click();
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
     assert.match(await page.locator("#fillet-radius").inputValue(),/2/);

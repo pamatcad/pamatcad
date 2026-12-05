@@ -421,6 +421,7 @@ impl Engine {
                     })
                     .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))
             },
+            Request::FeatureFaces(input) => self.scene(&input.scene_id)?.generated_feature_faces(&input.id).map(Response::FeatureFaces),
             Request::TimelineSeek(input) => self.seek_timeline(input).map(Response::TimelineSeek),
             Request::DependencyGraph(input) => self.branch_graph(input).map(Response::DependencyGraph),
             Request::CacheBreakdown(input) => self.cache_breakdown(&input.scene_id).map(Response::CacheBreakdown),

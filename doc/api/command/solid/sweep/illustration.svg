@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Sweeping a profile along a path</title>
+  <desc id="desc">A circular profile follows a curved path to form a bent solid.</desc>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M34 205 122 236 210 202 122 172Z" fill="#f2f6f7" stroke="#d5e0e3"/>
+    <path d="M70 174 C102 174 108 105 170 88" fill="none" stroke="#a64a20" stroke-width="3" stroke-dasharray="6 5"/>
+    <path d="M160 85l10 3-6 8" fill="none" stroke="#a64a20" stroke-width="2.5"/>
+    <ellipse cx="70" cy="174" rx="13" ry="25" fill="#d0e9e6" stroke="#24716d" stroke-width="2.5"/>
+    <path d="M217 138h40m-9-7 9 7-9 7" fill="none" stroke="#70858c" stroke-width="2"/>
+    <path d="M304 191 C340 191 342 99 421 74 L432 121 C375 139 375 239 304 239Z" fill="#a9cbd2" stroke="#234b58" stroke-width="2"/>
+    <path d="M304 191 C340 191 342 99 421 74 L426 97 C362 117 360 215 304 215Z" fill="#d0e9e6"/>
+    <path d="M421 74 C432 71 442 80 445 93 C448 106 443 117 432 121 C421 124 411 115 408 102 C405 89 410 77 421 74Z" fill="#d0e9e6" stroke="#234b58" stroke-width="2"/>
+    <ellipse cx="304" cy="215" rx="13" ry="24" fill="#6a9eae" stroke="#234b58" stroke-width="2"/>
+    <path d="M304 215 C356 215 358 119 426 97" fill="none" stroke="#a64a20" stroke-width="2" stroke-dasharray="6 5"/>
+  </g>
+</svg>

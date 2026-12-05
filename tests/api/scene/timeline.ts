@@ -15,7 +15,14 @@ test("timeline restores checkpoints two operations apart without evaluating and 
   const body = await scene.bodies.get(base.newSolids[0]!.id);
   const cap = await base.faces.endCap1({profile}).only();
   const originalFaces = await body.faces.all();
-  for (const length1 of [1, 3, 5, 7]) await core.solid.extrude(profile, {mode: "cut", length1});
+  const cuts = [];
+  for (const length1 of [1, 3, 5, 7]) cuts.push(await core.solid.extrude(profile, {mode: "cut", length1}));
+  const lastCut = cuts.at(-1)!;
+  const cutFaces = await scene.features.faces(lastCut.id);
+  assert.equal(cutFaces.length, 1);
+  near((await body.faces.properties(cutFaces[0]!)).centroid[2], 7);
+  assert.ok((await scene.getProxyFor(base.newSolids[0]!)).faces.some(face =>
+    JSON.stringify(face.face) === JSON.stringify(cutFaces[0])));
   const entries = await scene.timeline.list();
   assert.equal(entries.length, 6);
   const before = await scene.cache.breakdown();
@@ -26,6 +33,8 @@ test("timeline restores checkpoints two operations apart without evaluating and 
     assert.deepEqual(await scene.timeline.list(), entries);
   }
   assert.deepEqual(await body.faces.all(), originalFaces);
+  assert.equal((await scene.features.faces(base.id)).length, originalFaces.length);
+  await assert.rejects(scene.features.faces(lastCut.id), /unavailable/);
   assert.equal((await scene.timeline.status()).canCreate,true);
   await scene.timeline.seek(0);
   assert.deepEqual(await scene.bodies.all(), []);
@@ -33,6 +42,7 @@ test("timeline restores checkpoints two operations apart without evaluating and 
   await scene.timeline.seek(1);
   assert.equal((await scene.sketches.get(profile.sketchId)).id, profile.sketchId);
   await scene.timeline.seek(6);
+  assert.deepEqual(await scene.features.faces(lastCut.id), cutFaces);
   near((await body.properties()).volume.value, 300);
   assert.equal((await scene.cache.breakdown()).modelingEvaluations, before.modelingEvaluations);
   await assert.rejects(scene.timeline.seek(7), /out of range/);

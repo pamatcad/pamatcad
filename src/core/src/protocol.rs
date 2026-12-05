@@ -987,6 +987,7 @@ api! {
     SketchGetProxy(SketchProxyQuery) -> SketchProxy = "sketch.getProxy",
     TimelineStatus(SceneQuery) -> TimelineStatus = "scene.timeline.status",
     FeatureGet(FeatureQuery) -> Feature = "scene.features.get",
+    FeatureFaces(FeatureQuery) -> Vec<FaceRef> = "scene.features.faces",
     TimelineSeek(TimelineSeek) -> TimelineStatus = "scene.timeline.seek",
     DependencyGraph(DependencyQuery) -> DependencyGraph = "scene.dependencies",
     CacheBreakdown(SceneQuery) -> CacheBreakdown = "scene.cache.breakdown",

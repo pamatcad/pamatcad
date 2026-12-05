@@ -76,6 +76,7 @@ export class SketchTool {
   private offsetPositions: [Point | undefined, Point | undefined] = [undefined, undefined];
   private splitTarget?: { position: Point; curves: SketchEntityRef[] };
   private formulaPointer?: number;
+  private drawingPointer?: Point;
   private dimensionPosition?: Point;
   private annotationDrag?: { id: string; start: Point; original: Point; position: Point; moved: boolean; offset?: OffsetLabel };
   private dragCircle = false;
@@ -645,7 +646,7 @@ export class SketchTool {
     const frame = this.state.frame, offset = this.viewport.pixelLength * 24;
     this.viewport.setSketchInputs([...this.liveDimensions.querySelectorAll<HTMLTextAreaElement>("textarea")].filter(input => !input.hidden).map(element => {
       const p = positions[element.id];
-      return { element, position: frame.origin.map((v, i) => v + frame.u[i] * p[0] + frame.v[i] * (p[1] + offset)) as [number, number, number] };
+      return { element, position: frame.origin.map((v, i) => v + frame.u[i] * p[0] + frame.v[i] * (p[1] + offset)) as [number, number, number], avoid: this.drawingPointer };
     }));
   }
   private snapped(point: Point, excluded = new Set<string>()): Point {
@@ -1987,6 +1988,8 @@ export class SketchTool {
       this.hooks.changed(this.pending);
     }, { capture: true, signal });
     canvas.addEventListener("pointermove", e => {
+      const bounds = canvas.getBoundingClientRect();
+      this.drawingPointer = [e.clientX - bounds.left, e.clientY - bounds.top];
       if (this.annotationDrag && e.buttons === 1) {
         e.stopImmediatePropagation(); this.moveAnnotation(e); return;
       }

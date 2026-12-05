@@ -57,6 +57,7 @@ type EditorDocument = {
   entries: TimelineEntry[];
   timelineStatus?: TimelineStatus;
   timelineSelected?: string;
+  timelineHighlight?: { id: string; items: SelectionItem[] };
   timelineRelated?: string[];
   logSequence?: number;
   sketches: Map<string, SketchProxy>;
@@ -172,7 +173,7 @@ async function work(fn: () => Promise<void>, rethrow = false) {
 
 function currentSelection() { return activeDocument?.solidTool?.selection ?? activeDocument?.sketchTool?.selection ?? activeDocument?.selection ?? []; }
 
-function drawSelection() {
+function drawViewportSelection() {
   const doc = activeDocument;
   if (doc?.solidTool?.editFeature) {
     const hidden = new Set(doc.hiddenObjects);
@@ -190,7 +191,14 @@ function drawSelection() {
     if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
     viewport.setVisibility(hidden);
   }
-  viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? "all");
+  const highlight = doc?.timelineHighlight;
+  const visibleHighlight = doc && !doc.tool && highlight && highlight.id === doc.timelineSelected
+    ? highlight.items : [];
+  viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? "all", visibleHighlight);
+}
+
+function drawSelection() {
+  drawViewportSelection();
   drawLists();
   controls();
 }
@@ -241,15 +249,20 @@ function treeNodes(): TreeNode[] {
     visible: children.some((child) => child.visible) }];
 }
 
+function drawTimeline() {
+  const doc = activeDocument;
+  timeline?.render(doc?.scene.id ?? "", doc?.entries ?? [], doc?.timelineStatus, doc?.timelineSelected,
+    !doc || busy || pendingPreview || !!doc.tool, doc?.timelineRelated);
+}
+
 function drawLists() {
   const doc = activeDocument;
   browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, !!(doc?.sketchTool && !doc.sketchTool.pickingSupport && !doc.sketchTool.pickingPatternAxis));
+  drawTimeline();
   if (!doc) {
-    timeline?.render("", [], undefined, undefined, true);
     updateSceneTree([]);
     return;
   }
-  timeline?.render(doc.scene.id, doc.entries, doc.timelineStatus, doc.timelineSelected, busy || pendingPreview || !!doc.tool, doc.timelineRelated);
   updateSceneTree([
     ["Construction", [...doc.scene.construction.planes, ...doc.scene.construction.axes, ...doc.scene.construction.points]
       .map(object => object.name + " · " + object.reference.id)],
@@ -280,9 +293,55 @@ function highlightRelated(id?: string) {
   });
 }
 
+async function updateTimelineHighlight(doc: EditorDocument) {
+  doc.timelineHighlight = undefined;
+  const index = doc.entries.findIndex(entry => entry.id === doc.timelineSelected);
+  if (index < 0 || index >= (doc.timelineStatus?.cursor ?? 0)) return;
+  const { id, type } = doc.entries[index];
+  if (type === "branch") return;
+  const items: SelectionItem[] = [];
+  const highlight = { id, items };
+  doc.timelineHighlight = highlight;
+  if (type === "sketch") {
+    if (doc.sketches.has(id)) items.push({ kind: "sketch", id });
+  } else if (type === "construction") {
+    const { planes, axes, points } = doc.scene.construction;
+    const axis = axes.find(object => object.reference.id === id);
+    const point = points.find(object => object.reference.id === id);
+    if (axis) items.push({ kind: "axis", ref: axis.reference });
+    else if (point) items.push({ kind: "point", ref: point.reference });
+    else if (planes.some(object => object.reference.id === id)) items.push({ kind: "plane", id });
+  } else {
+    try {
+      const faces = await doc.scene.features.faces(id);
+      if (doc.timelineHighlight !== highlight) return;
+      for (const ref of faces) {
+        const proxy = doc.proxies.get(ref.bodyId);
+        if (proxy) items.push({ kind: "face", ref, revision: proxy.revision });
+      }
+    } catch (error) {
+      if (doc.timelineHighlight === highlight && activeDocument === doc) appendOutput(message(error), true);
+    }
+  }
+}
+
+function selectTimelineFeature(id: string) {
+  const doc = activeDocument;
+  if (!doc) return;
+  doc.timelineSelected = id;
+  const pending = updateTimelineHighlight(doc);
+  const highlight = doc.timelineHighlight;
+  drawTimeline();
+  drawViewportSelection();
+  if (highlight && !highlight.items.length) void pending.then(() => {
+    if (activeDocument === doc && doc.timelineHighlight === highlight) drawViewportSelection();
+  });
+}
+
 async function refresh() {
   const doc = activeDocument;
   if (!doc) return;
+  doc.timelineHighlight = undefined;
   const [timeline, bodies, timelineStatus] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions(), doc.scene.timeline.status(), doc.scene.construction.list()]);
   doc.timelineStatus = timelineStatus;
   const nextProxies = new Map<string, BodyProxy>();
@@ -329,6 +388,7 @@ async function refresh() {
     if (item.kind === "edge") return doc.proxies.get(item.ref.bodyId)?.revision === item.ref.revision;
     return true;
   });
+  await updateTimelineHighlight(doc);
   viewport.setBodies(doc.proxies);
   viewport.setConstruction(doc.scene.construction.planes,doc.scene.construction.axes,doc.scene.construction.points);
   viewport.setSketches(doc.sketches);
@@ -745,6 +805,7 @@ async function beginSketch(editId?: string) {
       doc.featureEdit = undefined;
       doc.hiddenObjects.delete(id);
       doc.selection = [];
+      if (saved) doc.timelineSelected = undefined;
       doc.objectTab = "Sketches";
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === id) + 1)); }
@@ -817,6 +878,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
       }
       doc.featureEdit = undefined;
       doc.selection = [];
+      if (saved) doc.timelineSelected = undefined;
       viewport.setVisibility(doc.hiddenObjects);
       doc.objectTab = kind==="construction"?"Construction":"Bodies";
       closeTool(false);
@@ -1025,7 +1087,7 @@ export async function startEditor() {
         status(after === doc.timelineStatus.head ? "Timeline end" : `Viewing state after feature ${after}`);
       });
     },
-    select(id) { if (activeDocument) { activeDocument.timelineSelected = id; drawLists(); } },
+    select: selectTimelineFeature,
     activate: branch => timelineOperation(async () => {
       const doc = activeDocument!;
       await doc.scene.timeline.branches.activate(branch);
@@ -1050,8 +1112,18 @@ export async function startEditor() {
       void beginSketch(id);
     },
   });
+  document.addEventListener("click", event => {
+    const doc = activeDocument;
+    if (!doc?.timelineSelected || !(event.target instanceof Element) ||
+      event.target.closest(".timeline, .timeline-menu, .timeline-dialog")) return;
+    doc.timelineSelected = undefined;
+    doc.timelineHighlight = undefined;
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".timeline")) document.activeElement.blur();
+    drawTimeline();
+    drawViewportSelection();
+  }, { capture: true });
   const inspectors = initInspectors(() => activeDocument?.scene, (id, related) => {
-    if (activeDocument) { activeDocument.timelineSelected = id; activeDocument.timelineRelated = related; drawLists(); }
+    if (activeDocument) { activeDocument.timelineRelated = related; selectTimelineFeature(id); }
   }, id => {
     if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
     else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "sweep" ? "sweep" : activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
@@ -1059,7 +1131,7 @@ export async function startEditor() {
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
-    void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();doc.timelineSelected=feature;drawLists();});
+    void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();selectTimelineFeature(feature);});
   });
   menu = initMenu({ open: () => {void openStoreBrowser();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {

@@ -62,6 +62,13 @@ export async function testConstructionEditor(browser) {
     await page.locator("#construction-value").press("Enter");await idle();assert.ok(await row("Offset plane 1").isVisible());
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();await page.locator("#construction-value").fill("-8");await ready();await page.locator("#cancel").click();await idle();
     await row("Hide Offset plane 1").click();await row("Hide XY plane").click();
+    const offsetFeature = page.locator(".timeline-feature").last();
+    const offsetId = await offsetFeature.getAttribute("data-feature");
+    await offsetFeature.click();
+    assert.ok(await page.evaluate(id => window.constructionViewport.construction.children.some(node => node.userData.plane === id && node.visible && node.userData.selected), offsetId));
+    assert.ok(await row("Show Offset plane 1").isVisible());
+    await page.locator("#status").click();
+    assert.ok(await page.evaluate(id => window.constructionViewport.construction.children.some(node => node.userData.plane === id && !node.visible), offsetId));
     await start("pathPoint");await pick([10,0,0]);await ready();assert.match(await page.locator("#pick-source").textContent(),/Line/);
     await pick([20,5,0]);await ready();assert.match(await page.locator("#pick-source").textContent(),/Line/);assert.doesNotMatch(await page.locator("#pick-source").textContent(),/2 items/);
     await pick([10,0,0],true);await ready();assert.match(await page.locator("#pick-source").textContent(),/2 items/);
@@ -144,6 +151,11 @@ export async function testConstructionEditor(browser) {
     await page.locator("#sketches-tab").click();
     await row("Hide Sketch 2").click();
     assert.ok(await page.evaluate(id=>window.constructionViewport.sourcePoints.children.filter(p=>p.userData.item.ref.sketchId===id).every(p=>!p.visible),source.id));
+    await page.locator(`.timeline-feature[data-feature="${source.id}"]`).click();
+    assert.ok(await page.evaluate(id => window.constructionViewport.sketchCurves.children.some(curve => curve.userData.sketch === id && curve.visible), source.id));
+    assert.ok(await row("Show Sketch 2").isVisible());
+    await page.locator("#status").click();
+    assert.ok(await page.evaluate(id => !window.constructionViewport.sketchCurves.children.some(curve => curve.userData.sketch === id && curve.visible), source.id));
     await row("Show Sketch 2").click();
     assert.ok(await page.evaluate(id=>window.constructionViewport.sourcePoints.children.filter(p=>p.userData.item.ref.sketchId===id).every(p=>p.visible),source.id));
     assert.deepEqual(errors,[]);

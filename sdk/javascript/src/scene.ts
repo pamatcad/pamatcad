@@ -56,6 +56,7 @@ export class Scene {
     };
     this.features = {
       get: (id: string) => transport.request("scene.features.get", { sceneId: this.id, id }),
+      faces: (id: string) => transport.request("scene.features.faces", { sceneId: this.id, id }),
       metadata: (id: string, metadata: FeatureMetadata) => transport.request("scene.features.metadata", {sceneId:this.id,id,metadata}),
       related: (id: string) => transport.request("scene.features.related", {sceneId:this.id,id}),
     };

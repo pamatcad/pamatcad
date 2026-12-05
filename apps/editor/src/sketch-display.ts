@@ -28,7 +28,7 @@ export type SketchDisplayOptions = {
 export const sketchDisplayDefaults: SketchDisplayOptions = { lines: true, points: true, constraints: true, dimensions: true, construction: true, projections: true, highlight: "none" };
 const constraintIcons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 export class SketchDisplay extends T.Group {
-  inputs: { element: HTMLElement; position: [number, number, number]; dimension?: string }[] = [];
+  inputs: { element: HTMLElement; position: [number, number, number]; dimension?: string; avoid?: [number, number] }[] = [];
   private labels: T.Sprite[] = [];
   private patternSprites: T.Sprite[] = [];
   private directionGuides: {line:T.LineSegments; anchor:T.Vector3; direction:T.Vector3; normal:T.Vector3}[] = [];
@@ -327,12 +327,18 @@ export class SketchDisplay extends T.Group {
       w: number;
       h: number;
     }[] = [];
-    for (const { element, position } of this.inputs) {
+    for (const { element, position, avoid } of this.inputs) {
       const p = new T.Vector3(...position).project(camera);
       const w = element.offsetWidth, h = element.offsetHeight;
-      const x = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, (p.x + 1) * width / 2));
+      let x = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, (p.x + 1) * width / 2));
       let y = Math.max(h / 2 + 4, Math.min(height - h / 2 - 4, (1 - p.y) * height / 2));
       while (placed.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < (r.h + h) / 2)) y += h + 4;
+      if (avoid && Math.abs(x - avoid[0]) < w / 2 + 8 && Math.abs(y - avoid[1]) < h / 2 + 8) {
+        if (avoid[0] + 8 + w <= width - 4) x = avoid[0] + 8 + w / 2;
+        else if (avoid[0] - 8 - w >= 4) x = avoid[0] - 8 - w / 2;
+        else if (avoid[1] + 8 + h <= height - 4) y = avoid[1] + 8 + h / 2;
+        else y = Math.max(h / 2 + 4, avoid[1] - 8 - h / 2);
+      }
       element.style.left = x + "px";
       element.style.top = y + "px";
       placed.push({ x, y, w, h });

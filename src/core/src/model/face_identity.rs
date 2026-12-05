@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const NAMING_VERSION: u32 = 1;
 pub(crate) type Location = (String, usize);
@@ -352,6 +352,25 @@ impl FaceTopology {
     }
 }
 impl Scene {
+    pub(crate) fn generated_feature_faces(&self, feature: &str) -> Result<Vec<FaceRef>> {
+        if !self.timeline.iter().any(|entry| entry.id() == feature) {
+            return Err(CoreError::new(ErrorCode::NotFound, "Feature is unavailable at this timeline position"));
+        }
+        let topology = &self.face_topology;
+        let locations: BTreeSet<_> = topology.definitions.iter()
+            .filter(|(_, definition)| definition.feature() == feature && !matches!(definition, FaceDefinition::Derived { .. }))
+            .filter_map(|(key, _)| topology.bindings.get(key))
+            .flatten()
+            .collect();
+        Ok(locations.into_iter().map(|(body, slot)| {
+            self.named_face(body, *slot).unwrap_or_else(|_| FaceRef::Selected {
+                scene_id: self.data.id.clone(),
+                body_id: body.clone(),
+                face_id: *slot,
+            })
+        }).collect())
+    }
+
     pub(crate) fn named_face(&self, body: &str, slot: usize) -> Result<FaceRef> {
         let location = (body.to_owned(), slot);
         let mut keys = self
