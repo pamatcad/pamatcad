@@ -58,6 +58,17 @@ fn rotate(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
 impl Scene {
     pub(crate) fn projection_geometry(&self, source: &ProjectionSource, faces: &mut Vec<FaceRef>, frame: PlaneFrame) -> Result<Vec<(i32, Vec<f64>)>> {
         match source {
+            ProjectionSource::Axis(reference) => {
+                let axis = &self.axis(reference)?.geometry;
+                let offset = sub(axis.origin, frame.origin);
+                let (u, v) = (dot(offset, frame.u), dot(offset, frame.v));
+                let (du, dv) = (dot(axis.direction, frame.u), dot(axis.direction, frame.v));
+                if du.hypot(dv) <= 1e-10 {
+                    Ok(vec![(0, vec![u, v])])
+                } else {
+                    Ok(vec![(1, vec![u - 50. * du, v - 50. * dv, u + 50. * du, v + 50. * dv])])
+                }
+            }
             ProjectionSource::SketchCurve(curve) => {
                 let shape = self.construction_curve(&mut ConstructionCurve::Sketch { curve: curve.clone() })?;
                 kernel::sketch::project(&shape, 1, 0, frame)
@@ -389,6 +400,7 @@ impl ModelingCommand for CreateConstruction {
             },
         };
         Ok(ProposedChanges {
+            pattern_tools: vec![],
             operation: Operation::Construction {
                 definition: Box::new(self.definition),
                 resolved: Some(resolved),

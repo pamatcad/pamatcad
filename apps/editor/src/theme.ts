@@ -46,6 +46,8 @@ export interface ThemeDefinition {
     readonly handleEdge: string;
     readonly construction: string;
     readonly constructionEdge: string;
+    readonly gizmoFace: string;
+    readonly gizmoEdge: string;
     readonly grid: string;
     readonly gridMajor: string;
     readonly axisX: string;
@@ -117,8 +119,10 @@ export const lightTheme: ThemeDefinition = {
     highlight: "#487561",
     handle: "#f3e5d7",
     handleEdge: "#815a36",
-    construction: "#edf1f3",
-    constructionEdge: "#81909b",
+    construction: "#8fbad0",
+    constructionEdge: "#527d95",
+    gizmoFace: "#edf1f3",
+    gizmoEdge: "#81909b",
     grid: "#e5eaed",
     gridMajor: "#bac5cd",
     axisX: "#a4555d",

@@ -28,6 +28,27 @@ export class PatternControls {
         () => { this.layout(); changed(); }, { sketch, error: panel.querySelector<HTMLElement>("#sketch-error")! }));
     }
     for (const field of this.root.querySelectorAll("select,input")) field.addEventListener("input", () => { this.layout(); changed(); });
+    for (const field of this.root.querySelectorAll<HTMLSelectElement>("[data-pattern-choice]")) {
+      const group = document.createElement("div");
+      group.className = "extrude-sides";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-labelledby", field.getAttribute("aria-labelledby")!);
+      for (const option of field.options) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = option.value;
+        button.textContent = option.label;
+        button.onclick = () => {
+          if (field.value === option.value) return;
+          field.value = option.value;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        group.append(button);
+      }
+      field.tabIndex = -1;
+      field.setAttribute("aria-hidden", "true");
+      field.after(group);
+    }
     for (const slot of ["direction0", "direction1", "center", "path"] as const) {
       this.selectors.set(slot, new GeometrySelector(panel, "pattern-" + slot,
         () => { this.role = this.role === slot ? undefined : slot; this.layout(); changed(); },
@@ -123,11 +144,20 @@ export class PatternControls {
     for (const e of this.root.querySelectorAll<HTMLElement>("[data-pattern-type]")) e.hidden = !e.dataset.patternType!.split(" ").includes(this.type);
     this.root.querySelector<HTMLElement>("#pattern-direction-1")!.hidden = this.field("pattern-dimensions").value !== "2";
     if (this.role === "direction1" && this.field("pattern-dimensions").value !== "2") this.role = undefined;
-    for (let i = 0; i < 2; i++) this.root.querySelector<HTMLElement>(`#pattern-${i}-negative`)!.hidden = this.field(`pattern-side-${i}`).value !== "twoSided";
+    for (let i = 0; i < 2; i++) {
+      const twoSided = this.field(`pattern-side-${i}`).value === "twoSided";
+      this.root.querySelector<HTMLElement>(`#pattern-${i}-negative`)!.hidden = !twoSided;
+      this.root.querySelector<HTMLElement>(`#pattern-${i}-positive > span`)!.hidden = !twoSided;
+    }
+    for (const field of this.root.querySelectorAll<HTMLSelectElement>("[data-pattern-choice]")) {
+      for (const button of field.nextElementSibling!.querySelectorAll<HTMLButtonElement>("button")) {
+        button.setAttribute("aria-pressed", String(button.value === field.value));
+      }
+    }
     this.root.querySelector<HTMLElement>("#pattern-angles")!.hidden = this.type !== "circular" || this.field("pattern-circular-mode").value !== "partial";
     (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = this.oneCount();
     for (const e of this.root.querySelectorAll("[data-pattern-length-label]")) e.textContent = this.field("pattern-distance-mode").value === "spacing" ? "Spacing" : "Total length";
     for (const [role, selector] of this.selectors) selector.show(this.refs[role].map(r => isSketch(r) ? r.id : this.scene.construction.axes.find(a => a.reference.id === r.id)?.name ?? r.id), this.role === role);
-    this.root.querySelector("#pattern-selection-hint")!.textContent = this.role === "path" ? "Select connected curves. Click Path again to return to source selection." : this.role === "center" ? "Select a center point." : this.pickingAxis ? "Select a sketch line or construction axis." : "Select source geometry in the sketch. Shift-click adds or removes.";
+    this.root.querySelector("#pattern-selection-hint")!.textContent = this.role === "path" ? "Select connected curves. Click Path again to return to source selection." : this.role === "center" ? "Select a center point." : this.pickingAxis ? "Select a sketch line or construction axis." : "Select source geometry. Shift-click to add or remove.";
   }
 }

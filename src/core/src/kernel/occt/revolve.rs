@@ -1,6 +1,12 @@
 use super::*;
 use crate::protocol::AxisGeometry;
 extern "C" {
+    fn pamat_revolve_profiles(
+        profiles: *const *const c_void, count: usize, origin: *const f64, direction: *const f64,
+        first: f64, second: f64, double_sided: i32,
+        sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, usize),
+        context: *mut c_void, error: *mut c_char, size: usize,
+    ) -> i32;
     fn pamat_revolve(
         profile: *const c_void,
         origin: *const f64,
@@ -41,6 +47,25 @@ extern "C" {
     ) -> i32;
 }
 impl Shape {
+    pub(crate) fn revolve_profiles(
+        profiles: &[&Shape], axis: &AxisGeometry, first: f64, second: f64, double: bool,
+    ) -> Result<Vec<Self>> {
+        if let [profile] = profiles {
+            let mut shape = profile.revolve(axis, first, second, double)?;
+            shape.record_profile(0);
+            return Ok(vec![shape]);
+        }
+        let handles: Vec<_> = profiles.iter().map(|p| p.raw.as_ptr().cast_const()).collect();
+        let mut shapes = Vec::<Shape>::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_revolve_profiles(handles.as_ptr(), handles.len(), axis.origin.as_ptr(), axis.direction.as_ptr(),
+                first.to_radians(), second.to_radians(), double as i32, Self::receive_profile_shape,
+                (&mut shapes as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        Ok(shapes)
+    }
     pub(crate) fn revolve(
         &self,
         axis: &AxisGeometry,

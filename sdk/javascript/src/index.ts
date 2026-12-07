@@ -1,3 +1,4 @@
+export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
@@ -20,7 +21,7 @@ export type { Primitive, GeometryData, RectangleData, CircleData, SketchSupport,
 export type { BodyVertex, SketchEntityFreedom } from "./generated/protocol.js";
 export type { SketchText, SketchTextFrame, TextUpdateParameters } from "./generated/protocol.js";
 
-export type { DimensionAnnotation, AngleBranch } from "./generated/protocol.js";
+export type { DimensionAnnotation, AngleBranch, LineDistanceSide } from "./generated/protocol.js";
 
 export type { TimelineStatus, DependencyGraph, DependencyNode, DependencyEdge, CacheBreakdown } from "./generated/protocol.js";
 
@@ -41,3 +42,5 @@ export type { Construction, ConstructionKind, ConstructionPlane, ConstructionPoi
 
 export type { SweepFeature } from "./client.js";
 export type { SweepParameters, SweepOrientation, SweepSection, SweepPlacement, SweepStation, SweepAlignment, SweepContact, SweepCorrespondence, SweepTransition, SweepPreview, SweepResult } from "./generated/protocol.js";
+
+export type { SolidPattern, SolidPatternLayout, SolidPatternDirection, SolidPatternSources } from "./generated/protocol.js";

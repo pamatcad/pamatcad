@@ -90,3 +90,13 @@ extern "C" int pamat_construction_circle(const PamatShape* shape,size_t slot,boo
         for(int i=1;i<=3;++i){frame[i-1]=axes.Location().Coord(i);frame[i+2]=axes.XDirection().Coord(i);frame[i+5]=axes.YDirection().Coord(i);frame[i+8]=axes.Direction().Coord(i);}
     },error,error_size);
 }
+
+extern "C" int pamat_pattern_path(const PamatShape* const* curves, size_t count, bool reverse,
+    bool tangent, const double* distances, size_t samples, double* poses, double* length,
+    bool* closed, char* error, size_t error_size) {
+    return checked([&] {
+        std::vector<TopoDS_Edge> edges;
+        for (size_t i = 0; i < count; ++i) edges.push_back(TopoDS::Edge(curves[i]->value));
+        sample_path(edges, reverse, tangent, false, distances, samples, poses, length, closed);
+    }, error, error_size);
+}

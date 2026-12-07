@@ -18,7 +18,7 @@ async function testPersistenceEditor() {
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"Empty document");
     const name=find("document-tabs").querySelector('[aria-selected="true"]').textContent;
     const unsavedId=find("document-tabs").querySelector('[aria-selected="true"]').dataset.document;
-    const created=await run(`const width=await scene.parameters.add({name:"width",unit:"mm",formula:"10"});
+    const createModel=`const width=await scene.parameters.add({name:"width",unit:"mm",formula:"10"});
       const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
       const rect=await s.primitives.add("rectangle",{from:[0,0],to:[10,5]});
       const dimension=await s.dimensions.add("length",{line:rect.lines[0],mode:"driving",value:"width"});
@@ -26,9 +26,11 @@ async function testPersistenceEditor() {
       const profile=await s.regions.only();const base=await core.solid.extrude(profile,{length1:5});await core.solid.extrude(profile,{length1:1,mode:"cut"});
       const cap=await base.faces.endCap1({profile}).only();const support=await scene.sketches.create(cap);await support.primitives.add("line",{from:[0,0],to:[1,0]});await support.complete();
       for(const [x,y] of [[20,24],[30,32]]){const r=await scene.sketches.create(scene.construction.builtin.planes.xy);await r.primitives.add("rectangle",{from:[x,0],to:[y,6]});await r.complete();await core.solid.revolve(await r.regions.only(),{type:"construction",axis:scene.construction.builtin.axes.y},{mode:"newBody",extent:{type:"partial",angle1:90}});}
-      const state=await s.state();return {sketch:s.id,support:support.id,cap,dimension:dimension.id,parameter:width.id,body:base.newSolids[0].id,constraints:state.constraints.length,dof:state.status.degreesOfFreedom,volumes:await Promise.all((await scene.bodies.all()).map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))};`);
+      const state=await s.state();return {sketch:s.id,support:support.id,cap,dimension:dimension.id,parameter:width.id,body:base.newSolids[0].id,constraints:state.constraints.length,dof:state.status.degreesOfFreedom,volumes:await Promise.all((await scene.bodies.all()).map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))};`;
+    const created=await run(createModel);
     check(created.volumes.length===3,"Three independent solids");
     await openHome();
+    [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Autosave").click();
     await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"Autosave preview");
     const card=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===name);
     check(card,"Committed features autosave");const recovery=card.dataset.fileId;
@@ -36,6 +38,7 @@ async function testPersistenceEditor() {
     check(card.querySelector("time").dateTime&&card.textContent.includes("Autosave"),"Date and autosave label");
     card.querySelector(".recent-open").click();
     await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Open recovery");
+    check(find("document-tabs").querySelector('[aria-selected="true"]').dataset.document===unsavedId,"Opening an active recovery reuses its tab");
     const reopened=await run(`const s=await scene.sketches.get(${JSON.stringify(created.sketch)}), state=await s.state();return {constraints:state.constraints.length,dof:state.status.degreesOfFreedom,volumes:await Promise.all((await scene.bodies.all()).map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))};`);
     check(reopened.constraints===created.constraints&&reopened.dof===created.dof,"Sketch constraints survive reopening");
     reopened.volumes.forEach((v,i)=>check(Math.abs(v-created.volumes[i])<1e-6,"Saved geometry retained"));
@@ -145,15 +148,18 @@ async function testPersistenceEditor() {
     find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
     await wait(()=>!find("document-tabs").querySelector(`[data-document="${reopenedId}"]`)&&!find("menu-new").disabled,"Close saved edits");
     check(prompts.length===1,"Manual Save clears the dirty state");window.confirm=()=>true;
-    // The independently opened, never-saved copy still supplies restart recovery.
-    find("document-tabs").querySelector(`[data-document="${unsavedId}"]`).click();
-    await wait(()=>find("document-tabs").querySelector('[aria-selected="true"]')?.dataset.document===unsavedId&&!find("js").disabled,"Unsaved copy selected");
-    await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});const s=await scene.sketches.get(${JSON.stringify(created.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(created.dimension)},{value:"width + 2"});await s.complete();await scene.timeline.seek((await scene.timeline.status()).head);await scene.timeline.recompute({scope:"active"});return {ok:true};`);
+    // Create a separate autosave to exercise restart recovery.
+    find("menu-new").click();
+    await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"New recovery document");
+    const recoveryName=find("document-tabs").querySelector('[aria-selected="true"]').textContent;
+    const draft=await run(createModel);
+    await run(`await scene.parameters.update(${JSON.stringify(draft.parameter)},{formula:"13"});const s=await scene.sketches.get(${JSON.stringify(draft.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(draft.dimension)},{value:"width + 2"});await s.complete();await scene.timeline.seek((await scene.timeline.status()).head);await scene.timeline.recompute({scope:"active"});return {ok:true};`);
     await openHome();
     await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"New recovery preview");
-    const latest=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===name);
+    const latest=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===recoveryName);
     check(latest&&latest.dataset.fileId!==recovery,"The never-saved copy still autosaves");
-    return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:created.body,sketch:created.sketch,parameter:created.parameter,expectedVolume:300};
+    return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:draft.body,sketch:draft.sketch,parameter:draft.parameter,expectedVolume:300,
+      savedBody:created.body,savedParameter:created.parameter};
   } finally {window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
 }
 function persistenceStoredFile(id) {

@@ -69,7 +69,11 @@ impl Sketch {
             references = old.entities;
         }
         for r in &references {
-            self.entities.get_mut(&r.id).unwrap().projected = true;
+            let entity = self.entities.get_mut(&r.id).unwrap();
+            entity.projected = true;
+            if matches!(source, ProjectionSource::Axis(_)) {
+                entity.construction = true;
+            }
         }
         let fixed_id = format!("{id}-fixed");
         self.fixed

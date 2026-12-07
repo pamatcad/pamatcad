@@ -42,6 +42,28 @@ export async function testExtrudeEditor(browser, url) {
     const base = `const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await s.primitives.add("rectangle", {from:[0,0],to:[10,10]}); await s.complete();`;
 
+    await fresh(base + `await core.solid.extrude(await s.regions.only(), {start:{type:"offset",offset:-10},length1:2});`); await sketch(); await start(); await choose("extrude-mode", "newBody"); await choose("extent1", "toObject");
+    await choose("limit-kind1", "face");
+    await page.locator("#home").click(); const faceView = await page.locator("#model-canvas").boundingBox();
+    await page.mouse.click(faceView.x + faceView.width - 60, faceView.y + 38);
+    await page.mouse.click(faceView.x + faceView.width / 2 + 60, faceView.y + faceView.height / 2 + 35);
+    await ready();
+    assert.match(await page.locator("#pick-limit1 .extrude-pick-label").textContent(), /^Face /);
+    assert.ok(await page.locator("#limit1-selection").evaluate(row =>
+      row.querySelector(".extrude-pick-group").getBoundingClientRect().top -
+      row.querySelector("#limit-kind1").getBoundingClientRect().bottom >= 6));
+    await page.locator("#extrude-reverse").check();
+    await page.waitForFunction(() => /behind/i.test(document.querySelector("#extrude-error").textContent));
+    await page.locator("#extrude-reverse").uncheck();
+    await apply(); await volumes([200, 800]);
+    await page.locator(".timeline-feature").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click(); await ready();
+    assert.equal(await page.locator("#limit-kind1").inputValue(), "face");
+    assert.match(await page.locator("#pick-limit1 .extrude-pick-label").textContent(), /^Face /);
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden && document.querySelector("#progress").hidden);
+    console.log("Extrude face limit picking, Apply and timeline Edit passed");
+
     await fresh(`const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await s.primitives.add("rectangle", {from:[0,0],to:[10,10]});
       await s.primitives.add("circle", {center:[20,5],diameter:4}); await s.complete();`);

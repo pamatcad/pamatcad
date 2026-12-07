@@ -1,6 +1,8 @@
 mod construction;
 pub use construction::*;
 mod timeline;
+mod pattern;
+pub use pattern::*;
 mod fillet;
 pub use fillet::*;
 mod sweep;
@@ -436,7 +438,15 @@ pub enum ExtrudeStart {
 pub enum ExtrudeExtent {
     Length,
     ThroughAll,
-    ToObject { body: BodyRef, extent: ObjectExtent },
+    ToObject {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        body: Option<BodyRef>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        face: Option<FaceRef>,
+        extent: ObjectExtent,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -477,6 +487,9 @@ pub struct ExtrudeParameters {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub direction: Option<ExtrudeDirection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub orient_to_object: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub symmetric_length: Option<SymmetricLength>,
@@ -562,6 +575,9 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Pattern { parameters: Box<SolidPattern>,
+        #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
+        #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String> },
     Sweep { inputs: SweepInputs, parameters: Box<SweepParameters>,
         #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
@@ -629,6 +645,7 @@ pub type FilletResult = FeatureResult;
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
     Sweep { id: String },
@@ -640,13 +657,14 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
 impl Feature {
     pub(crate) fn timeline_entry(&self) -> TimelineEntry {
         match self.operation {
+            Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Sweep { .. } => TimelineEntry::Sweep { id: self.id.clone() },
@@ -931,7 +949,7 @@ pub struct EncodedFile {
 
 // Each entry defines the request and response types for the same method.
 macro_rules! api {
-    ($($variant:ident($input:ty) -> $output:ty = $method:literal),+ $(,)?) => {
+    ($($variant:ident($input:ty) -> $output:ty = $method:literal $( [supports_patterns($op:ident)] )?),+ $(,)?) => {
         #[derive(Debug, Deserialize, TS)]
         #[serde(tag = "method", content = "params", deny_unknown_fields)]
         pub enum Request { $(#[serde(rename = $method)] $variant($input)),+ }
@@ -941,7 +959,16 @@ macro_rules! api {
         pub enum Response { $(#[serde(rename = $method)] $variant($output)),+ }
 
         pub const METHODS: &[&str] = &[$($method),+];
+        pub const COMMAND_CAPABILITIES: &[(&str, Option<&str>)] = &[$(($method, api!(@source $($op)?))),+];
+
+        impl Operation {
+            pub(crate) fn supports_patterns(&self) -> bool {
+                match self { $($(Self::$op { .. } => true,)?) + _ => false }
+            }
+        }
     };
+    (@source $op:ident) => { Some(stringify!($op)) };
+    (@source) => { None };
 }
 
 api! {
@@ -1001,14 +1028,15 @@ api! {
     RelatedFeatures(RelatedQuery) -> RelatedFeatures = "scene.features.related",
     SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
+    SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
-    SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep",
+    SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
     SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
     SweepFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.sweep.faces.only",
-    SolidRevolve(ModelingRequest<Revolve>) -> RevolveResult = "solid.revolve",
+    SolidRevolve(ModelingRequest<Revolve>) -> RevolveResult = "solid.revolve" [supports_patterns(Revolve)],
     RevolveFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.revolve.faces.all",
     RevolveFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.revolve.faces.only",
-    SolidExtrude(ModelingRequest<Extrude>) -> ExtrudeResult = "solid.extrude",
+    SolidExtrude(ModelingRequest<Extrude>) -> ExtrudeResult = "solid.extrude" [supports_patterns(Extrude)],
     ExtrudeFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.extrude.faces.all",
     ExtrudeFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.extrude.faces.only",
     BodiesAll(SceneQuery) -> Vec<BodyRef> = "scene.bodies.all",
@@ -1073,6 +1101,7 @@ pub fn typescript() -> String {
         Primitive::decl(),
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),
         ExtrudeMode::decl(),
@@ -1154,5 +1183,14 @@ pub fn typescript() -> String {
         "export type RevolvePreview = FeaturePreview & { operation: RevolveFeature[\"operation\"] };\n",
         "export type RevolveResult = RevolveFeature | RevolvePreview;\n",
     ));
+    output.push_str("export const commandCapabilities = {\n");
+    for (method, source) in COMMAND_CAPABILITIES {
+        let capability = match source {
+            Some(operation) => format!("supportsPatterns: true, operation: \"{}\"", operation.to_lowercase()),
+            None => "supportsPatterns: false".to_owned(),
+        };
+        output.push_str(&format!("  \"{method}\": {{ {capability} }},\n"));
+    }
+    output.push_str("} as const;\n");
     output
 }

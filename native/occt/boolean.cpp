@@ -1,5 +1,11 @@
 #include "bridge_internal.hxx"
+#include "pattern_glue.hxx"
 #include <BOPAlgo_CellsBuilder.hxx>
+#include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <IntTools_Context.hxx>
+#include <TopoDS.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <BRepTools_History.hxx>
 #include <Precision.hxx>
@@ -37,7 +43,7 @@ struct PamatPartition {
     std::vector<CellGroup> groups;
 
     PamatPartition(const PamatShape* const* targets, size_t nt, const PamatShape* const* tools,
-                   size_t np, int requested) : target_count(nt), mode(requested) {
+                   size_t np, int requested) : target_count(nt), mode(requested == PAMAT_PATTERN_JOIN ? PAMAT_JOIN : requested) {
         NCollection_List<TopoDS_Shape> arguments;
         for (size_t i = 0; i < nt + np; ++i) {
             const auto* shape = i < nt ? targets[i] : tools[i - nt];
@@ -47,6 +53,9 @@ struct PamatPartition {
         builder.SetArguments(arguments);
         builder.SetNonDestructive(true);
         builder.SetToFillHistory(true);
+        if (requested == PAMAT_PATTERN_JOIN && nt == 1 && np > 1 &&
+            pattern_contact_only(*targets[0], tools, np))
+            builder.SetGlue(BOPAlgo_GlueShift);
         builder.Perform();
         if (builder.HasErrors()) throw std::runtime_error("Could not partition the Boolean inputs");
 
@@ -157,6 +166,68 @@ extern "C" PamatCellGroup pamat_partition_group(const PamatPartition* partition,
     return {g.targets.data(), g.targets.size(), g.tools.data(), g.tools.size()};
 }
 
+// A joined seed can conceal a disconnected earlier feature or one which adds
+// no material. Only use it when the original ordered joins are known to work.
+extern "C" int pamat_pattern_join_order(const PamatPartition* p, const PamatShape* first,
+                                       const PamatShape* seed) {
+    try {
+        std::map<int, size_t> owners;
+        for (const auto& input : p->inputs)
+            for (int cell : input.cells) ++owners[cell];
+        // One independent copy preserves the material added by every seed step.
+        const auto independent = [&](const InputCells& input) {
+            return std::all_of(input.cells.begin(), input.cells.end(), [&](int c) { return owners.at(c) == 1; });
+        };
+        if (std::none_of(p->inputs.begin() + 1, p->inputs.end(), independent)) return 0;
+
+        // An interior point on two opposing coplanar faces proves face contact.
+        // Test the first feature at every placement, before any later tool can bridge a gap.
+        struct Patch { gp_Pnt point; gp_Dir normal; };
+        std::vector<Patch> patches;
+        occ::handle<IntTools_Context> context = new IntTools_Context;
+        for (const auto& shape : first->faces) {
+            const auto& face = TopoDS::Face(shape);
+            BRepAdaptor_Surface surface(face);
+            if (surface.GetType() != GeomAbs_Plane) continue;
+            gp_Pnt point;
+            gp_Pnt2d uv;
+            if (BOPTools_AlgoTools3D::PointInFace(face, point, uv, context) != 0) continue;
+            auto normal = surface.Plane().Axis().Direction();
+            if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+            patches.push_back({point, normal});
+        }
+        std::vector<std::pair<TopoDS_Face, gp_Pln>> planes;
+        for (const auto& shape : p->inputs.front().shape->faces) {
+            const auto& face = TopoDS::Face(shape);
+            BRepAdaptor_Surface surface(face);
+            if (surface.GetType() == GeomAbs_Plane) planes.emplace_back(face, surface.Plane());
+        }
+        for (size_t i = 1; i < p->inputs.size(); ++i) {
+            const gp_Trsf move = (p->inputs[i].shape->value.Location() * seed->value.Location().Inverted()).Transformation();
+            bool attached = false;
+            for (const auto& patch : patches) {
+                const auto point = patch.point.Transformed(move);
+                const auto normal = patch.normal.Transformed(move);
+                for (const auto& [face, plane] : planes) {
+                    auto outward = plane.Axis().Direction();
+                    if (face.Orientation() == TopAbs_REVERSED) outward.Reverse();
+                    if (normal.IsOpposite(outward, Precision::Angular()) &&
+                        plane.Distance(point) <= Precision::Confusion() &&
+                        BRepClass_FaceClassifier(face, point, Precision::Confusion()).State() == TopAbs_IN) {
+                        attached = true;
+                        break;
+                    }
+                }
+                if (attached) break;
+            }
+            if (!attached) return 0;
+        }
+        return 1;
+    } catch (const Standard_Failure&) {
+        return 0;
+    }
+}
+
 static void append_faces(PamatShape& result, const PamatShape& input,
                          BOPAlgo_CellsBuilder& builder, const occ::handle<BRepTools_History>& unified,
                          const TopTools_IndexedMapOfShape& faces) {
@@ -203,16 +274,19 @@ extern "C" int pamat_partition_result(PamatPartition* p, size_t index, size_t su
             take.Append(p->inputs[i].shape->value);
             builder.AddToResult(take, avoid, 1);
         };
-        if (p->mode == PAMAT_INTERSECT) {
+        if (p->mode == PAMAT_JOIN && g.targets.size() + g.tools.size() == p->inputs.size()) {
+            builder.AddAllToResult(1, false);
+        } else if (p->mode == PAMAT_INTERSECT) {
             for (auto target : g.targets) for (auto tool : g.tools) {
                 NCollection_List<TopoDS_Shape> take;
                 take.Append(p->inputs[target].shape->value);
                 take.Append(p->inputs[p->target_count + tool].shape->value);
                 builder.AddToResult(take, avoid, 1);
             }
-        } else for (auto i : g.targets) add(i);
-        if (p->mode == PAMAT_JOIN) {
-            for (auto i : g.tools) add(p->target_count + i);
+        } else {
+            for (auto i : g.targets) add(i);
+            if (p->mode == PAMAT_JOIN)
+                for (auto i : g.tools) add(p->target_count + i);
         }
         builder.RemoveInternalBoundaries();
         if (builder.HasErrors()) throw std::runtime_error("Boolean result assembly failed");

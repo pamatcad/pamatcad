@@ -175,6 +175,12 @@ impl<'a> System<'a> {
         let (a, b) = self.line(id)?;
         Ok(length(sub(b, a)))
     }
+    fn line_pair_offset(&self, parameters: &DimensionParameters) -> Result<E> {
+        let (a, _) = self.line(&parameters.curves[1].id)?;
+        let (b, c) = self.line(&parameters.curves[0].id)?;
+        let direction = sub(c, b.clone());
+        Ok(cross(sub(a, b), direction.clone()).div(length(direction)))
+    }
     fn point_on_curve(&self, point: &str, curve: &str) -> Result<E> {
         let p = self.point(point)?;
         match self.geometry(curve)? {
@@ -231,10 +237,7 @@ impl<'a> System<'a> {
                         .abs());
                 }
                 if p.curves.len() == 2 && p.points.is_empty() {
-                    let (a, _) = self.line(&p.curves[1].id)?;
-                    let (b, c) = self.line(&p.curves[0].id)?;
-                    let v = sub(c, b.clone());
-                    return Ok(cross(sub(a, b), v.clone()).div(length(v)).abs());
+                    return Ok(self.line_pair_offset(p)?.abs());
                 }
                 let (a, b) = points()?;
                 self.distance(a, b)
@@ -343,13 +346,17 @@ impl<'a> System<'a> {
                 equations
             }
             Horizontal | Vertical => {
-                let (a, b) = if p.curves.len() == 1 {
-                    self.line(&p.curves[0].id)?
+                let coordinate = usize::from(c.kind == Horizontal);
+                if p.points.is_empty() && !p.curves.is_empty() {
+                    p.curves.iter().map(|curve| {
+                        let (a, b) = self.line(&curve.id)?;
+                        Ok(sub(b, a)[coordinate].clone())
+                    }).collect::<Result<Vec<_>>>()?
                 } else {
                     points(2)?;
-                    (self.point(&p.points[0].id)?, self.point(&p.points[1].id)?)
-                };
-                vec![sub(b, a)[usize::from(c.kind == Horizontal)].clone()]
+                    curves(0)?;
+                    vec![sub(self.point(&p.points[1].id)?, self.point(&p.points[0].id)?)[coordinate].clone()]
+                }
             }
             Parallel | Perpendicular | Collinear => {
                 curves(2)?;
@@ -525,6 +532,40 @@ impl<'a> System<'a> {
     }
 }
 
+pub(crate) fn capture_line_distance_sides(sketch: &mut Sketch) -> Result<()> {
+    let pending = sketch
+        .dimensions
+        .values()
+        .filter(|d| {
+            d.kind == DimensionKind::Distance
+                && d.parameters.mode == DimensionMode::Driving
+                && d.parameters.points.is_empty()
+                && d.parameters.curves.len() == 2
+                && d.parameters.line_distance_side.is_none()
+        })
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let system = System::new(sketch);
+    let sides = pending
+        .into_iter()
+        .map(|d| {
+            let offset = system.line_pair_offset(&d.parameters)?.evaluate(&system.values)?;
+            let side = if offset < -LINEAR_TOLERANCE {
+                LineDistanceSide::Negative
+            } else {
+                LineDistanceSide::Positive
+            };
+            Ok((d.id.clone(), side))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (id, side) in sides {
+        sketch.dimensions.get_mut(&id).unwrap().parameters.line_distance_side = Some(side);
+    }
+    Ok(())
+}
+
 pub(super) fn solve(
     sketch: &mut Sketch,
     units: SceneUnits,
@@ -533,6 +574,7 @@ pub(super) fn solve(
 ) -> Result<()> {
     let started = std::env::var_os("PAMATCAD_SKETCH_PROFILE").map(|_| std::time::Instant::now());
     sketch.validate_magnitudes()?;
+    capture_line_distance_sides(sketch)?;
     let mut system = System::new(sketch);
     let mut targets = BTreeMap::new();
     let geometry_count = system.values.len();
@@ -786,10 +828,19 @@ pub(super) fn solve(
                 }
             })?;
             dimension.validate_magnitude(expression.evaluate(&system.values)?, "Dimension value")?;
-            residuals.push((
-                (sketch.constraints.len() + index + 1) as i32,
-                system.measurement(dim)?.sub(expression),
-            ));
+            let residual = if let Some(side) = dim.parameters.line_distance_side {
+                if expression.evaluate(&system.values)? < 0. {
+                    return Err(invalid("Distance between lines must be nonnegative"));
+                }
+                let sign = match side {
+                    LineDistanceSide::Positive => 1.,
+                    LineDistanceSide::Negative => -1.,
+                };
+                system.line_pair_offset(&dim.parameters)?.scale(sign).sub(expression)
+            } else {
+                system.measurement(dim)?.sub(expression)
+            };
+            residuals.push(((sketch.constraints.len() + index + 1) as i32, residual));
             if dim.kind == DimensionKind::Distance && dim.parameters.curves.len() == 2 {
                 let (a, b) = system.line(&dim.parameters.curves[0].id)?;
                 let (c, d) = system.line(&dim.parameters.curves[1].id)?;

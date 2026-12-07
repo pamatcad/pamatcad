@@ -32,7 +32,7 @@ function equivalent(actual: unknown, expected: unknown, path = "geometry"): void
 }
 function local(value: unknown, scene: string) { return JSON.parse(JSON.stringify(value).replaceAll(scene, "scene")); }
 
-test("archives open failed Sweep features at the valid prefix and retain repairable history",async t=>{
+test("archives replay through a failed Sweep, its dependent, and independent geometry",async t=>{
   const {core,scene}=await startCore(t,"Failed Sweep archive");
   const baseProfile=await rectangle(scene,[40,0],[42,3]);
   const base=await core.solid.extrude(baseProfile.profile,{length1:4});
@@ -47,6 +47,7 @@ test("archives open failed Sweep features at the valid prefix and retain repaira
   assert.equal((await body.faces.properties(support)).surface,"cylinder");
   const dependent=await scene.construction.create({type:"tangentPlane",face:support,angle:0});
   assert.ok("id"in dependent);
+  const later=await core.solid.extrude(baseProfile.profile,{length1:2,mode:"newBody"});
   const entries=await scene.timeline.list(),boundary=entries.findIndex(e=>e.id===sweep.id);
   const saved=await scene.save();
   // Simulate a feature accepted by an earlier kernel, using the normal archive.
@@ -61,22 +62,30 @@ test("archives open failed Sweep features at the valid prefix and retain repaira
   for(const archive of [failing,recovery,editArchive(recovery,files=>{delete files["scene.json"];})]){
     const copy=(await core.scene.open(archive)).scene,status=await copy.timeline.status();
     assert.deepEqual(await copy.timeline.list(),entries);
-    assert.equal(status.cursor,boundary);assert.equal(status.canCreate,true);
+    assert.equal(status.cursor,status.head);assert.equal(status.canCreate,true);
     const branch=status.branches.find(b=>b.id==="main")!;
-    assert.equal(branch.state,"failed");
+    assert.equal(branch.state,"needsRepair");
     assert.ok(branch.diagnostics.some(d=>d.feature===sweep.id&&d.kind==="failed"&&d.message.includes("section folds back")));
     assert.ok(branch.diagnostics.some(d=>d.feature===dependent.id&&d.kind==="blocked"));
     assert.equal(status.branches.find(b=>b.id===other.id)!.state,"upToDate");
-    assert.deepEqual((await copy.bodies.all()).map(b=>b.id),[base.newSolids[0]!.id]);
+    assert.deepEqual((await copy.bodies.all()).map(b=>b.id).sort(),[base.newSolids[0]!.id,later.newSolids[0]!.id].sort());
+    near((await(await copy.bodies.get(later.newSolids[0]!.id)).properties()).volume.value,12);
     near((await(await copy.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,24);
     assert.equal((await(await copy.sketches.get(a.sketch.id)).regions.all()).length,1);
     assert.equal((await copy.features.get(sweep.id)).id,sweep.id);
-    await assert.rejects(copy.timeline.seek(status.head),/section folds back/);
+    await copy.timeline.seek(boundary);
     assert.equal((await copy.timeline.status()).cursor,boundary);
+    const replay=await copy.timeline.replay({branch:"main",after:entries[boundary-1]!.id});
+    assert.equal(replay.success,false);
+    assert.ok(replay.evaluated.includes(later.id));
+    assert.equal((await copy.timeline.status()).cursor,status.head);
+    assert.equal((await copy.timeline.seek(boundary+1)).cursor,boundary+1);
+    assert.deepEqual((await copy.bodies.all()).map(b=>b.id),[base.newSolids[0]!.id]);
+    await copy.timeline.seek(status.head);
     await copy.timeline.branches.activate(other.id);
     near((await(await copy.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,18);
     await copy.timeline.branches.activate("main");
-    assert.equal((await copy.timeline.status()).cursor,boundary);
+    assert.equal((await copy.timeline.status()).cursor,status.head);
     const feature=await copy.features.get(sweep.id);assert.equal(feature.operation.type,"sweep");
     if(feature.operation.type!=="sweep")throw Error("Expected Sweep");
     await core.solid.sweep(feature.operation.inputs.profile,feature.operation.inputs.path,{placement:{rotation:90}},{editFeature:sweep.id});
@@ -92,6 +101,19 @@ test("archives open failed Sweep features at the valid prefix and retain repaira
     near((await(await again.bodies.get(sweep.newSolids[0]!.id)).properties()).volume.value,expected.volume.value,1e-6);
     await again.close();await copy.close();
   }
+  const missing=editArchive(failing,files=>{
+    const d=JSON.parse(strFromU8(files["document.json"]!));
+    delete d.features[sweep.id];
+    files["document.json"]=strToU8(JSON.stringify(d));
+  });
+  const missingCopy=(await core.scene.open(missing)).scene;
+  const missingStatus=await missingCopy.timeline.status();
+  assert.equal(missingStatus.cursor,missingStatus.head);
+  assert.deepEqual(await missingCopy.timeline.list(),entries);
+  assert.ok(missingStatus.branches.find(b=>b.id==="main")!.diagnostics.some(d=>
+    d.feature===sweep.id&&d.message==="Missing feature definition"));
+  near((await(await missingCopy.bodies.get(later.newSolids[0]!.id)).properties()).volume.value,12);
+  await missingCopy.close();
   await opened.scene.close();
   assert.equal((await scene.timeline.status()).branches.find(b=>b.id==="main")!.state,"upToDate");
 });
@@ -111,13 +133,22 @@ test("archives retain a failed first feature with an empty repair checkpoint",as
   let opened=await core.scene.open(archive);
   for(let i=0;i<3;i++){
     const copy=opened.scene,status=await copy.timeline.status();
-    assert.equal(status.cursor,0);assert.equal(status.canCreate,true);
+    assert.equal(status.cursor,status.head);assert.equal(status.canCreate,true);
     assert.equal((await copy.bodies.all()).length,0);
     assert.ok((await copy.timeline.list()).some(e=>e.id===plane.id));
-    assert.equal(status.branches.find(b=>b.id==="main")!.state,"failed");
+    assert.equal(status.branches.find(b=>b.id==="main")!.state,"needsRepair");
     assert.ok(status.branches.find(b=>b.id==="main")!.diagnostics.some(d=>d.feature===plane.id&&d.kind==="failed"));
     await copy.timeline.branches.activate(other.id);assert.equal((await copy.bodies.all()).length,1);
     await copy.timeline.branches.activate("main");assert.equal((await copy.bodies.all()).length,0);
+    if(i===0){
+      const fork=await copy.timeline.branches.create({after:plane.id,name:"Fork past failure"});
+      assert.ok(fork.diagnostics.some(d=>d.feature===plane.id&&d.kind==="failed"));
+      const independent=await rectangle(copy,[10,0],[12,3]);
+      const added=await core.solid.extrude(independent.profile,{length1:2});
+      near((await(await copy.bodies.get(added.newSolids[0]!.id)).properties()).volume.value,12);
+      assert.equal((await copy.timeline.status()).branches.find(b=>b.id===fork.id)!.state,"needsRepair");
+      await copy.timeline.branches.activate("main");
+    }
     const saved=(await copy.save()).file.base64;
     if(i<2)opened=await core.scene.open(i===0?saved:editArchive(saved,files=>{delete files["scene.json"];}));
     await copy.close();
@@ -371,7 +402,7 @@ test("named support bindings stay branch-local through stale reopen, recalculati
   await copy.close();
 });
 
-test("lost named projections reject cached and rebuilt timeline edits atomically",async t=>{
+test("lost named projections are reported after a valid shape edit commits",async t=>{
   const {core,scene}=await startCore(t,"Persistent face projection");
   const {profile}=await rectangle(scene);
   const feature=await core.solid.extrude(profile,{length1:5});
@@ -381,10 +412,16 @@ test("lost named projections reject cached and rebuilt timeline edits atomically
   const saved=(await scene.save()).file.base64;
   for(const rebuild of [false,true]) {
     const opened=await core.scene.open(rebuild?editArchive(saved,files=>{delete files["scene.json"];}):saved);
-    const copy=opened.scene,s=await copy.sketches.get(projected.id);
-    const before=await s.state(),beforeGeometry=await geometry(copy);
-    await assert.rejects(core.solid.extrude({...profile,sceneId:copy.id},{type:"twoSides",length1:5,length2:2},{editFeature:feature.id}),/face.*(unavailable|exist)/i);
-    equivalent(await s.state(),before);equivalent(await geometry(copy),beforeGeometry);
+    const copy=opened.scene;
+    await core.solid.extrude({...profile,sceneId:copy.id},{type:"twoSides",length1:5,length2:2},{editFeature:feature.id});
+    const status=await copy.timeline.status();
+    assert.equal(status.cursor,status.head);
+    assert.ok(status.branches[0]!.diagnostics.some(d=>d.feature===projected.id&&d.kind==="failed"&&/face.*(unavailable|exist)/i.test(d.message)));
+    near((await(await copy.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value,700);
+    await assert.rejects(async ()=>(await copy.sketches.get(projected.id)).state(),/not found|does not exist/i);
+    await core.solid.extrude({...profile,sceneId:copy.id},{length1:5},{editFeature:feature.id});
+    assert.equal((await copy.timeline.status()).branches[0]!.state,"upToDate");
+    assert.equal((await(await copy.sketches.get(projected.id)).state()).projections.length,1);
     await copy.close();
   }
 });
@@ -418,10 +455,14 @@ for(const kind of ["extrude","revolve"] as const) test(`${kind} removed caps nev
   const feature=kind==="extrude"?await core.solid.extrude(profile,{length1:5}):await core.solid.revolve(profile,{type:"construction",axis:scene.construction.builtin.axes.y},{extent:{type:"partial",angle1:90}});
   const cap=kind==="extrude"?await feature.faces.startCap({profile})!.only():await feature.faces.endCap1({profile}).only();
   const supported=await scene.sketches.create(cap);await supported.primitives.add("line",{from:[0,0],to:[1,0]});await supported.complete();
-  const before=await scene.timeline.list(),geometryBefore=await geometry(scene);
-  if(kind==="extrude") await assert.rejects(core.solid.extrude(profile,{type:"twoSides",length1:5,length2:2},{editFeature:feature.id}),/face.*(unavailable|exist)/i);
-  else await assert.rejects(core.solid.revolve(profile,{type:"construction",axis:scene.construction.builtin.axes.y},{extent:{type:"fullCircle"}},{editFeature:feature.id}),/face.*(unavailable|exist)/i);
-  assert.deepEqual(await scene.timeline.list(),before);equivalent(await geometry(scene),geometryBefore);
+  const before=await scene.timeline.list();
+  if(kind==="extrude") await core.solid.extrude(profile,{type:"twoSides",length1:5,length2:2},{editFeature:feature.id});
+  else await core.solid.revolve(profile,{type:"construction",axis:scene.construction.builtin.axes.y},{extent:{type:"fullCircle"}},{editFeature:feature.id});
+  assert.deepEqual(await scene.timeline.list(),before);
+  const status=await scene.timeline.status();
+  assert.equal(status.cursor,status.head);
+  assert.ok(status.branches[0]!.diagnostics.some(d=>d.feature===supported.id&&d.kind==="failed"&&/face.*(unavailable|exist)/i.test(d.message)));
+  await assert.rejects((await scene.bodies.get(cap.bodyId)).faces.properties(cap),/face.*(unavailable|exist)/i);
 });
 
 

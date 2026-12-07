@@ -93,14 +93,16 @@ export async function testTimelineEditing(page) {
     await page.locator("#length").focus();
     assert.equal(await page.locator("#length").inputValue(), "2 + 1");
     await page.locator("#length").fill("7"); await ready(); await page.locator("#apply").click(); await idle();
-    // The edit succeeds but the later cut fails; retain the valid prefix for repair.
-    assert.match(await page.locator("#status").textContent(), /cut|material|target/i);
-    assert.equal(await cursor(), "3");
+    // The valid edit commits and the later cut is marked at the branch head.
+    const failedCut = page.locator('#features .timeline-feature[data-diagnostic="failed"]');
+    assert.match(await failedCut.getAttribute("aria-label"), /cut|material|target/i);
+    assert.equal(await cursor(), "4");
+    assert.equal(await page.getByRole("dialog", {name:"Could not evaluate timeline", exact:true}).count(), 0);
     assert.equal((await sceneData()).features[1].operation.parameters.length1.expression, "7");
     await open(2);
     await page.locator("#length").fill("4"); await ready(); await page.locator("#apply").click(); await idle();
-    assert.equal(await cursor(), "3", "Repair returns to its starting boundary");
-    await page.locator('.timeline-boundary[data-after="4"]').click(); await idle();
+    assert.equal(await cursor(), "4", "Repair returns to its starting boundary");
+    assert.equal(await failedCut.count(), 0);
     assert.ok(Math.abs((await sceneData()).volumes[0] - 1500) < 1e-6);
     await open(3);
     await page.locator("#length").fill("9"); await ready(); await page.locator("#apply").click(); await idle();
@@ -211,8 +213,15 @@ export async function testTimelineEditing(page) {
     });
     await ready(); await page.locator("#apply").click(); await idle();
     assert.equal(await page.locator("#tool-panel").isVisible(),false,"The committed sketch closes even when downstream replay fails");
-    assert.equal(await cursor(),"3"); assert.deepEqual(await renderedBodies(),supportBodies);
-    assert.match(await page.locator("#status").textContent(),/region|profile|unavailable|missing/i);
+    assert.equal(await cursor(),"6");
+    assert.deepEqual((await renderedBodies()).map(body => body.id),supportBodies.map(body => body.id));
+    const failedExtrude = page.locator('#features .timeline-feature[data-diagnostic="failed"]');
+    assert.match(await failedExtrude.getAttribute("aria-label"),/region|profile|unavailable|missing/i);
+    const mountedVolumes = () => page.evaluate(async () => {
+      const scene = window.timelineEditCheck.sketchTool.scene;
+      return Promise.all((await scene.bodies.all()).map(async r => (await (await scene.bodies.get(r.id)).properties()).volume.value));
+    });
+    assert.ok(Math.abs((await mountedVolumes())[0]-800)<1e-6);
     const chooser = page.waitForEvent("filechooser");
     await page.evaluate(() => document.querySelector("#menu-upload").click());
     await (await chooser).setFiles({name:"timeline-recovery.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(recovery,"base64")});
@@ -225,10 +234,7 @@ export async function testTimelineEditing(page) {
     });
     await ready(); await page.locator("#apply").click(); await idle();
     assert.equal(await cursor(),"6"); assert.equal(await page.locator("#tool-panel").isVisible(),false);
-    const volumes = await page.evaluate(async () => {
-      const scene = window.timelineEditCheck.sketchTool.scene;
-      return Promise.all((await scene.bodies.all()).map(async r => (await (await scene.bodies.get(r.id)).properties()).volume.value));
-    });
+    const volumes = await mountedVolumes();
     assert.ok(Math.abs(volumes[0]-800)<1e-6); assert.ok(Math.abs(volumes[1]-24)<1e-6);
     await page.screenshot({path: "/private/tmp/pamatcad-timeline-edit.png"});
     console.log("Timeline editing: borderless selection, sketch rollback, historical body versions, apply/cancel/failure, document switching, and extrusion editing passed");

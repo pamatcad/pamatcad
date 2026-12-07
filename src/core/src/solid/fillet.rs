@@ -13,15 +13,20 @@ impl FilletEdge {
         if self.edge.scene_id != scene.data.id { return Err(invalid("Fillet edges must belong to one scene")); }
         let mut body = scene.bodies.get(&self.edge.body_id);
         let mut slots = vec![];
-        for face in &self.faces {
-            let (owner, slot) = scene.resolve_face(face)?;
-            if !slots.is_empty() && body.map(|b| &b.reference) != Some(&owner.reference) {
-                return Err(invalid("Fillet edge supports no longer belong to one body"));
+        let current_pick = body.is_some_and(|body| self.edge.revision == body.revision.to_string());
+        // Two faces can share multiple sharp edges. A current pick already identifies one.
+        if !current_pick {
+            for face in &self.faces {
+                let (owner, slot) = scene.resolve_face(face)?;
+                if !slots.is_empty() && body.map(|b| &b.reference) != Some(&owner.reference) {
+                    return Err(invalid("Fillet edge supports no longer belong to one body"));
+                }
+                body = Some(owner);
+                slots.push(slot);
             }
-            body = Some(owner); slots.push(slot);
         }
         let body = body.ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Fillet body is missing"))?;
-        if slots.is_empty() && self.edge.revision != body.revision.to_string() {
+        if slots.is_empty() && !current_pick {
             return Err(invalid("Fillet edge revision has changed; select the edge again"));
         }
         let (id, supports) = body.shape.fillet_edge(self.edge.edge_id, &slots)?;
@@ -36,7 +41,6 @@ impl FilletEdge {
 
 impl ModelingCommand for Fillet {
     fn bind_references(mut self, scene: &Scene) -> Result<Self> {
-        self = scene.bind_faces(self)?;
         for edge in &mut self.edges { edge.bind(scene)?; }
         Ok(self)
     }
@@ -124,6 +128,7 @@ impl ModelingCommand for Fillet {
             }
             updated.push(BodyUpdate { body: Body { reference: body.reference.clone(), created_at: body.created_at, revision: 0, shape }, material_changed: true });
         }
-        Ok(ProposedChanges { operation: Operation::Fillet { inputs: FilletInputs { edges: self.edges, chains }, parameters: self.parameters }, created: vec![], updated, removed: vec![] })
+        Ok(ProposedChanges {
+            pattern_tools: vec![], operation: Operation::Fillet { inputs: FilletInputs { edges: self.edges, chains }, parameters: self.parameters }, created: vec![], updated, removed: vec![] })
     }
 }

@@ -26,6 +26,12 @@ Use these headings in order. Write `Open` beside a question that needs a decisio
 - Build regression geometry through public API commands in shared test setup. Generate save files at runtime for persistence and upload checks; do not check in `.pamatcad` fixtures.
 - Performance scenarios belong in the separate, opt-in `tests/performance/` suite. Run them only for performance investigations or optimization, not as routine feature validation or a requirement before completing a feature. See [Performance testing](performance.md).
 
+## Solid operation output
+
+**Every solid operation must produce repaired, validated, face-optimized solids.** Apply the command's intended Boolean merges and remove redundant internal boundaries. Merge adjacent faces on the same surface and contiguous edges on the same curve where topology permits, within modeling tolerances. Preserve intended geometry, separate bodies, real creases, required seams, and surviving references.
+
+Preview, Apply, and replay share this requirement. If repair cannot produce valid geometry, report a feature error and publish no output from that operation.
+
 ## Workflow and artifacts
 
 - spec.md: specification

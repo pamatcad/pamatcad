@@ -42,7 +42,7 @@ The result contains new, affected, and removed solids. The saved operation retai
 
 # Topology
 
-Start/end caps exist only for partial revolutions. A full turn has no artificial caps. Swept faces retain their source sketch-edge origins through Boolean operations. Existing face references can support downstream sketches. Body identity follows Extrude's existing rules.
+Start/end caps exist only for partial revolutions. A full turn has no artificial caps. Revolve unites adjacent selected regions on the same side of the axis before sweeping. Disconnected regions remain separate and sweeps on opposite sides still undergo overlap validation. Adjacent faces on the same surface merge where possible. Swept faces retain their source sketch-edge origins through cleanup and Boolean operations. Existing face references can support downstream sketches. Body identity follows Extrude's existing rules.
 
 # Topology and references
 
@@ -56,6 +56,8 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 
 # Test cases
 
+- Revolve a rectangle with a split straight side about an in-plane construction axis. Check volume, the merged cylindrical wall and its face identity after replay. Exercise construction axis selection from the viewport and from preselection.
+
 - Edit a revolve of rectangle (2,0)–(5,10) about Y using two-sided formulas `turn` / `turn * 2`, and repeat with both formulas negated. After Apply, change `turn` from 30° to 20°: retain both parameter dependency edges and update volume from 52.5π to 35π. Recalculate and repeated replay must retain 35π.
 - Exercise the shared [face-reference regression cases](../../../../dev/face-references.md), including semantic geometry after reopen/rebuild and restored viewport selection.
 
@@ -64,7 +66,7 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 - Negative two sides −30°/−60° and symmetric total −90°/half −45° preserve the expected volume and reverse the corresponding cap orientation. Reject mixed-sign two sides and zero side 2 atomically. Replay signed formulas, and edit legacy flipped one-/two-sided features into signed formulas with unchanged geometry. Drag across zero in both directions; panel/canvas values and the actual cap must agree without changing the picked axis orientation.
 - Select whole sketches, individual/multiple regions, construction-line axes, another sketch's straight axis, global axes, and straight body edges. Check all sketch planes. Reject missing, curved, zero-length, out-of-plane, mixed-scene, duplicate-region and incomplete inputs. Rebuild a body-edge axis after an upstream size change, and reject ambiguous/lost successors without silently picking another edge.
 - Reject a bow-tie contour, a self-crossing spline, a profile crossing the axis, and two profiles whose revolved volumes overlap. Accept axis-boundary contact, holes, disjoint generated solids, and construction lines crossing a valid profile.
-- Rectangle/divider regression: rectangle (2,0)–(8,10) with an ordinary line (5,−3)–(5,13) has two valid regions. About Y, their full-turn volumes are 210π and 390π; explicit combined regions and whole-sketch selection total 600π. About the divider each region produces 90π, but selecting both fails for generated-volume overlap. Check preview/Apply agreement, unchanged history on preview/failure, feature editing and repeatable replay. A divider from corner (2,0) through opposite corner (8,10) to (11,15) also works, with Y-axis volumes 240π and 360π. Original sketch curves remain intact.
+- Rectangle/divider regression: rectangle (2,0)–(8,10) with an ordinary line (5,−3)–(5,13) has two valid regions. About Y, their individual full-turn volumes are 210π and 390π. Explicit combined regions and whole-sketch selection each create one 600π body with no divider wall. Partial turns share a single end cap across both regions. About the divider each region produces 90π, but selecting both fails for generated-volume overlap. Check preview/Apply agreement, unchanged history on preview/failure, feature editing and repeatable replay. A divider from corner (2,0) through opposite corner (8,10) to (11,15) also works, with Y-axis volumes 240π and 360π. Original sketch curves remain intact.
 - Editor rectangle/divider regression: click one region in the viewport, pick the ordinary dividing line as Axis, and verify a ready preview and committed 90π solid.
 - A bow-tie remains invalid when selecting one of its regions, selecting the whole sketch, or attaching an open line at a corner. An unrelated valid rectangle in the same sketch remains usable. Preserve self-crossing-spline, holes and generated-overlap rejection through native and WASM validation.
 - To object: revolve to a bounded face and a body at known 90° and flipped 270° contact angles. Check curved limits, tangential contact, limits outside the radial/axial reach, a face whose infinite supporting plane is reachable but bounded face is not, initial contact/penetration, and multiple profiles sharing the earliest contact angle. Preview and commit agree; changed limits recompute the angle.

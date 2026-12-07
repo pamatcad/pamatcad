@@ -25,6 +25,7 @@ export function constraintSelection(kind: ConstraintKind, entities: readonly Ske
   if (kind === "equal" && entities.length > 2) {
     return entities.slice(1).every(entity => constraintSelection(kind, [entities[0], entity]) === "ready") ? "ready" : "invalid";
   }
+  if ((kind === "horizontal" || kind === "vertical") && entities.length && entities.every(entity => entity.geometry.type === "line")) return "ready";
   const matches = signatures[kind].filter(signature => {
     const remaining = [...signature];
     for (const entity of entities) {

@@ -12,6 +12,7 @@ export async function testPersistence(browser,url) {
     assert.ok(file.suggestedFilename().endsWith(".pamatcad"));assert.equal(await file.failure(),null);
     await page.reload();await page.waitForFunction(()=>document.getElementById("loading-screen").hidden);
     await page.getByRole("button",{name:"Home",exact:true}).click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Autosave$/}).click();
     const card=page.locator(`[data-file-id="${result.recovery}"]`);
     await card.locator(".recent-open").click();
     await page.waitForFunction(()=>document.getElementById("document-home-panel").hidden&&!document.getElementById("js").disabled);
@@ -19,6 +20,14 @@ export async function testPersistence(browser,url) {
     await page.locator("#js").fill(`return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value`);
     await page.locator("#js").press("Enter");
     await page.waitForFunction(expected=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-expected)<1e-6,result.expectedVolume);
+    const activeTab=()=>page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
+    const tabCount=()=>page.locator('#document-tabs [role="tab"]').count();
+    const recoveryTab=await activeTab(),recoveryTabs=await tabCount();
+    await page.getByRole("button",{name:"Home",exact:true}).click();
+    await card.locator(".recent-open").click();
+    await page.locator("#document-home-panel").waitFor({state:"hidden"});
+    assert.equal(await activeTab(),recoveryTab);
+    assert.equal(await tabCount(),recoveryTabs);
     await page.addScriptTag({path:"tests/editor/persistence.js"});
     const stored=()=>page.evaluate(async id=>{const record=await persistenceStoredFile(id);return {modifiedAt:record.modifiedAt,bytes:Array.from(new Uint8Array(await record.file.arrayBuffer()))};},result.recovery);
     const run=async source=>{
@@ -54,12 +63,24 @@ export async function testPersistence(browser,url) {
 
     // Upload the downloaded archive; it enters Autosave until explicitly saved.
     const tabs=await page.locator('#document-tabs [role="tab"]').count();
-    const chooser=page.waitForEvent("filechooser");
-    await page.evaluate(()=>document.getElementById("menu-upload").click());
-    await (await chooser).setFiles(await file.path());
+    const upload=async()=>{
+      const chooser=page.waitForEvent("filechooser");
+      await page.evaluate(()=>document.getElementById("menu-upload").click());
+      await (await chooser).setFiles(await file.path());
+    };
+    await upload();
     await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length>count&&!document.getElementById("js").disabled,tabs);
-    await run(`return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value;`);
+    await run(`return (await (await scene.bodies.get(${JSON.stringify(result.savedBody)})).properties()).volume.value;`);
     await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-280)<1e-6);
+    const uploadedTab=await activeTab();
+    await run(`await scene.parameters.update(${JSON.stringify(result.savedParameter)},{formula:"15"});return "Edited upload";`);
+    await page.waitForFunction(()=>document.querySelector("#console-output > :last-child")?.textContent==="Edited upload");
+    await page.locator(`#document-tabs [data-document="${recoveryTab}"]`).click();
+    await upload();
+    await page.waitForFunction(id=>document.querySelector('#document-tabs [aria-selected="true"]').dataset.document===id,uploadedTab);
+    assert.equal(await tabCount(),tabs+1);
+    await run(`return (await (await scene.bodies.get(${JSON.stringify(result.savedBody)})).properties()).volume.value;`);
+    await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-340)<1e-6);
     await page.getByRole("button",{name:"Home",exact:true}).click();
     await page.locator('.recent-document[data-kind="autosave"]').first().waitFor();
     const storedByName=async name=>page.evaluate(async name=>new Promise((resolve,reject)=>{
@@ -88,7 +109,7 @@ export async function testPersistence(browser,url) {
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
     const original=(await storedByName('Stored model'))[0];assert.ok(original.parent&&original.parent!=='root');
     assert.equal(await page.locator('#menu-save').textContent(),'Save');assert.equal(await page.locator('#menu-close').isHidden(),true);
-    await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"16"});return "Changed saved document";`);
+    await run(`await scene.parameters.update(${JSON.stringify(result.savedParameter)},{formula:"16"});return "Changed saved document";`);
     await page.evaluate(()=>{window.originalStorePut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,...args){if(this.name==='files'&&value.kind==='manual')throw new DOMException('Simulated full store','QuotaExceededError');return window.originalStorePut.call(this,value,...args);};});
     try {
       await action('menu-save');await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('Save failed:')&&!document.getElementById('menu-new').disabled);
@@ -109,6 +130,14 @@ export async function testPersistence(browser,url) {
     await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
     assert.equal((await storedByName('Renamed'))[0].id,renamedId);
+    const savedTab=await activeTab(),savedTabs=await tabCount();
+    await page.locator(`#document-tabs [data-document="${recoveryTab}"]`).click();
+    await action('menu-open');
+    await page.locator('.store-dialog [role="tab"]').filter({hasText:/^Recents$/}).click();
+    await page.locator(`.store-dialog [data-file-id="${renamedId}"] .recent-open`).click();
+    await page.locator('.store-dialog').waitFor({state:'detached'});
+    assert.equal(await activeTab(),savedTab);
+    assert.equal(await tabCount(),savedTabs);
 
     await page.getByRole('button',{name:'Home',exact:true}).click();
     assert.equal(await page.locator('#document-home').getAttribute('aria-pressed'),'true');
@@ -215,6 +244,15 @@ export async function testPersistence(browser,url) {
       await legacy.locator('[data-file-id="legacy-file"] .recent-open').click();await legacy.waitForFunction(()=>!document.getElementById('menu-new').disabled&&document.querySelector('#document-tabs [aria-selected="true"]').textContent==='Legacy');
       assert.equal(await legacy.locator('#menu-save').textContent(),'Save');
       assert.equal(await legacy.evaluate(()=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result;resolve(db.version);db.close();};})),2);
+      const initialTabs=await legacy.locator('#document-tabs [role="tab"]').count();
+      const archives=[await readFile(await file.path()),Buffer.from(before.bytes)];
+      assert.notDeepEqual(archives[0],archives[1]);
+      for (const [index,buffer] of archives.entries()) {
+        const picker=legacy.waitForEvent("filechooser");
+        await legacy.evaluate(()=>document.getElementById("menu-upload").click());
+        await (await picker).setFiles({name:"Same name.pamatcad",mimeType:"application/octet-stream",buffer});
+        await legacy.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length===count && !document.getElementById("menu-new").disabled,initialTabs+index+1);
+      }
     } finally {await legacy.close();}
     console.log("Persistence: archive editing, folders, migration, save/copy/move, rename/delete, upload/download, colors, cancellation and write failures passed");
   }catch(error){

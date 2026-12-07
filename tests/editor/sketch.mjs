@@ -126,6 +126,7 @@ export async function testSketchEditor(browser, url) {
     await page.mouse.move(...drawAt(10, 6));
     await page.waitForFunction(() => document.querySelector("#progress").hidden);
     assert.ok(await page.locator('.sketch-live-dimensions #width').isVisible());
+    await page.waitForFunction(() => document.activeElement?.id === "width");
     await page.keyboard.type("20 / 2");
     assert.equal(await page.locator(":focus").getAttribute("id"), "width");
     await page.keyboard.press("Tab");

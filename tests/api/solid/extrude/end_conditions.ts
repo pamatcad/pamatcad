@@ -17,6 +17,61 @@ test("to-object stops at the selected limiting body", async t => {
   near(await volume(limit.body), 200);
 });
 
+test("to-object uses the selected bounded face through preview, edit and replay", async t => {
+  const { core, scene } = await startCore(t, "face-limit");
+  const limit = await block(core, scene, 8, 2);
+  const face = await limit.feature.faces.endCap1({ profile: limit.profile }).only();
+  const { profile } = await rectangle(scene, [2, 2], [5, 5]);
+  const { profile: outside } = await rectangle(scene, [12, 12], [15, 15]);
+  await assert.rejects(core.solid.extrude(outside, { extent1: { type: "toObject", face, extent: "touch" } }), /does not touch/);
+  for (const extent of ["closest", "touch", "intersect", "farthest"] as const) {
+    const options = { extent1: { type: "toObject", face, extent } } as const;
+    const preview = await core.solid.extrude(profile, options, { preview: true });
+    near(preview.newSolidProperties[0]!.volume.value, 90);
+  }
+  const options = { extent1: { type: "toObject", face, extent: "touch" } } as const;
+  const f = await core.solid.extrude(profile, options);
+  const edited = await core.solid.extrude(profile, options, { editFeature: f.id });
+  assert.equal(edited.id, f.id);
+  const status = await scene.timeline.status();
+  assert.equal((await scene.timeline.replay({ branch: status.branch, after: null })).success, true);
+  const body = await scene.bodies.get(f.newSolids[0]!.id);
+  near((await body.faces.properties(await f.faces.endCap1({ profile }).only())).centroid[2], 10);
+  near(await volume(body), 90);
+});
+
+test("to-object touch finds a sloped face inside the whole swept profile", async t => {
+  const { core, scene } = await startCore(t, "sloped-face-limit");
+  const wedge = await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const triangle = [[2, 8], [6, 12], [6, 8]] as const;
+  for (let i = 0; i < triangle.length; i++) await wedge.primitives.add("line", { from: [...triangle[i]!], to: [...triangle[(i + 1) % triangle.length]!] });
+  await wedge.complete();
+  const limit = await core.solid.extrude(await wedge.regions.only(), { start: { type: "offset", offset: -2 }, length1: -4 });
+  const body = await scene.bodies.get(limit.newSolids[0]!.id);
+  const faces = await body.faces.all();
+  const props = await Promise.all(faces.map(face => body.faces.properties(face)));
+  const face = faces[props.findIndex(p => p.frame && Math.abs(p.frame.normal[0]) > 0.1 && Math.abs(p.frame.normal[2]) > 0.1)];
+  assert.ok(face);
+  const { profile } = await rectangle(scene, [0, 0], [10, 10]);
+  const f = await core.solid.extrude(profile, { extent1: { type: "toObject", face, extent: "touch" } });
+  near(await volume(await scene.bodies.get(f.newSolids[0]!.id)), 800);
+});
+
+test("to-object can orient toward a face below the start plane", async t => {
+  const { core, scene } = await startCore(t, "automatic-limit-direction");
+  const limit = await block(core, scene, -10, 2);
+  const face = await limit.feature.faces.endCap1({ profile: limit.profile }).only();
+  const { profile } = await rectangle(scene, [2, 2], [5, 5]);
+  const options = { extent1: { type: "toObject", face, extent: "closest" } } as const;
+  await assert.rejects(core.solid.extrude(profile, options), /behind/i);
+  await assert.rejects(core.solid.extrude(profile, {...options, orientToObject:true, direction:"negative"}), /behind/i);
+  const preview=await core.solid.extrude(profile, {...options, orientToObject:true}, {preview:true});
+  near(preview.newSolidProperties[0]!.volume.value,72);
+  const committed=await core.solid.extrude(profile, {...options, orientToObject:true});
+  const body=await scene.bodies.get(committed.newSolids[0]!.id);
+  near((await body.faces.properties(await committed.faces.endCap1({profile}).only())).centroid[2],-8);
+});
+
 test("one-sided through-all cuts both forward cubes and skips the rear cube", async t => {
   const { core, scene } = await startCore(t, "forward-through-all");
   const rear = await block(core, scene, -12, 10);

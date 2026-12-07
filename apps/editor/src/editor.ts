@@ -7,6 +7,7 @@ import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
 import sweepIcon from "./icons/sweep.svg?raw";
+import { SolidPatternTool, patternSources } from "./tools/solid-pattern";
 import { SweepTool } from "./tools/sweep";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
@@ -48,6 +49,7 @@ let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
   savedFile?: RecentDocument;
+  uploadFingerprint?: string;
   modified?: boolean;
   displayName?: string;
   recoveryId?: string;
@@ -63,13 +65,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool | SweepTool | FilletTool | ConstructionTool;
+  solidTool?: ExtrudeTool | RevolveTool | SweepTool | SolidPatternTool | FilletTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "construction";
+  tool?: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "pattern" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -99,7 +101,7 @@ const status = (text: string) => {
 const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
   const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId:string}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.fillet", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.pattern", "solid.fillet", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -125,9 +127,11 @@ function controls() {
   button("new-sketch").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("extrude").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("revolve").disabled = button("extrude").disabled;
+  const hasPatternSources = !!doc && (doc.proxies.size > 0 || doc.entries.slice(0,doc.timelineStatus?.cursor).some(e=>patternSources.has(e.type)));
+  for (const command of document.querySelectorAll<HTMLButtonElement>("[data-solid-pattern]")) command.disabled=button("extrude").disabled || !hasPatternSources;
   button("sweep").disabled = button("extrude").disabled;
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
-  for(const command of document.querySelectorAll<HTMLButtonElement>("[data-construction]"))command.disabled=button("extrude").disabled;
+  for(const command of document.querySelectorAll<HTMLButtonElement>("#construction-ribbon [data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
     ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["fillet", "fillet"],
@@ -146,7 +150,7 @@ function controls() {
   }
 }
 
-async function work(fn: () => Promise<void>, rethrow = false) {
+async function work(fn: () => Promise<void>, rethrow = false, failureTitle?: string) {
   if (busy) return;
   busy = true;
   controls();
@@ -155,6 +159,7 @@ async function work(fn: () => Promise<void>, rethrow = false) {
   } catch (e) {
     status(message(e));
     appendOutput(message(e), true);
+    if (failureTitle) timeline?.showFailure(failureTitle, e);
     if (rethrow) throw e;
   } finally {
     const doc = activeDocument;
@@ -252,12 +257,14 @@ function treeNodes(): TreeNode[] {
 function drawTimeline() {
   const doc = activeDocument;
   timeline?.render(doc?.scene.id ?? "", doc?.entries ?? [], doc?.timelineStatus, doc?.timelineSelected,
-    !doc || busy || pendingPreview || !!doc.tool, doc?.timelineRelated);
+    !doc || busy || pendingPreview || !!doc.tool, doc?.timelineRelated,
+    doc?.solidTool instanceof SolidPatternTool && doc.solidTool.pickingFeatures ? doc.solidTool.eligible : undefined,
+    doc?.solidTool instanceof SolidPatternTool ? doc.solidTool.pickedFeatures : []);
 }
 
 function drawLists() {
   const doc = activeDocument;
-  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, !!(doc?.sketchTool && !doc.sketchTool.pickingSupport && !doc.sketchTool.pickingPatternAxis));
+  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, doc?.sketchTool?.filter === "none");
   drawTimeline();
   if (!doc) {
     updateSceneTree([]);
@@ -273,14 +280,14 @@ function drawLists() {
 }
 
 async function timelineOperation<T>(action: () => Promise<T>): Promise<T> {
-  let result: T | undefined, failure: unknown;
+  let result!: T;
   await work(async () => {
-    try { result = await action(); await refresh(); }
-    catch (error) { failure = error; throw error; }
-  });
-  if (failure) throw failure;
-  return result!;
+    result = await action();
+    await refresh();
+  }, true);
+  return result;
 }
+
 function highlightRelated(id?: string) {
   const doc = activeDocument;
   if (!doc || busy || doc.tool) return;
@@ -328,6 +335,7 @@ async function updateTimelineHighlight(doc: EditorDocument) {
 function selectTimelineFeature(id: string) {
   const doc = activeDocument;
   if (!doc) return;
+  if(doc.solidTool instanceof SolidPatternTool && doc.solidTool.pickingFeatures){doc.solidTool.pickFeature(id);return;}
   doc.timelineSelected = id;
   const pending = updateTimelineHighlight(doc);
   const highlight = doc.timelineHighlight;
@@ -549,12 +557,26 @@ async function downloadFile() {
 }
 async function openStored(read: StoredDocument, upload=false) {
   if (busy || pendingPreview) return;
+  let uploadFingerprint: string | undefined;
+  if (upload) {
+    const bytes = new TextEncoder().encode(read.base64);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    uploadFingerprint = JSON.stringify([read.entry.name, Array.from(digest)]);
+    if (busy || pendingPreview) return;
+  }
+  const existing = [...documents.values()].find(doc => uploadFingerprint
+    ? doc.uploadFingerprint === uploadFingerprint
+    : doc.savedFile?.id === read.entry.id || doc.recoveryId === read.entry.id);
+  if (existing) {
+    activateDocument(existing.scene.id);
+    return;
+  }
   await work(async () => {
     const opened = await core.scene.open(read.base64);
     saveDocument();
     const doc: EditorDocument = {scene: opened.scene, workbench:"solid", entries:[], sketches:new Map(), proxies:new Map(), selection:[], objectTab:browser.initialTab,
       hiddenObjects:new Set(Object.values(opened.scene.construction.builtin.planes).map(p=>p.id)),drawing:false,previewBodies:[],previewRemoved:[],panel:[],status:opened.rebuilt?"Document rebuilt":"Document opened",
-      savedFile:read.entry.kind==="manual"?read.entry:undefined, displayName:read.entry.name,
+      savedFile:read.entry.kind==="manual"?read.entry:undefined, displayName:read.entry.name, uploadFingerprint,
       recoveryId:!upload&&read.entry.kind==="autosave"?read.entry.id:undefined};
     if (opened.presentation) {
       try {
@@ -707,7 +729,7 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "construction") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "sweep" | "fillet" | "pattern" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
@@ -802,6 +824,8 @@ async function beginSketch(editId?: string) {
     button("apply").onclick = () => work(async () => {
       const id = await tool.finish();
       const saved = doc.featureEdit;
+      const plane = tool.sketch?.plane;
+      if (!saved && plane && "id" in plane) doc.hiddenObjects.add(plane.id);
       doc.featureEdit = undefined;
       doc.hiddenObjects.delete(id);
       doc.selection = [];
@@ -811,7 +835,7 @@ async function beginSketch(editId?: string) {
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === id) + 1)); }
       finally { await refresh(); }
       status("Sketch complete");
-    });
+    }, false, editId ? "Sketch edit could not finish" : undefined);
     try {
       if (existing) await refresh();
       await tool.start(existing, support, !!existing);
@@ -829,10 +853,10 @@ async function beginSketch(editId?: string) {
       }
       throw error;
     }
-  });
+  }, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"]) {
+async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "pattern" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: "rectangular"|"circular"|"line") {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
@@ -864,6 +888,9 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
     const tool = kind === "construction"
       ? new ConstructionTool(el("tool-panel"),doc.scene,feature?.operation.type==="construction"?feature.operation.definition.type:constructionKind!,doc.sketches,doc.proxies,
         {...callbacks,preview(geometry,start,extent) {if(activeDocument===doc&&doc.solidTool===tool)viewport.setConstructionPreview(geometry,start,extent);}})
+      : kind === "pattern" ? new SolidPatternTool(el("tool-panel"), doc.scene, transport,
+        feature?.operation.type==="pattern"?feature.operation.parameters.layout.type:patternKind!,
+        doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks)
       : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
@@ -884,8 +911,8 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { await refresh(); }
-      status(`${kind === "construction" ? "Construction" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
-    });
+      status(`${kind === "pattern" ? "Pattern" : kind === "construction" ? "Construction" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : "Extrusion"} ${editId ? "updated" : "created"}`);
+    }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
         el("tool-panel").querySelector("h2")!.append(" · Edit");
@@ -893,19 +920,23 @@ async function beginSolid(kind: "extrude" | "revolve" | "sweep" | "fillet" | "co
         await tool.load(feature);
       } else await tool.seed(initial);
     } catch (error) {
-      await tool.cancel();
+      await tool.cancel().catch(cleanupError => appendOutput("Could not discard edit preview: " + message(cleanupError), true));
       const saved = doc.featureEdit;
       doc.featureEdit = undefined;
       closeTool(false);
       if (saved) {
-        await doc.scene.timeline.seek(saved.cursor);
-        await refresh();
-        doc.selection = saved.selection; doc.objectTab = saved.objectTab;
-        drawSelection();
+        try {
+          await doc.scene.timeline.seek(saved.cursor);
+          await refresh();
+          doc.selection = saved.selection; doc.objectTab = saved.objectTab;
+          drawSelection();
+        } catch (restoreError) {
+          appendOutput("Could not restore timeline position: " + message(restoreError), true);
+        }
       }
       throw error;
     }
-  });
+  }, false, editId ? "Could not open feature edit" : undefined);
 }
 async function runConsole(source: string) {
   const doc = activeDocument;
@@ -993,6 +1024,7 @@ export async function startEditor() {
   button("sketch-view").onclick = () => viewport.alignSketch();
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  for(const kind of ["rectangular","circular","line"] as const)button("pattern-"+kind).onclick=()=>{void beginSolid("pattern",undefined,undefined,kind);};
   button("sweep").onclick = () => { void beginSolid("sweep"); };
   button("fillet").onclick = () => { void beginSolid("fillet"); };
   initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
@@ -1078,14 +1110,18 @@ export async function startEditor() {
   documentTabs = initDocumentTabs({ home: () => {void showHome();}, activate: activateDocument, close: (id) => { void closeDocument(id); }, create: () => { void newScene(); }, reorder: reorderDocument });
   await initOutputDock(runConsole, status);
   timeline = initTimeline({
-    seek(after) {
+    async seek(after) {
       const doc = activeDocument;
       if (!doc || busy || pendingPreview || doc.tool) return;
-      void work(async () => {
-        doc.timelineStatus = await doc.scene.timeline.seek(after);
+      await work(async () => {
+        try { doc.timelineStatus = await doc.scene.timeline.seek(after); }
+        catch (error) {
+          await refresh().catch(refreshError => appendOutput("Could not refresh timeline: " + message(refreshError), true));
+          throw error;
+        }
         await refresh();
         status(after === doc.timelineStatus.head ? "Timeline end" : `Viewing state after feature ${after}`);
-      });
+      }, true);
     },
     select: selectTimelineFeature,
     activate: branch => timelineOperation(async () => {
@@ -1105,6 +1141,7 @@ export async function startEditor() {
       const doc = activeDocument;
       if (!doc || busy || pendingPreview || doc.tool) return;
       if (doc.entries.find(entry => entry.id === id)?.type === "construction") { void beginSolid("construction", id); return; }
+      if (doc.entries.find(entry => entry.id === id)?.type === "pattern") { void beginSolid("pattern", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "fillet") { void beginSolid("fillet", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "sweep") { void beginSolid("sweep", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "revolve") { void beginSolid("revolve", id); return; }
@@ -1126,7 +1163,7 @@ export async function startEditor() {
     if (activeDocument) { activeDocument.timelineRelated = related; selectTimelineFeature(id); }
   }, id => {
     if (activeDocument?.entries.find(e=>e.id===id)?.type === "sketch") void beginSketch(id);
-    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "sweep" ? "sweep" : activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
+    else void beginSolid(activeDocument?.entries.find(e=>e.id===id)?.type === "pattern" ? "pattern" : activeDocument?.entries.find(e=>e.id===id)?.type === "sweep" ? "sweep" : activeDocument?.entries.find(e=>e.id===id)?.type === "fillet" ? "fillet" : activeDocument?.entries.find(e=>e.id===id)?.type === "construction" ? "construction" : activeDocument?.entries.find(e=>e.id===id)?.type === "revolve" ? "revolve" : "extrude", id);
   });
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
@@ -1174,7 +1211,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "pattern" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

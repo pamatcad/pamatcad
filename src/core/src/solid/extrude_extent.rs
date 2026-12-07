@@ -110,20 +110,38 @@ impl ExtrudeParameters {
                     };
                     Ok(PrismSide::new(None, direction * (reach + margin), taper, 0))
                 }
-                ExtrudeExtent::ToObject { body, extent } => {
-                    if body.scene_id != scene.data.id {
-                        return Err(invalid("Limiting body belongs to another scene"));
-                    }
-                    let target = scene.bodies.get(&body.id).ok_or_else(|| {
-                        CoreError::new(ErrorCode::NotFound, "Limiting body does not exist")
-                    })?;
+                ExtrudeExtent::ToObject { body, face, extent } => {
+                    let (target, slot) = match (body, face) {
+                        (Some(body), None) => {
+                            if body.scene_id != scene.data.id {
+                                return Err(invalid("Limiting body belongs to another scene"));
+                            }
+                            let target = scene.bodies.get(&body.id).ok_or_else(|| {
+                                CoreError::new(ErrorCode::NotFound, "Limiting body does not exist")
+                            })?;
+                            (target, usize::MAX)
+                        }
+                        (None, Some(face)) => scene.resolve_face(face)?,
+                        _ => return Err(invalid("Select exactly one limiting body or face")),
+                    };
                     let code = match extent {
                         ObjectExtent::Closest => 1,
                         ObjectExtent::Touch => 2,
                         ObjectExtent::Intersect => 3,
                         ObjectExtent::Farthest => 4,
                     };
-                    Ok(PrismSide::new(Some(&target.shape), direction, taper, code))
+                    let mut direction = direction;
+                    if self.orient_to_object == Some(true) {
+                        let [min, max] = target.shape.axial_bounds((slot != usize::MAX).then_some(slot), start)?;
+                        if (direction * sign > 0. && max <= LINEAR_TOLERANCE && min < -LINEAR_TOLERANCE)
+                            || (direction * sign < 0. && min >= -LINEAR_TOLERANCE && max > LINEAR_TOLERANCE)
+                        {
+                            direction = -direction;
+                        }
+                    }
+                    let mut side = PrismSide::new(Some(&target.shape), direction, taper, code);
+                    side.target_face = slot;
+                    Ok(side)
                 }
             }
         };

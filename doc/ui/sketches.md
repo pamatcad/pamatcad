@@ -10,7 +10,7 @@ A screen orientation is remembered after the sketch is created, and returned aft
 
 Sketch alignment looks along the plane normal with world Z projected upward; horizontal planes use world Y upward. Plane-local axes and geometry are unchanged. Orbit navigation follows the current camera up axis. Verify opposite-facing and tilted planes, repeated alignment after rotation, camera-mode changes, and Finish/Cancel restoration in both projections.
 
-Finish clears selection after creating or editing a sketch; it leaves the sketch visible without selecting its regions. In the 3D workspace, visible sketch curves support individual hover and selection, including open and construction geometry. Region interiors remain selectable, profile-only pickers ignore curves, and solid edges retain priority where geometry overlaps. Curve highlighting follows the [default palette](default_palette.md).
+Finish clears selection after creating or editing a sketch; it leaves the sketch visible without selecting its regions. Finishing a new sketch hides its supporting construction plane; cancellation and editing an existing sketch leave its visibility unchanged. In the 3D workspace, visible sketch curves support individual hover and selection, including open and construction geometry. Region interiors remain selectable, profile-only pickers ignore curves, and solid edges retain priority where geometry overlaps. Curve highlighting follows the [default palette](default_palette.md).
 
 Verify new-sketch and timeline-edit Finish leave no selected sketch, region or curve, preserve visibility and restore the camera. Test actual 3D curve hover/clicks, selection priority, construction dashes, hidden/active-sketch suppression, solid occlusion, profile/axis filters, theme changes and constant highlight widths across zoom levels.
 
@@ -50,7 +50,9 @@ Points are visible small circles; spline fit points use squares when their handl
 
 When a tool, constraint, or a geometry is selected, a part of tool window changes accordingly.
 
-Every geometry displays live dimensions during creation - with an ability to navigate between editable dimensions via tab and entering a dimension value. Every dimension is a formula. 
+Drawing tools with live dimensions focus the first field when it appears. Tab and Shift+Tab cycle through editable fields. Every dimension is a formula.
+
+While drawing a line, hold Shift to preview the nearest horizontal or vertical direction. Placing the line with Shift held saves that constraint. Release Shift before placement to return to free drawing.
 
 Line clicks create a connected chain with coincident endpoints. Enter on the canvas ends the chain at the last committed endpoint and leaves Line active; Enter in a typed length field commits that segment and ends the chain. Escape discards the pending segment and exits Line. Deleting a line removes its endpoints and their constraints unless another curve uses those same endpoint entities.
 
@@ -146,6 +148,8 @@ Circular projections retain circles/arcs and selectable centers/endpoints, suppo
 # Dimensions
 
 The Dimension tool (D) infers radius from a circle/arc, length from a line, distance from two points or a point and line, perpendicular distance from parallel lines, and angle from nonparallel lines. A driving parallel-line distance also maintains parallelism; removing it removes that equation. Cursor placement chooses the angle sector. Right-click offers other applicable measurements (diameter, horizontal/vertical distance, ellipse radii, orientation/span).
+
+Clicking a visible axis while Dimension is active selects its linked projection, creating one if needed. The projection is a construction line or a point for a perpendicular axis.
 
 Click to place the preview, enter a formula, and press Enter; Escape cancels. Creation and double-click editing replace the dimension label with a standalone input, sharing live drawing input styling and following camera changes, without a surrounding popup. Closing the field restores the label; invalid formulas remain editable. Dimensions show extension lines, arrows and values in the sketch. Drag their lines or labels to reposition annotations without changing geometry or DOF. Placement is stored in sketch coordinates and survives Finish/reopen; Cancel restores it. Double-click edits a driving formula; right-click handles naming and driving/driven mode.
 

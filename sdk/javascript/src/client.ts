@@ -103,7 +103,12 @@ export class Core {
     function fillet(edges: FilletEdge[], parameters: FilletParameters, execution?: {preview?:boolean;editFeature?:string}) {
       return transport.request("solid.fillet", {edges, parameters, ...execution});
     }
-    this.solid = { extrude, revolve, fillet, sweep };
+    function pattern(command: import("./generated/protocol.js").SolidPattern, execution?: { preview?: false; editFeature?: string }): Promise<import("./generated/protocol.js").Feature>;
+    function pattern(command: import("./generated/protocol.js").SolidPattern, execution: { preview: true; editFeature?: string }): Promise<import("./generated/protocol.js").FeaturePreview>;
+    function pattern(command: import("./generated/protocol.js").SolidPattern, execution?: { preview?: boolean; editFeature?: string }) {
+      return transport.request("solid.pattern", { ...command, ...execution });
+    }
+    this.solid = { extrude, revolve, fillet, sweep, pattern };
   }
 
   static async connect(url: string): Promise<Core> {

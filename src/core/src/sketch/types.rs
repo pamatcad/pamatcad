@@ -133,6 +133,13 @@ pub enum AngleBranch {
     ReversedSupplementary,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LineDistanceSide {
+    Positive,
+    Negative,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DimensionParameters {
@@ -140,6 +147,9 @@ pub struct DimensionParameters {
     pub annotation: Option<DimensionAnnotation>,
     #[ts(optional)]
     pub angle_branch: Option<AngleBranch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line_distance_side: Option<LineDistanceSide>,
     #[ts(optional)]
     pub line: Option<SketchEntityRef>,
     #[ts(optional)]
@@ -382,6 +392,7 @@ pub enum ProjectionSource {
     Edge(EdgeRef),
     Vertex(VertexRef),
     SketchCurve(LineRef),
+    Axis(AxisRef),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -600,6 +611,15 @@ pub struct LineParameters {
     #[serde(default)]
     #[ts(optional, as = "Option<_>")]
     pub construction: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub orientation: Option<LineOrientation>,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LineOrientation {
+    Horizontal,
+    Vertical,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -820,6 +840,7 @@ pub fn declarations() -> Vec<String> {
         DimensionMode::decl(),
         DimensionAnnotation::decl(),
         AngleBranch::decl(),
+        LineDistanceSide::decl(),
         DimensionParameters::decl(),
         SketchDimension::decl(),
         SketchSolveState::decl(),
@@ -854,6 +875,7 @@ pub fn declarations() -> Vec<String> {
         DragSketchPointTarget::decl(),
         DragSketchGeometry::decl(),
         PointParameters::decl(),
+        LineOrientation::decl(),
         LineParameters::decl(),
         ArcParameters::decl(),
         EllipseParameters::decl(),

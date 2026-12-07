@@ -1,0 +1,45 @@
+# Name
+Solid patterns
+
+# Short Description
+Repeat bodies or selected timeline features in a rectangular array, around an axis, or along a path.
+
+# Description
+Choose Rectangular Pattern, Circular Pattern or Line Pattern in Solids → Edit. Choose Bodies or Timeline features at the top, then select sources and set placement parameters. Count is the number of additional copies.
+
+# Scope
+One editable solid modeling operation per pattern.
+
+# Intent
+Repeat the evaluated shape at each placement. Editing the sources regenerates the pattern.
+
+# Inputs
+Select distinct existing bodies, or earlier features whose command declares `supportsPatterns`. Extrude, Revolve and Sweep opt in. Multiple features apply in timeline order. Directions and rotation axes accept the existing Revolve axis selections. Line uses a connected sketch-curve or body-edge path.
+
+# Parameters
+`core.solid.pattern({sceneId, source, layout}, {preview?, editFeature?})` creates, previews or edits a pattern. Source selects `bodies` by body reference or `features` by timeline ID. Layout is `rectangular`, `circular` or `line`.
+
+Use the [sketch pattern](../../sketch/patterns/spec.md) count, spacing, total, side, reverse, full/partial angle and seam conventions. Rectangular directions are resolved in 3D; Circular rotates about the selected axis. Line translates from the path start or also rotates to follow its tangent. Counts, distances and angles accept formulas. Limit each pattern to 10,000 placements and 100,000 copied solids.
+
+# Preview, results and effects
+Body copies produce separate bodies. Feature copies use each original evaluated tool solid and its effective New Body, Join, Cut or Intersect mode, respecting its target selection. A bounded extent retains its evaluated shape at each placement. Apply the repeated tools together for each Boolean feature against bodies at the pattern’s position in the timeline, including for Intersect. Preview and commit use the same evaluation.
+
+# Topology and references
+Follow the [solid operation output rule](../../../../dev/command.md#solid-operation-output). Retain the pattern entry and surviving output identities through parameter edits, source recompute and replay.
+
+# Errors
+Reject unsupported features, invalid selections, degenerate layouts, excessive counts and failed Boolean operations atomically.
+
+# Test cases
+- Reuse a matching preview on creation or edit. Check that edits preserve surviving body IDs and replay downstream changes. Changing inputs or document revision, or discarding the preview, requires a fresh evaluation.
+- Copy bodies in one and two directions; check additional counts, signed positions, independent bodies and surviving IDs after edits.
+- Repeat a joined boss and a cut on a plate; check volume, target identity, explicit targets and Auto's resolved mode. Check New Body, Intersect and mixed feature order.
+- Repeat connected Join features and check copied face identities through replay and save/open. Reject a later Join bridging an earlier disconnected copy or adding no material.
+- Edit Join spacing between touching and overlapping boss copies. Check union volume, including intersecting cylindrical faces, and face references after replay.
+- Join repeated tiles along a continuous coplanar wall. Check that the wall is one selectable face without edges at tile boundaries, its real corner edges remain, and the result preserves volume and face references through preview, Apply, replay and save/open on native and WASM.
+- Check full and partial rotations, line spacing, Keep/Tangent and closed-path seam reuse.
+- Verify capability discovery, ineligible sources, preview/cancel, timeline editing, deterministic native/WASM evaluation and public-command save/open and CLI replay.
+- Reopen a Full Circular Pattern whose saved sketch axis is missing. Show the circular timeline icon, open Edit with a replacement-axis message and keep Apply disabled until a valid preview. Verify repair keeps the feature ID.
+
+# History
+2026-12-06: implemented the three layouts, body and feature sources, command capability metadata, timeline editing, and native and browser execution.

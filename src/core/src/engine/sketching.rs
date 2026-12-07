@@ -1,4 +1,5 @@
 use super::*;
+use super::modeling::ProposedChanges;
 use crate::sketch::{DragGoal, LINEAR_TOLERANCE};
 fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
@@ -277,7 +278,7 @@ impl Engine {
         let after = head.timeline.iter().position(|entry| matches!(entry, TimelineEntry::Sketch {id} if id == &input.sketch.id))
             .ok_or_else(|| invalid("Sketch has no completed timeline entry"))? + 1;
         let mut view = self.feature_input_boundary(id, after)?;
-        let mut working = view.sketches[&input.sketch.id].clone();
+        let mut working = view.sketches.get(&input.sketch.id).unwrap_or(&self.timelines[id].sketches[&input.sketch.id]).clone();
         working.saved = Some(Box::new(working.clone()));
         working.data.completed = false;
         let data = working.data.clone();
@@ -419,6 +420,7 @@ impl Engine {
                     dependencies: vec![],
                 },
             );
+            crate::sketch::capture_line_distance_sides(sketch)?;
             Ok(id)
         })?;
         if self.sketch(&input.sketch)?.auto_recompute
@@ -428,6 +430,7 @@ impl Engine {
                 let d = sketch.dimensions.get_mut(&id).unwrap();
                 d.parameters.mode = DimensionMode::Driven;
                 d.parameters.value = None;
+                d.parameters.line_distance_side = None;
                 Ok(())
             })?;
         }
@@ -479,11 +482,15 @@ impl Engine {
             }
             if let Some(mode) = input.mode {
                 d.parameters.mode = mode;
+                if mode == DimensionMode::Driven {
+                    d.parameters.line_distance_side = None;
+                }
                 if mode == DimensionMode::Driving && d.parameters.value.is_none() {
                     d.parameters.value =
                         Some(Formula::Number(d.computed.value * d.computed.unit.scale()));
                 }
             }
+            crate::sketch::capture_line_distance_sides(sketch)?;
             Ok(())
         })?;
         Ok(self.sketch(&input.sketch)?.dimensions[&input.id].clone())
@@ -851,11 +858,12 @@ impl Engine {
     fn rebuild_with_sketch(&mut self, candidate: Sketch) -> Result<SketchData> {
         let scene_id = candidate.data.scene_id.clone();
         let id = candidate.data.id.clone();
-        self.rebuild_timeline(&scene_id, Some(candidate), None)?;
+        self.rebuild_timeline(&scene_id, Some(candidate), None, None)?;
         Ok(self.scenes[&scene_id].sketches[&id].data.clone())
     }
 
-    pub(super) fn rebuild_timeline(&mut self, scene_id: &str, candidate: Option<Sketch>, replacement: Option<(String, Operation)>) -> Result<()> {
+    pub(super) fn rebuild_timeline(&mut self, scene_id: &str, candidate: Option<Sketch>, replacement: Option<(String, Operation)>, preview: Option<ProposedChanges>) -> Result<()> {
+        let preview = replacement.as_ref().and_then(|(id, _)| preview.map(|changes| (id.clone(), changes)));
         let branch = self.timelines[scene_id].active.clone();
         let mut definitions = self.branch_definitions(scene_id, &branch)?;
         // Applying the operation being edited explicitly advances through that
@@ -867,8 +875,11 @@ impl Engine {
             changed.insert(candidate.data.id.clone());
             definitions.sketches.insert(candidate.data.id.clone(), candidate);
         }
-        if let Some((id, operation)) = replacement {
+        if let Some((id, mut operation)) = replacement {
             let previous = &definitions.features.get(&id).ok_or_else(|| invalid("Feature is unavailable"))?.data.operation;
+            if let (Operation::Pattern {output_keys: existing,..}, Operation::Pattern {output_keys,..})=(previous,&mut operation) {
+                output_keys.clone_from(existing);
+            }
             let old = serde_json::to_value(previous).unwrap();
             let new = serde_json::to_value(&operation).unwrap();
             for group in ["inputs", "parameters"] {
@@ -887,53 +898,68 @@ impl Engine {
             changed.insert(id);
         }
         for id in &changed { self.log_timeline(scene_id, &branch, Some(id), "info", format!("Updating shared definition {id}")); }
-        match self.evaluate_timeline(scene_id, &branch, &definitions, through, None) {
-            Ok((mut rebuilt, report)) => {
-                // Publish only fully evaluated definitions, preserving formula bindings.
-                for id in &changed {
-                    if let Some(evaluated) = rebuilt.scenes[scene_id].features.get(id) {
-                        std::rc::Rc::make_mut(definitions.features.get_mut(id).unwrap()).data.operation = evaluated.data.operation.clone();
-                    }
-                }
-                self.publish_shared_definitions(scene_id, &definitions, &changed);
-                self.publish_branch_result(scene_id, &branch, &definitions, &mut rebuilt, &report);
-                Ok(())
-            }
-            Err((error, _, _)) => Err(error),
+        let (mut rebuilt, report) = self.evaluate_timeline(scene_id, &branch, &definitions, through, None, preview)?;
+        if let Some(diagnostic) = report.diagnostics.iter().find(|d|
+            changed.contains(&d.feature) && matches!(d.kind.as_str(), "failed" | "blocked")
+        ) {
+            return Err(CoreError::new(ErrorCode::InvalidState, diagnostic.message.clone()));
         }
+        // Publish valid replacements even when a downstream feature needs repair.
+        for id in &changed {
+            if let Some(evaluated) = rebuilt.scenes[scene_id].features.get(id) {
+                std::rc::Rc::make_mut(definitions.features.get_mut(id).unwrap()).data.operation = evaluated.data.operation.clone();
+            }
+        }
+        self.publish_shared_definitions(scene_id, &definitions, &changed);
+        self.publish_branch_result(scene_id, &branch, &definitions, &mut rebuilt, &report);
+        Ok(())
     }
 
-    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>)
-        -> std::result::Result<(Engine, RecomputeReport), (CoreError, RecomputeReport, Engine)> {
+    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>, mut preview: Option<(String, ProposedChanges)>)
+        -> Result<(Engine, RecomputeReport)> {
         use super::modeling::ModelingCommand;
-        let graph = Self::graph_for_scene(&definitions, self.histories.get(scene_id));
+        let graph = Self::graph_for_scene(definitions, self.histories.get(scene_id));
         let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
         scene.apply_plane_displays(&definitions.data.construction.plane_displays);
-        scene.sketches = definitions.sketches.clone();
         scene.parameters = definitions.parameters.clone();
-        for sketch in scene.sketches.values_mut() { sketch.saved = None; }
         let mut rebuilt = Engine {next_id: self.next_id, next_revision: self.next_revision, glyph_cache: self.glyph_cache.clone(), ..Engine::default()};
         rebuilt.scenes.insert(scene_id.to_owned(), scene);
         let mut report = RecomputeReport {branch: branch.into(), success: false, evaluated: vec![], reused: vec![], diagnostics: vec![]};
         self.log_timeline(scene_id, branch, None, "info", if force_after.is_some() {"Replay started"} else {"Recalculation started"});
         let positions: BTreeMap<_,_> = definitions.timeline.iter().enumerate().map(|(i,e)| (e.id(),i)).collect();
+        let owners: BTreeMap<_, _> = graph.nodes.iter().filter_map(|node|
+            node.feature.as_deref().map(|feature| (node.id.as_str(), feature))
+        ).collect();
+        let mut inputs = BTreeMap::<_, Vec<_>>::new();
         for edge in &graph.edges {
-            let owner = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.feature.as_deref());
-            if let (Some(source),Some(target)) = (owner(&edge.source),owner(&edge.target)) {
-                if source != target && positions.get(source).zip(positions.get(target)).is_some_and(|(s,t)| s >= t) {
-                    let message = format!("{target} needs {source} before it ({})",edge.input_path);
-                    report.diagnostics.push(FeatureDiagnostic {feature:target.into(),kind:"failed".into(),input_path:Some(edge.input_path.clone()),message:message.clone()});
-                    self.log_timeline(scene_id,branch,Some(target),"error",&message);
-                    return Err((CoreError::new(ErrorCode::InvalidState,message),report,rebuilt));
+            if let (Some(&source), Some(&target)) = (owners.get(edge.source.as_str()), owners.get(edge.target.as_str())) {
+                if source != target {
+                    inputs.entry(target).or_default().push((source, edge));
                 }
             }
         }
+        let mut unavailable = std::collections::BTreeSet::new();
         for (index, entry) in definitions.timeline.iter().take(through).enumerate() {
             let id = entry.id();
+            let mut dependencies = inputs.get(id).into_iter().flatten();
+            let forward = dependencies.clone().find(|(source, _)| positions[source] >= index);
+            // A dynamic target query can still run against the bodies that exist.
+            let blocked = dependencies.find(|(source, edge)| edge.role != "queryMember" && unavailable.contains(source));
+            let (kind, path, input_error) = if let Some((source, edge)) = forward {
+                ("failed", Some(edge.input_path.clone()), Some(format!("{id} needs {source} before it ({})", edge.input_path)))
+            } else if let Some((source, edge)) = blocked {
+                ("blocked", Some(edge.input_path.clone()), Some(format!("Blocked by {source}")))
+            } else {
+                ("failed", None, None)
+            };
+            let before = rebuilt.scenes[scene_id].clone();
             let (reusable, reason) = self.evaluation_status(scene_id, entry, &graph, &definitions, &rebuilt.scenes[scene_id]);
             let forced = force_after.is_some_and(|after| index >= after);
             let reuse = !forced && reusable;
             let result = (|| -> Result<()> {
+                if let Some(message) = input_error {
+                    return Err(CoreError::new(ErrorCode::InvalidState, message));
+                }
                 if reuse {
                     self.reuse_evaluation(scene_id, entry, &mut rebuilt)?;
                     if let TimelineEntry::Sketch {id} = entry {
@@ -946,7 +972,10 @@ impl Engine {
                 }
                 match entry {
                     TimelineEntry::Sketch {id} => {
-                        let support = rebuilt.scenes[scene_id].sketches[id].data.plane.clone();
+                        let mut sketch = definitions.sketches.get(id).ok_or_else(|| invalid("Missing sketch definition"))?.clone();
+                        sketch.saved = None;
+                        let support = sketch.data.plane.clone();
+                        rebuilt.scenes.get_mut(scene_id).unwrap().sketches.insert(id.clone(), sketch);
                         let strict = matches!(support, SketchSupport::Face(FaceRef::Named{..})|SketchSupport::Plane(_));
                         let frame = match support { SketchSupport::Plane(p) => rebuilt.scenes[scene_id].plane(&p).map(|p|p.frame), SketchSupport::Face(f) => rebuilt.face_frame(&f) };
                         if strict { if let Err(error) = &frame { return Err(error.clone()); } }
@@ -967,10 +996,21 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => {
-                        let previous = &definitions.features[id].data;
-                        let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
-                        rebuilt.next_revision += 1; rebuilt.modeling_evaluations += 1;
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => {
+                        let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
+                        // The preview was evaluated at this exact checkpoint. Any rebuilt
+                        // predecessor requires evaluating against the new prefix instead.
+                        let changes = match &preview {
+                            Some((feature_id, _)) if feature_id == id && report.evaluated.is_empty() && unavailable.is_empty() => {
+                                preview.take().unwrap().1
+                            }
+                            _ => {
+                                let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
+                                rebuilt.modeling_evaluations += 1;
+                                changes
+                            }
+                        };
+                        rebuilt.next_revision += 1;
                         rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous))?;
                     }
                     TimelineEntry::Branch {..} => rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone()),
@@ -978,15 +1018,16 @@ impl Engine {
                 Ok(())
             })().and_then(|_| rebuilt.checkpoint(scene_id));
             if let Err(error) = result {
-                report.diagnostics.push(FeatureDiagnostic {feature: id.into(), kind: "failed".into(), input_path: None, message: error.message.clone()});
-                let blocked: std::collections::BTreeSet<_> = graph.affected.get(id).into_iter().flatten()
-                    .filter_map(|key| graph.nodes.iter().find(|n| &n.id == key).and_then(|n| n.feature.clone())).collect();
-                for feature in blocked { if feature != id { report.diagnostics.push(FeatureDiagnostic {feature, kind: "blocked".into(), input_path: None, message: format!("Blocked by {id}")}); } }
-                self.log_timeline(scene_id, branch, Some(id), "error", format!("Failed {id}: {}. Last successful geometry retained.", error.message));
-                for diagnostic in report.diagnostics.iter().filter(|d| d.kind == "blocked") { self.log_timeline(scene_id, branch, Some(&diagnostic.feature), "warning", &diagnostic.message); }
-                // Archive loading can retain the successful prefix. Editing
-                // callers still discard it to preserve atomic replacement.
-                return Err((error, report, rebuilt));
+                // Keep the entry and its input state, with no outputs from this attempt.
+                let mut checkpoint = before;
+                checkpoint.timeline.push(entry.clone());
+                rebuilt.scenes.insert(scene_id.to_owned(), checkpoint);
+                rebuilt.checkpoint(scene_id)?;
+                unavailable.insert(id);
+                report.diagnostics.push(FeatureDiagnostic {
+                    feature: id.into(), kind: kind.into(), input_path: path, message: error.message,
+                });
+                continue;
             }
             if reuse { report.reused.push(id.into()); } else { report.evaluated.push(id.into()); }
             self.log_timeline(scene_id, branch, Some(id), "info", if reuse {format!("Reused {id}: inputs unchanged")} else {format!("Recomputed {id}: {}",if forced {"explicit replay"} else {&reason})});
@@ -1000,9 +1041,12 @@ impl Engine {
                 }
             }
         }
-        for diagnostic in &report.diagnostics { self.log_timeline(scene_id, branch, Some(&diagnostic.feature), "warning", &diagnostic.message); }
+        for diagnostic in &report.diagnostics {
+            let level = if diagnostic.kind == "failed" { "error" } else { "warning" };
+            self.log_timeline(scene_id, branch, Some(&diagnostic.feature), level, &diagnostic.message);
+        }
         self.log_timeline(scene_id, branch, None, "info", format!("Complete: {} features evaluated; {} reused{}", report.evaluated.len(), report.reused.len(), if report.diagnostics.is_empty() {""} else {"; references need repair"}));
-        report.success = true;
+        report.success = unavailable.is_empty();
         Ok((rebuilt, report))
     }
 
@@ -1011,6 +1055,7 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
             Operation::Sweep { inputs, .. } => inputs.scene_id(),
@@ -1032,6 +1077,7 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
             Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
@@ -1095,6 +1141,9 @@ impl Engine {
         Ok(self.sketch(&input.sketch)?.state())
     }
     pub(super) fn refresh_projections(&mut self, r: &SketchRef) -> Result<()> {
+        // Legacy dimensions take their side from the saved geometry before
+        // references move. Measuring after refresh can choose the opposite side.
+        crate::sketch::capture_line_distance_sides(self.sketch_mut(r)?)?;
         let projections = self
             .sketch(r)?
             .projections

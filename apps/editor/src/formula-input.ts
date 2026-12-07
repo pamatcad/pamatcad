@@ -14,6 +14,7 @@ export class FormulaInput {
   private valid = false;
   private finishResize?: () => void;
   private errorMessage = "";
+  private showComputedWhenFocused = false;
 
   constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, private changed: () => void,
     private options: { sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
@@ -41,13 +42,14 @@ export class FormulaInput {
     field.addEventListener("focus", () => {
       this.finishResize?.();
       const selected = field.selectionStart === 0 && field.selectionEnd === field.value.length;
-      const text = this.source;
+      const text = this.showComputedWhenFocused && this.valid ? this.computedText : this.source;
       if (field.value !== text) field.value = text;
       this.displayed.set(field, field.value);
       if (selected) field.select();
       resizeFormulaField(field); resized();
     });
     field.addEventListener("input", () => {
+      this.showComputedWhenFocused = false;
       this.version++;
       this.formula = field.value;
       this.displayed.set(field, field.value);
@@ -85,8 +87,12 @@ export class FormulaInput {
       ? `${this.formula}${this.dimension === "length" ? " mm" : this.dimension === "angle" ? " deg" : ""}` : this.formula;
   }
 
+  private get computedText() {
+    return `${formatDimension(this.value / unitScale[this.unit])}${this.unit === "scalar" ? "" : " " + this.unit}`;
+  }
+
   private sync() {
-    const text = this.valid ? `${formatDimension(this.value / unitScale[this.unit])}${this.unit === "scalar" ? "" : " " + this.unit}` : this.source;
+    const text = this.valid ? this.computedText : this.source;
     for (const [field, resized] of this.fields) {
       if (document.activeElement !== field && field.value !== text) field.value = text;
       this.displayed.set(field, field.value);
@@ -94,13 +100,16 @@ export class FormulaInput {
     }
   }
 
-  load(formula: Formula<FormulaUnit>, value?: number) {
+  load(formula: Formula<FormulaUnit>, value?: number, showComputedWhenFocused = false) {
     this.version++;
     this.formula = formula;
+    this.showComputedWhenFocused = showComputedWhenFocused;
     const computed = value ?? (typeof formula === "object" ? formula.computed.value * unitScale[formula.computed.unit] : typeof formula === "number" ? formula : undefined);
     this.valid = computed !== undefined;
     if (computed !== undefined) this.value = computed;
-    for (const field of this.fields.keys()) if (document.activeElement === field) field.value = this.source;
+    for (const field of this.fields.keys()) if (document.activeElement === field) {
+      field.value = showComputedWhenFocused && this.valid ? this.computedText : this.source;
+    }
     this.setError(""); this.sync();
   }
 

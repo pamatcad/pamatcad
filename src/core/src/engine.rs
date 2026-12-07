@@ -443,6 +443,7 @@ impl Engine {
             Request::RegionOnly(input) => Ok(Response::RegionOnly(
                 self.sketch(&input.sketch)?.only_region()?,
             )),
+            Request::SolidPattern(input) => self.execute_modeling(session,input).map(Response::SolidPattern),
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),

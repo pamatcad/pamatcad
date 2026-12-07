@@ -99,7 +99,8 @@ impl ModelingCommand for Sweep {
         let body_shapes=bodies.iter().map(|b|&b.shape).collect::<Vec<_>>();
         let mut partition=if bodies.is_empty(){None}else{Some(CellPartition::new(&body_shapes,&shapes,mode)?)};
         let resolved=if mode==ExtrudeMode::Auto {partition.as_ref().map_or(ExtrudeMode::NewBody,|p|p.mode)}else{mode};
-        let mut changes=ProposedChanges {created:vec![],updated:vec![],removed:vec![],operation:Operation::Sweep {
+        let mut changes=ProposedChanges {
+            pattern_tools: shapes.clone(),created:vec![],updated:vec![],removed:vec![],operation:Operation::Sweep {
             inputs:SweepInputs{profile:self.profile,path:self.path,targets:self.targets},parameters:self.parameters,
             resolved_mode:(mode==ExtrudeMode::Auto).then_some(resolved)}};
         if resolved==ExtrudeMode::NewBody {

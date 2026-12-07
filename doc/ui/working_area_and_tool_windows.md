@@ -54,8 +54,18 @@ Tool windows move by their header and resize from any edge or corner, within the
 
 The header collapse button uses the Navigator's icon and leaves only the header visible. Expanding restores the previous size. Each document retains its position, size, collapse state and draft inputs for the current session. Help → Reset UI clears these layout overrides for all open documents, restoring the default position, tool width (280 px for Sketch, 320 px for Extrude), automatic height and expanded state without changing draft inputs.
 
+Use the Sketch panel as the layout reference for solid, construction and sketch tool settings:
+
+- Group related settings under bold 12 px captions such as **Profiles**, **Side 1**, or **Direction 2**. Use light 1 px dividers (`--border`), 12 px section padding and 6 px between field rows. Put dependent fields directly below the option that reveals them. Show positive and negative side captions only when both sides are editable.
+- Align 12 px labels on the left and controls on the right, with a 90 px label column and an 8 px gap. Use `--foreground-muted` (`#65727B`) for labels and captions and `--foreground` (`#39434B`) for values. Let the control column shrink at 280 px. Wrap long labels as needed and keep the picker and its clear button on the same row.
+- Start standard fields, picker buttons and short option groups at 32 px high. Let formula fields grow for multiline values. Use `--field-background` and `--field-border` for standard controls. Use `--active-background` (`#E7F1F8`), `--accent-border` (`#6588A3`) and `--on-accent` (`#294F6D`) for active options and populated pickers. Use separate buttons for short sets of choices, with selected state conveyed through `aria-pressed`. Put longer lists in a dropdown.
+- Keep the picker icon at the left, its clear action at the right, and any Reverse toggle beside the picker. Use the existing 16 px icon artwork inside a 32 px button. Keep Sketch Line type, Snap, Highlight and Display in their existing icon groups.
+- In Sketch Text, use a 46 px label column for Font, Style and Size. Keep Import beside the font selector and Bold and Italic beside the style selector. Right-align the Size field and its value, with a field width of up to 112 px. Horizontal and Vertical use the same label color with the existing alignment controls.
+- Keep Cancel on the left and the primary action on the right in the fixed footer. Use the shared tool action colors and a 35 px minimum action height. Keep validation messages with the relevant field or directly above the footer.
+
 ## Test cases
 
 - Move and resize Sketch and Extrude using the header, edges, corners and keyboard; keep windows within a resized viewport, with scrollable fields and visible actions. Release outside the window and cancel pointer gestures without leaving dragging active.
 - Collapse to the header, move while collapsed, expand, and switch documents; retain each document's layout and draft inputs, including sketch text and extrusion formulas.
 - Reset UI with active and inactive drafts, including a collapsed window; restore default layouts in every document and retain inputs, geometry and timeline. Reopening a tool in the same document retains its layout until reset.
+- At 280 px and the default width, check the most populated Extrude, Revolve, Sweep, Fillet and Construction states, all three Sketch patterns, and Sketch Text. Check that long selection names, wrapped labels and multiline formulas remain readable. Verify keyboard access, Reverse and Clear, conditional fields, and the saved values when reopening a feature for editing.

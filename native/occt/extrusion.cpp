@@ -877,12 +877,65 @@ TopoDS_Shape boolean_result(Operation& operation) {
 double object_length(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
                      const gp_Pnt& start, const gp_Dir& dir, const PamatExtrudeSide& side) {
     if (!side.target) return std::abs(side.length);
-    const auto& body = side.target->value;
+    const bool target_is_face = side.target_face != std::numeric_limits<size_t>::max();
+    TopoDS_Shape body = side.target->value;
+    if (target_is_face) {
+        const auto& slot = side.target->named_faces.at(side.target_face);
+        if (slot.Extent() != 1) throw std::invalid_argument("The limiting face is missing or ambiguous");
+        body = slot.FindKey(1);
+    }
     auto [lo, hi] = axial_bounds(body, start, dir);
     const double tol = Precision::Confusion();
-    if (hi <= tol) throw std::invalid_argument("Limiting body is behind the extrusion");
+    if (hi <= tol) throw std::invalid_argument("Limiting object is behind the extrusion");
     if (side.extent == 1) return std::max(0., lo);
     if (side.extent == 4) return hi;
+
+    if (target_is_face) {
+        if (side.extent == 2) {
+            const auto envelope = side_prism(face, edges, dir, hi + 10 * tol, side.taper, start);
+            NCollection_List<TopoDS_Shape> swept, target;
+            swept.Append(envelope.value);
+            target.Append(body);
+            BRepAlgoAPI_Common common;
+            common.SetArguments(swept);
+            common.SetTools(target);
+            const auto inside = boolean_result(common);
+            double first = TopExp_Explorer(inside, TopAbs_VERTEX).More()
+                ? axial_bounds(inside, start, dir).first
+                : std::numeric_limits<double>::infinity();
+            BRepAlgoAPI_Section section(envelope.value, body, false);
+            const auto contact = boolean_result(section);
+            if (TopExp_Explorer(contact, TopAbs_VERTEX).More())
+                first = std::min(first, axial_bounds(contact, start, dir).first);
+            if (std::isfinite(first)) return std::max(0., first);
+            if (hi - lo <= tol) {
+                const auto probe = side_prism(face, edges, dir, hi, side.taper, start);
+                NCollection_List<TopoDS_Shape> caps, tools;
+                for (const auto& cap : probe.named_faces.front()) caps.Append(cap);
+                if (!caps.IsEmpty()) {
+                    tools.Append(body);
+                    BRepAlgoAPI_Common common;
+                    common.SetArguments(caps);
+                    common.SetTools(tools);
+                    if (TopExp_Explorer(boolean_result(common), TopAbs_FACE).More()) return hi;
+                }
+            }
+            throw std::invalid_argument("The extrusion does not touch the limiting face");
+        }
+        if (hi - lo <= tol) {
+            const auto probe = side_prism(face, edges, dir, hi, side.taper, start);
+            NCollection_List<TopoDS_Shape> caps, tools;
+            for (const auto& cap : probe.named_faces.front()) caps.Append(cap);
+            if (!caps.IsEmpty()) {
+                tools.Append(body);
+                BRepAlgoAPI_Cut remainder;
+                remainder.SetArguments(caps);
+                remainder.SetTools(tools);
+                if (!TopExp_Explorer(boolean_result(remainder), TopAbs_FACE).More()) return hi;
+            }
+        }
+        throw std::invalid_argument("The entire extrusion cap cannot fit on the limiting face");
+    }
 
     // Clip the full extrusion to the selected body. Its first occupied station is touch.
     // For containment, project all solid parts of the complementary material onto the
@@ -1045,121 +1098,151 @@ extern "C" int pamat_extrude_face(const PamatShape* body, size_t face_id, const 
     }, error, error_size);
 }
 
-extern "C" int pamat_extrude_profiles(const PamatShape* const* profiles, size_t count, const PamatExtrusion* options,
-                                      void (*sink)(void*, PamatShape*, const size_t*, const size_t*, size_t),
-                                      void* context, char* error, size_t error_size) {
-    return checked([&] {
-        if (!profiles || !count || !options || !sink) throw std::invalid_argument("Select at least one extrusion profile");
-        std::vector<TopoDS_Face> inputs;
-        std::vector<TopTools_IndexedMapOfShape> source_edges(count);
-        for (size_t i = 0; i < count; ++i) {
-            if (!profiles[i] || profiles[i]->value.ShapeType() != TopAbs_FACE)
-                throw std::invalid_argument("Extrusion profile must be a planar region");
-            inputs.push_back(TopoDS::Face(profiles[i]->value));
-            TopExp::MapShapes(inputs.back(), TopAbs_EDGE, source_edges[i]);
-        }
-        if (count == 1) {
-            std::vector<TopoDS_Edge> edges;
-            for (const auto& edge : source_edges[0]) edges.push_back(TopoDS::Edge(edge));
-            PamatShape* raw = nullptr;
-            extrude_face(inputs[0], edges, *options, &raw);
-            const size_t index = 0, slots = raw->named_faces.size();
-            sink(context, raw, &index, &slots, 1);
-            return;
-        }
-        NCollection_List<TopoDS_Shape> arguments, tools;
-        arguments.Append(inputs[0]);
-        for (size_t i = 1; i < count; ++i) tools.Append(inputs[i]);
-        BRepAlgoAPI_Fuse fuse;
-        fuse.SetArguments(arguments); fuse.SetTools(tools); fuse.SetNonDestructive(true); fuse.Build();
-        if (!fuse.IsDone() || fuse.HasErrors()) throw std::invalid_argument("Could not unite extrusion profiles");
-        // Remove shared region edges before drafting. Merge exact collinear and
-        // circular boundary fragments, retaining their original source history.
-        ShapeUpgrade_UnifySameDomain unify(fuse.Shape(), true, true, false);
-        unify.SetSafeInputMode(true); unify.AllowInternalEdges(false); unify.Build();
-        TopTools_IndexedMapOfShape union_faces, union_edges;
-        TopExp::MapShapes(unify.Shape(), TopAbs_FACE, union_faces);
-        TopExp::MapShapes(unify.Shape(), TopAbs_EDGE, union_edges);
-        auto descendants = [&](const TopoDS_Shape& source, const TopTools_IndexedMapOfShape& boundary) {
-            TopTools_IndexedMapOfShape found;
-            auto keep = [&](const TopoDS_Shape& candidate) {
-                const int index = boundary.FindIndex(candidate);
-                if (index) found.Add(boundary.FindKey(index));
-            };
-            auto follow = [&](const TopoDS_Shape& candidate) {
-                keep(candidate);
-                for (const auto& modified : unify.History()->Modified(candidate)) keep(modified);
-            };
-            follow(source);
-            for (const auto& modified : fuse.Modified(source)) follow(modified);
-            return found;
+using ProfileSink = void (*)(void*, PamatShape*, const size_t*, const size_t*, size_t);
+
+template<typename Build>
+static void build_united_profiles(const PamatShape* const* profiles, size_t count,
+                                  bool two_sides, bool shared_start, Build build, ProfileSink sink, void* context) {
+    if (!profiles || !count || !sink) throw std::invalid_argument("Select at least one profile");
+    std::vector<TopoDS_Face> inputs;
+    std::vector<TopTools_IndexedMapOfShape> source_edges(count);
+    for (size_t i = 0; i < count; ++i) {
+        if (!profiles[i] || profiles[i]->value.ShapeType() != TopAbs_FACE)
+            throw std::invalid_argument("Profile must be a planar region");
+        inputs.push_back(TopoDS::Face(profiles[i]->value));
+        TopExp::MapShapes(inputs.back(), TopAbs_EDGE, source_edges[i]);
+    }
+    if (count == 1) {
+        std::vector<TopoDS_Edge> edges;
+        for (const auto& edge : source_edges[0]) edges.push_back(TopoDS::Edge(edge));
+        PamatShape* raw = build(inputs[0], edges);
+        const size_t index = 0, slots = raw->named_faces.size();
+        sink(context, raw, &index, &slots, 1);
+        return;
+    }
+    NCollection_List<TopoDS_Shape> arguments, tools;
+    arguments.Append(inputs[0]);
+    for (size_t i = 1; i < count; ++i) tools.Append(inputs[i]);
+    BRepAlgoAPI_Fuse fuse;
+    fuse.SetArguments(arguments); fuse.SetTools(tools); fuse.SetNonDestructive(true); fuse.Build();
+    if (!fuse.IsDone() || fuse.HasErrors()) throw std::invalid_argument("Could not unite profiles");
+    // Remove shared region edges before building the solid. Merge exact collinear and
+    // circular boundary fragments, retaining their original source history.
+    ShapeUpgrade_UnifySameDomain unify(fuse.Shape(), true, true, false);
+    unify.SetSafeInputMode(true); unify.AllowInternalEdges(false); unify.Build();
+    TopTools_IndexedMapOfShape union_faces, union_edges;
+    TopExp::MapShapes(unify.Shape(), TopAbs_FACE, union_faces);
+    TopExp::MapShapes(unify.Shape(), TopAbs_EDGE, union_edges);
+    auto descendants = [&](const TopoDS_Shape& source, const TopTools_IndexedMapOfShape& boundary) {
+        TopTools_IndexedMapOfShape found;
+        auto keep = [&](const TopoDS_Shape& candidate) {
+            const int index = boundary.FindIndex(candidate);
+            if (index) found.Add(boundary.FindKey(index));
         };
-        std::vector<std::vector<size_t>> members(union_faces.Extent());
-        for (size_t i = 0; i < count; ++i) {
-            const auto faces = descendants(inputs[i], union_faces);
-            if (faces.IsEmpty()) throw std::invalid_argument("United profile lost a selected region");
-            for (const auto& face : faces) members[union_faces.FindIndex(face) - 1].push_back(i);
-        }
-        // Preserve selection order for disconnected profiles; geometry order is
-        // not an identity and is not used to assign their originating regions.
-        std::vector<std::pair<size_t, size_t>> order;
-        for (size_t i = 0; i < members.size(); ++i) {
-            if (members[i].empty()) throw std::invalid_argument("United profile lost region history");
-            order.emplace_back(members[i].front(), i);
-        }
-        std::sort(order.begin(), order.end());
-        for (const auto& [first, index] : order) {
-            const auto face = TopoDS::Face(union_faces.FindKey(index + 1));
-            if (!BRepCheck_Analyzer(face).IsValid()) throw std::invalid_argument("United extrusion profile is invalid");
-            TopTools_IndexedMapOfShape boundary;
-            TopExp::MapShapes(face, TopAbs_EDGE, boundary);
-            std::vector<TopoDS_Edge> edges;
-            for (const auto& edge : boundary) edges.push_back(TopoDS::Edge(edge));
-            PamatShape* raw = nullptr;
-            extrude_face(face, edges, *options, &raw);
-            std::unique_ptr<PamatShape> result(raw);
-            std::vector<TopTools_IndexedMapOfShape> slots;
-            std::vector<std::vector<size_t>> aliases(result->named_faces.size());
-            std::vector<size_t> lengths;
-            for (const size_t profile : members[index]) {
-                const size_t start = slots.size();
-                auto append = [&](size_t old) {
-                    aliases[old].push_back(slots.size());
-                    slots.push_back(result->named_faces[old]);
-                };
-                append(0); append(1);
-                for (int side = 0; side < (options->two_sides ? 2 : 1); ++side) {
-                    for (const auto& source : source_edges[profile]) {
-                        const size_t slot = slots.size();
-                        slots.emplace_back();
-                        for (const auto& edge : descendants(source, union_edges)) {
-                            const int part = boundary.FindIndex(edge);
-                            if (!part) continue;
-                            const size_t old = 2 + side*edges.size() + part - 1;
-                            aliases[old].push_back(slot);
-                            for (const auto& f : result->named_faces[old]) slots.back().Add(f);
-                        }
+        auto follow = [&](const TopoDS_Shape& candidate) {
+            keep(candidate);
+            for (const auto& modified : unify.History()->Modified(candidate)) keep(modified);
+        };
+        follow(source);
+        for (const auto& modified : fuse.Modified(source)) follow(modified);
+        return found;
+    };
+    std::vector<std::vector<size_t>> members(union_faces.Extent());
+    for (size_t i = 0; i < count; ++i) {
+        const auto faces = descendants(inputs[i], union_faces);
+        if (faces.IsEmpty()) throw std::invalid_argument("United profile lost a selected region");
+        for (const auto& face : faces) members[union_faces.FindIndex(face) - 1].push_back(i);
+    }
+    // Preserve selection order for disconnected profiles; geometry order is
+    // not an identity and is not used to assign their originating regions.
+    std::vector<std::pair<size_t, size_t>> order;
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (members[i].empty()) throw std::invalid_argument("United profile lost region history");
+        order.emplace_back(members[i].front(), i);
+    }
+    std::sort(order.begin(), order.end());
+    for (const auto& [first, index] : order) {
+        const auto face = TopoDS::Face(union_faces.FindKey(index + 1));
+        if (!BRepCheck_Analyzer(face).IsValid()) throw std::invalid_argument("United profile is invalid");
+        TopTools_IndexedMapOfShape boundary;
+        TopExp::MapShapes(face, TopAbs_EDGE, boundary);
+        std::vector<TopoDS_Edge> edges;
+        for (const auto& edge : boundary) edges.push_back(TopoDS::Edge(edge));
+        std::unique_ptr<PamatShape> result(build(face, edges));
+        std::vector<TopTools_IndexedMapOfShape> slots;
+        std::vector<std::vector<size_t>> aliases(result->named_faces.size());
+        std::vector<size_t> lengths;
+        for (const size_t profile : members[index]) {
+            const size_t start = slots.size();
+            auto append = [&](size_t old) {
+                aliases[old].push_back(slots.size());
+                slots.push_back(result->named_faces[old]);
+            };
+            append(0); append(1);
+            for (int side = 0; side < (two_sides ? 2 : 1); ++side) {
+                for (const auto& source : source_edges[profile]) {
+                    const size_t slot = slots.size();
+                    slots.emplace_back();
+                    for (const auto& edge : descendants(source, union_edges)) {
+                        const int part = boundary.FindIndex(edge);
+                        if (!part) continue;
+                        const size_t old = 2 + side*edges.size() + part - 1;
+                        aliases[old].push_back(slot);
+                        for (const auto& f : result->named_faces[old]) slots.back().Add(f);
                     }
                 }
-                if (options->two_sides) append(2 + 2*edges.size());
-                lengths.push_back(slots.size() - start);
             }
-            std::map<size_t, std::pair<size_t, std::string>> parts;
-            for (const auto& [slot, origin] : result->generated_parts) {
-                for (const size_t parent : aliases[origin.first]) {
-                    parts.emplace(slots.size(), std::make_pair(parent, origin.second));
-                    slots.push_back(result->named_faces[slot]);
-                }
-            }
-            TopTools_IndexedMapOfShape named;
-            for (const auto& slot : slots) for (const auto& f : slot) named.Add(f);
-            if (named.Extent() != result->faces.Extent()) throw std::invalid_argument("United extrusion lost source-face history");
-            result->named_faces = std::move(slots);
-            result->generated_parts = std::move(parts);
-            result->faces.Clear(); result->selectable_slots.clear();
-            result->index_faces();
-            sink(context, result.release(), members[index].data(), lengths.data(), lengths.size());
+            if (shared_start) append(2 + 2*edges.size());
+            lengths.push_back(slots.size() - start);
         }
+        std::map<size_t, std::pair<size_t, std::string>> parts;
+        for (const auto& [slot, origin] : result->generated_parts) {
+            for (const size_t parent : aliases[origin.first]) {
+                parts.emplace(slots.size(), std::make_pair(parent, origin.second));
+                slots.push_back(result->named_faces[slot]);
+            }
+        }
+        TopTools_IndexedMapOfShape named;
+        for (const auto& slot : slots) for (const auto& f : slot) named.Add(f);
+        if (named.Extent() != result->faces.Extent()) throw std::invalid_argument("United profiles lost source-face history");
+        result->named_faces = std::move(slots);
+        result->generated_parts = std::move(parts);
+        result->faces.Clear(); result->selectable_slots.clear();
+        result->index_faces();
+        sink(context, result.release(), members[index].data(), lengths.data(), lengths.size());
+    }
+}
+
+extern "C" int pamat_extrude_profiles(const PamatShape* const* profiles, size_t count, const PamatExtrusion* options,
+                                      ProfileSink sink, void* context, char* error, size_t error_size) {
+    return checked([&] {
+        if (!options) throw std::invalid_argument("Extrusion needs extent options");
+        build_united_profiles(profiles, count, options->two_sides, options->two_sides,
+            [&](const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges) {
+                PamatShape* result = nullptr;
+                extrude_face(face, edges, *options, &result);
+                return result;
+            }, sink, context);
+    }, error, error_size);
+}
+
+extern "C" int pamat_revolve(const PamatShape*, const double*, const double*, double, double, int, PamatShape**, char*, size_t);
+
+extern "C" int pamat_revolve_profiles(const PamatShape* const* profiles, size_t count,
+                                       const double* origin, const double* axis, double first, double second, int two_sides,
+                                       ProfileSink sink, void* context, char* error, size_t error_size) {
+    return checked([&] {
+        build_united_profiles(profiles, count, two_sides, false,
+            [&](const TopoDS_Face& face, const std::vector<TopoDS_Edge>&) {
+                PamatShape profile;
+                profile.value = face;
+                PamatShape* result = nullptr;
+                char detail[1024] = {};
+                const int code = pamat_revolve(&profile, origin, axis, first, second, two_sides, &result, detail, sizeof(detail));
+                if (code == 2) throw std::invalid_argument(detail);
+                if (code || !result) throw std::runtime_error(detail[0] ? detail : "Revolve returned no solid");
+                return result;
+            }, sink, context);
     }, error, error_size);
 }
 

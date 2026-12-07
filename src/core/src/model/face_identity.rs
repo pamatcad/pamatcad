@@ -30,6 +30,7 @@ pub(crate) enum GeneratedFaceRole {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
+    Pattern { feature: String, origin: String },
     Fillet { feature: String, corner: bool, supports: Vec<String> },
     Generated {
         feature: String,
@@ -50,7 +51,7 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Fillet { feature, .. }
+            Self::Pattern { feature, .. } | Self::Fillet { feature, .. }
             | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
@@ -120,7 +121,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. })
+                    Some(FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. })
                 )
             })
             .collect()
@@ -227,6 +228,12 @@ impl FaceTopology {
         for body in bodies {
             let parts = body.shape.face_parts();
             for (index, slots) in &body.shape.profile_slots {
+                if let Operation::Pattern { face_origins, .. } = &feature.operation {
+                    let origin=face_origins.get(*index).ok_or_else(||invalid("Missing pattern face origin"))?;
+                    let locations=body.shape.face_ids(Some(slots.clone()))?.into_iter().map(|s|(body.reference.id.clone(),s)).collect();
+                    next.insert(FaceDefinition::Pattern { feature: feature.id.clone(), origin: origin.clone() },locations)?;
+                    continue;
+                }
                 let profile = profiles
                     .get(*index)
                     .ok_or_else(|| invalid("Missing face profile"))?;
@@ -455,7 +462,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Construction {..} | Operation::Fillet {..} => (vec![], false),
+            Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

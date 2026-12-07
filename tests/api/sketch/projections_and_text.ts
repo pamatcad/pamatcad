@@ -3,9 +3,103 @@ import { test } from "node:test";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { near, rectangle } from "../../support/extrude.js";
+
+test("sketch axis projection produces linked construction geometry", async t => {
+  const { scene } = await startCore(t, "project-axes");
+  const source = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const p = await source.primitives.add("point", { position: [1, 2] });
+  const q = await source.primitives.add("point", { position: [11, 2] });
+  await source.complete();
+  const axis = await scene.construction.create({ type: "twoPointAxis",
+    points: [{ type: "sketch", point: p.points[0]! }, { type: "sketch", point: q.points[0]! }] });
+  assert.ok("id" in axis);
+  const target = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const line = await target.projections.add({ type: "axis", reference: { sceneId: scene.id, id: axis.id } });
+  const point = await target.projections.add({ type: "axis", reference: scene.construction.builtin.axes.z });
+  const state = await target.state();
+  const outlines = state.entities.filter(e => [...line.entities, ...point.entities].some(ref => ref.id === e.reference.id));
+  assert.equal(outlines.length, 4);
+  assert.ok(outlines.every(e => e.construction && e.projected));
+  assert.equal(outlines.filter(e => e.geometry.type === "line").length, 1);
+  assert.equal(point.entities.length, 1);
+  await target.complete();
+  assert.ok((await scene.dependencies()).edges.some(edge => edge.source === axis.id && edge.target === target.id && edge.role === "projection"));
+  const { branch } = await scene.timeline.status();
+  assert.equal((await scene.timeline.replay({ branch, after: null })).success, true);
+  assert.deepEqual((await target.state()).projections.map(p => p.entities), [line.entities, point.entities]);
+});
+
+test("driving line-pair distances keep their side when a projection moves, including legacy archives", async t => {
+  const {core,scene}=await startCore(t,"Line distance side");
+  const position=await scene.parameters.add({name:"guide_x",unit:"mm",formula:10});
+  const source=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const line=await source.primitives.add("line",{from:[10,0],to:[10,20],orientation:"vertical"});
+  const origin=(await source.state()).entities.find(e=>e.reference.id==="origin")!.reference;
+  await source.dimensions.add("horizontalDistance",{points:[origin,line.points[0]!],value:"guide_x",mode:"driving"});
+  await source.complete();
+
+  const target=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const projection=await target.projections.add({type:"sketchCurve",reference:line.curves[0]!});
+  const guide=(await target.state()).entities.find(e=>e.geometry.type==="line"&&projection.entities.some(r=>r.id===e.reference.id))!;
+  const right=await target.primitives.add("line",{from:[14,1],to:[14,18]});
+  const left=await target.primitives.add("line",{from:[6,2],to:[6,19]});
+  const rightDistance=await target.dimensions.add("distance",{curves:[guide.reference,right.curves[0]!],value:4,mode:"driving"});
+  const leftDistance=await target.dimensions.add("distance",{curves:[guide.reference,left.curves[0]!],value:4,mode:"driving",lineDistanceSide:"negative"});
+  assert.equal(rightDistance.parameters.lineDistanceSide,"positive");
+  assert.equal(leftDistance.parameters.lineDistanceSide,"negative");
+  await target.complete();
+
+  const archive=(await scene.save()).file.base64;
+  const legacy=unzipSync(Buffer.from(archive,"base64"));
+  const definitions=JSON.parse(strFromU8(legacy["sketches.json"]!));
+  for(const dimension of Object.values<{parameters:{lineDistanceSide?:string}}>(definitions[target.id].dimensions)){
+    delete dimension.parameters.lineDistanceSide;
+  }
+  legacy["sketches.json"]=strToU8(JSON.stringify(definitions));
+  delete legacy["scene.json"];
+  const document=JSON.parse(strFromU8(legacy["document.json"]!));
+  document.parameters[position.id].formula.expression="30";
+  legacy["document.json"]=strToU8(JSON.stringify(document));
+  const opened=await core.scene.open(Buffer.from(zipSync(legacy)).toString("base64"));
+  await scene.parameters.update(position.id,{formula:30});
+  const reopened=await core.scene.open((await scene.save()).file.base64);
+  for(const model of [scene,opened.scene,reopened.scene]){
+    const state=await(await model.sketches.get(target.id)).state();
+    const x=(id:string)=>{
+      const point=state.entities.find(e=>e.reference.id===id)?.geometry;
+      assert.equal(point?.type,"point");
+      return point.position[0];
+    };
+    near(x(right.points[0]!.id),34);
+    near(x(left.points[0]!.id),26);
+    near(state.dimensions.find(d=>d.id===rightDistance.id)!.computed.value,4);
+    near(state.dimensions.find(d=>d.id===leftDistance.id)!.computed.value,4);
+    assert.equal((await model.timeline.status()).branches[0]!.diagnostics.length,0);
+  }
+});
+
+test("a line can be oriented at creation and multiple lines can be aligned together", async t => {
+  const { scene } = await startCore(t, "align-lines");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const guides = await sketch.primitives.add("line", { from: [0, 0], to: [1, 5], orientation: "vertical" });
+  const a = await sketch.primitives.add("line", { from: [2, 2], to: [7, 3] });
+  const b = await sketch.primitives.add("line", { from: [8, 8], to: [13, 9] });
+  const horizontal = await sketch.constraints.add("horizontal", { curves: [...a.curves, ...b.curves] });
+  const state = await sketch.state();
+  const position = (id: string) => {
+    const point = state.entities.find(e => e.reference.id === id)?.geometry;
+    assert.ok(point?.type === "point");
+    return point.position;
+  };
+  near(position(guides.points[0]!.id)[0], position(guides.points[1]!.id)[0]);
+  for (const line of [a, b]) near(position(line.points[0]!.id)[1], position(line.points[1]!.id)[1]);
+  assert.equal(horizontal.parameters.curves?.length, 2);
+  assert.ok(state.constraints.some(c => c.kind === "vertical" && c.id === guides.constraints[0]));
+});
 
 test("sketch curve projections follow source edits, preserve references and replay saved solids", async t => {
   const {core,scene}=await startCore(t,"project-sketch-curves");
@@ -343,7 +437,9 @@ test("lost named support rejects replay and preserves the last committed geometr
   await cutter.edit();
   await cutter.transform({ entities: cutRectangle.curves, translation: [-5, 0] });
   await cutter.complete();
-  await assert.rejects(scene.timeline.seek(before.length), /face.*(exist|unavailable)/i);
+  const failed = await scene.timeline.seek(before.length);
+  assert.equal(failed.cursor, before.length);
+  assert.ok(failed.branches.find(b => b.id === failed.branch)!.diagnostics.some(d => d.feature === sketch.id && d.kind === "failed"));
   assert.equal((await cutter.state()).sketch.completed,true);
   await cutter.edit();
   await cutter.transform({entities:cutRectangle.curves,translation:[5,0]});

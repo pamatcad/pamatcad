@@ -256,7 +256,7 @@ function cubeFace(label: string, theme: ThemeDefinition, material = new T.MeshLa
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillText(label, 64, 64);
-  material.color.set(theme.colors.construction);
+  material.color.set(theme.colors.gizmoFace);
   material.map ??= new T.CanvasTexture(canvas);
   material.map.colorSpace = T.SRGBColorSpace;
   material.map.needsUpdate = true;
@@ -592,6 +592,10 @@ export class Viewport {
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.sketch)), false)[0] : undefined;
     const nearest = hits[0];
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
+    const axisHits = ["all", "axis"].includes(this.filter)
+      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
+    const axis = axisHits.find(hit => hit.object.userData.overlay) ?? axisHits[0];
+    if (axis && this.filter === "axis") return {kind: "axis", ref: axis.object.userData.axis};
     if (["all","axis","curves","circle","points"].includes(this.filter)) {
       const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
       if (curve && (!hit || curve.distance < hit.distance - tolerance ||
@@ -604,10 +608,7 @@ export class Viewport {
       (["profiles", "regions"].includes(this.filter) && sketch.distance <= hit.distance + 1e-6))) {
       return { kind: "region", ref: sketch.object.userData.region };
     }
-    const axisHits = ["all", "axis"].includes(this.filter)
-      ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
-    const axis=axisHits.find(hit=>hit.object.userData.overlay)??axisHits[0];
-    if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance || this.filter === "axis" && axis.distance <= hit.distance + tolerance)
+    if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance)
       && (!sketch || axis.distance < sketch.distance - tolerance))) return {kind: "axis", ref: axis.object.userData.axis};
     if (hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay) {
       return { kind: "edge", ref: hit.object.userData.edge };
@@ -706,7 +707,7 @@ export class Viewport {
     this.hemisphere.groundColor.set(theme.colors.groundLight);
     for (const light of [this.light, this.cubeLight, this.ambient]) light.color.set(theme.colors.light);
     styleAxes(this.triad, theme);
-    this.cubeEdges.material.color.set(theme.colors.constructionEdge);
+    this.cubeEdges.material.color.set(theme.colors.gizmoEdge);
     ["RIGHT", "LEFT", "TOP", "BOTTOM", "FRONT", "BACK"].forEach((label, i) => {
       cubeFace(label, theme, this.cube.material[i]);
     });
@@ -1031,7 +1032,9 @@ export class Viewport {
       line.add(label);
       line.userData.axis = axis.reference;
       line.userData.overlay=overlay;
-      line.userData.color = Math.abs(direction.x) === 1 ? "axisX" : Math.abs(direction.y) === 1 ? "axisY" : Math.abs(direction.z) === 1 ? "axisZ" : "constructionEdge";
+      line.userData.color = axis.reference.id === `${axis.reference.sceneId}:origin:x` ? "axisX"
+        : axis.reference.id === `${axis.reference.sceneId}:origin:y` ? "axisY"
+        : axis.reference.id === `${axis.reference.sceneId}:origin:z` ? "axisZ" : "constructionEdge";
       line.visible = this.referenceVisible(axis.reference.id);
       this.axes.add(line);
     }

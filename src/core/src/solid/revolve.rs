@@ -173,7 +173,8 @@ impl ModelingCommand for Revolve {
             n[2] * d[0] - n[0] * d[2],
             n[0] * d[1] - n[1] * d[0],
         ];
-        for profile in &profiles {
+        let mut sides = [Vec::new(), Vec::new()];
+        for (index, profile) in profiles.iter().enumerate() {
             let [lo, hi] = profile.axial_bounds(
                 None,
                 Frame {
@@ -187,6 +188,9 @@ impl ModelingCommand for Revolve {
                     "Revolve profile crosses the axis; touching the axis is allowed",
                 ));
             }
+            // Regions on opposite sides can sweep into each other. Keep those
+            // planar groups separate so the usual overlap check still applies.
+            sides[usize::from(lo >= -1e-7)].push((index, *profile));
         }
         let (first, second, double) = match &mut self.parameters.extent {
             RevolveExtent::FullCircle => (360., 0., false),
@@ -281,10 +285,15 @@ impl ModelingCommand for Revolve {
                 "Total revolve sweep must be greater than zero and at most 360 degrees",
             ));
         }
-        let mut shapes = profiles
-            .iter()
-            .map(|p| p.revolve(&axis, first, second, double))
-            .collect::<Result<Vec<Shape>>>()?;
+        let mut shapes = Vec::new();
+        for side in sides.iter().filter(|side| !side.is_empty()) {
+            let profiles: Vec<_> = side.iter().map(|(_, profile)| *profile).collect();
+            for mut shape in Shape::revolve_profiles(&profiles, &axis, first, second, double)? {
+                for (index, _) in &mut shape.profile_slots { *index = side[*index].0; }
+                shapes.push(shape);
+            }
+        }
+        shapes.sort_by_key(|shape| shape.profile_slots.iter().map(|(index, _)| *index).min());
         for i in 0..shapes.len() {
             for j in 0..i {
                 shapes[i].reject_revolve_overlap(&shapes[j])?;
@@ -311,6 +320,7 @@ impl ModelingCommand for Revolve {
             mode
         };
         let mut changes = ProposedChanges {
+            pattern_tools: shapes.clone(),
             created: vec![],
             updated: vec![],
             removed: vec![],
@@ -328,9 +338,6 @@ impl ModelingCommand for Revolve {
         };
         if resolved == ExtrudeMode::NewBody {
             drop(partition);
-            for (i, s) in shapes.iter_mut().enumerate() {
-                s.record_profile(i);
-            }
             changes.created = shapes;
         } else {
             let partition = partition

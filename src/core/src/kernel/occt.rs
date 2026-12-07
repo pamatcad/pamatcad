@@ -29,6 +29,7 @@ struct CellGroup {
 #[derive(Clone, Copy)]
 pub(crate) struct PrismSide<'a> {
     target: *const c_void,
+    pub target_face: usize,
     length: f64,
     taper: f64,
     extent: i32,
@@ -38,6 +39,7 @@ impl<'a> PrismSide<'a> {
     pub fn new(target: Option<&'a Shape>, length: f64, taper: f64, extent: i32) -> Self {
         Self {
             target: target.map_or(std::ptr::null(), |s| s.raw.as_ptr()),
+            target_face: usize::MAX,
             length,
             taper: taper.to_radians(),
             extent,
@@ -291,10 +293,9 @@ impl Shape {
         })
     }
 
-    pub(crate) fn extrude_profiles(profiles: &[&Shape], options: &PrismOptions) -> Result<Vec<Self>> {
-        extern "C" fn receive(context: *mut c_void, raw: *mut c_void,
+    extern "C" fn receive_profile_shape(context: *mut c_void, raw: *mut c_void,
                               profiles: *const usize, lengths: *const usize, count: usize) {
-            let mut shape = Shape::from_raw(NonNull::new(raw).expect("extruded profile"));
+            let mut shape = Shape::from_raw(NonNull::new(raw).expect("profile solid"));
             let profiles = unsafe { std::slice::from_raw_parts(profiles, count) };
             let lengths = unsafe { std::slice::from_raw_parts(lengths, count) };
             let mut offset = 0;
@@ -303,12 +304,14 @@ impl Shape {
                 offset += length;
             }
             unsafe { (*context.cast::<Vec<Shape>>()).push(shape); }
-        }
+    }
+
+    pub(crate) fn extrude_profiles(profiles: &[&Shape], options: &PrismOptions) -> Result<Vec<Self>> {
         let handles: Vec<_> = profiles.iter().map(|p| p.raw.as_ptr().cast_const()).collect();
         let mut shapes = Vec::<Shape>::new();
         let mut error = [0; 1024];
         let status = unsafe {
-            pamat_extrude_profiles(handles.as_ptr(), handles.len(), options, receive,
+            pamat_extrude_profiles(handles.as_ptr(), handles.len(), options, Self::receive_profile_shape,
                 (&mut shapes as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
         };
         if status != 0 { return Err(extrusion_failure(status, &error)); }
@@ -703,6 +706,21 @@ pub(crate) struct CellPartition<'a> {
 
 impl<'a> CellPartition<'a> {
     pub fn new(targets: &[&'a Shape], tools: &'a [Shape], mode: ExtrudeMode) -> Result<Self> {
+        Self::build(targets, tools, match mode {
+            ExtrudeMode::NewBody => 0,
+            ExtrudeMode::Cut => 1,
+            ExtrudeMode::Join => 2,
+            ExtrudeMode::Intersect => 3,
+            ExtrudeMode::Auto => 4,
+        })
+    }
+
+    pub(crate) fn pattern_join(target: &'a Shape, copies: &'a [Shape]) -> Result<Self> {
+        const PAMAT_PATTERN_JOIN: i32 = 5;
+        Self::build(&[target], copies, PAMAT_PATTERN_JOIN)
+    }
+
+    fn build(targets: &[&'a Shape], tools: &'a [Shape], mode: i32) -> Result<Self> {
         let handles = |s: &Shape| s.raw.as_ptr().cast_const();
         let bodies: Vec<_> = targets.iter().map(|s| handles(s)).collect();
         let tools: Vec<_> = tools.iter().map(handles).collect();
@@ -716,13 +734,7 @@ impl<'a> CellPartition<'a> {
                 bodies.len(),
                 tools.as_ptr(),
                 tools.len(),
-                match mode {
-                    ExtrudeMode::NewBody => 0,
-                    ExtrudeMode::Cut => 1,
-                    ExtrudeMode::Join => 2,
-                    ExtrudeMode::Intersect => 3,
-                    ExtrudeMode::Auto => 4,
-                },
+                mode,
                 &mut raw,
                 &mut group_count,
                 &mut resolved_mode,
@@ -745,6 +757,13 @@ impl<'a> CellPartition<'a> {
             },
             inputs: std::marker::PhantomData,
         })
+    }
+
+    pub(crate) fn pattern_join_order(&self, first: &Shape, seed: &Shape) -> bool {
+        extern "C" {
+            fn pamat_pattern_join_order(partition: *const c_void, first: *const c_void, seed: *const c_void) -> i32;
+        }
+        unsafe { pamat_pattern_join_order(self.raw.as_ptr(), first.raw.as_ptr(), seed.raw.as_ptr()) != 0 }
     }
 
     pub fn members(&self, group: usize) -> (&[usize], &[usize]) {

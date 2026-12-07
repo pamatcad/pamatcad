@@ -21,7 +21,7 @@ pub(super) fn fingerprint(value: &Value) -> String {
                                 | "warning"
                                 | "frame"
                                 | "completed"
-                                | "resolvedMode" | "resolvedAngle" | "resolvedAxis" | "resolved" | "guide" | "chains"
+                                | "outputKeys" | "faceOrigins" | "resolvedMode" | "resolvedAngle" | "resolvedAxis" | "resolved" | "guide" | "chains"
                         )
                     })
                     .map(|(k, v)| (k.clone(), clean(v)))
@@ -164,7 +164,7 @@ impl Engine {
             let input_faces = history.and_then(|h| h.input_faces(entry.id()));
             match entry {
                 TimelineEntry::Sketch { id } => {
-                    let current = &scene.sketches[id];
+                    let Some(current) = scene.sketches.get(id) else { continue };
                     let sketch = current.saved.as_deref().unwrap_or(current);
                     let state = serde_json::to_value(sketch.state()).unwrap();
                     graph.nodes.push(DependencyNode {
@@ -189,6 +189,11 @@ impl Engine {
                             continue;
                         }
                         match &projection.source {
+                            ProjectionSource::Axis(reference) => {
+                                if !reference.id.contains(":origin:") {
+                                    edge(&mut graph, &reference.id, id, "projection", &path, &reference.id);
+                                }
+                            }
                             ProjectionSource::SketchCurve(reference) => edge(
                                 &mut graph, &reference.sketch_id, id, "projection", &path, &reference.id,
                             ),
@@ -272,7 +277,8 @@ impl Engine {
                     diagnostics: vec![],
                 }),
                 TimelineEntry::Construction{id,..} => {
-                    let operation=&scene.features[id].data.operation;
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let operation = &stored.data.operation;
                     graph.nodes.push(DependencyNode{id:id.clone(),kind:"construction".into(),label:id.clone(),feature:Some(id.clone()),
                         definition_version:fingerprint(&serde_json::to_value(operation).unwrap()),outputs:vec![],diagnostics:vec![]});
                     if let Operation::Construction{definition,..}=operation {
@@ -280,7 +286,8 @@ impl Engine {
                     }
                 },
                 TimelineEntry::Fillet { id } => {
-                    let feature = &scene.features[id].data;
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
                     let Operation::Fillet { inputs, parameters } = &feature.operation else { unreachable!() };
                     graph.nodes.push(DependencyNode { id:id.clone(), kind:"fillet".into(), label:id.clone(), feature:Some(id.clone()),
                         definition_version:fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
@@ -307,11 +314,39 @@ impl Engine {
                         writers.insert(body.id.clone(),id.clone());
                     }
                 }
+                TimelineEntry::Pattern { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
+                    let Operation::Pattern{parameters,..}=&feature.operation else { unreachable!() };
+                    graph.nodes.push(DependencyNode {id:id.clone(),kind:"pattern".into(),label:id.clone(),feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(parameters).unwrap()),
+                        outputs:feature.new_solids.iter().chain(&feature.affected_solids).cloned().collect(),diagnostics:vec![]});
+                    construction_inputs(&mut graph,&serde_json::to_value(&parameters.layout).unwrap(),id,"layout",&writers,&scene.face_topology,input_faces);
+                    match &parameters.source {
+                        SolidPatternSources::Bodies{bodies}=>for b in bodies{body_input(&mut graph,&b.id,id,"body","source.bodies",&writers);},
+                        SolidPatternSources::Features{features}=>{
+                            for source in features {
+                                edge(&mut graph,source,id,"feature","source.features",source);
+                                match scene.features.get(source).and_then(|f| f.data.operation.pattern_body_mode()) {
+                                    None | Some((ExtrudeMode::NewBody,_)) => {},
+                                    Some((_,Some(targets))) => for body in targets {
+                                        body_input(&mut graph,&body.id,id,"target","targets",&writers);
+                                    },
+                                    Some((_,None)) => for (body,writer) in &writers {
+                                        edge(&mut graph,writer,id,"bodyVersion","targets",body);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for body in &feature.removed_solids{writers.remove(&body.id);}
+                    for body in feature.new_solids.iter().chain(&feature.affected_solids){writers.insert(body.id.clone(),id.clone());}
+                }
                 TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } => {
-                    let stored = &scene.features[id];
+                    let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Construction{..} | Operation::Fillet{..} => unreachable!(),
+                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Sweep {inputs,parameters,..} => {
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.path).unwrap(), id, "inputs.path", &writers, &scene.face_topology, input_faces);
@@ -444,7 +479,7 @@ impl Engine {
                         ("extent1", &parameters.extent1),
                         ("extent2", &parameters.extent2),
                     ] {
-                        if let Some(ExtrudeExtent::ToObject { body, .. }) = extent {
+                        if let Some(ExtrudeExtent::ToObject { body: Some(body), .. }) = extent {
                             body_input(
                                 &mut graph,
                                 &body.id,
@@ -453,6 +488,8 @@ impl Engine {
                                 &format!("parameters.{path}"),
                                 &writers,
                             );
+                        } else if let Some(ExtrudeExtent::ToObject { face: Some(face), .. }) = extent {
+                            face_input(&mut graph, face, id, "extent", &format!("parameters.{path}.face"), &writers, &scene.face_topology, input_faces);
                         }
                     }
                     }
@@ -582,15 +619,16 @@ pub(super) fn evaluation_key(
     entry: &TimelineEntry,
     graph: &DependencyGraph,
     bodies: &BTreeMap<String, u64>,
+    features: &BTreeMap<String, std::rc::Rc<crate::model::StoredFeature>>,
     sketches: &BTreeMap<String, std::rc::Rc<Sketch>>,
     topology: &crate::model::FaceTopology,
     construction: &Construction,
 ) -> EvaluationKey {
     let id = entry.id();
     let definition = match entry {
-        TimelineEntry::Sketch { id } => serde_json::to_value(scene.sketches[id].state()).unwrap(),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
-            serde_json::to_value(&scene.features[id].data.operation).unwrap()
+        TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+            scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
     };
@@ -601,6 +639,7 @@ pub(super) fn evaluation_key(
                 topology.bindings.get(&edge.reference).map(|locations| locations.iter()
                     .map(|(owner,slot)| (owner,slot,bodies.get(owner))).collect::<Vec<_>>())])
         } else { match edge.role.as_str() {
+            "feature" => features.get(&edge.reference).map(|f|Value::from(f.tool_revision)).unwrap_or(Value::Null),
             "bodySetQuery" => serde_json::to_value(bodies).unwrap(),
             "parameter" => scene.parameters.get(&edge.reference).map(|p| serde_json::to_value(&p.computed).unwrap()).unwrap_or(Value::Null),
             "formula" => {

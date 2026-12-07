@@ -132,7 +132,9 @@ test("text size and origin retain outline references through edits and downstrea
   await sketch.edit();
   await sketch.texts.update(created.id, { text: "B" });
   await sketch.complete();
-  await assert.rejects(scene.timeline.seek((await scene.timeline.status()).head), /region|profile|reference/i);
+  const failed = await scene.timeline.seek((await scene.timeline.status()).head);
+  assert.equal(failed.cursor, failed.head);
+  assert.ok(failed.branches.find(b => b.id === failed.branch)!.diagnostics.some(d => d.feature === feature.id && d.kind === "failed"));
   assert.equal((await sketch.state()).sketch.completed,true);
   assert.equal((await sketch.texts.get(created.id)).parameters.text, "B");
 });

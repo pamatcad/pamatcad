@@ -2,8 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startCore } from "../../../support/core.js";
 import { rectangle, circle, near, volume } from "../../../support/extrude.js";
-import type { RevolveExtent, RevolveAxis, RevolveFeature } from "@pamatcad/sdk";
+import type { RevolveExtent, RevolveAxis, RevolveFeature, RevolvePreview } from "@pamatcad/sdk";
 const y: RevolveAxis = {type:"global",axis:"y"};
+
+test("revolve merges a split cylindrical wall and retains the source-edge references", async t => {
+  const { core, scene } = await startCore(t, "revolve-split-wall");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const vertices = [[0, 0], [5, 0], [5, 4], [5, 10], [0, 10]] as const;
+  const edges = [];
+  for (let i = 0; i < vertices.length; i++) {
+    const line = await sketch.primitives.add("line", { from: [...vertices[i]!], to: [...vertices[(i + 1) % vertices.length]!] });
+    edges.push(line.curves[0]!);
+  }
+  await sketch.complete();
+  const profile = await sketch.regions.only();
+  const f = await core.solid.revolve(profile, { type: "construction", axis: scene.construction.builtin.axes.y });
+  const body = await scene.bodies.get(f.newSolids[0]!.id);
+  assert.equal((await body.faces.all()).length, 3);
+  const wall = await f.faces.sideFaces1({ profile, edge: edges[1]! }).only();
+  assert.deepEqual(await f.faces.sideFaces1({ profile, edge: edges[2]! }).only(), wall);
+  const { branch } = await scene.timeline.status();
+  assert.equal((await scene.timeline.replay({ branch, after: null })).success, true);
+  near(await volume(body), 250 * Math.PI);
+  assert.equal((await body.faces.properties(wall)).surface, "cylinder");
+});
 
 for (const [name,from,to,expected] of [
   ["cylinder",[0,0],[5,10],250*Math.PI], ["hollow cylinder",[2,0],[5,10],210*Math.PI],
@@ -101,16 +123,27 @@ test("rectangle and dividing line revolve as valid trimmed regions, including ab
     const committed=await core.solid.revolve(region,axis);near(await volume(await scene.bodies.get(committed.newSolids[0]!.id)),90*Math.PI);
   }
   for(const profile of [regions,sketch]){
-    const preview=await core.solid.revolve(profile,y,{}, {preview:true});
-    near(preview.newSolidProperties.reduce((sum,p)=>sum+p.volume.value,0),600*Math.PI);
-    const feature:RevolveFeature=await core.solid.revolve(profile,y);assert.equal(feature.newSolids.length,2);
-    near((await Promise.all(feature.newSolids.map(async b=>volume(await scene.bodies.get(b.id))))).reduce((a,b)=>a+b,0),600*Math.PI);
+    const preview: RevolvePreview=await core.solid.revolve(profile,y,{}, {preview:true});
+    assert.equal(preview.newSolids.length,1);
+    near(preview.newSolidProperties[0]!.volume.value,600*Math.PI);
+    const feature:RevolveFeature=await core.solid.revolve(profile,y);assert.equal(feature.newSolids.length,1);
+    const body=await scene.bodies.get(feature.newSolids[0]!.id);
+    near(await volume(body),600*Math.PI);
+    assert.equal((await body.faces.all()).length,4);
+    for (const region of regions) assert.deepEqual(await feature.faces.sideFaces1({profile:region,edge:divider.curves[0]!}).all(),[]);
   }
+  const partial=await core.solid.revolve(regions,y,{extent:{type:"partial",angle1:90}});
+  const partialBody=await scene.bodies.get(partial.newSolids[0]!.id);
+  assert.equal(partial.newSolids.length,1);
+  near(await volume(partialBody),150*Math.PI);
+  const cap=await partial.faces.endCap1({profile:regions[0]!}).only();
+  assert.deepEqual(await partial.faces.endCap1({profile:regions[1]!}).only(),cap);
   const before=await scene.timeline.list(),bodies=await scene.bodies.all();
   await assert.rejects(core.solid.revolve(regions,axis,{}, {preview:true}),/overlap each other/);
   await assert.rejects(core.solid.revolve(regions,axis),/overlap each other/);
   assert.deepEqual(await scene.timeline.list(),before);assert.deepEqual(await scene.bodies.all(),bodies);
   const state=await scene.timeline.status();await scene.timeline.replay({branch:state.branch,after:null});
+  assert.equal((await partialBody.faces.properties(cap)).surface,"plane");
   assert.deepEqual(await sketch.regions.all(),regions);assert.deepEqual((await sketch.state()).entities,original);
 });
 

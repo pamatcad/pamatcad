@@ -3,6 +3,7 @@
 #include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Edge.hxx>
+#include <NCollection_IndexedDataMap.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <cstdio>
 #include <exception>
@@ -22,6 +23,8 @@ struct PamatShape {
     // Cross-body ancestors cannot be used as unambiguous selectable face IDs.
     std::set<size_t> historical_slots;
     TopTools_IndexedMapOfShape faces;
+    // Built on the engine thread at the first face-boundary query.
+    mutable NCollection_IndexedDataMap<TopoDS_Shape, std::vector<int>, TopTools_ShapeMapHasher> edge_faces;
     std::vector<size_t> selectable_slots; // Indexed by the one-based face map.
     void index_faces();
 };

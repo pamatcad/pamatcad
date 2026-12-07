@@ -8,6 +8,7 @@ extern "C" {
 typedef struct PamatShape PamatShape;
 typedef struct {
     const PamatShape* target;
+    size_t target_face;  // SIZE_MAX selects the whole body.
     double length;       // Signed along the profile normal, or resolved bounding reach.
     double taper;        // Outward angle in radians.
     int extent;          // 0 fixed, 1 closest, 2 touch, 3 intersect, 4 farthest.
@@ -43,12 +44,14 @@ typedef struct {
     const size_t* tools;
     size_t tool_count;
 } PamatCellGroup;
-enum PamatBooleanMode { PAMAT_NEW_BODY, PAMAT_CUT, PAMAT_JOIN, PAMAT_INTERSECT, PAMAT_AUTO };
+enum PamatBooleanMode { PAMAT_NEW_BODY, PAMAT_CUT, PAMAT_JOIN, PAMAT_INTERSECT, PAMAT_AUTO, PAMAT_PATTERN_JOIN };
 int pamat_partition(const PamatShape* const* targets, size_t target_count,
                     const PamatShape* const* tools, size_t tool_count, int mode,
                     PamatPartition** output, size_t* group_count, int* resolved_mode,
                     char* error, size_t error_size);
 PamatCellGroup pamat_partition_group(const PamatPartition* partition, size_t index);
+int pamat_pattern_join_order(const PamatPartition* partition, const PamatShape* first,
+                             const PamatShape* seed);
 // No results means complete consumption or no effect (see material_changed). The sink owns each
 // result. Largest fragment comes first; slots follow survivor, other targets, then tools.
 int pamat_partition_result(PamatPartition* partition, size_t group, size_t survivor,

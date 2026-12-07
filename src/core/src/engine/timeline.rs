@@ -253,13 +253,9 @@ impl ArtifactCache {
 impl Engine {
     pub(super) fn can_create(&self, id: &str) -> bool {
         let Some(doc) = self.timelines.get(id) else { return false };
-        let branch = &doc.branches[&doc.active];
         let cursor = self.evaluation_cursor(id, &doc.active);
         !self.sketch_edits.contains_key(id)
             && cursor <= self.histories.get(id).map_or(0, TimelineHistory::through)
-            && !branch.info.diagnostics.iter().any(|d|
-                matches!(d.kind.as_str(), "failed" | "blocked" | "missingReference")
-                && branch.info.entries.iter().position(|e| e.id() == d.feature).is_some_and(|i| i < cursor))
     }
 
     pub(super) fn require_creation(&self, id: &str) -> Result<()> {
@@ -343,9 +339,12 @@ impl Engine {
             if branch.cursor >= cursor { branch.cursor += 1; }
             branch.info.state = BranchState::Stale;
             branch.info.changed.push(entry.id().into());
-            branch.info.diagnostics.clear();
+            branch.info.diagnostics.retain(|d|
+                definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i < cursor)
+            );
         }
-        let report = RecomputeReport { branch: active.clone(), success: true, evaluated: vec![entry.id().into()], reused: vec![], diagnostics: vec![] };
+        let diagnostics = doc.branches[&active].info.diagnostics.clone();
+        let report = RecomputeReport { branch: active.clone(), success: true, evaluated: vec![entry.id().into()], reused: vec![], diagnostics };
         self.publish_branch_result(id, &active, &prepared[&active], &mut staged, &report);
         Ok(())
     }
@@ -378,14 +377,18 @@ impl Engine {
         }
         let previous = history.states.last().unwrap();
         if let Some(entry) = scene.timeline.last() {
-            let graph = Self::graph_for_scene(scene, Some(history));
-            let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
-            history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.sketches, &previous.face_topology, &previous.construction));
+            if matches!(entry, TimelineEntry::Branch { .. }) || scene.sketches.contains_key(entry.id()) || scene.features.contains_key(entry.id()) {
+                let graph = Self::graph_for_scene(scene, Some(history));
+                let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
+                history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.features, &previous.sketches, &previous.face_topology, &previous.construction));
+            } else {
+                history.keys.remove(entry.id());
+            }
         }
         let mut sketches = BTreeMap::new();
         for entry in &scene.timeline {
             if let TimelineEntry::Sketch { id } = entry {
-                let current = &scene.sketches[id];
+                let Some(current) = scene.sketches.get(id) else { continue };
                 let sketch = current.saved.as_deref().unwrap_or(current);
                 let shared = previous.sketches.get(id).filter(|old| {
                     old.revision == sketch.revision && old.data.name == sketch.data.name
@@ -439,6 +442,15 @@ impl Engine {
             revision: self.timelines.get(id).map_or(0, |d| d.revision).to_string(),
             branch: self.timelines.get(id).map_or_else(|| "main".into(), |d| d.active.clone()),
             branches: self.timelines.get(id).map_or_else(Vec::new, |d| d.branches.values().map(|b| b.info.clone()).collect()),
+            pattern_kinds: self.timelines.get(id).into_iter().flat_map(|d| &d.operations).filter_map(|(id, operation)| {
+                let Operation::Pattern { parameters, .. } = operation else { return None };
+                let kind = match &parameters.layout {
+                    SolidPatternLayout::Rectangular { .. } => "rectangular",
+                    SolidPatternLayout::Circular { .. } => "circular",
+                    SolidPatternLayout::Line { .. } => "line",
+                };
+                Some((id.clone(), kind.to_owned()))
+            }).collect(),
             metadata: self.timelines.get(id).map_or_else(BTreeMap::new, |d| d.metadata.clone()),
         })
     }
@@ -470,15 +482,16 @@ impl Engine {
         let through = self.histories.get(&input.scene_id).map_or(0, |h| h.through());
         if input.after > through {
             let branch = self.timelines[&input.scene_id].active.clone();
-            let report = self.recompute_branch(&input.scene_id, &branch, None, input.after)?;
-            if !report.success {
-                return Err(CoreError::new(ErrorCode::InvalidState, report.diagnostics.iter()
-                    .find(|d| d.kind == "failed").map_or("Could not evaluate timeline".into(), |d| d.message.clone())));
-            }
+            self.recompute_branch(&input.scene_id, &branch, None, input.after)?;
             return self.timeline_status(&input.scene_id);
         }
         let view = self.checkpoint_scene(&input.scene_id, input.after)?;
-        if input.after == head {
+        let has_failed_entries = view.timeline.iter().any(|entry| match entry {
+            TimelineEntry::Branch { .. } => false,
+            TimelineEntry::Sketch { id } => !view.sketches.contains_key(id),
+            _ => !view.features.contains_key(entry.id()),
+        });
+        if input.after == head && !has_failed_entries {
             self.scenes.insert(input.scene_id.clone(), view);
             self.timeline_views.remove(&input.scene_id);
         } else {
@@ -770,9 +783,9 @@ impl Engine {
         let Some(previous) = self.histories.get(scene).and_then(|history| history.keys.get(entry.id())) else { return (false,"no retained result".into()); };
         let bodies = current.bodies.iter().map(|(id,b)| (id.clone(),b.revision)).collect();
         let sketches = current.timeline.iter().filter_map(|entry| match entry {
-            TimelineEntry::Sketch {id} => Some((id.clone(), Rc::new(current.sketches[id].clone()))), _ => None,
+            TimelineEntry::Sketch {id} => current.sketches.get(id).map(|sketch| (id.clone(), Rc::new(sketch.clone()))), _ => None,
         }).collect();
-        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &sketches, &current.face_topology, &current.data.construction);
+        let next = super::dependencies::evaluation_key(definitions, entry, graph, &bodies, &current.features, &sketches, &current.face_topology, &current.data.construction);
         if previous == &next { return (true,"inputs unchanged".into()); }
         let mut reasons = vec![];
         if previous.definition != next.definition { reasons.push("definition changed".to_owned()); }
@@ -805,7 +818,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());
@@ -831,7 +844,11 @@ impl TimelineHistory {
             self.states.extend(previous.states.iter().take(1).cloned());
         }
         self.states.extend(previous.states.iter().skip(through + 1).cloned());
-        for (key, value) in &previous.keys { self.keys.entry(key.clone()).or_insert_with(|| value.clone()); }
+        for entry in definitions.timeline.iter().skip(through) {
+            if let Some(key) = previous.keys.get(entry.id()) {
+                self.keys.insert(entry.id().into(), key.clone());
+            }
+        }
         if unchanged { self.valid_through = through.max(previous.valid_through); }
     }
 
@@ -879,9 +896,9 @@ impl TimelineHistory {
         let graph = Engine::graph_for_scene(definitions, Some(self));
         for index in 1..self.states.len().min(self.valid_through + 1) {
             let before = &self.states[index - 1];
-            if let Some(entry) = self.states[index].timeline.last() {
+            if let Some(entry) = self.states[index].timeline.last().filter(|entry| self.keys.contains_key(entry.id())) {
                 let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();
-                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.sketches, &before.face_topology, &before.construction));
+                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.features, &before.sketches, &before.face_topology, &before.construction));
             }
         }
     }

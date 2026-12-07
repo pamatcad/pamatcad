@@ -35,6 +35,19 @@ extern "C" int pamat_face_boundary(const PamatShape* shape, size_t slot, int pro
         const auto& matches = shape->named_faces.at(slot);
         if(matches.Extent()!=1) throw std::invalid_argument("Face boundary needs one face");
         const auto face = TopoDS::Face(matches(1));
+        if (shape->edge_faces.IsEmpty()) {
+            decltype(shape->edge_faces) indexed;
+            for (int f = 1; f <= shape->faces.Extent(); ++f) {
+                TopTools_IndexedMapOfShape edges;
+                TopExp::MapShapes(shape->faces(f), TopAbs_EDGE, edges);
+                for (const auto& edge : edges) {
+                    const int index = indexed.Add(edge, std::vector<int>{});
+                    indexed.ChangeFromIndex(index).push_back(f);
+                }
+            }
+            shape->edge_faces.Exchange(indexed);
+        }
+        const int face_index = shape->faces.FindIndex(face);
         const auto outer = BRepTools::OuterWire(face);
         std::vector<TopoDS_Wire> wires{outer};
         for(TopExp_Explorer it(face, TopAbs_WIRE);it.More();it.Next())
@@ -52,11 +65,10 @@ extern "C" int pamat_face_boundary(const PamatShape* shape, size_t slot, int pro
             size_t e=0;
             for(const auto& edge:loops[w]) {
                 std::vector<size_t> neighbors;
-                for(int f=1;f<=shape->faces.Extent();++f) {
-                    if(shape->faces(f).IsSame(face)) continue;
-                    TopTools_IndexedMapOfShape edges;
-                    TopExp::MapShapes(shape->faces(f),TopAbs_EDGE,edges);
-                    if(edges.Contains(edge)) neighbors.push_back(shape->selectable_slots[f]);
+                if (const auto* owners = shape->edge_faces.Seek(edge)) {
+                    for (int f : *owners) {
+                        if (f != face_index) neighbors.push_back(shape->selectable_slots[f]);
+                    }
                 }
                 sink(context,w,e++,neighbors.data(),neighbors.size());
             }
@@ -123,6 +135,7 @@ extern "C" void pamat_face_parts(const PamatShape* shape,
 // Assign selectable descendants before publishing the shape, so rendering or picking cannot
 // change the slot layout inherited by the next modeling command.
 void PamatShape::index_faces() {
+    edge_faces.Clear();
     TopExp::MapShapes(value, TopAbs_FACE, faces);
     const size_t unassigned = named_faces.size();
     selectable_slots.assign(faces.Extent() + 1, unassigned);
@@ -214,3 +227,24 @@ extern "C" void pamat_shape_free(PamatShape* shape) {
     delete shape;
 }
 
+
+extern "C" int pamat_pattern_copy(const PamatShape* source, const double* pose,
+    PamatShape** output, char* error, size_t error_size) {
+    return checked([&] {
+        gp_Trsf transform;
+        const gp_Pnt origin(pose[0], pose[1], pose[2]);
+        transform.SetRotation(gp_Ax1(origin, gp_Dir(pose[3], pose[4], pose[5])), pose[6]);
+        transform.SetTranslationPart(transform.TranslationPart() + gp_XYZ(pose[7], pose[8], pose[9]));
+        const TopLoc_Location location(transform);
+        auto copy = std::make_unique<PamatShape>();
+        copy->value = source->value.Moved(location);
+        copy->historical_slots = source->historical_slots;
+        copy->generated_parts = source->generated_parts;
+        for (const auto& slot : source->named_faces) {
+            auto& moved = copy->named_faces.emplace_back();
+            for (const auto& face : slot) moved.Add(face.Moved(location));
+        }
+        copy->index_faces();
+        *output = copy.release();
+    }, error, error_size);
+}

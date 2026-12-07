@@ -1,3 +1,4 @@
+mod pattern;
 pub mod fillet;
 pub mod extrude;
 mod extrude_extent;

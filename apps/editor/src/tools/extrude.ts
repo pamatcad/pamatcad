@@ -41,6 +41,7 @@ export class ExtrudeTool {
   private failure: HTMLElement;
   private previewTask?: Promise<void>;
   private savedFaces = new Map<string, FaceRef>();
+  private orientToObject = true;
   editFeature?: string;
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
@@ -62,6 +63,11 @@ export class ExtrudeTool {
     for (const select of panel.querySelectorAll("select")) select.onchange = () => {
       if (select.id === "extrude-mode" && select.value !== "auto") {
         select.querySelector<HTMLOptionElement>('option[value="auto"]')!.disabled = true;
+      }
+      if (select.id === "limit-kind1" || select.id === "limit-kind2") {
+        this.selectionVersion++;
+        this.slot = select.id === "limit-kind1" ? "limit1" : "limit2";
+        this.inputs[this.slot] = [];
       }
       this.change();
     };
@@ -85,7 +91,12 @@ export class ExtrudeTool {
   get selection() { return this.inputs[this.slot]; }
   get profiles() { return this.inputs.profiles; }
   get pending() { return this.previewPending || this.selecting > 0; }
-  get filter(): SelectionFilter { return this.slot === "profiles" ? "profiles" : this.slot === "start" ? "faces" : "bodies"; }
+  get filter(): SelectionFilter {
+    if (this.slot === "profiles") return "profiles";
+    if (this.slot === "start") return "faces";
+    if (this.slot === "limit1" || this.slot === "limit2") return this.value("limit-kind" + this.slot.at(-1)) === "face" ? "faces" : "bodies";
+    return "bodies";
+  }
   get ready() { return !this.pending && this.validVersion === this.version && !!this.request; }
 
   async seed(selection: SelectionItem[]) {
@@ -118,13 +129,15 @@ export class ExtrudeTool {
     this.field("symmetric-length").value = p.symmetricLength ?? "total";
     this.field("extrude-start").value = p.start?.type ?? "profilePlane";
     this.field("extrude-reverse").checked = p.direction === "negative";
+    this.orientToObject = p.orientToObject === true;
     if (p.start?.type === "offset") this.formulas.get("offset")!.load(p.start.offset);
     if (p.start?.type === "object") this.inputs.start = [await face(p.start.face)];
     for (const side of [1,2] as const) {
       const extent = side === 1 ? p.extent1 : p.extent2;
       this.field("extent" + side).value = extent?.type ?? "length";
       if (extent?.type === "toObject") {
-        this.inputs[side === 1 ? "limit1" : "limit2"] = [{kind: "body", id: extent.body.id}];
+        this.field("limit-kind" + side).value = extent.face ? "face" : "body";
+        this.inputs[side === 1 ? "limit1" : "limit2"] = extent.face ? [await face(extent.face)] : extent.body ? [{kind: "body", id: extent.body.id}] : [];
         this.field("object-extent" + side).value = extent.extent;
       }
       const length = (side === 1 ? p.length1 : p.length2) ?? 15;
@@ -168,6 +181,7 @@ export class ExtrudeTool {
           }
         }
       }
+      if ((slot === "limit1" || slot === "limit2") && item && !this.inputs[slot].some(previous => selectionKey(previous) === selectionKey(item))) this.orientToObject = true;
       this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive, slot === "profiles" || slot === "targets", seeding);
       if (!seeding) this.change();
     } catch (error) {
@@ -213,11 +227,24 @@ export class ExtrudeTool {
       (mode === "newBody" || this.value("target-scope") !== "selected")) ||
       (this.slot === "limit1" && (type === "symmetric" || this.value("extent1") !== "toObject")) ||
       (this.slot === "limit2" && (type !== "twoSides" || this.value("extent2") !== "toObject"))) this.slot = "profiles";
-    for (const [slot, selector] of this.selectors) selector.update(this.inputs[slot], slot === this.slot, this.sketches, this.bodies);
+    for (const [slot, selector] of this.selectors) {
+      const limitKind = slot === "limit1" || slot === "limit2" ? this.value("limit-kind" + slot.at(-1)) : undefined;
+      selector.update(this.inputs[slot], slot === this.slot, this.sketches, this.bodies, undefined,
+        limitKind ? `Select a ${limitKind}…` : undefined);
+      if (limitKind) {
+        const pick = this.panel.querySelector<HTMLButtonElement>("#pick-" + slot)!;
+        const label = `Side ${slot.at(-1)}: select limiting ${limitKind}`;
+        pick.setAttribute("aria-label", label);
+        pick.dataset.tooltip = label;
+        const clear = this.panel.querySelector<HTMLButtonElement>("#clear-" + slot)!;
+        clear.setAttribute("aria-label", `Clear side ${slot.at(-1)} limiting ${limitKind}`);
+        clear.dataset.tooltip = `Side ${slot.at(-1)}: clear limiting ${limitKind}`;
+      }
+    }
     this.panel.querySelector<HTMLElement>("#selection-hint")!.textContent = {
       profiles: "Select sketch regions or coplanar faces. Shift-click adds or removes.",
-      start: "Select a starting face.", limit1: "Select the limiting body for side 1.",
-      limit2: "Select the limiting body for side 2.", targets: "Select target bodies. Shift-click adds or removes.",
+      start: "Select a starting face.", limit1: `Select the limiting ${this.value("limit-kind1")} for side 1.`,
+      limit2: `Select the limiting ${this.value("limit-kind2")} for side 2.`, targets: "Select target bodies. Shift-click adds or removes.",
     }[this.slot];
   }
 
@@ -294,9 +321,11 @@ export class ExtrudeTool {
         fields.push(id);
       } else if (extent === "throughAll") parameters[side === 1 ? "extent1" : "extent2"] = { type: "throughAll" };
       else {
+        if (this.orientToObject) parameters.orientToObject = true;
         const limit = this.inputs[side === 1 ? "limit1" : "limit2"][0];
-        if (limit?.kind !== "body") throw new Error(`Select the limiting body for side ${side}.`);
-        parameters[side === 1 ? "extent1" : "extent2"] = { type: "toObject", body: { sceneId: this.scene.id, id: limit.id },
+        if (limit?.kind !== "body" && limit?.kind !== "face") throw new Error(`Select the limiting ${this.value("limit-kind" + side)} for side ${side}.`);
+        parameters[side === 1 ? "extent1" : "extent2"] = { type: "toObject",
+          ...(limit.kind === "face" ? { face: this.savedFaces.get(selectionKey(limit)) ?? limit.ref } : { body: { sceneId: this.scene.id, id: limit.id } }),
           extent: this.value("object-extent" + side) as "closest" | "touch" | "intersect" | "farthest" };
       }
       parameters[side === 1 ? "taperAngle1" : "taperAngle2"] = this.formulas.get("taper" + side)!.expression as Formula<AngleUnit>;
@@ -362,7 +391,26 @@ export class ExtrudeTool {
       }
       if (type !== "symmetric" || side === 1) {
         const reverse = extent === "length" ? this.formulas.get(id)!.value < 0 : this.field("extrude-reverse").checked;
-        const taperDirection = direction.map((n) => n * (reverse ? -1 : 1)) as [number, number, number];
+        let toward = 1;
+        const limit = this.inputs[side === 1 ? "limit1" : "limit2"][0];
+        if (extent === "toObject" && this.orientToObject && (limit?.kind === "body" || limit?.kind === "face")) {
+          const proxy = this.bodies.get(limit.kind === "body" ? limit.id : limit.ref.bodyId);
+          const face = proxy && limit.kind === "face" ? proxy.faces.find(f =>
+            selectionKey({kind:"face", ref:f.face, revision:proxy.revision}) === selectionKey(limit)) : undefined;
+          if (proxy && (limit.kind === "body" || face)) {
+            let min = Infinity, max = -Infinity;
+            const first = face ? face.firstTriangle * 3 : 0;
+            const end = face ? first + face.triangleCount * 3 : proxy.positions.length / 3;
+            for (let i = first; i < end; i++) {
+              const vertex = (face ? proxy.triangles[i] : i) * 3;
+              const height = direction.reduce((sum, axis, j) => sum + axis * (proxy.positions[vertex + j] - origin[j]), 0);
+              min = Math.min(min, height);
+              max = Math.max(max, height);
+            }
+            if (max <= 1e-7 && min < -1e-7) toward = -1;
+          }
+        }
+        const taperDirection = direction.map((n) => n * toward * (reverse ? -1 : 1)) as [number, number, number];
         const at = origin.map((n, i) => n + u[i] * (this.radius + 4) * (side === 1 ? 1 : -1) + taperDirection[i] * 2) as [number, number, number];
         add("taper" + side, "Taper " + side, at, taperDirection);
       }

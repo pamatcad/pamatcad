@@ -172,6 +172,25 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    if let Operation::Pattern { parameters, .. } = operation {
+        match &mut parameters.layout {
+            SolidPatternLayout::Rectangular { directions,.. } => for dir in directions {
+                for side in std::iter::once(&mut dir.positive).chain(dir.negative.iter_mut()) {
+                    rewrite_formula(&mut side.count,None,old,next);
+                    rewrite_formula(&mut side.length,None,old,next);
+                }
+            },
+            SolidPatternLayout::Circular {count,start_angle,end_angle,..} => {
+                rewrite_formula(count,None,old,next);
+                for angle in start_angle.iter_mut().chain(end_angle.iter_mut()){rewrite_formula(angle,None,old,next);}
+            },
+            SolidPatternLayout::Line {count,distance,..} => {
+                rewrite_formula(count,None,old,next);
+                rewrite_formula(distance,None,old,next);
+            }
+        }
+        return;
+    }
     if let Operation::Construction { definition, .. } = operation {
         match definition.as_mut() {
             ConstructionDefinition::OffsetPlane{offset,..} => rewrite_formula(offset,None,old,next),
@@ -528,8 +547,15 @@ impl Engine {
             }
         }
         let (mut rebuilt, report) = self
-            .evaluate_timeline(id, &active, &definitions, before_cursor.unwrap_or(definitions.timeline.len()), None)
-            .map_err(|(error, _, _)| error)?;
+            .evaluate_timeline(id, &active, &definitions, before_cursor.unwrap_or(definitions.timeline.len()), None, None)?;
+        let existing = &self.timelines[id].branches[&active].info.diagnostics;
+        if let Some(diagnostic) = report.diagnostics.iter().find(|d|
+            matches!(d.kind.as_str(), "failed" | "blocked") && !existing.iter().any(|old|
+                old.feature == d.feature && old.kind == d.kind && old.message == d.message
+            )
+        ) {
+            return Err(CoreError::new(ErrorCode::InvalidState, diagnostic.message.clone()));
+        }
         rebuilt.next_id = rebuilt.next_id.max(next_id);
         // Prepare the complete working edit and return cursor before publishing anything.
         let mut edit_view = None;

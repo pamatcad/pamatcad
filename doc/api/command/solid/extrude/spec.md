@@ -16,15 +16,17 @@ Start can be defined as a profile plane, offset or object.
 
 There are three extrusion types:
 
-- One side: extrude to length, body, or through all. Taper angle applies.
-- Two sides: extrude to length, body, or through all. Each side has its own taper angle.
+- One side: extrude to length, object, or through all. Taper angle applies.
+- Two sides: extrude to length, object, or through all. Each side has its own taper angle.
 - Symmetric: extrude to length, with a switch between total length and half-length. Taper angle applies to both sides.
 
 Taper offsets each boundary in its in-plane material-outward direction by `height × tan(angle)`. Positive taper expands outer boundaries and shrinks holes; corners remain sharp. General curved boundaries use OCCT's 0.0001 mm draft-surface approximation tolerance. When offsets meet or fold, trim overlapping surfaces to retain valid material. Faces and holes may disappear; sections may split; a distance-limited extrusion may terminate naturally at a tip or ridge before the requested height. Reject a result that cannot be constructed as a valid solid with `INVALID_PARAMETER`, without changing the scene. To-object extents must still reach their required station; a vanished cap does not satisfy full containment.
 
-For a to-object extent, advance a planar end cap along the configured side’s extrusion direction. `closest` and `farthest` stop at the nearest and farthest forward points of the selected limiting body, respectively, measured along that direction over the whole body, including points outside the profile footprint. `touch` stops at the first contact between any part of the advancing cap and the body. `intersect` stops at the first position where the entire end cap lies inside or on the body at once. Partial penetration does not satisfy this extent. The extrusion’s Boolean mode controls joining.
+For a to-object extent, specify one limiting body or bounded face. Advance a planar end cap along the configured side’s direction. `closest` and `farthest` use the selected object's front and back bounds in that direction, including points outside the profile footprint. `touch` stops at the first contact between any part of the advancing cap and the selected object. `intersect` requires the entire cap within the body or on the bounded face at once. The Boolean mode controls joining.
 
 Extrusion, by default, affects all bodies on the way of extrusion. Supply `targets` to restrict it to specific bodies.
+
+The editor orients new To Object selections toward the limiting object when it lies entirely on the opposite side of the start plane. The request records this setting as `orientToObject`. Reverse flips the resulting direction. Existing definitions without the setting keep their saved direction.
 
 Supply execution option `editFeature` to replace an existing extrusion at its original input boundary, with optional `preview`. Editing, atomic replay, and regression cases follow the [timeline specification](../../scene/timeline/spec.md).
 
@@ -59,6 +61,9 @@ Contiguous faces on the same geometric surface merge after two-sided extrusion a
 Body IDs follow the [body identity rules](../../../../body-identity.md).
 
 # Test cases
+
+- Select a bounded planar face as the To Object limit. Verify the cap station for all four extent choices, reject a touch beyond the face boundary, and repeat after preview, edit and replay. Touch detects a sloped face wholly inside the swept profile.
+- Select a face behind the sketch plane with automatic direction enabled. Verify the preview and commit reach the face. Verify Reverse and existing explicit directions still report an unreachable face when pointing away.
 
 - United sketch regions. Divide a circle with an overlapping rectangle and select both regions making up the circle. At zero taper and ±30°, the solid must match a circle primitive; internal rectangle edges produce no walls. Repeat with signed, two-sided and symmetric lengths, reordered selections, all sketch planes, Boolean join/cut, preview, cache-free replay, fresh-CLI replay and save/open, retaining cap and source-edge references. Verify editor region selection, preview/apply, File Open and restored face picking/highlighting. Adjacent rectangles merge; separated rectangles and rectangles touching only at a vertex remain separate. A divided annulus retains its hole; selecting its inner disk fills it. Selecting all rectangle–circle regions uses their complete non-convex union. Invalid selections leave the scene unchanged.
 

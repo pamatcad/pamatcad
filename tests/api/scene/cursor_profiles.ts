@@ -26,11 +26,9 @@ test("finishing a subdivided circle stays at the cursor and preserves its tapere
     assert.deepEqual(await scene.timeline.list(),entries);
     assert.deepEqual(await scene.bodies.all(),[]);
     assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations);
-    for(const action of [()=>scene.timeline.recompute({scope:"active"}),()=>scene.timeline.replay({branch:"main",after:null})]) {
-      await action();
-      assert.equal((await scene.timeline.status()).cursor,1);
-      assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations);
-    }
+    await scene.timeline.recompute({scope:"active"});
+    assert.equal((await scene.timeline.status()).cursor,1);
+    assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations);
     const opened=await core.scene.open((await scene.save()).file.base64);
     assert.equal((await opened.scene.timeline.status()).cursor,1);
     assert.deepEqual(await opened.scene.bodies.all(),[]);
@@ -56,8 +54,9 @@ test("finishing a subdivided circle stays at the cursor and preserves its tapere
   }
   assert.equal((await sketch.regions.all()).length,4);
   await sketch.edit();await sketch.remove(circle.curves.map(c=>c.id));await sketch.complete();
-  await assert.rejects(scene.timeline.seek(2),/region/);
-  assert.equal((await scene.timeline.status()).cursor,1);
+  const failed=await scene.timeline.seek(2);
+  assert.equal(failed.cursor,2);
+  assert.ok(failed.branches.find(b=>b.id===failed.branch)!.diagnostics.some(d=>d.kind==="failed"&&/region/i.test(d.message)));
   assert.equal((await sketch.state()).sketch.completed,true);
   assert.deepEqual(await scene.bodies.all(),[]);
 });

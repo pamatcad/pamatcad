@@ -9,6 +9,64 @@ import { createHash } from "node:crypto";
 import { startCore } from "../../support/core.js";
 import { block, near, volume, circle, rectangle } from "../../support/extrude.js";
 
+test("fillet keeps the picked edge when two sharp edges share both supporting faces", async t => {
+  const {core} = await startCore(t, "Fillet edge identity");
+  for (const side of [-1, 1]) {
+    const scene = await core.scene.create(`Half-cylinder ${side}`);
+    const cylinder = await circle(scene, 10);
+    const extrusion = await core.solid.extrude(cylinder.profile, {length1:10});
+    const ref = extrusion.newSolids[0]!;
+    const cutter = await rectangle(scene, [-15, -15], [0, 15]);
+    await core.solid.extrude(cutter.profile, {length1:10, mode:"cut"});
+    const body = await scene.bodies.get(ref.id);
+    const original = await scene.getProxyFor(ref);
+    const verticalEdges = original.edges.filter(({firstPoint, pointCount}) => {
+      if (pointCount !== 2) return false;
+      const i = firstPoint * 3;
+      return Math.abs(original.edgePoints[i]! - original.edgePoints[i + 3]!) < 1e-6
+        && Math.abs(original.edgePoints[i + 1]! - original.edgePoints[i + 4]!) < 1e-6
+        && Math.abs(original.edgePoints[i + 2]! - original.edgePoints[i + 5]!) > 9.99;
+    });
+    assert.equal(verticalEdges.length, 2);
+    const [first, second] = verticalEdges;
+    assert.ok(first && second);
+    const supportingFaces = original.faces.filter(face => face.edgeIds.includes(first.edge.edgeId));
+    assert.equal(supportingFaces.length, 2);
+    assert.deepEqual(original.faces.filter(face => face.edgeIds.includes(second.edge.edgeId)), supportingFaces);
+    const candidate = verticalEdges.find(edge => side * original.edgePoints[edge.firstPoint * 3 + 1]! > 0);
+    assert.ok(candidate);
+    const picked = candidate.edge;
+
+    const timeline = await scene.timeline.list();
+    const before = await volume(body);
+    const preview = await core.solid.fillet([picked], {radius:1}, {preview:true});
+    assert.equal(preview.operation.inputs.edges[0]!.edgeId, picked.edgeId);
+    const mesh = await scene.getProxyFor(ref, {preview:true, revision:preview.revision});
+    assert.ok(mesh.faces.length > original.faces.length);
+    assert.equal((await scene.getProxyFor(ref)).revision, original.revision);
+    assert.deepEqual(await scene.timeline.list(), timeline);
+    near(await volume(body), before);
+
+    const feature = await core.solid.fillet([picked], {radius:1});
+    assert.equal(feature.operation.inputs.edges[0]!.edgeId, picked.edgeId);
+    assert.equal(feature.operation.inputs.edges[0]!.faces?.length, 2);
+    const generated = await scene.features.faces(feature.id);
+    assert.equal(generated.length, 1);
+    assert.ok(side * (await body.faces.properties(generated[0]!)).centroid[1] > 0);
+    assert.ok(await volume(body) < before);
+
+    await core.solid.extrude(cylinder.profile, {length1:8}, {editFeature:extrusion.id});
+    const status = await scene.timeline.status();
+    assert.equal(status.cursor, status.head);
+    assert.notEqual((await scene.getProxyFor(ref)).revision, original.revision);
+    assert.ok(status.branches.find(branch => branch.id === status.branch)!.diagnostics.some(diagnostic =>
+      diagnostic.feature === feature.id && diagnostic.kind === "failed" && /ambiguous/i.test(diagnostic.message)
+    ));
+    near(await volume(body), 400 * Math.PI);
+    await scene.close();
+  }
+});
+
 test("edited numbered fillet picks persist names and legacy archives recover from validated input topology",async t=>{
   const {core,scene}=await startCore(t,"Fillet archive recovery");
   const {body,ref}=await block(core,scene,0,10),proxy=await scene.getProxyFor(ref),raw=[proxy.edges[0]!.edge];
@@ -48,7 +106,14 @@ test("edited numbered fillet picks persist names and legacy archives recover fro
       broken["document.json"]=Buffer.from(JSON.stringify(wrong));
       broken["scene.json"]=Buffer.from(JSON.stringify({...evaluation,sourceHash:createHash("sha256").update(broken["document.json"]!).update(broken["sketches.json"]!).digest("hex")}));
     }
-    await assert.rejects(core.scene.open(Buffer.from(zipSync(broken)).toString("base64")),/revision/);
+    const {scene: damaged}=await core.scene.open(Buffer.from(zipSync(broken)).toString("base64"));
+    const status=await damaged.timeline.status();
+    assert.equal(status.cursor,status.head);
+    assert.ok(status.branches.find(branch=>branch.id===status.branch)!.diagnostics.some(diagnostic=>
+      diagnostic.feature===created.id&&diagnostic.kind==="failed"&&/revision/i.test(diagnostic.message)
+    ));
+    near(await volume(await damaged.bodies.get(ref.id)),1000);
+    await damaged.close();
     near(await volume(body),expected);
   }
   // A fresh engine can reuse the same numeric revisions. That coincidence must
@@ -57,7 +122,12 @@ test("edited numbered fillet picks persist names and legacy archives recover fro
     ? await (await import("../../support/wasm.js")).startWasmCore(t,"Fresh fillet recovery engine",true)
     : await startCore(t,"Fresh fillet recovery engine");
   const uncached={...files};delete uncached["scene.json"];
-  await assert.rejects(fresh.core.scene.open(Buffer.from(zipSync(uncached)).toString("base64")),/revision/);
+  const {scene: unresolved}=await fresh.core.scene.open(Buffer.from(zipSync(uncached)).toString("base64"));
+  const status=await unresolved.timeline.status();
+  assert.ok(status.branches.find(branch=>branch.id===status.branch)!.diagnostics.some(diagnostic=>
+    diagnostic.feature===created.id&&diagnostic.kind==="failed"&&/revision/i.test(diagnostic.message)
+  ));
+  near(await volume(await unresolved.bodies.get(ref.id)),1000);
   await assert.rejects(core.solid.fillet([{...raw[0]!,revision:"stale"}],{radius:1},{editFeature:created.id}),/revision/);
 });
 
@@ -217,7 +287,7 @@ test("fillet concave edge and lost support references",async t=>{
   const before=await volume(base.body),f=await core.solid.fillet([edge],{radius:1});
   near(await volume(base.body),before+10*(1-Math.PI/4));
   const selected=f.operation.inputs.edges[0]!;
-  const bad={...selected,faces:selected.faces!.map(face=>"faceKey" in face?{...face,faceKey:"missing"}:face)};
+  const bad={...selected,revision:"stale",faces:selected.faces!.map(face=>"faceKey" in face?{...face,faceKey:"missing"}:face)};
   await assert.rejects(core.solid.fillet([bad],{radius:1},{editFeature:f.id}));
   near(await volume(base.body),before+10*(1-Math.PI/4));
 });
@@ -299,6 +369,7 @@ test("fillet removes a sub-tolerance strip at a joined rounded sweep",async t=>{
   }))!;
   await path.complete();
   const plane=await scene.construction.create({type:"pathPlane",path:{curves:[{type:"sketch",curve:right.reference}]},percentage:50});
+  assert.ok("id" in plane);
   const profile=await scene.sketches.create({sceneId:scene.id,id:plane.id});
   const points: [number,number][]=[[0,0],[0,-4.65],[-2.15,-2.5],[-2.15,-.7],[-2.85,0]];
   for(let i=0;i<points.length;i++)await profile.primitives.add("line",{from:points[i]!,to:points[(i+1)%points.length]!});

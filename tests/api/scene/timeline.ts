@@ -459,7 +459,7 @@ test("implicit membership changes after reordering and forces all newly affected
   near((await(await scene.bodies.get(second.newSolids[0]!.id)).properties()).volume.value,200);
 });
 
-test("a failed stale branch retains geometry and can be repaired against current shared inputs",async t=>{
+test("a failed stale branch publishes rebuilt geometry and can be repaired against current shared inputs",async t=>{
   const {core,scene} = await startCore(t,"branch-repair");
   const {profile} = await rectangle(scene);
   const base = await core.solid.extrude(profile,{length1:10});
@@ -475,7 +475,7 @@ test("a failed stale branch retains geometry and can be repaired against current
   assert.equal(reports.find(r=>r.branch===alternative.id)!.success,false);
   assert.ok(reports.find(r=>r.branch===alternative.id)!.diagnostics.some(d=>d.feature===last.id&&d.kind==="failed"));
   await scene.timeline.branches.activate(alternative.id);
-  assert.equal((await scene.timeline.status()).branches.find(b=>b.id===alternative.id)!.state,"failed");
+  assert.equal((await scene.timeline.status()).branches.find(b=>b.id===alternative.id)!.state,"needsRepair");
   assert.notDeepEqual(await scene.bodies.revisions(),before);
   await scene.timeline.seek((await scene.timeline.list()).findIndex(e=>e.id===last.id));
   near((await(await scene.bodies.get(base.newSolids[0]!.id)).properties()).volume.value,700);
@@ -603,8 +603,10 @@ test("timeline insertion preserves valid work when a later feature fails",async 
   await scene.timeline.seek(2);
   const cut=await core.solid.extrude(profile,{mode:"cut",length1:20});
   assert.deepEqual(await scene.bodies.all(),[]);
-  await assert.rejects(scene.timeline.seek(4));
-  assert.equal((await scene.timeline.status()).cursor,3);assert.equal((await scene.timeline.status()).canCreate,true);
+  const failed=await scene.timeline.seek(4);
+  assert.equal(failed.cursor,4);assert.equal(failed.canCreate,true);
+  assert.ok(failed.branches.find(b=>b.id==="main")!.diagnostics.some(d=>d.feature===fillet.id&&d.kind==="failed"));
+  await scene.timeline.seek(3);
   assert.deepEqual((await scene.timeline.list()).slice(-2).map(e=>e.id),[cut.id,fillet.id]);
   const plane=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:2});assert.ok("id" in plane);
   assert.equal((await scene.timeline.status()).cursor,4);assert.equal((await scene.timeline.list()).at(-2)!.id,plane.id);

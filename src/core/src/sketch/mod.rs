@@ -8,6 +8,7 @@ pub mod primitives;
 mod projections;
 mod regions;
 mod solver;
+pub(crate) use solver::capture_line_distance_sides;
 mod splines;
 mod text;
 pub(crate) use text::GlyphCache;
@@ -356,6 +357,12 @@ impl Sketch {
         }
         if p.angle_branch.is_some() && (kind != DimensionKind::Angle || p.curves.len() != 2) {
             return Err(invalid("Angle branch requires two lines"));
+        }
+        if p.line_distance_side.is_some()
+            && (kind != DimensionKind::Distance || p.curves.len() != 2 || !p.points.is_empty()
+                || p.mode != DimensionMode::Driving)
+        {
+            return Err(invalid("Distance side requires a driving distance between two lines"));
         }
         if kind == DimensionKind::Distance && p.curves.len() == 2 {
             let mut vectors = vec![];

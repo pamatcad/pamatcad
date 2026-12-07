@@ -39,7 +39,7 @@ Use pastel fills with darker companions for outlines, symbols and labels. Keep r
 - Hover uses a thin outline or subtle background change; persistent selection has a stronger treatment.
 - Manipulation uses copper. Direction controls may repeat it in arrow symbols and selected backgrounds.
 - Construction planes have faint fills, dashed boundaries and outlined points. Keep essential boundaries and points visible even when fills are translucent.
-- Viewport axes use subdued red X (`#A4555D`), green Y (`#557B62`) and blue Z (`#6588A3`) with small name labels. Strokes stay 2px normally, 3px on hover and 4px in dark selection color when selected, independent of zoom. The Construction icon is three plain axis lines, without a plane, arrows or letters.
+- Construction planes use blue fill (`#8FBAD0`) and borders (`#527D95`). Datum axes use the border color with small name labels. Origin axes and labels use the gizmo colors. Axis strokes stay 2px normally, 3px on hover and 4px in dark selection color when selected, independent of zoom. The Construction icon is three plain axis lines, without a plane, arrows or letters.
 - Errors and success pair color with symbols and text. Faulty geometry can use an error outline or hatch; success belongs in status feedback.
 
 ## Buttons and interactive states

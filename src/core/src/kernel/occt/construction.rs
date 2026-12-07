@@ -141,3 +141,33 @@ impl Shape {
         ))
     }
 }
+
+impl Shape {
+    pub(crate) fn pattern_copy(&self, pose: &[f64;10]) -> Result<Shape> {
+        extern "C" {
+            fn pamat_pattern_copy(shape: *const c_void, pose: *const f64, output: *mut *mut c_void,
+                error: *mut c_char, size: usize) -> i32;
+        }
+        let mut output = std::ptr::null_mut();
+        let mut error = [0;1024];
+        let status = unsafe { pamat_pattern_copy(self.raw.as_ptr(), pose.as_ptr(), &mut output, error.as_mut_ptr(), error.len()) };
+        if status != 0 { return Err(extrusion_failure(status,&error)); }
+        Ok(Self::from_raw(NonNull::new(output).expect("transformed solid")))
+    }
+    pub(crate) fn pattern_path(curves: &[Shape], reverse: bool, tangent: bool, distances: &[f64]) -> Result<(Vec<[f64;6]>, f64, bool)> {
+        extern "C" {
+            fn pamat_pattern_path(curves: *const *const c_void, count: usize, reverse: bool, tangent: bool,
+                distances: *const f64, samples: usize, poses: *mut f64, length: *mut f64, closed: *mut bool,
+                error: *mut c_char, size: usize) -> i32;
+        }
+        let raw: Vec<_> = curves.iter().map(|s| s.raw.as_ptr() as *const c_void).collect();
+        let mut poses = vec![[0.;6]; distances.len()];
+        let mut length = 0.;
+        let mut closed = false;
+        let mut error = [0;1024];
+        let status = unsafe { pamat_pattern_path(raw.as_ptr(), raw.len(), reverse, tangent, distances.as_ptr(),
+            poses.len(), poses.as_mut_ptr().cast(), &mut length, &mut closed, error.as_mut_ptr(), error.len()) };
+        if status != 0 { return Err(extrusion_failure(status,&error)); }
+        Ok((poses,length,closed))
+    }
+}

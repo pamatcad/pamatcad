@@ -147,7 +147,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();
@@ -249,6 +249,11 @@ impl Engine {
         if after > doc.branches[&doc.active].history.through() {
             return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to the branch point before branching"));
         }
+        let parent_branch = &doc.branches[&parent];
+        let diagnostics: Vec<_> = parent_branch.info.diagnostics.iter().filter(|d|
+            parent_branch.info.entries.iter().take(after).any(|e| e.id() == d.feature)
+        ).cloned().collect();
+        let definitions = self.branch_definitions(&input.scene_id, &parent)?;
         let mut scene = self.checkpoint_scene(&input.scene_id, after)?;
         self.sync_active_branch(&input.scene_id);
         let id = self.id("branch");
@@ -266,10 +271,10 @@ impl Engine {
             name: name.into(),
             parent: Some(parent),
             fork: input.after,
-            state: BranchState::UpToDate,
+            state: if diagnostics.is_empty() { BranchState::UpToDate } else { BranchState::NeedsRepair },
             changed: vec![],
             entries: scene.timeline.clone(),
-            diagnostics: vec![],
+            diagnostics,
         };
         let branch = Branch {
             info: info.clone(),
@@ -284,6 +289,20 @@ impl Engine {
         self.histories.insert(input.scene_id.clone(), history);
         self.timeline_views.remove(&input.scene_id);
         self.checkpoint(&input.scene_id)?;
+        if info.diagnostics.iter().any(|d| matches!(d.kind.as_str(), "failed" | "blocked")) {
+            let evaluated = self.scenes[&input.scene_id].clone();
+            let head = self.scenes.get_mut(&input.scene_id).unwrap();
+            for entry in head.timeline.iter().take(after) {
+                if let Some(feature) = definitions.features.get(entry.id()) {
+                    head.features.entry(entry.id().into()).or_insert_with(|| feature.clone());
+                }
+                if let Some(sketch) = definitions.sketches.get(entry.id()) {
+                    head.sketches.entry(entry.id().into()).or_insert_with(|| sketch.clone());
+                }
+            }
+            self.timeline_views.insert(input.scene_id.clone(), evaluated);
+            self.sync_active_branch(&input.scene_id);
+        }
         self.log_timeline(
             &input.scene_id,
             &id,
@@ -297,11 +316,7 @@ impl Engine {
         self.require_idle_timeline(&input.scene_id)?;
         if let Some(branch) = self.timelines[&input.scene_id].branches.get(&input.branch) {
             if branch.cursor > branch.history.through() {
-                let report = self.recompute_branch(&input.scene_id, &input.branch, None, branch.cursor)?;
-                if !report.success {
-                    let branch = self.timelines.get_mut(&input.scene_id).unwrap().branches.get_mut(&input.branch).unwrap();
-                    branch.cursor = branch.history.through();
-                }
+                self.recompute_branch(&input.scene_id, &input.branch, None, branch.cursor)?;
             }
         }
         let branch = self.timelines[&input.scene_id]
@@ -315,7 +330,7 @@ impl Engine {
             .insert(input.scene_id.clone(), branch.history);
         self.timelines.get_mut(&input.scene_id).unwrap().active = input.branch;
         self.timeline_views.remove(&input.scene_id);
-        if branch.cursor < self.scenes[&input.scene_id].timeline.len() {
+        if branch.cursor < self.scenes[&input.scene_id].timeline.len() || branch.info.diagnostics.iter().any(|d| matches!(d.kind.as_str(), "failed" | "blocked")) {
             let view = self.checkpoint_scene(&input.scene_id, branch.cursor)?;
             self.timeline_views.insert(input.scene_id.clone(), view);
         }
@@ -435,7 +450,7 @@ impl Engine {
                     + 1
             }
         };
-        self.recompute_branch(&input.scene_id, &input.branch, Some(after), self.evaluation_cursor(&input.scene_id, &input.branch))
+        self.recompute_branch(&input.scene_id, &input.branch, Some(after), scene.timeline.len())
     }
     pub(super) fn recompute_branch(
         &mut self,
@@ -447,32 +462,21 @@ impl Engine {
         let definitions = self.branch_definitions(id, branch)?;
         let history = self.timelines[id].branches[branch].history.clone();
         let active_history = self.histories.insert(id.into(), history);
-        let evaluated = self.evaluate_timeline(id, branch, &definitions, through, force_after);
+        let evaluated = self.evaluate_timeline(id, branch, &definitions, through, force_after, None);
         if let Some(history) = active_history {
             self.histories.insert(id.into(), history);
         } else {
             self.histories.remove(id);
         }
-        match evaluated {
-            Ok((mut rebuilt, report)) => {
-                self.publish_branch_result(id, branch, &definitions, &mut rebuilt, &report);
-                Ok(report)
-            }
-            Err((error, report, _)) => {
-                let info = &mut self
-                    .timelines
-                    .get_mut(id)
-                    .unwrap()
-                    .branches
-                    .get_mut(branch)
-                    .unwrap()
-                    .info;
-                info.state = BranchState::Failed;
-                info.diagnostics = report.diagnostics.clone();
-                let _ = error;
-                Ok(report)
-            }
+        let (mut rebuilt, mut report) = evaluated?;
+        let previous = &self.timelines[id].branches[branch];
+        if report.success && report.evaluated.is_empty() && force_after.is_none() {
+            report.diagnostics.extend(previous.info.diagnostics.iter().filter(|d|
+                definitions.timeline.iter().skip(through).any(|entry| entry.id() == d.feature)
+            ).cloned());
         }
+        self.publish_branch_result(id, branch, &definitions, &mut rebuilt, &report);
+        Ok(report)
     }
     pub(super) fn publish_branch_result(
         &mut self,
@@ -489,7 +493,7 @@ impl Engine {
         evaluated.sketches.retain(|key, _| evaluated.timeline.iter().any(|e| e.id() == key));
         let mut history = rebuilt.histories.remove(id).unwrap_or_default();
         let stored = &self.timelines[id];
-        history.retain_suffix(&stored.branches[branch].history, definitions, report.evaluated.is_empty());
+        history.retain_suffix(&stored.branches[branch].history, definitions, report.success && report.evaluated.is_empty());
         let mut scene = definitions.clone();
         scene.data.construction = evaluated.data.construction.clone();
         scene.bodies = evaluated.bodies.clone();
@@ -525,7 +529,7 @@ impl Engine {
         if doc.active == branch {
             self.scenes.insert(id.into(), scene.clone());
             self.histories.insert(id.into(), history);
-            if through < scene.timeline.len() {
+            if through < scene.timeline.len() || report.diagnostics.iter().any(|d| matches!(d.kind.as_str(), "failed" | "blocked")) {
                 self.timeline_views.insert(id.into(), evaluated);
             } else {
                 self.timeline_views.remove(id);
@@ -870,7 +874,7 @@ impl Engine {
                 self.timelines[id].branches[branch].history.clone(),
             );
             let through = self.evaluation_cursor(id, branch).min(definitions.timeline.len());
-            let result = self.evaluate_timeline(id, branch, &definitions, through, None);
+            let result = self.evaluate_timeline(id, branch, &definitions, through, None, None);
             if let Some(history) = old {
                 self.histories.insert(id.clone(), history);
             } else {
@@ -882,7 +886,7 @@ impl Engine {
                     self.next_revision = rebuilt.next_revision;
                     prepared.push((branch.clone(), definitions, rebuilt, report));
                 }
-                Err((error, _, _)) => {
+                Err(error) => {
                     (self.next_id, self.next_revision) = counters;
                     return Err(error);
                 }
@@ -945,9 +949,9 @@ impl Engine {
         definitions.timeline.truncate(after);
         let suppressed = self.suppress_timeline_log;
         self.suppress_timeline_log = true;
-        let result = self.evaluate_timeline(id, &branch, &definitions, after, None);
+        let result = self.evaluate_timeline(id, &branch, &definitions, after, None, None);
         self.suppress_timeline_log = suppressed;
-        let (mut rebuilt, _) = result.map_err(|(error, _, _)| error)?;
+        let (mut rebuilt, _) = result?;
         self.modeling_evaluations += rebuilt.modeling_evaluations;
         let mut scene = rebuilt.scenes.remove(id).unwrap();
         scene

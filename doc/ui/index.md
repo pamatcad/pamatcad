@@ -34,6 +34,8 @@ See [Top menu](top_menu.md) for full menu structure.
 
 List open scenes. Each new document opens a tab. Highlight Home while its view is active; opening Home preserves document tabs. See [Home and store browser](#home-and-store-browser) and [Save and open](../api/command/scene/save/spec.md).
 
+Opening a stored document that's already open activates its tab and preserves its in-progress edits. On web, uploading a file with the same name and contents as an open upload also activates its tab.
+
 #### Home and store browser
 
 The first row contains **New document** and **Open...** on desktop or **Upload...** on web. New document creates a document tab; desktop Open... opens a document through the store browser, and web Upload... selects a `.pamatcad` file from the device. An upload opens as an autosaved document until saved to a chosen folder and filename.
@@ -71,6 +73,7 @@ Cancellation or a failed write preserves the source document, autosave and exist
 
 - Verify Home highlighting and preserved document tabs, platform-specific first-row buttons, both tab layouts and the one-quarter/three-quarter split.
 - Verify previews, dates, reopening without upload, autosave Download/Delete/Save as..., and cleanup on disk and IndexedDB only after a successful save. Pending autosave writes must not recreate a removed recovery entry.
+- Reopen an open document through Home, the Open dialog and Upload. Verify its existing tab activates with edits intact. A same-name upload with different contents opens separately.
 - Verify Recents Remove from recents leaves the file intact, Delete confirms before deleting it, and Save as... preserves or deletes a saved source according to its checkbox, checked by default. Autosaves are always removed after a successful save. Verify cancellation/failure and saving to the current destination without deleting it.
 - Create, browse, filter, sort and delete folders/files in browser Local storage and the desktop filesystem; choose a folder and filename when saving. Verify persistence across reload/restart and migration of existing browser files into Local’s root without changing their IDs or contents.
 - Verify modal tab inclusion/exclusion, hidden Add a cloud store in modals, its exact not implemented alert on Home, and removal of existing cloud placeholders without affecting Local.

@@ -74,6 +74,8 @@ export class RevolveTool {
 
   async seed(selection: SelectionItem[]) {
     for (const item of selection) await this.select(item, true, true);
+    const axis = selection.find(item => accepts("axis", item));
+    if (axis) this.inputs.axis = [axis];
     this.change();
   }
   async select(item?: SelectionItem, additive = false, seed = false) {

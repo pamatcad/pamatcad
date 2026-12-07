@@ -135,7 +135,19 @@ impl Sketch {
                 })
             }
             Primitive::Line(p) => {
-                PrimitiveData::Geometry(self.add_line(p.from, p.to, p.construction)?)
+                let mut to = p.to;
+                let kind = p.orientation.map(|orientation| match orientation {
+                    LineOrientation::Horizontal => { to[1] = p.from[1]; ConstraintKind::Horizontal }
+                    LineOrientation::Vertical => { to[0] = p.from[0]; ConstraintKind::Vertical }
+                });
+                let mut line = self.add_line(p.from, to, p.construction)?;
+                if let Some(kind) = kind {
+                    line.constraints.push(self.add_constraint(kind, ConstraintParameters {
+                        curves: line.curves.clone(),
+                        points: vec![],
+                    })?.id);
+                }
+                PrimitiveData::Geometry(line)
             }
             Primitive::Rectangle(p) => {
                 finite(&[p.from[0], p.from[1], p.to[0], p.to[1], p.angle])?;

@@ -45,6 +45,81 @@ export async function testSketchModes(page) {
   try {
     await idle();
     await page.getByRole("button", { name: "Snap to geometry", exact: true }).click();
+    await page.locator('[data-tool="line"]').click();
+    await click([-20, 12]);
+    await page.waitForFunction(() => document.activeElement?.id === "width");
+    const end = await screen([-10, 15]);
+    await page.mouse.move(...end);
+    await page.keyboard.down("Shift");
+    await page.waitForFunction(() => { const t = window.modeCheck.tool; return t.cursor?.[1] === t.points[0]?.[1]; });
+    await page.keyboard.up("Shift");
+    await page.waitForFunction(() => { const t = window.modeCheck.tool; return t.cursor && t.cursor[1] !== t.points[0]?.[1]; });
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...end);
+    await page.keyboard.up("Shift");
+    await idle();
+    await page.keyboard.press("Escape");
+    await idle();
+    const midpoint = await page.evaluate(() => {
+      const { state } = window.modeCheck.tool;
+      const line = state.entities.find(e => e.geometry.type === "line")?.geometry;
+      if (!line) throw new Error(document.querySelector("#status").textContent);
+      const [a, b] = [line.from, line.to].map(id => state.entities.find(e => e.reference.id === id).geometry.position);
+      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    });
+    await click(midpoint);
+    assert.equal((await selected()).length, 1, "The committed line is selected by its midpoint");
+    const construction = page.getByRole("button", { name: "Construction geometry", exact: true });
+    await construction.click();
+    await idle();
+    assert.ok(await page.evaluate(() => {
+      const { state, selected } = window.modeCheck.tool;
+      const line = state.entities.find(e => e.geometry.type === "line" && selected.has(e.reference.id));
+      return line?.construction && state.constraints.some(c => c.kind === "horizontal" && c.parameters.curves?.some(ref => ref.id === line.reference.id));
+    }));
+    await page.keyboard.press("Delete");
+    await idle();
+    await page.locator('[data-tool="project"]').click();
+    await page.locator("#construction-tab").click();
+    await page.locator("#object-list").getByRole("button", { name: "X axis", exact: true }).click();
+    await idle();
+    assert.ok(await page.evaluate(async () => {
+      const tool = window.modeCheck.tool;
+      const projection = tool.state.projections.find(p => p.source.type === "axis");
+      if (!projection) return false;
+      await tool.sketch.remove([projection.id]);
+      await tool.reload();
+      return true;
+    }));
+    await page.keyboard.press("Escape");
+    await page.locator('[data-tool="rectangle"]').click();
+    await click([-22, 8]);
+    await page.waitForFunction(() => document.activeElement?.id === "width");
+    await page.mouse.move(...await screen([-13.123456, 15.987654]));
+    await idle();
+    assert.match(await page.locator("#width").inputValue(), /^\d+(?:\.\d{1,4})? mm$/);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "height");
+    await page.keyboard.press("Escape"); await idle();
+
+    const align = await page.evaluate(async () => {
+      const tool = window.modeCheck.tool;
+      const a = await tool.sketch.primitives.add("line", { from: [-22, 8], to: [-14, 9] });
+      const b = await tool.sketch.primitives.add("line", { from: [-22, 13], to: [-14, 14] });
+      await tool.reload();
+      return [...a.curves, ...b.curves];
+    });
+    await select(align);
+    await button("horizontal").click(); await idle();
+    assert.ok(await page.evaluate(() => window.modeCheck.tool.state.constraints.some(c =>
+      c.kind === "horizontal" && c.parameters.curves?.length === 2)));
+    await page.evaluate(async refs => {
+      const tool = window.modeCheck.tool;
+      await tool.sketch.remove(refs.map(ref => ref.id));
+      await tool.reload();
+    }, align);
+    await page.keyboard.press("Escape"); await idle();
+    console.log("Sketch line type, Shift orientation, autofocus and axis projection passed");
     await page.mouse.move(...await screen([-20, 20]));
     assert.equal((await cursor()).cursor, "default"); assert.equal((await cursor()).hidden, true);
     for (const tool of ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"]) {

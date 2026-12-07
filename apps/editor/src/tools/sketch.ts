@@ -77,6 +77,10 @@ export class SketchTool {
   private splitTarget?: { position: Point; curves: SketchEntityRef[] };
   private formulaPointer?: number;
   private drawingPointer?: Point;
+  private rawDrawingPoint?: Point;
+  private shiftDown = false;
+  private lineOrientation?: "horizontal" | "vertical";
+  private liveFieldsShown = false;
   private dimensionPosition?: Point;
   private annotationDrag?: { id: string; start: Point; original: Point; position: Point; moved: boolean; offset?: OffsetLabel };
   private dragCircle = false;
@@ -245,7 +249,7 @@ export class SketchTool {
     return !this.sketch || this.changingSupport;
   }
   get filter() {
-    return this.pickingSupport ? "support" as const : this.tool === "project" ? "all" as const : this.pickingPatternAxis ? "axis" as const : "none" as const;
+    return this.pickingSupport ? "support" as const : this.tool === "project" ? "all" as const : this.tool === "dimension" || this.pickingPatternAxis ? "axis" as const : "none" as const;
   }
   get pickingPatternAxis() { return isPatternTool(this.tool) && this.patternControls.pickingAxis; }
   get selection(): SelectionItem[] | undefined {
@@ -472,6 +476,8 @@ export class SketchTool {
     this.viewport.pickVertices = tool === "project";
     this.points = [];
     this.cursor = undefined;
+    this.rawDrawingPoint = undefined;
+    this.lineOrientation = undefined;
     this.snapRefs.clear();
     this.dirty.clear();
     this.draftValid = false;
@@ -612,6 +618,7 @@ export class SketchTool {
     const visible = this.active && !editing.has(this.tool) && this.points.length > 0;
     this.liveDimensions.hidden = !visible;
     if (!visible || !this.state) {
+      this.liveFieldsShown = false;
       this.viewport.setSketchInputs();
       return;
     }
@@ -644,10 +651,32 @@ export class SketchTool {
       positions.width = [(p.from[0] + p.to[0]) / 2, (p.from[1] + p.to[1]) / 2];
     }
     const frame = this.state.frame, offset = this.viewport.pixelLength * 24;
-    this.viewport.setSketchInputs([...this.liveDimensions.querySelectorAll<HTMLTextAreaElement>("textarea")].filter(input => !input.hidden).map(element => {
+    const inputs = [...this.liveDimensions.querySelectorAll<HTMLTextAreaElement>("textarea")].filter(input => !input.hidden);
+    const justOpened = inputs.length > 0 && !this.liveFieldsShown;
+    this.liveFieldsShown = inputs.length > 0;
+    this.viewport.setSketchInputs(inputs.map(element => {
       const p = positions[element.id];
       return { element, position: frame.origin.map((v, i) => v + frame.u[i] * p[0] + frame.v[i] * (p[1] + offset)) as [number, number, number], avoid: this.drawingPointer };
     }));
+    if (justOpened) requestAnimationFrame(() => {
+      const first = inputs[0];
+      if (this.active && !this.liveDimensions.hidden && first.isConnected && !first.hidden &&
+          document.activeElement === document.getElementById("model-canvas")) {
+        first.focus({ preventScroll: true });
+        first.select();
+      }
+    });
+  }
+  private linePoint(point: Point, lock: boolean): Point {
+    const start = this.points[0];
+    this.lineOrientation = undefined;
+    if (!lock || !start) return point;
+    if (Math.abs(point[0] - start[0]) >= Math.abs(point[1] - start[1])) {
+      this.lineOrientation = "horizontal";
+      return [point[0], start[1]];
+    }
+    this.lineOrientation = "vertical";
+    return [start[0], point[1]];
   }
   private snapped(point: Point, excluded = new Set<string>()): Point {
     let result: Point = [...point];
@@ -764,9 +793,9 @@ export class SketchTool {
     }
     if (this.tool === "project") {
       const item = hit.item;
-      if (item?.kind === "face" || item?.kind === "edge" || item?.kind === "vertex" || item?.kind === "sketchCurve") {
+      if (item?.kind === "face" || item?.kind === "edge" || item?.kind === "vertex" || item?.kind === "sketchCurve" || item?.kind === "axis") {
         this.run(async () => {
-          const source = item.kind === "sketchCurve" ? { type: "sketchCurve" as const, reference: item.ref } : item.kind === "face" ? { type: "face" as const, reference: item.ref } : item.kind === "edge" ? { type: "edge" as const, reference: item.ref } : { type: "vertex" as const, reference: item.ref };
+          const source = item.kind === "axis" ? { type: "axis" as const, reference: item.ref } : item.kind === "sketchCurve" ? { type: "sketchCurve" as const, reference: item.ref } : item.kind === "face" ? { type: "face" as const, reference: item.ref } : item.kind === "edge" ? { type: "edge" as const, reference: item.ref } : { type: "vertex" as const, reference: item.ref };
           if (this.repairingProjection) {
             await this.sketch!.projections.update(this.repairingProjection, source);
           }
@@ -794,6 +823,19 @@ export class SketchTool {
         this.dimensionKind = undefined;
         this.dimensionPosition = undefined;
         this.pick(pick, true);
+      } else if (hit.item?.kind === "axis") {
+        const reference = hit.item.ref;
+        const projection = this.state?.projections.find(p =>
+          p.source.type === "axis" && p.source.reference.id === reference.id && !p.warning);
+        void this.run(async () => {
+          const result = projection ?? await this.sketch!.projections.add({ type: "axis", reference });
+          const entity = result.entities.at(-1);
+          if (!entity) throw new Error("The axis has no projected geometry");
+          if (this.selected.size >= 2 && !this.selected.has(entity.id)) this.selected.clear();
+          this.selected.add(entity.id);
+          this.dimensionKind = undefined;
+          this.dimensionPosition = undefined;
+        });
       } else if (hit.point && this.state) {
         const candidate = inferDimension(this.state, this.selected, hit.point, this.dimensionKind);
         if (candidate) {
@@ -838,7 +880,8 @@ export class SketchTool {
     const count = drawingClicks(this.tool, this.variant);
     // A rejected final click remains editable without restarting the construction.
     if (["arc", "slot", "circle", "ellipse", "line"].includes(this.tool) && this.points.length >= count) this.points.length = count - 1;
-    this.points.push(this.snapped(hit.point));
+    const point = this.snapped(hit.point);
+    this.points.push(this.tool === "line" ? this.linePoint(point, hit.additive) : point);
     this.cursor = undefined;
     if (this.tool === "slot" && this.points.length === 2 && !this.dirty.has("sketch-radius")) {
       const radius = Math.max(1e-6, Math.min(2 * this.viewport.pixelLength, distance(this.points[0], this.points[1]) / 100));
@@ -885,7 +928,9 @@ export class SketchTool {
     }
     const count = drawingClicks(this.tool, this.variant);
     if (["arc", "slot", "circle", "ellipse", "line"].includes(this.tool) && this.points.length >= count) this.points.length = count - 1;
-    this.cursor = this.snapped(point);
+    this.rawDrawingPoint = point;
+    const snapped = this.snapped(point);
+    this.cursor = this.tool === "line" ? this.linePoint(snapped, this.shiftDown) : snapped;
     const scale = unitScale[this.scene.units.length];
     const update = (id: string, value: number) => {
       if (!this.dirty.has(id)) {
@@ -962,8 +1007,11 @@ export class SketchTool {
   }
   private setNumericField(id: string, value: number, suffix?: string) {
     const field = this.formulas.get(id)!;
+    const input = this.input(id);
+    const selected = document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length;
     suffix ??= field.unit === "scalar" ? "" : " " + field.unit;
-    field.load(String(value) + suffix, value * unitScale[field.unit]);
+    field.load(String(value) + suffix, value * unitScale[field.unit], this.liveDimensions.contains(input));
+    if (selected) input.select();
   }
   private fieldSource<U extends FormulaUnit = LengthUnit>(id: string): Formula<U> {
     return this.formulas.get(id)!.expression as Formula<U>;
@@ -978,7 +1026,7 @@ export class SketchTool {
   private async primitive(preview = false): Promise<Primitive> {
     const tool = this.tool, variant = this.variant, dirty = new Set(this.dirty);
     const entities = tool === "text" ? [] : this.geometry();
-    const construction = this.constructionMode, state = this.state!;
+    const construction = this.constructionMode, state = this.state!, orientation = this.lineOrientation;
     let points = [...this.points];
     if (!points.length) throw new Error("Pick a starting point in the sketch.");
     if (this.cursor && (preview || tool !== "spline" && points.length < drawingClicks(tool, variant))) {
@@ -1011,6 +1059,7 @@ export class SketchTool {
     }
     if (tool === "arc" && variant === 0 && dirty.has("sketch-angle") || tool === "slot" && dirty.has("sketch-radius")) points = points.slice(0, 2);
     const primitive = drawing(tool, variant, points, f, construction, entities, state);
+    if (primitive.type === "line" && orientation) primitive.parameters.orientation = orientation;
     if (primitive.type === "arc" && variant === 0 && dirty.has("sketch-radius")) primitive.parameters.radius = f.radius;
     if (primitive.type === "text" && this.editingText) primitive.parameters.guide = state.texts.find(t => t.id === this.editingText)?.parameters.guide;
     return primitive;
@@ -1846,7 +1895,15 @@ export class SketchTool {
         this.editDimension(pick.id, [e.clientX, e.clientY], true);
       }
     }, { signal });
+    const updateShift = (pressed: boolean) => {
+      if (this.shiftDown === pressed) return;
+      this.shiftDown = pressed;
+      if (this.tool === "line" && this.points.length === 1 && this.rawDrawingPoint) this.move(this.rawDrawingPoint);
+    };
+    document.addEventListener("keyup", e => { if (e.key === "Shift") updateShift(false); }, { signal });
+    window.addEventListener("blur", () => updateShift(false), { signal });
     document.addEventListener("keydown", e => {
+      if (e.key === "Shift") updateShift(true);
       if (e.defaultPrevented || e.target instanceof Element && e.target.closest("dialog, .sketch-popup, .sketch-dimension-input")) {
         return;
       }

@@ -14,21 +14,32 @@ use std::collections::BTreeMap;
 pub(super) struct PreviewOverlay {
     revision: String,
     shapes: BTreeMap<String, Shape>,
+    reusable: Option<ReusablePreview>,
+}
+
+struct ReusablePreview {
+    document_revision: u64,
+    command: Vec<u8>,
+    changes: ProposedChanges,
 }
 
 pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
+    const REUSE_PREVIEW: bool = false;
     fn scene_id(&self) -> Result<&str>;
     fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
     fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
 }
 
+#[derive(Clone)]
 pub(crate) struct BodyUpdate {
     pub body: Body,
     pub material_changed: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct ProposedChanges {
+    pub pattern_tools: Vec<Shape>,
     pub operation: Operation,
     pub created: Vec<Shape>,
     pub updated: Vec<BodyUpdate>,
@@ -78,7 +89,7 @@ impl ProposedChanges {
             affected_solids,
             removed_solids: self.removed,
         };
-        Ok((result, PreviewOverlay { revision, shapes }))
+        Ok((result, PreviewOverlay { revision, shapes, reusable: None }))
     }
 }
 
@@ -139,7 +150,7 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
@@ -154,18 +165,45 @@ impl Engine {
         if preview {
             self.previews.remove(&(session, scene_id.clone()));
         }
+        let reuse_key = if C::REUSE_PREVIEW {
+            self.timelines.get(&scene_id).and_then(|doc| {
+                serde_json::to_vec(&(&request.edit_feature, &command)).ok().map(|bytes| (doc.revision, bytes))
+            })
+        } else {
+            None
+        };
+        let session_key = (session, scene_id.clone());
+        let reusable = self.previews.get_mut(&session_key).and_then(|overlay| {
+            let cached = overlay.reusable.as_ref()?;
+            let (revision, bytes) = reuse_key.as_ref()?;
+            if cached.document_revision == *revision && cached.command == *bytes {
+                overlay.reusable.take()
+            } else {
+                None
+            }
+        });
         if !preview {
             if let Some(id) = request.edit_feature {
-                self.rebuild_timeline(&scene_id, None, Some((id.clone(), command.operation())))?;
+                let changes = reusable.map(|cached| cached.changes);
+                self.rebuild_timeline(&scene_id, None, Some((id.clone(), command.operation())), changes)?;
                 return Ok(FeatureResult::Feature(self.scenes[&scene_id].features[&id].data.clone()));
             }
         }
-        let changes = command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
-        self.modeling_evaluations += 1;
+        let changes = if let Some(cached) = reusable {
+            cached.changes
+        } else {
+            let changes = command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
+            self.modeling_evaluations += 1;
+            changes
+        };
         self.next_revision += 1;
         if preview {
-            let (result, overlay) = changes.preview(&scene_id, self.next_revision.to_string())?;
-            self.previews.insert((session, scene_id), overlay);
+            let reusable = reuse_key.map(|(document_revision, command)| ReusablePreview {
+                document_revision, command, changes: changes.clone(),
+            });
+            let (result, mut overlay) = changes.preview(&scene_id, self.next_revision.to_string())?;
+            overlay.reusable = reusable;
+            self.previews.insert(session_key, overlay);
             return Ok(FeatureResult::Preview(result));
         }
         self.invalidate_previews(&scene_id);
@@ -220,7 +258,11 @@ impl Engine {
             let reference = BodyRef {
                 scene_id: scene_id.clone(),
                 id: previous
-                    .and_then(|f| f.new_solids.get(index))
+                    .and_then(|f| {
+                        if let (Operation::Pattern { output_keys: old,.. }, Operation::Pattern { output_keys: new,.. })=(&f.operation,&changes.operation) {
+                            old.iter().position(|key|key==&new[index]).and_then(|i|f.new_solids.get(i))
+                        } else { f.new_solids.get(index) }
+                    })
                     .map(|b| b.id.clone())
                     .unwrap_or_else(|| self.id("body")),
             };
@@ -305,6 +347,8 @@ impl Engine {
             feature.id.clone(),
             std::rc::Rc::new(crate::model::StoredFeature {
                 data: feature.clone(),
+                tool_revision: self.next_revision,
+                pattern_tools: changes.pattern_tools,
                 faces_by_body,
                 fillet_faces,
             }),

@@ -2,6 +2,9 @@ import type { TimelineEntry, TimelineStatus, BranchInfo, TimelineAction, Timelin
 import sketchIcon from "./icons/sketch.svg?raw";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import branchIcon from "./icons/branch.svg?raw";
+import patternIcon from "./icons/sketch-grid-pattern.svg?raw";
+import circularPatternIcon from "./icons/sketch-circular-pattern.svg?raw";
+import linePatternIcon from "./icons/sketch-along-line-pattern.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import sweepIcon from "./icons/sweep.svg?raw";
 import revolveIcon from "./icons/revolve.svg?raw";
@@ -10,10 +13,10 @@ import constructionPointIcon from "./icons/construction-point.svg?raw";
 import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
-export const featureIcons = { sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, sweep: sweepIcon, fillet: filletIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, sweep: sweepIcon, fillet: filletIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
-    seek(after: number): void;
+    seek(after: number): void | Promise<void>;
     select(id: string): void;
     edit(id: string): void;
     activate(branch: string): Promise<unknown>;
@@ -69,6 +72,7 @@ export function initTimeline(actions: Actions) {
     let layoutEntries: TimelineEntry[] | undefined, layoutStatus: TimelineStatus | undefined, layoutExpanded: boolean | undefined;
     const cellWidth = 36, laneHeight = 36;
     const isExpanded = () => expanded.has(documentId);
+    let patternPicks:ReadonlyMap<string,string>|undefined, patternSelection:string[]=[];
     const locked = () => disabled || computing.length > 0;
     const scrollKey = () => `${documentId}/${isExpanded() ? "all" : status?.branch ?? ""}`;
     const branchState = (branch: BranchInfo) => computing.includes(branch.id) ? "Recalculating" : branchLabels[branch.state].slice(2);
@@ -116,7 +120,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { sketch: 0, extrude: 0, revolve: 0, sweep: 0, fillet: 0, branch: 0, construction: 0 };
+            const counts = { pattern:0, sketch: 0, extrude: 0, revolve: 0, sweep: 0, fillet: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -211,6 +215,19 @@ export function initTimeline(actions: Actions) {
         d.showModal();
         return d;
     }
+    function showFailure(title: string, error: unknown) {
+        const failure = dialog(title, body => {
+            body.setAttribute("role", "alert");
+            body.textContent = error instanceof Error ? error.message : String(error);
+            return undefined;
+        });
+        failure.querySelector(".actions button")!.textContent = "Close";
+    }
+    async function runAction(title: string, run: () => void | Promise<unknown>) {
+        try { await run(); }
+        catch (error) { showFailure(title, error); }
+    }
+    const seek = (after: number) => { void runAction("Could not evaluate timeline", () => actions.seek(after)); };
     function createAt(after: string | null) {
         dialog("Create branch", body => { const field = document.createElement("label"); field.textContent = "Branch name "; const input = document.createElement("input"); input.required = true; input.value = `Branch ${(status?.branches.length ?? 0) + 1}`; field.append(input); body.append(field); return () => actions.create(after, input.value); }, "Create branch");
     }
@@ -295,10 +312,7 @@ export function initTimeline(actions: Actions) {
         computing = branches ?? status?.branches.map(b => b.id) ?? [];
         render();
         try {
-            await actions.recompute(branches);
-        }
-        catch (error) {
-            dialog("Recalculation", body => { body.textContent = String(error); return undefined; });
+            await runAction("Recalculation failed", () => actions.recompute(branches));
         }
         finally {
             computing = [];
@@ -328,7 +342,7 @@ export function initTimeline(actions: Actions) {
         inspectBranch(id); menuBranch = id; menuFeature = undefined; menu.replaceChildren();
         menuItem(id === status?.branch ? "Current branch" : "Switch branch", () => { void activate(id); }, id === status?.branch);
         if (id === status?.branch) {
-            menuItem("Go to end", () => actions.seek(status!.head), status?.cursor === status?.head);
+            menuItem("Go to end", () => seek(status!.head), status?.cursor === status?.head);
             menuItem("Branch from here…", () => createAt(entries[(status?.cursor ?? 0) - 1]?.id ?? null), branch.state !== "upToDate");
         }
         menuItem("Recalculate branch", () => { void recalc([id]); });
@@ -347,15 +361,15 @@ export function initTimeline(actions: Actions) {
         if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
         if (id) {
             menuItem("Edit", () => actions.edit(id), !active);
-            menuItem("View after feature", () => actions.seek(activeIndices.get(id)! + 1), !active);
+            menuItem("View after feature", () => seek(activeIndices.get(id)! + 1), !active);
         }
-        menuItem("Go to end", () => actions.seek(status?.head ?? 0), status?.cursor === status?.head);
+        menuItem("Go to end", () => seek(status?.head ?? 0), status?.cursor === status?.head);
         menuItem("Branch from here…", () => createAt(id ?? entries[(status?.cursor ?? 0) - 1]?.id ?? null), !active || ordered.find(branch => branch.id === status?.branch)?.state !== "upToDate");
         if (id) menuItem("Name and color…", () => metadata(id));
         menuItem(id ? "Highlight related features" : "Related features", () => actions.related(id), !active);
         if (highlights.length) menuItem("Clear highlights", actions.clearRelated);
         if (id) {
-            menuItem("Replay after this feature", () => { void actions.replay(id).catch(error => dialog("Replay", body => { body.textContent = String(error); return undefined; })); }, !active);
+            menuItem("Replay after this feature", () => { void runAction("Replay failed", () => actions.replay(id)); }, !active);
             menuItem("Delete…", () => { void mutation(id, { type: "delete" }); }).className = "timeline-danger";
         }
         showMenu("Timeline feature actions", x, y);
@@ -377,16 +391,18 @@ export function initTimeline(actions: Actions) {
         button.setAttribute("aria-label", button.dataset.tooltip);
         button.setAttribute("aria-current", String(status?.cursor === after));
         button.tabIndex = status?.cursor === after ? 0 : -1;
-        button.disabled = locked(); button.onclick = () => actions.seek(after);
+        button.disabled = locked(); button.onclick = () => seek(after);
         if (after === entries.length) drop(button, null);
         return button;
     }
     function iconButton(node: DisplayNode, existing?: HTMLButtonElement) {
         const { entry, number } = node, button = existing ?? makeButton("");
         button.className = "timeline-feature"; button.dataset.feature = entry.id;
-        const iconKey = entry.type === "construction" ? entry.kind : entry.type;
+        const patternKind = entry.type === "pattern" ? status?.patternKinds?.[entry.id] : undefined;
+        const iconKey = entry.type === "construction" ? entry.kind : patternKind ? "pattern-" + patternKind : entry.type;
         if (button.dataset.icon !== iconKey) {
-            button.innerHTML = entry.type === "construction" ? { plane: constructionIcon, axis: constructionAxisIcon, point: constructionPointIcon }[entry.kind] : featureIcons[entry.type];
+            button.innerHTML = entry.type === "construction" ? { plane: constructionIcon, axis: constructionAxisIcon, point: constructionPointIcon }[entry.kind]
+                : patternKind === "circular" ? circularPatternIcon : patternKind === "line" ? linePatternIcon : featureIcons[entry.type];
             button.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
@@ -401,8 +417,8 @@ export function initTimeline(actions: Actions) {
         if (kind === "stale") messages.push("Changed upstream; needs recalculation");
         button.dataset.tooltip = [name, ...messages, "Right-click for actions"].join(" · ");
         button.setAttribute("aria-label", [name + " timeline feature", ...messages].join(" · "));
-        button.setAttribute("aria-pressed", String(entry.id === selected));
-        button.disabled = locked();
+        button.setAttribute("aria-pressed", String(patternPicks ? patternSelection.includes(entry.id) : entry.id === selected));
+        button.disabled = locked() && !patternPicks?.has(entry.id);
         const color = status?.metadata[entry.id]?.color;
         if (color) button.style.setProperty("--feature-color", color); else button.style.removeProperty("--feature-color");
         button.classList.toggle("timeline-colored", !!color);
@@ -482,7 +498,7 @@ export function initTimeline(actions: Actions) {
         if (!notice.hidden && branch) {
             const strong = document.createElement("strong"); strong.textContent = `${branch.name} · ${branchState(branch)}`;
             const detail = document.createElement("span");
-            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Later features need recalculation. Move the cursor forward to evaluate them." : branch.state === "failed" ? "Recalculation failed. The cursor stays at a valid result; edit the marked feature to repair it." : "Some references are unavailable. Cached geometry is shown; edit the marked feature to repair its references.";
+            detail.textContent = pending ? "Showing the last successful result while recalculating." : branch.state === "stale" ? "Later features need recalculation. Move the cursor forward to evaluate them." : branch.state === "failed" ? "Recalculation failed. The cursor stays at a valid result; edit the marked feature to repair it." : "Some features or references need repair. Geometry from completed features is available.";
             notice.append(strong, detail);
         }
     }
@@ -592,10 +608,11 @@ export function initTimeline(actions: Actions) {
         let next = status?.cursor ?? 0;
         if (event.key === "ArrowLeft") next--; else if (event.key === "ArrowRight") next++;
         else if (event.key === "Home") next = 0; else if (event.key === "End") next = status?.head ?? 0; else return;
-        event.preventDefault(); if (!locked()) actions.seek(Math.max(0, Math.min(status?.head ?? 0, next)));
+        event.preventDefault(); if (!locked()) seek(Math.max(0, Math.min(status?.head ?? 0, next)));
     };
     new ResizeObserver(() => paint()).observe(track);
-    return { render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = []) {
+    return { showFailure, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[]) {
+        patternPicks=picks;patternSelection=picked;
         closeMenu();
         const focus = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset : undefined;
         if (focus?.after !== undefined || focus?.feature || focus?.branch) restoreFocus = { after: focus.after, feature: focus.feature, branch: focus.branch };

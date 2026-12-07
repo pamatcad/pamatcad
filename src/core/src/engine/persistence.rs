@@ -58,6 +58,10 @@ struct SavedBody {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavedFeature {
+    #[serde(default)]
+    tool_revision: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pattern_tools: Vec<String>,
     data: Feature,
     faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -88,6 +92,7 @@ struct Evaluation {
 struct Geometry {
     files: BTreeMap<String, Vec<u8>>,
     references: BTreeMap<String, String>,
+    tool_files: BTreeMap<(String,u64),Vec<String>>,
     versions: BTreeMap<(String, u64), String>,
 }
 impl Geometry {
@@ -96,7 +101,20 @@ impl Geometry {
         if let Some(path) = self.versions.get(&key) {
             return Ok(path.clone());
         }
-        let bytes = body.shape.cache_bytes()?;
+        let path = self.insert_shape(&body.shape)?;
+        self.versions.insert(key, path.clone());
+        Ok(path)
+    }
+    fn feature_tools(&mut self, f: &StoredFeature) -> Result<Vec<String>> {
+        if f.pattern_tools.is_empty(){return Ok(vec![]);}
+        let key=(f.data.id.clone(), f.tool_revision);
+        if let Some(paths)=self.tool_files.get(&key){return Ok(paths.clone());}
+        let paths=f.pattern_tools.iter().map(|s| self.insert_shape(s)).collect::<Result<Vec<_>>>()?;
+        self.tool_files.insert(key,paths.clone());
+        Ok(paths)
+    }
+    fn insert_shape(&mut self, shape: &crate::kernel::Shape) -> Result<String> {
+        let bytes = shape.cache_bytes()?;
         let text = std::str::from_utf8(&bytes).map_err(invalid)?;
         let count: usize = text
             .lines()
@@ -113,7 +131,6 @@ impl Geometry {
         let path = format!("brep/{}.brep", hash(&bytes));
         self.references.insert(path.clone(), text[..offset].into());
         self.files.insert(path.clone(), bytes[offset..].to_vec());
-        self.versions.insert(key, path.clone());
         Ok(path)
     }
 }
@@ -144,16 +161,18 @@ impl SavedScene {
                 .features
                 .iter()
                 .map(|(id, f)| {
-                    (
+                    Ok((
                         id.clone(),
                         SavedFeature {
+                            tool_revision: f.tool_revision,
+                            pattern_tools: geometry.feature_tools(f)?,
                             data: f.data.clone(),
                             faces_by_body: f.faces_by_body.clone(),
                             fillet_faces: f.fillet_faces.clone(),
                         },
-                    )
+                    ))
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             timeline: scene.timeline.clone(),
             named_faces: scene.face_topology.bindings.clone(),
             lineage: scene
@@ -183,43 +202,48 @@ impl SavedScene {
             .map(|(id, s)| Ok((id, s.restore(engine.glyph_cache.clone(), true)?)))
             .collect::<Result<_>>()?;
         scene.timeline = self.timeline;
-        scene.features = self
-            .features
-            .into_iter()
-            .map(|(id, f)| {
-                (
-                    id,
-                    Rc::new(StoredFeature {
-                        data: f.data,
-                        faces_by_body: f.faces_by_body,
-                        fillet_faces: f.fillet_faces,
-                    }),
-                )
-            })
-            .collect();
-        scene.face_successors = self.lineage.into_iter().collect();
-        scene.face_topology = FaceTopology {definitions: definitions.clone(), bindings: self.named_faces};
-        for body in self.bodies {
-            let shape = if let Some(shape) = shapes.get(&body.geometry) {
-                shape.clone()
+        let mut load_shape = |path: &str| -> Result<crate::kernel::Shape> {
+            if let Some(shape) = shapes.get(path) {
+                Ok(shape.clone())
             } else {
                 let mut bytes = references
-                    .get(&body.geometry)
+                    .get(path)
                     .ok_or_else(|| invalid("Missing saved face slots"))?
                     .as_bytes()
                     .to_vec();
                 bytes.extend(
                     files
-                        .get(&body.geometry)
+                        .get(path)
                         .ok_or_else(|| invalid("Missing saved BREP"))?,
                 );
-                if body.geometry != format!("brep/{}.brep", hash(&bytes)) {
+                if path != format!("brep/{}.brep", hash(&bytes)) {
                     return Err(invalid("Saved geometry checksum differs"));
                 }
                 let shape = crate::kernel::Shape::from_cache(&bytes)?;
-                shapes.insert(body.geometry.clone(), shape.clone());
-                shape
-            };
+                shapes.insert(path.to_owned(), shape.clone());
+                Ok(shape)
+            }
+        };
+        scene.features = self
+            .features
+            .into_iter()
+            .map(|(id, f)| {
+                Ok((
+                    id,
+                    Rc::new(StoredFeature {
+                        tool_revision: f.tool_revision,
+                        pattern_tools: f.pattern_tools.iter().map(|path| load_shape(path)).collect::<Result<_>>()?,
+                        data: f.data,
+                        faces_by_body: f.faces_by_body,
+                        fillet_faces: f.fillet_faces,
+                    }),
+                ))
+            })
+            .collect::<Result<_>>()?;
+        scene.face_successors = self.lineage.into_iter().collect();
+        scene.face_topology = FaceTopology {definitions: definitions.clone(), bindings: self.named_faces};
+        for body in self.bodies {
+            let shape = load_shape(&body.geometry)?;
             if body.reference.scene_id != data.id {
                 return Err(invalid("Saved body belongs to another scene"));
             }
@@ -232,6 +256,9 @@ impl SavedScene {
                     revision: body.revision,
                 },
             );
+        }
+        if scene.features.values().any(|f| f.data.operation.supports_patterns() && f.pattern_tools.is_empty()) {
+            return Err(invalid("Rebuild feature pattern geometry from operations"));
         }
         validate_scene(&scene)?;
         scene.face_topology.validate(&scene)?;
@@ -246,19 +273,13 @@ fn validate_scene(scene: &Scene) -> Result<()> {
         }
         match entry {
             TimelineEntry::Sketch { id } => {
-                let s = scene
-                    .sketches
-                    .get(id)
-                    .ok_or_else(|| invalid("Missing sketch definition"))?;
+                let Some(s) = scene.sketches.get(id) else { continue };
                 if s.data.id != *id || s.data.scene_id != scene.data.id || !s.data.completed {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
-                let f = scene
-                    .features
-                    .get(id)
-                    .ok_or_else(|| invalid("Missing feature definition"))?;
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
                 }
@@ -524,28 +545,20 @@ impl Engine {
             for entry in &scene.timeline {
                 match entry {
                     TimelineEntry::Sketch { id } => {
-                        scene.sketches.insert(
-                            id.clone(),
-                            timeline
-                                .sketches
-                                .get(id)
-                                .ok_or_else(|| invalid("Missing sketch"))?
-                                .clone(),
-                        );
+                        if let Some(sketch) = timeline.sketches.get(id) {
+                            scene.sketches.insert(id.clone(), sketch.clone());
+                        }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
-                        scene.features.insert(
-                            id.clone(),
-                            Rc::new(StoredFeature {
-                                data: document
-                                    .features
-                                    .get(id)
-                                    .ok_or_else(|| invalid("Missing feature"))?
-                                    .clone(),
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                        if let Some(feature) = document.features.get(id) {
+                            scene.features.insert(id.clone(), Rc::new(StoredFeature {
+                                tool_revision: 0,
+                                pattern_tools: vec![],
+                                data: feature.clone(),
                                 faces_by_body: BTreeMap::new(),
                                 fillet_faces: BTreeMap::new(),
-                            }),
-                        );
+                            }));
+                        }
                     }
                     TimelineEntry::Branch { id } => {
                         if !document.branches.contains_key(id) {
@@ -614,6 +627,18 @@ impl Engine {
                                 if scene.timeline.len() != index || scene.timeline.iter().zip(&branch.info.entries).any(|(a,b)| a.id() != b.id()) {
                                     return Err(invalid("Incomplete saved checkpoints"));
                                 }
+                                if let Some(entry) = scene.timeline.last() {
+                                    let has_output = match entry {
+                                        TimelineEntry::Branch { .. } => true,
+                                        TimelineEntry::Sketch { id } => scene.sketches.contains_key(id),
+                                        _ => scene.features.contains_key(entry.id()),
+                                    };
+                                    if !has_output && !branch.info.diagnostics.iter().any(|d|
+                                        d.feature == entry.id() && matches!(d.kind.as_str(), "failed" | "blocked")
+                                    ) {
+                                        return Err(invalid("Missing evaluated output without a feature diagnostic"));
+                                    }
+                                }
                                 if let Some(before) = scenes.last() {
                                     if named_boundary(before, &scene)?.bindings != scene.face_topology.bindings {
                                         return Err(invalid("Saved face naming does not match the evaluated topology"));
@@ -629,7 +654,9 @@ impl Engine {
                                 Err(error) => return Err(error),
                             }
                         }
-                        if scenes.is_empty() || scenes.len() > branch.info.entries.len() + 1 {
+                        if scenes.is_empty() || (scenes.len() != limit + 1
+                            && !needs_projection_references && branch.info.state != BranchState::Stale)
+                        {
                             return Err(invalid("Incomplete saved checkpoints"));
                         }
                         Ok((key, scenes))
@@ -731,10 +758,6 @@ impl Engine {
             }
         }
         if !restored {
-            if staged.timelines[&id].operations.values().any(|operation|
-                matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty()))) {
-                return Err(invalid("Fillet edge revision has changed; saved topology cannot recover this selection"));
-            }
             staged.histories.clear();
             super::parameters::evaluate_parameters(
                 &id,
@@ -743,30 +766,12 @@ impl Engine {
             for key in document.branches.keys() {
                 let definitions = staged.branch_definitions(&id, key)?;
                 let cursor = staged.timelines[&id].branches[key].cursor;
-                let (mut rebuilt, mut report) = match staged.evaluate_timeline(&id, key, &definitions, cursor, Some(0)) {
-                    Ok(result) => result,
-                    Err((_, report, mut rebuilt)) => {
-                        // Keep only completed checkpoints, never a partially
-                        // modified sketch or body from the failed operation.
-                        let through = report.evaluated.len() + report.reused.len();
-                        let prefix = rebuilt.checkpoint_scene(&id, through)?;
-                        rebuilt.scenes.insert(id.clone(), prefix);
-                        let history = rebuilt.histories.remove(&id).unwrap_or_default().prefix(through);
-                        rebuilt.histories.insert(id.clone(), history);
-                        (rebuilt, report)
-                    }
-                };
-                if report.success {
-                    // A saved repair cursor may precede the known failure. Do
-                    // not clear its diagnostics without evaluating that feature.
-                    report.diagnostics.extend(document.branches[key].diagnostics.iter().filter(|d|
-                        definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i >= cursor)
-                    ).cloned());
-                }
+                let (mut rebuilt, mut report) = staged.evaluate_timeline(&id, key, &definitions, cursor, Some(0), None)?;
+                // Preserve known diagnostics beyond a deliberately saved historical cursor.
+                report.diagnostics.extend(document.branches[key].diagnostics.iter().filter(|d|
+                    definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i >= cursor)
+                ).cloned());
                 staged.publish_branch_result(&id, key, &definitions, &mut rebuilt, &report);
-                if report.diagnostics.iter().any(|d| d.kind == "failed") {
-                    staged.timelines.get_mut(&id).unwrap().branches.get_mut(key).unwrap().info.state = BranchState::Failed;
-                }
             }
         }
         let active = document.active_branch;
@@ -774,19 +779,9 @@ impl Engine {
         let branch = staged.timelines[&id].branches[&active].clone();
         staged.scenes.insert(id.clone(), branch.scene.clone());
         staged.histories.insert(id.clone(), branch.history);
-        for (key, cursor) in document.cursors {
-            let branch = staged
-                .timelines
-                .get_mut(&id)
-                .unwrap()
-                .branches
-                .get_mut(&key)
-                .ok_or_else(|| invalid("Unknown cursor branch"))?;
-            branch.cursor = if branch.info.state == BranchState::Failed { cursor.min(branch.history.through()) } else { cursor };
-        }
         let cursor = staged.timelines[&id].branches[&active].cursor;
         staged.timeline_views.remove(&id);
-        if cursor < branch.scene.timeline.len() {
+        if cursor < branch.scene.timeline.len() || branch.info.diagnostics.iter().any(|d| matches!(d.kind.as_str(), "failed" | "blocked")) {
             let view = staged.checkpoint_scene(&id, cursor)?;
             staged.timeline_views.insert(id.clone(), view);
         }
@@ -835,10 +830,10 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Sweep { id } | TimelineEntry::Fillet{id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
-    let stored = &after.features[id];
+    let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };
     let mut feature = stored.data.clone();
     feature.operation = before.bind_faces(feature.operation)?;
     let bodies = stored.faces_by_body.iter().map(|(id,groups)| {

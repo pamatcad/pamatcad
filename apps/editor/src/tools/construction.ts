@@ -56,7 +56,7 @@ export class ConstructionTool {
     const root=panel.querySelector("#construction-selectors")!;
     for(const [slot,label] of [["source",spec.input],...(spec.reference?[["reference",spec.reference]]:[])]) {
       const section=document.createElement("div");section.className="extrude-section construction-selector";
-      section.innerHTML=`<h3>${label}</h3><div class="extrude-pick-group"><button type="button" id="pick-${slot}" class="extrude-pick" aria-label="${label}"><span class="extrude-pick-label">Select ${label.toLowerCase()}…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-${slot}" class="extrude-clear" aria-label="Clear ${label.toLowerCase()}" data-tooltip="Clear ${label.toLowerCase()}">×</button></div>`;
+      section.innerHTML=`<h3>${label}</h3><div class="tool-pick-row"><div class="extrude-pick-group"><button type="button" id="pick-${slot}" class="extrude-pick" aria-label="${label}"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select ${label.toLowerCase()}…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-${slot}" class="extrude-clear" aria-label="Clear ${label.toLowerCase()}" data-tooltip="Clear ${label.toLowerCase()}">×</button></div></div>`;
       root.append(section);
       this.selectors.set(slot,new GeometrySelector(panel,slot,()=>{this.slot=slot;this.update();this.callbacks.changed();},()=>{this.items[slot]=[];this.slot=slot;this.changedSelection();},item=>item.kind==="plane"?scene.construction.planes.find(p=>p.reference.id===item.id)?.name:item.kind==="axis"?scene.construction.axes.find(a=>a.reference.id===item.ref.id)?.name:item.kind==="point"?scene.construction.points.find(p=>p.reference.id===item.ref.id)?.name:undefined));
     }
@@ -68,6 +68,7 @@ export class ConstructionTool {
     this.canvasField.className="tool-handle-input";this.canvasField.rows=1;this.canvasField.setAttribute("aria-label",spec.name+" formula");
     this.field.bind(this.canvasField,()=>this.updateHandles());
     const reverse=panel.querySelector<HTMLButtonElement>("#construction-reverse")!;reverse.innerHTML=reverseIcon;reverse.hidden=!this.isPath;
+    if (this.isPath) root.querySelector(".tool-pick-row")!.append(reverse);
     reverse.onclick=()=>{this.reverse=!this.reverse;reverse.setAttribute("aria-pressed",String(this.reverse));this.change();};
     this.update();
   }

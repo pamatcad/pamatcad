@@ -17,6 +17,7 @@ pub struct TimelineStatus {
     pub revision: String,
     pub branch: String,
     pub branches: Vec<BranchInfo>,
+    pub pattern_kinds: BTreeMap<String, String>,
     pub metadata: BTreeMap<String, FeatureMetadata>,
 }
 #[derive(Debug, Deserialize, TS)]

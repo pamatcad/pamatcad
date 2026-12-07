@@ -7,6 +7,7 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -89,6 +90,24 @@ extern "C" int pamat_revolve(const PamatShape* profile,const double* origin,cons
         for(int side=0;side<(double_sided?2:1);++side)for(const auto& edge:edges){
             auto& slot=result->named_faces.emplace_back();
             for(const auto& generated:op.Generated(edge))if(generated.ShapeType()==TopAbs_FACE)slot.Add(generated);
+        }
+        ShapeUpgrade_UnifySameDomain simplify(result->value, true, true, true);
+        simplify.SetSafeInputMode(true);
+        simplify.AllowInternalEdges(false);
+        simplify.Build();
+        if (!simplify.Shape().IsNull() && BRepCheck_Analyzer(simplify.Shape()).IsValid()) {
+            TopTools_IndexedMapOfShape faces;
+            TopExp::MapShapes(simplify.Shape(), TopAbs_FACE, faces);
+            for (auto& slot : result->named_faces) {
+                TopTools_IndexedMapOfShape updated;
+                for (const auto& face : slot) {
+                    if (faces.Contains(face)) updated.Add(face);
+                    for (const auto& descendant : simplify.History()->Modified(face))
+                        if (faces.Contains(descendant)) updated.Add(descendant);
+                }
+                slot = std::move(updated);
+            }
+            result->value = simplify.Shape();
         }
         result->index_faces();*output=result.release();
     },error,error_size);

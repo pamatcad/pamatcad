@@ -139,6 +139,13 @@ export async function testRevolvePicking(browser,url) {
     await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();await idle();
     await page.locator("#pick-axis").click();await pick([0,10,0]);await ready();
     assert.match(await page.locator("#pick-axis").textContent(),/Y axis/);
+    await page.locator("#cancel").click();await idle();
+    await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();
+    await page.locator("#construction-tab").click();
+    await page.locator("#object-list").getByRole("button",{name:"Y axis",exact:true}).click({modifiers:["Shift"]});
+    await page.locator("#revolve").click();await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Y axis/,"Revolve retains a preselected construction axis");
+    console.log("Revolve viewport and preselected construction axes passed");
     await page.locator('[data-revolve-extent="partial"]').click();await page.locator('[data-revolve-sides="symmetric"]').click();await ready();
     await page.locator('[data-handle="revolve-angle-1"]').waitFor({state:"visible"});
     assert.equal(await page.locator('[data-handle^="revolve-angle-"]').count(),1);

@@ -367,6 +367,7 @@ impl Sketch {
                 from: [data[0], data[1]],
                 to: [data[2], data[3]],
                 construction: false,
+                orientation: None,
             }),
             2 => Primitive::Circle(CircleParameters {
                 center: [data[0], data[1]],
@@ -767,6 +768,7 @@ impl Sketch {
                     parameters: DimensionParameters {
                         annotation: None,
                         angle_branch: None,
+                        line_distance_side: None,
                         line: None,
                         curve: Some(arc.clone()),
                         points: vec![],

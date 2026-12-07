@@ -46,11 +46,10 @@ export async function testBranches(page) {
         assert.equal(await page.locator('.timeline-current-branch').getAttribute('data-branch'), 'main', 'Inspecting a branch does not switch the model');
         await page.getByRole("button", {name:"Switch branch",exact:true}).click();
         await idle();
-        assert.equal(await page.locator("#new-sketch").isDisabled(), true);
-        assert.match(await page.locator(".branch-notice").textContent(), /Showing an older result/);
+        assert.equal(await page.locator("#new-sketch").isEnabled(), true);
+        assert.equal(await page.locator(".branch-notice").isVisible(), false);
         const volume = () => page.evaluate(async () => { const scene = window.branchCheck.tool.scene; const body = (await scene.bodies.all())[0]; return (await (await scene.bodies.get(body.id)).properties()).volume.value; });
-        assert.ok(Math.abs(await volume() - 700) < 1e-6);
-        await page.screenshot({ path: join(tmpdir(), "pamatcad-stale-branch.png") });
+        assert.ok(Math.abs(await volume() - 1700) < 1e-6);
         await page.getByRole("button", { name: "Recalculate all", exact: true }).click();
         await idle();
         assert.ok(Math.abs(await volume() - 1700) < 1e-6);
@@ -133,8 +132,8 @@ export async function testBranches(page) {
         await page.evaluate(() => document.querySelector("#menu-new").click());
         await idle();
         await script(`const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();const p=await s.regions.only();await core.solid.extrude(p,{length1:10});const shared=await core.solid.extrude(p,{length1:2,mode:"cut"});await core.solid.extrude(p,{length1:5,mode:"cut"});const b=await scene.timeline.branches.create({after:shared.id,name:"Repair example"});await core.solid.extrude(p,{length1:2.5,mode:"cut"});await scene.timeline.branches.activate("main");await core.solid.extrude(p,{length1:3,mode:"cut"},{editFeature:shared.id});await scene.timeline.recompute({scope:"all"});await scene.timeline.branches.activate(b.id);`);
-        assert.match(await page.locator(".timeline-current-branch").getAttribute("aria-label"), /Failed/);
-        assert.match(await page.locator(".branch-notice").textContent(), /last successful result/);
+        assert.match(await page.locator(".timeline-current-branch").getAttribute("aria-label"), /Needs repair/);
+        assert.match(await page.locator(".branch-notice").textContent(), /need repair/);
         assert.equal(await page.locator('#features [data-diagnostic="failed"]').count(), 1);
         await page.locator('#features [data-diagnostic="failed"]').click({button:"right"});
         await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
