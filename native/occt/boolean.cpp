@@ -2,8 +2,10 @@
 #include "pattern_glue.hxx"
 #include <BOPAlgo_CellsBuilder.hxx>
 #include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRep_Tool.hxx>
 #include <IntTools_Context.hxx>
 #include <TopoDS.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
@@ -304,7 +306,35 @@ extern "C" int pamat_partition_result(PamatPartition* p, size_t index, size_t su
             simplify.AllowInternalEdges(false);
             simplify.Build();
             result->value = simplify.Shape();
-            volumes.push_back(validated_volume(result->value));
+            // Same-domain faces can still have straight boundary segments that turn
+            // slightly at a join. Allow that angular noise only for lines, with
+            // OCCT's accumulated straight-line deflection capped by the linear tolerance.
+            constexpr double straight_edge_angle_tolerance = 1e-7; // radians
+            ShapeUpgrade_UnifySameDomain straighten(result->value, true, false, false);
+            straighten.SetLinearTolerance(Precision::Confusion());
+            straighten.SetAngularTolerance(straight_edge_angle_tolerance);
+            straighten.SetSafeInputMode(true);
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(result->value, TopAbs_EDGE, edges);
+            for (const auto& shape : edges) {
+                const auto edge = TopoDS::Edge(shape);
+                if (!BRep_Tool::Degenerated(edge) &&
+                    BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line) continue;
+                for (TopExp_Explorer vertex(edge, TopAbs_VERTEX); vertex.More(); vertex.Next())
+                    straighten.KeepShape(vertex.Current());
+            }
+            straighten.Build();
+            const auto& straightened = straighten.Shape();
+            double result_volume;
+            try {
+                result_volume = validated_volume(straightened);
+                simplify.History()->Merge(straighten.History());
+                result->value = straightened;
+            } catch (const std::runtime_error&) {
+                // Keep the first pass when removing a junction would invalidate the solid.
+                result_volume = validated_volume(result->value);
+            }
+            volumes.push_back(result_volume);
             TopTools_IndexedMapOfShape faces;
             TopExp::MapShapes(result->value, TopAbs_FACE, faces);
             auto append = [&](size_t i) {

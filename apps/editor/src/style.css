@@ -678,6 +678,7 @@ h2 {
 #tool-panel:has(.extrude-fields) { width: 320px; }
 #tool-panel:has(textarea.formula-editor) { min-width: min(var(--formula-min-width, 0px), 100%); }
 #tool-panel:has(.tool-pick-row) { width: max-content; max-width: 100%; }
+#tool-panel:has(#construction-selectors):not([data-custom-size]) { max-width: min(320px, 100%); }
 .extrude-heading .icon-surface-fill { fill: var(--surface); }
 .extrude-heading .icon-preview-fill { fill: var(--preview); }
 .extrude-heading .icon-solid-edge { stroke: var(--edge); }
@@ -1129,7 +1130,7 @@ dialog::backdrop {
 #sketch-dof { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--foreground-muted); }
 #tool-panel #sketch-error { margin: 0; padding: 0; }
 
-.sketch-text-controls { display: grid; gap: 12px; min-width: 0; }
+.sketch-text-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .sketch-text-controls textarea:not(.formula-editor) { appearance: none; resize: vertical; height: 56px; min-height: 56px; width: 100%; box-sizing: border-box; font: 13px/20px var(--font-family); color: var(--foreground); background: var(--field-background); border: 1px solid var(--field-border); border-radius: 4px; padding: 5px 8px; }
 .sketch-text-font { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 6px 8px; min-width: 0; }
 .sketch-font-heading, .sketch-font-style { display: flex; gap: 6px; align-items: center; }
@@ -1140,7 +1141,7 @@ dialog::backdrop {
 #tool-panel #sketch-font-family { flex: 1; width: 0; min-width: 0; max-width: none; }
 #tool-panel .sketch-font-style > select { flex: 1; min-width: 0; width: 0; max-width: none; }
 .sketch-font-style .sketch-icon-options { flex-shrink: 0; margin: 0; }
-.sketch-text-align { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.sketch-text-align { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .sketch-text-align > div > span { font-size: 12px; color: var(--foreground-muted); }
 .sketch-text-controls .sketch-icon-options svg { width: 16px; height: 16px; display: block; }
 .sketch-text-controls .sketch-icon-options button:not([aria-pressed="true"]) { border-color: var(--field-border); color: var(--foreground); }

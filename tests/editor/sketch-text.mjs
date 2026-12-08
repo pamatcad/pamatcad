@@ -1,3 +1,4 @@
+import { clickSketchCommand } from "./ribbon.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -24,7 +25,7 @@ export async function testSketchText(page) {
   try {
     await page.evaluate(async () => { const t = window.textCheck.tool; await t.setSupport(t.scene.construction.builtin.planes.xy); });
     await idle();
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     assert.equal(await page.locator("#sketch-text").evaluate(e => e.tagName), "TEXTAREA");
     assert.equal(await page.locator("#sketch-text").evaluate(e => e.rows), 2);
     assert.equal(await page.locator("#sketch-tool-title").textContent(), "Text");
@@ -92,7 +93,7 @@ export async function testSketchText(page) {
     await page.locator("#sketch-text").fill("Cancel draft"); await idle();
     await page.locator("#sketch-text-cancel").click(); await idle();
     assert.equal(await page.evaluate(() => window.textCheck.tool.state.texts.length), 1);
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     await page.mouse.click(...await screen([15, 15])); await idle();
     await page.keyboard.press("Escape"); await idle();
     assert.equal(await page.evaluate(() => window.textCheck.tool.state.texts.length), 1, "Escape discards a newly placed draft");
@@ -168,7 +169,7 @@ export async function testSketchText(page) {
     assert.deepEqual(await page.evaluate(() => window.textCheck.tool.state.texts), []);
     assert.deepEqual(await page.evaluate(() => window.textCheck.tool.proxy.regions), regions);
     assert.ok(await page.evaluate(id => window.textCheck.tool.state.constraints.some(c => c.id === id), fixed.id));
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     await page.locator("#sketch-font").setInputFiles({ name: "Roboto.ttf", mimeType: "font/ttf", buffer: await readFile("native/sketch/fonts/Roboto.ttf") });
     await page.waitForFunction(() => window.textCheck.tool.textControls.face.id.startsWith("imported:"));
     await page.locator("#sketch-text").fill("O");
@@ -197,11 +198,11 @@ export async function testSketchText(page) {
     await page.evaluate(() => chooseSketchPlane("XY"));
     await page.waitForFunction(() => !document.querySelector("#apply").disabled);
     assert.deepEqual(await page.evaluate(() => window.fontRequests), [], "Opening a sketch does not request font access");
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     await page.waitForFunction(() => window.fontRequests.length === 1 && !window.textCheck.tool.textControls.localLoading);
     assert.deepEqual(await page.evaluate(() => window.fontRequests), [true], "Activating Text requests access within the user gesture");
     await page.keyboard.press("Escape");
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     assert.equal(await page.evaluate(() => window.fontRequests.length), 1, "Dismissing the prompt does not cause another automatic request");
     await page.locator("#sketch-local-fonts").click();
     await page.waitForFunction(() => !document.querySelector("#sketch-local-fonts").disabled);
@@ -245,7 +246,7 @@ export async function testSketchText(page) {
     await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
     await page.locator("#new-sketch").click();
     await page.evaluate(() => chooseSketchPlane("XY")); await idle();
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     assert.equal(await page.evaluate(() => window.fontRequests.length), 3, "Known denial suppresses automatic requests in another sketch");
     assert.equal(await page.evaluate(async () => {
       const { fonts } = await import("/src/runtime/fonts.ts");
@@ -263,11 +264,11 @@ export async function testSketchText(page) {
     await page.locator("#new-sketch").click();
     await page.evaluate(() => chooseSketchPlane("XY")); await idle();
     assert.equal(await page.evaluate(() => window.fontRequests.length), 3);
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     await page.waitForFunction(() => document.querySelector('#sketch-font-family optgroup[label="System"]'));
     assert.deepEqual(await page.evaluate(() => window.fontRequests), [true, true, true, true], "Automatic access succeeds without a permission-state query");
     await page.keyboard.press("Escape");
-    await page.locator('[data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     assert.equal(await page.evaluate(() => window.fontRequests.length), 4, "Available fonts do not trigger another request");
     await page.locator("#cancel").click();
     console.log("Text fonts: Document/System groups, import retention/isolation, automatic permission requests, explicit retry, denial and revocation passed");

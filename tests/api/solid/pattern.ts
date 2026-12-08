@@ -190,6 +190,64 @@ test("pattern Join preserves a single boss across contact and overlapping spacin
   assert.deepEqual((await scene.getProxyFor(body)).faces.map(face => face.faceKeys).sort(), keys);
 });
 
+test("pattern Join removes tile seams within the modeling tolerance", async (t) => {
+  const { core, scene } = await startCore(t, "Pattern joined tile seams");
+  const plate = await core.solid.extrude((await rectangle(scene, [0, -2], [21, 10])).profile, { length1: 2 });
+  const ref = plate.newSolids[0]!;
+  const body = await scene.bodies.get(ref.id);
+  const tile = await core.solid.extrude((await rectangle(scene, [1, 1], [5, 5])).profile, {
+    length1: 2, start: { type: "offset", offset: 2 }, mode: "join", targets: [body],
+  });
+  const direction = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  // Eight millimeters of travel moves the last copy only 4e-8 mm sideways.
+  const line = await direction.primitives.add("line", { from: [0, 0], to: [1, 5e-9] });
+  await direction.complete();
+  const axis = await scene.construction.create({
+    type: "twoPointAxis",
+    points: [{ type: "sketch", point: line.points[0]! }, { type: "sketch", point: line.points[1]! }],
+  });
+  assert.ok("id" in axis);
+  const command: SolidPattern = {
+    sceneId: scene.id, source: { kind: "features", features: [tile.id] },
+    layout: {
+      type: "rectangular", mode: "spacing", directions: [{
+        axis: { type: "construction", axis: { sceneId: scene.id, id: axis.id } },
+        positive: { count: 2, length: 4 },
+      }],
+    },
+  };
+  const before = await scene.getProxyFor(ref);
+  const seedWall = (await Promise.all((await body.faces.all()).map(async face => ({
+    face, properties: await body.faces.properties(face),
+  })))).find(({ properties: { centroid } }) => Math.abs(centroid[1] - 1) < 1e-6 && Math.abs(centroid[2] - 3) < 1e-6);
+  assert.ok(seedWall);
+  const preview = await core.solid.pattern(command, { preview: true });
+  assert.deepEqual(preview.affectedSolids, [ref]);
+  const mesh = await scene.getProxyFor(ref, { preview: true, revision: preview.revision });
+  assert.equal(mesh.faces.length, 11);
+  assert.equal(mesh.edges.length, 24, "Tile boundaries must not split the straight wall edges");
+  assert.equal((await scene.getProxyFor(ref)).revision, before.revision);
+  await core.solid.pattern(command);
+  const current = await scene.getProxyFor(ref);
+  const walls = (await Promise.all((await body.faces.all()).map(face => body.faces.properties(face))))
+    .filter(face => face.surface === "plane" && Math.abs(face.centroid[2] - 3) < 1e-6);
+  assert.equal(walls.length, 4);
+  assert.deepEqual(walls.map(face => Math.round(face.areaMm2)).sort((a, b) => a - b), [8, 8, 24, 24]);
+  near((await body.faces.properties(seedWall.face)).areaMm2, 24);
+  near(await volume(body), 600, 1e-5);
+  const keys = current.faces.map(face => face.faceKeys).sort();
+  assert.equal((await scene.timeline.replay({ branch: "main", after: axis.id })).success, true);
+  const replayed = await scene.getProxyFor(ref);
+  assert.deepEqual(replayed.faces.map(face => face.faceKeys).sort(), keys);
+  assert.equal(replayed.edges.length, 24);
+  const { scene: reopened } = await core.scene.open((await scene.save()).file.base64);
+  const saved = await reopened.getProxyFor({ ...ref, sceneId: reopened.id });
+  assert.deepEqual(saved.faces.map(face => face.faceKeys).sort(), keys);
+  assert.equal(saved.edges.length, 24);
+  near((await (await reopened.bodies.get(ref.id)).faces.properties({ ...seedWall.face, sceneId: reopened.id })).areaMm2, 24);
+  await reopened.close();
+});
+
 test("pattern Join retains intersections between overlapping cylindrical bosses", async (t) => {
   const { core, scene } = await startCore(t, "Pattern intersecting cylinders");
   const plate = await core.solid.extrude((await rectangle(scene, [0, 0], [30, 10])).profile, { length1: 2 });

@@ -160,8 +160,13 @@ extern "C" {
         error: *mut c_char,
         error_size: usize,
     ) -> i32;
+    fn pamat_proxy_cache_new() -> *mut c_void;
+    fn pamat_proxy_cache_free(cache: *mut c_void);
+    fn pamat_proxy_cache_bytes(cache: *const c_void) -> usize;
     fn pamat_proxy(
         shape: *const c_void,
+        cache: *mut c_void,
+        cache_budget: usize,
         face_sink: extern "C" fn(
             *mut c_void,
             usize,
@@ -194,6 +199,24 @@ extern "C" {
     fn pamat_shape_free(shape: *mut c_void);
     fn pamat_shape_save(shape: *const c_void, sink: extern "C" fn(*mut c_void, *const u8, usize), context: *mut c_void, error: *mut c_char, error_size: usize) -> i32;
     fn pamat_shape_load(data: *const u8, length: usize, output: *mut *mut c_void, error: *mut c_char, error_size: usize) -> i32;
+}
+
+// Owns the last display mesh independently of model geometry and undo history.
+#[derive(Default)]
+pub(crate) struct DisplayMeshCache(Option<NonNull<c_void>>);
+
+impl DisplayMeshCache {
+    pub(crate) fn bytes(&self) -> usize {
+        self.0.map_or(0, |cache| unsafe { pamat_proxy_cache_bytes(cache.as_ptr()) })
+    }
+}
+
+impl Drop for DisplayMeshCache {
+    fn drop(&mut self) {
+        if let Some(cache) = self.0 {
+            unsafe { pamat_proxy_cache_free(cache.as_ptr()) };
+        }
+    }
 }
 
 // Immutable native geometry is shared only on its engine thread.
@@ -552,7 +575,11 @@ impl Shape {
             .collect())
     }
 
-    pub fn proxy(&self, body: BodyRef, revision: String) -> Result<BodyProxy> {
+    pub(crate) fn proxy(&self, body: BodyRef, revision: String,
+        cache: &mut DisplayMeshCache, cache_budget: usize) -> Result<BodyProxy> {
+        if cache_budget != 0 && cache.0.is_none() {
+            cache.0 = NonNull::new(unsafe { pamat_proxy_cache_new() });
+        }
         let vertices = self.vertices(&body, &revision)?;
         extern "C" fn face(
             ctx: *mut c_void,
@@ -630,6 +657,8 @@ impl Shape {
         let status = unsafe {
             pamat_proxy(
                 self.raw.as_ptr(),
+                cache.0.map_or(std::ptr::null_mut(), NonNull::as_ptr),
+                cache_budget,
                 face,
                 edge,
                 (&mut p as *mut BodyProxy).cast(),

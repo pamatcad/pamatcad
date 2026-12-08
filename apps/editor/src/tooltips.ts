@@ -68,7 +68,7 @@ export function initTooltips(roots: HTMLElement[]) {
     const rect = active!.getBoundingClientRect();
     // Keep tooltips outside the command grid, including ribbon overflow menus.
     const menu = active!.closest(".ribbon-popup")?.getBoundingClientRect();
-    const anchor = menu ?? active!.closest(".ribbon .tools")?.getBoundingClientRect() ?? rect;
+    const anchor = menu ?? active!.closest(".ribbon .tools, #tool-panel")?.getBoundingClientRect() ?? rect;
     const size = tooltip.getBoundingClientRect();
     const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
     const leftInset = description.hidden && illustration.hidden ? 8 : 20;

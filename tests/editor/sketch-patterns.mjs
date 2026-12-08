@@ -1,3 +1,4 @@
+import { clickSketchCommand } from "./ribbon.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -38,11 +39,11 @@ export async function testSketchPatterns(page) {
     }); await idle();
     for (const tool of ["gridPattern", "circularPattern", "alongLinePattern"]) {
       assert.equal(await page.locator(`#sketch-ribbon [data-tool="${tool}"]`).count(), 1);
-      await page.locator(`#sketch-ribbon [data-tool="${tool}"]`).click();
+      await clickSketchCommand(page, tool);
       assert.ok(await page.locator("#sketch-tool-icon svg").isVisible());
       await page.locator("#sketch-pattern-cancel").click(); await idle();
     }
-    await click([2,0]);await page.locator('[data-tool="gridPattern"]').click();
+    await click([2,0]);await clickSketchCommand(page, "gridPattern");
     assert.equal(await page.locator('[data-pattern-pick="sources"]').count(),0);
     await page.keyboard.down("Shift");await click([2,4]);await page.keyboard.up("Shift");
     assert.equal(await page.evaluate(()=>window.patternCheck.tool.patternControls.sources.length),2);
@@ -94,7 +95,7 @@ export async function testSketchPatterns(page) {
     await page.mouse.dblclick(...await icon());await idle();await page.locator("#pattern-count-0-positive").fill("2");await idle();await page.locator("#sketch-action").click();await idle();
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),2);
     await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length),0);
-    await page.locator('[data-tool="circularPattern"]').click();await click([2,0]);
+    await clickSketchCommand(page, "circularPattern");await click([2,0]);
     await page.locator('#pick-pattern-center').click();await click([0,0]);
     await page.locator("#pattern-circular-mode").selectOption("partial");await page.locator("#pattern-count").fill("3");await idle();
     assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
@@ -102,7 +103,7 @@ export async function testSketchPatterns(page) {
     await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.locator("#pattern-circular-mode").inputValue(),"partial");
     await page.locator("#pattern-count").fill("1");await idle();assert.ok(await page.locator("#pattern-end").isDisabled());
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
-    await page.locator('[data-tool="alongLinePattern"]').click();await click([2,0]);
+    await clickSketchCommand(page, "alongLinePattern");await click([2,0]);
     await page.locator('#pick-pattern-path').click();await click([0,-5]);
     await page.locator("#pattern-count").fill("2");await page.locator("#pattern-distance").fill("4");await page.locator("#pattern-orientation").selectOption("tangent");await page.locator("#pattern-path-reverse").check();await idle();
     assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");await page.locator("#sketch-action").click();await idle();
@@ -110,7 +111,7 @@ export async function testSketchPatterns(page) {
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
     // Narrow panels retain all controls without horizontal scrolling.
     await page.setViewportSize({width:1280,height:840});
-    await page.locator('[data-tool="gridPattern"]').click();await click([2,0]);
+    await clickSketchCommand(page, "gridPattern");await click([2,0]);
     await page.locator("#pattern-dimensions").selectOption("2");
     for(const [i,axis] of [[0,"X"],[1,"Y"]]){
       await page.locator(`#pick-pattern-direction${i}`).click();

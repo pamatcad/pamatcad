@@ -40,6 +40,8 @@ impl FilletEdge {
 }
 
 impl ModelingCommand for Fillet {
+    const REUSE_PREVIEW: bool = true;
+
     fn bind_references(mut self, scene: &Scene) -> Result<Self> {
         for edge in &mut self.edges { edge.bind(scene)?; }
         Ok(self)

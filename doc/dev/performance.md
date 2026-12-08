@@ -30,6 +30,8 @@ JSON results are saved under `reports/performance/`; their paths are printed by 
 
 `--test-name-pattern="fillet saved"` measures the programmatic slot and hole scenarios with ordinary, touching and partial-rim selections. Four warm-ups precede 20 measured previews; reports separate `solid.fillet`, display meshing and commit time. Shape regressions verify sharp stops and persistent faces separately from timing.
 
+Set `PAMATCAD_PROXY_PROFILE=1` on a native host to log matches, mesh seeds, faces actually reused, and full remesh fallbacks. Use a zero cache budget for a full-mesh comparison.
+
 `--test-name-pattern="sweep cleanup"` measures partial/full inverted circular sweeps, a normal rounded path and a valid large-section overlap. Four warm-ups precede 20 measured previews or rejections; construction, display proxy and total times are separate. It checks volume, face count and unchanged committed state. After `npm run build:web`, run `node tests/performance/sweep-browser.mjs` for the same scenarios through the browser worker. Reports are written to `reports/performance/`; browser results include worker transport but exclude viewport drawing.
 
 `--solver-profile` adds native slot-drag stage timings and component sizes to the report (first interaction, warm-ups, then samples). Diagnosis includes PlaneGCS initialization; solve includes applying its result. Jacobian and entity/total DOF are separate. Profiling is opt-in, adds measurement overhead, and excludes response serialization from the internal solver total. Direct native callers can enable the same JSON stderr events with `PAMATCAD_SKETCH_PROFILE=1`.

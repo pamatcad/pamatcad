@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
 
+export async function clickSketchCommand(page, name, kind = "tool") {
+  const selector = `[data-${kind}="${name}"]`;
+  const button = page.locator("#sketch-ribbon " + selector);
+  if (await button.isVisible()) {
+    await button.click();
+    return;
+  }
+  const section = button.locator("xpath=ancestor::div[contains(@class, 'tool-group')][1]");
+  const caption = section.locator(".section-caption");
+  await (await caption.isVisible() ? caption : page.locator("#ribbon-more")).click();
+  await page.locator("#ribbon-overflow-menu " + selector).click();
+}
+
 export async function testFloatingRibbon(browser, url) {
   for (const deviceScaleFactor of [1, 2]) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor });

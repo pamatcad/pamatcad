@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round">
   <title>Fillet</title>
-  <path fill="#e4e8ea" d="m4 9 12-6 12 6-8.8 4.4q-3.2 1.6-6.4 0Z"/>
+  <path class="icon-surface-fill" fill="#e4e8ea" d="m4 9 12-6 12 6-8.8 4.4q-3.2 1.6-6.4 0Z"/>
   <path class="icon-surface-fill" fill="#ced3d5" d="m4 9 8.8 4.4v14L4 23Z"/>
   <path class="icon-preview-fill" fill="#aebec3" d="M19.2 13.4 28 9v14l-8.8 4.4Z"/>
   <path class="icon-selection-fill" fill="#c0d8cc" d="M12.8 13.4q3.2 1.6 6.4 0v14q-3.2 1.6-6.4 0Z"/>
-  <path fill="#fff" fill-opacity=".35" d="M12.8 13.4q1.2.6 2.4.75v14q-1.2-.15-2.4-.75Z"/>
+  <path class="icon-selection-detail" fill="#fff" fill-opacity=".35" d="M12.8 13.4q1.2.6 2.4.75v14q-1.2-.15-2.4-.75Z"/>
   <path class="icon-solid-edge" stroke="#65727b" stroke-width="1.5" d="m4 9 12-6 12 6v14l-8.8 4.4q-3.2 1.6-6.4 0L4 23Zm0 0 8.8 4.4m6.4 0L28 9"/>
   <path class="icon-selection-edge" stroke="#487561" stroke-width="1.6" d="M12.8 27.4v-14q3.2 1.6 6.4 0v14q-3.2 1.6-6.4 0Z"/>
 </svg>

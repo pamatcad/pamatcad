@@ -43,3 +43,5 @@ Reject unsupported features, invalid selections, degenerate layouts, excessive c
 
 # History
 2026-12-06: implemented the three layouts, body and feature sources, command capability metadata, timeline editing, and native and browser execution.
+
+2026-12-07: shared Boolean cleanup removes sub-tolerance breaks in straight tile boundaries and preserves wall face references.

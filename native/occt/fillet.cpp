@@ -82,7 +82,7 @@ static FilletBuild copied(const FilletBuild& input) {
     return follow(input, copy);
 }
 
-static void require_solid(FilletBuild& result) {
+static void require_solid(FilletBuild& result, bool validate_geometry = true) {
     TopTools_IndexedMapOfShape solids, all_faces, solid_faces;
     TopExp::MapShapes(result.shape, TopAbs_SOLID, solids);
     if (solids.Extent() != 1) throw std::invalid_argument("Fillet did not produce one valid solid");
@@ -90,7 +90,7 @@ static void require_solid(FilletBuild& result) {
     TopExp::MapShapes(solids(1), TopAbs_FACE, solid_faces);
     if (all_faces.Extent() != solid_faces.Extent())
         throw std::invalid_argument("Fillet left disconnected faces");
-    validated_volume(solids(1));
+    if (validate_geometry) validated_volume(solids(1));
     result.shape = solids(1);
 }
 
@@ -268,7 +268,8 @@ static EdgeProfiles extend_profiles(const FilletBuild& input, BRepFilletAPI_Make
     return result;
 }
 
-static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_t>& ids, double radius, const EdgeProfiles* profiles = nullptr) {
+static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_t>& ids, double radius,
+                               const EdgeProfiles* profiles = nullptr, bool validate_result = true) {
     const auto base = copied(input);
     BRepFilletAPI_MakeFillet fillet(base.shape);
     TopTools_IndexedMapOfShape selected;
@@ -476,7 +477,7 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
     }
     BRepBuilderAPI_MakeShape& operation = variable ? static_cast<BRepBuilderAPI_MakeShape&>(*variable) : fillet;
     auto result = follow(base, operation);
-    require_solid(result);
+    require_solid(result, validate_result);
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(result.shape, TopAbs_FACE, faces);
     for (size_t i = 0; i < base.sources.size(); ++i) for (const auto& source : base.sources[i])
@@ -754,9 +755,76 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
             constant &= std::abs(r-radii[0]) <= 1e-12; radius = std::max(radius, r);
         }
         const auto* law = constant ? nullptr : &profiles;
+        const auto unify_and_validate = [](FilletBuild built) {
+            ShapeUpgrade_UnifySameDomain simplify(built.shape, true, true, false);
+            simplify.SetLinearTolerance(Precision::Confusion());
+            simplify.SetAngularTolerance(Precision::Angular());
+            simplify.SetSafeInputMode(true);
+            simplify.AllowInternalEdges(false);
+            simplify.Build();
+            built = follow(built, simplify.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+                return simplify.History()->Modified(source);
+            });
+            require_solid(built);
+            return built;
+        };
+        const auto finish = [&](FilletBuild built) {
+            ShapeAnalysis_CheckSmallFace analysis;
+            TopoDS_Edge first, second;
+            const double tolerance = Precision::Confusion();
+            bool collapsed = false;
+            for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next())
+                if (analysis.CheckStripFace(TopoDS::Face(face.Current()), first, second, tolerance)) {
+                    collapsed = true;
+                    break;
+                }
+            if (!collapsed) return unify_and_validate(std::move(built));
+
+            const auto repair_strips = [&](FilletBuild result, bool local) {
+                ShapeFix_FixSmallFace repair;
+                repair.Init(result.shape);
+                repair.SetPrecision(tolerance);
+                repair.SetMaxTolerance(tolerance);
+                auto context = repair.Context();
+                TopoDS_Shape repaired;
+                if (local) {
+                    for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
+                        auto face = TopoDS::Face(context->Apply(it.Current()));
+                        if (face.IsNull() || !analysis.CheckStripFace(face, first, second, tolerance)) continue;
+                        if (!repair.ReplaceInCaseOfStrip(face, first, second, tolerance))
+                            throw std::runtime_error("Could not locally replace collapsed strip edges");
+                        repair.RemoveFacesInCaseOfStrip(face);
+                    }
+                    // Reshape rebuilds only faces touched by a strip replacement.
+                    // Repair their pcurves without running FixFace over the unaffected faces.
+                    for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
+                        const auto face = TopoDS::Face(context->Apply(it.Current()));
+                        if (!face.IsNull() && !face.IsSame(it.Current()))
+                            context->Replace(face, repair.FixFace(face));
+                    }
+                    repaired = context->Apply(result.shape);
+                } else {
+                    repair.FixStripFace();
+                    repaired = repair.Shape();
+                }
+                const auto history = context->History();
+                return follow(result, repaired, [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+                    return history->Modified(source);
+                });
+            };
+            // Isolate local healing so a rejected attempt leaves fallback input intact.
+            try { return unify_and_validate(repair_strips(copied(built), true)); }
+            catch (const Standard_Failure&) {}
+            catch (const std::runtime_error&) {}
+            catch (const std::invalid_argument&) {}
+            return unify_and_validate(repair_strips(std::move(built), false));
+        };
         FilletBuild built;
         std::exception_ptr failure;
-        try { built = round_edges(input, selected, radius, law); }
+        // The direct result is structurally checked first. Its full geometric
+        // validation belongs after repair. Recursive Boolean inputs still validate
+        // before they are used, and a failed final validation can use the fallback.
+        try { built = finish(round_edges(input, selected, radius, law, false)); }
         catch (const Standard_Failure&) { failure = std::current_exception(); }
         catch (const std::runtime_error&) { failure = std::current_exception(); }
         catch (const std::invalid_argument&) { failure = std::current_exception(); }
@@ -765,38 +833,8 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
             catch (const Standard_Failure&) { std::rethrow_exception(failure); }
             catch (const std::runtime_error&) { std::rethrow_exception(failure); }
             catch (const std::invalid_argument&) { std::rethrow_exception(failure); }
+            built = finish(std::move(built));
         }
-        // A newly rounded face may continue an existing surface. Unify only
-        // after construction, carrying both inherited and generated identities.
-        bool collapsed = false;
-        for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next()) {
-            ShapeAnalysis_CheckSmallFace analysis;
-            TopoDS_Edge first, second;
-            if (analysis.CheckStripFace(TopoDS::Face(face.Current()), first, second, Precision::Confusion())) {
-                collapsed = true; break;
-            }
-        }
-        if (collapsed) {
-            ShapeFix_FixSmallFace repair;
-            repair.Init(built.shape);
-            repair.SetPrecision(Precision::Confusion());
-            repair.SetMaxTolerance(Precision::Confusion());
-            repair.FixStripFace();
-            const auto history = repair.Context()->History();
-            built = follow(built, repair.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
-                return history->Modified(source);
-            });
-        }
-        ShapeUpgrade_UnifySameDomain simplify(built.shape, true, true, false);
-        simplify.SetLinearTolerance(Precision::Confusion());
-        simplify.SetAngularTolerance(Precision::Angular());
-        simplify.SetSafeInputMode(true);
-        simplify.AllowInternalEdges(false);
-        simplify.Build();
-        built = follow(built, simplify.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
-            return simplify.History()->Modified(source);
-        });
-        require_solid(built);
         auto result = std::make_unique<PamatShape>();
         result->value = built.shape; result->named_faces = std::move(built.faces);
         result->historical_slots = body->historical_slots;

@@ -39,13 +39,13 @@ Round sharp edges with an editable, dependency-tracked operation.
 
 # Preview, results and effects
 
-Return the standard feature or preview result with affected bodies. Preserve body IDs. Evaluate and validate all bodies before committing any change. Invalid radii, geometry or references leave committed bodies and history unchanged. Formula dependencies, branches, timeline editing, save/open and public-command replay follow the shared modeling lifecycle.
+Return the standard feature or preview result with affected bodies. Preserve body IDs. Evaluate and validate all bodies before committing any change. Apply can reuse a validated preview with matching inputs and document revision. Invalid radii, geometry or references leave committed bodies and history unchanged. Formula dependencies, branches, timeline editing, save/open and public-command replay follow the shared modeling lifecycle.
 
 # Topology and references
 
 Carry modified and surviving faces through OCCT history. Name generated strip and corner faces by the feature and their original supporting face identities. Splits use the existing boundary ancestry rules. Persistent references follow [Face references](../../../../dev/face-references.md).
 
-After construction, unify adjacent faces and edges lying on the same surface or curve, using existing modeling tolerances. Remove collapsed strip topology at exact contact before unification. Apply this cleanup to every radius type and construction path. Preserve original and generated references through repair and merging; tangent surfaces with different supporting geometry remain separate.
+After construction, unify adjacent faces and edges lying on the same surface or curve, using existing modeling tolerances. Remove collapsed strip topology at exact contact before unification. Repair affected faces first and use whole-body repair if local repair fails validation. Apply this cleanup to every radius type and construction path. Preserve original and generated references through repair and merging; tangent surfaces with different supporting geometry remain separate.
 
 Fallbacks compose copy, feature-removal, fillet and Boolean history. Restore the original hole cuts and accept only one valid, positive-volume solid. Do not repair a failure by accepting an open shell, perturbing the radius or increasing modeling tolerances. Symmetric transition fragments can remain ambiguous under the shared face-naming contract; reject persistent selection of such fragments rather than guessing.
 
@@ -70,6 +70,7 @@ In the editor, show formula validation beside its field without repeating the sa
 - Editor: all radius-type controls, per-edge list and viewport fields, Chaining, control-point creation/deletion/dragging, position/radius inputs, default smoothing 0.5, Sharp/Smooth connection and transition-size validation. Verify panel/viewport formula synchronization, stable focus during preview, camera movement, cancellation cleanup and restored timeline settings on browser and desktop.
 
 - Fillet one 10 mm edge of a 10 mm cube at radius 2 mm. Expect volume `1000 - 40 * (1 - pi/4)`, a valid solid and a cylindrical blend face. Repeat previews and replay; compare geometry and body identity.
+- Apply reuses an evaluated preview when the document and Fillet inputs match. Verify creation and feature edits, and verify that changed radius, edge selection, or upstream geometry requires a new evaluation.
 - Fillet connected box edges and all edges bounding one face; verify valid corner transitions. Add the same edge twice and compare with a single selection. Cover a circular edge and a concave edge.
 - Apply one radius to two bodies atomically. Reject an oversized radius, zero/negative radius, wrong units, missing/foreign/stale edges and unsupported seeds without changing geometry/history; correction succeeds.
 - Edit radius and upstream dimensions, rename the radius parameter, seek/recompute and branch. Preserve surviving faces and generated-face references; reject lost/ambiguous inputs. Verify preview isolation and cancel.

@@ -120,7 +120,7 @@ impl Engine {
                 "Geometry revision has changed",
             ));
         }
-        if query.preview.unwrap_or(false) { shape.proxy(query.body, revision) }
+        if query.preview.unwrap_or(false) { self.artifacts.display_proxy(shape, query.body, revision) }
         else {
             let scene = self.scene(&query.body.scene_id)?;
             let mut proxy = self.artifacts.proxy(self.body(&query.body)?, query.body, revision)?;

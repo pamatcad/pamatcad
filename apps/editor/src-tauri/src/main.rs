@@ -161,39 +161,35 @@ fn main() {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
                 let dock = include_str!("../../../../tests/editor/output.js");
                 let documents = include_str!("../../../../tests/editor/documents.js");
-                let persistence = include_str!("../../../../tests/editor/persistence.js");
-                let persistence_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("persistence");
-                let construction = include_str!("../../../../tests/editor/construction.js");
-                let construction_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("construction");
-                let fillet = include_str!("../../../../tests/editor/fillet.js");
-                let fillet_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("fillet");
-                let sweep = include_str!("../../../../tests/editor/sweep.js");
-                let sweep_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("sweep");
-                let revolve = include_str!("../../../../tests/editor/revolve.js");
                 let screenshots = include_str!("../../../../tests/editor/screenshots.js");
-                let revolve_only = std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("revolve");
+                let (name, script, run) = match std::env::var("PAMATCAD_EDITOR_TEST").as_deref() {
+                    Ok("revolve") => ("Revolve", include_str!("../../../../tests/editor/revolve.js"), "testRevolveNative()"),
+                    Ok("fillet") => ("Fillet", include_str!("../../../../tests/editor/fillet.js"), "testFilletNative()"),
+                    Ok("sweep") => ("Sweep", include_str!("../../../../tests/editor/sweep.js"), "testSweepEditorControls()"),
+                    Ok("construction") => ("Construction", include_str!("../../../../tests/editor/construction.js"), "testConstructionNative()"),
+                    Ok("persistence") => ("Persistence", include_str!("../../../../tests/editor/persistence.js"), "testPersistenceEditor()"),
+                    Ok("documents") => ("Documents", documents, "testDocumentEditor()"),
+                    _ => ("Rectangle, screenshots, output and fonts", "", "testDesktopBasics()"),
+                };
                 webview.eval(format!(r#"{fixture}
                     {dock}
-                    {documents}
                     {screenshots}
-                    {revolve}
-                    {sweep}
-                    {fillet}
-                    {construction}
-                    {persistence}
-                    setTimeout(() => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false,
-                      report:'Desktop smoke timed out: '+(window.sweepTestAction||'')+'; '+document.getElementById('status')?.textContent+'; '+document.getElementById('console-output')?.textContent}}), 120000);
-                    ({persistence_only} ? testPersistenceEditor() : {sweep_only} ? testSweepEditorControls() : {fillet_only} ? testFilletNative() : {construction_only} ? testConstructionNative() : {revolve_only} ? testRevolveNative() : testRectangleEditor().then(async result => {{
+                    {script}
+                    async function testDesktopBasics() {{
+                      const result = await testRectangleEditor();
                       const screenshots = await testScreenshotEditor();
                       await testOutputDock();
                       const fonts = await window.__TAURI_INTERNALS__.invoke('list_fonts');
                       if (!fonts.length) throw new Error('No native fonts were listed');
                       const font = await window.__TAURI_INTERNALS__.invoke('load_font', {{id: fonts[0].id}});
                       if (!font.fontBase64 || !Number.isInteger(font.fontIndex)) throw new Error('Native font bytes/face index missing');
-                      return {{...result, ...(await testDocumentEditor()), ...(await testRevolveNative()), ...(await testFilletNative()), ...(await testSweepEditorControls()), ...(await testConstructionNative()), ...(await testPersistenceEditor()), screenshots, installedFonts: fonts.length}};
-                    }})).then(
-                      result => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:true, report:JSON.stringify(result)}}),
-                      error => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false, report:String(error)}})
+                      return {{...result, screenshots, installedFonts: fonts.length}};
+                    }}
+                    const watchdog = setTimeout(() => window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false,
+                      report:'{name} timed out: '+document.getElementById('status')?.textContent+'; '+document.getElementById('console-output')?.textContent}}), 120000);
+                    Promise.resolve().then(() => {run}).then(
+                      result => {{clearTimeout(watchdog); return window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:true, report:JSON.stringify(result)}});}},
+                      error => {{clearTimeout(watchdog); return window.__TAURI_INTERNALS__.invoke('finish_smoke', {{success:false, report:'{name}: ' + error}});}}
                     );"#)).expect("Could not start editor smoke test");
             }
         });

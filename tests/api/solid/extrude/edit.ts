@@ -46,13 +46,15 @@ test("editing early, middle and final extrusions preserves identities and rebuil
   assert.equal(again.id, last.id); near((await topBody.properties()).volume.value, 12);
 });
 
-test("extrusion edit preview, invalid inputs and downstream failures preserve committed state", async t => {
+test("extrusion edit previews and invalid inputs preserve state while valid edits replay past downstream failures", async t => {
   const {core, scene} = await startCore(t, "extrude-edit-atomic");
   const {profile} = await rectangle(scene);
   const base = await core.solid.extrude(profile, {length1: 10});
   const body = await scene.bodies.get(base.newSolids[0]!.id);
   const cut = await core.solid.extrude(profile, {length1: 2, mode: "cut", targets: [body]});
   const {profile: late} = await rectangle(scene, [30,0], [40,10]);
+  const independent = await core.solid.extrude(late, {length1: 3});
+  const independentBody = await scene.bodies.get(independent.newSolids[0]!.id);
   const entries = await scene.timeline.list(), graph = await scene.dependencies();
   const original = await scene.features.get(base.id);
   await scene.timeline.seek(1);
@@ -68,15 +70,32 @@ test("extrusion edit preview, invalid inputs and downstream failures preserve co
   await assert.rejects(core.solid.extrude(profile, {length1: 1}, {editFeature: "missing"}), /does not exist/);
   await assert.rejects(scene.features.get(profile.sketchId), /does not exist/);
   assert.deepEqual(await scene.timeline.status(),before);
-  await scene.timeline.seek(entries.length);
-  const atHead=await scene.timeline.status();
-  // At the head, the downstream explicit-target Cut is inside the evaluation boundary.
-  await assert.rejects(core.solid.extrude(profile, {length1: 10, start: {type: "offset", offset: 50}}, {editFeature: base.id}));
-  assert.deepEqual(await scene.timeline.status(), atHead);
   assert.deepEqual(await scene.timeline.list(), entries);
   assert.deepEqual(await scene.dependencies(), graph);
   assert.deepEqual(await scene.features.get(base.id), original);
-  await scene.timeline.seek(entries.length); near((await body.properties()).volume.value, 800);
+  await scene.timeline.seek(entries.length);
+  near((await body.properties()).volume.value, 800);
+
+  const moved = await core.solid.extrude(profile, {length1: 10, start: {type: "offset", offset: 50}}, {editFeature: base.id});
+  assert.equal(moved.id, base.id);
+  assert.deepEqual(moved.newSolids, base.newSolids);
+  const status = await scene.timeline.status();
+  assert.equal(status.cursor, status.head);
+  const branch = status.branches.find(branch => branch.id === status.branch);
+  assert.equal(branch?.state, "needsRepair");
+  assert.deepEqual(branch?.diagnostics.map(({feature, kind}) => ({feature, kind})), [{feature: cut.id, kind: "failed"}]);
+  assert.deepEqual(await scene.timeline.list(), entries);
+  near((await body.faces.properties(await moved.faces.endCap1({profile}).only())).centroid[2], 60);
+  near((await body.properties()).volume.value, 1000);
+  near((await independentBody.properties()).volume.value, 300);
+  assert.deepEqual(await scene.features.faces(cut.id), []);
+
+  await core.solid.extrude(profile, {length1: 10}, {editFeature: base.id});
+  const repaired = await scene.timeline.status();
+  assert.equal(repaired.cursor, repaired.head);
+  assert.deepEqual(repaired.branches.find(branch => branch.id === repaired.branch)?.diagnostics, []);
+  near((await body.properties()).volume.value, 800);
+  near((await independentBody.properties()).volume.value, 300);
   await core.solid.extrude(profile, {length1: 3, mode: "cut", targets: [body]}, {editFeature: cut.id});
   near((await body.properties()).volume.value, 700);
   const sketch = await scene.sketches.get(profile.sketchId); await sketch.edit();

@@ -1,3 +1,4 @@
+import { clickSketchCommand } from "./ribbon.mjs";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -309,7 +310,7 @@ export async function testSketchModes(page) {
     assert.deepEqual(await selected(), []); assert.equal(await page.locator("#sketch-error").innerText(), "");
 
     // Mixed operands are picked in either order; symmetry waits for all three references.
-    await page.keyboard.press("Escape"); await button("pointOnCurve").click();
+    await page.keyboard.press("Escape"); await clickSketchCommand(page, "pointOnCurve", "constraint");
     await pick(refs.circle.curves[0]); await pick(refs.b.points[0]);
     assert.deepEqual(await selected(), []);
     await page.keyboard.press("Escape");

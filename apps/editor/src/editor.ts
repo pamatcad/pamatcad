@@ -753,6 +753,9 @@ async function cancelTool() {
     await doc.sketchTool!.cancel();
     doc.featureEdit = undefined;
     closeTool();
+    if (saved && (await doc.scene.timeline.status()).cursor !== saved.cursor) {
+      await doc.scene.timeline.seek(saved.cursor);
+    }
     // Cancelled new sketches have no timeline entry.
     doc.sketches = new Map([...doc.sketches].filter(([id]) => doc.entries.some(e => e.id === id)));
     await refresh();

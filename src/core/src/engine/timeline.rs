@@ -122,6 +122,7 @@ impl Drop for Backing {
     }
 }
 pub(super) struct ArtifactCache {
+    display_mesh: std::cell::RefCell<crate::kernel::DisplayMeshCache>,
     entries: BTreeMap<String, CachedShape>,
     budget: usize,
     clock: u64,
@@ -154,6 +155,7 @@ impl CachedShape {
 impl Default for ArtifactCache {
     fn default() -> Self {
         Self {
+            display_mesh: Default::default(),
             entries: BTreeMap::new(),
             budget: 64 * 1024 * 1024,
             clock: 0,
@@ -192,15 +194,23 @@ impl ArtifactCache {
     pub(super) fn proxy(&self, body: &Body, query: BodyRef, revision: String) -> Result<BodyProxy> {
         let key = format!("{}:{}:{}", query.scene_id, query.id, body.revision);
         let Some(entry) = self.entries.get(&key) else {
-            return body.shape.proxy(query, revision);
+            return self.display_proxy(&body.shape, query, revision);
         };
         if let Some(proxy) = entry.proxy.borrow().as_ref() {
             return Ok(proxy.clone());
         }
-        let proxy = body.shape.proxy(query, revision)?;
+        let proxy = self.display_proxy(&body.shape, query, revision)?;
         *entry.proxy.borrow_mut() = Some(proxy.clone());
         Ok(proxy)
     }
+    pub(super) fn display_proxy(&self, shape: &Shape, query: BodyRef, revision: String) -> Result<BodyProxy> {
+        shape.proxy(query, revision, &mut self.display_mesh.borrow_mut(), self.budget / 4)
+    }
+
+    pub(super) fn clear_display_mesh(&mut self) {
+        *self.display_mesh.get_mut() = Default::default();
+    }
+
     fn get(&mut self, key: &str) -> Result<Shape> {
         let e = self.entries.get_mut(key).ok_or_else(|| {
             CoreError::new(ErrorCode::InvalidState, "Checkpoint shape is unavailable")
@@ -225,6 +235,10 @@ impl ArtifactCache {
     }
     fn evict(&mut self, pins: &BTreeSet<String>) {
         let mut bytes: usize = self.entries.values().map(CachedShape::resident_bytes).sum();
+        let mesh_bytes = self.display_mesh.get_mut().bytes();
+        if bytes.saturating_add(mesh_bytes) > self.budget {
+            self.clear_display_mesh();
+        }
         let mut candidates: Vec<_> = self
             .entries
             .iter()
@@ -586,7 +600,9 @@ impl Engine {
             .filter(|(_, e)| e.shape.is_some())
             .collect();
         let pinned: Vec<_> = resident.iter().filter(|(k, _)| pins.contains(*k)).collect();
-        let resident_bytes = resident.iter().map(|(_, e)| e.resident_bytes()).sum();
+        let body_bytes: usize = resident.iter().map(|(_, e)| e.resident_bytes()).sum();
+        let display_mesh_bytes = c.display_mesh.borrow().bytes();
+        let resident_bytes = body_bytes + display_mesh_bytes;
         let pinned_bytes = pinned.iter().map(|(_, e)| e.resident_bytes()).sum();
         let memory: Vec<_> = c
             .entries
@@ -619,8 +635,14 @@ impl Engine {
                 CacheCategory {
                     name: "Resident BRep and display proxies".into(),
                     entries: resident.len(),
-                    bytes: Some(resident_bytes),
+                    bytes: Some(body_bytes),
                     accounting: "BRep serialized-size estimate plus proxy buffer allocation".into(),
+                },
+                CacheCategory {
+                    name: "Reusable face meshes".into(),
+                    entries: usize::from(display_mesh_bytes != 0),
+                    bytes: Some(display_mesh_bytes),
+                    accounting: "Estimated storage for the latest display mesh and exact face keys".into(),
                 },
                 CacheCategory {
                     name: "Serialized backing in memory".into(),
@@ -659,6 +681,7 @@ impl Engine {
     pub(super) fn configure_cache(&mut self, input: CacheConfigure) -> Result<CacheBreakdown> {
         self.scene(&input.scene_id)?;
         self.artifacts.budget = input.budget_bytes;
+        self.artifacts.clear_display_mesh();
         self.trim_cache();
         self.cache_breakdown(&input.scene_id)
     }

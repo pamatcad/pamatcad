@@ -41,31 +41,21 @@ Goal: basic CAD operations
 - good positioning for size + angle handles
 - tangent chain selectors
 
-## More CAD
-
-skill: solid command check
-Parameters
-Revolve
 Boolean operations
 
-## M3 - branching timeline
-good references
-Goal: establish branching timelines early
-
-- branching timeline, switching between branches
-- timeline recalculation, timeline dependencies, cached geometry and error state
-
+-
+- timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
-- themes
-- shift constraints
-- double-clin selection
 - undo/redo stack
-- setting: sketch-dimension-precision
-- 3d sketches
-- popovers and tooltips
-- icons where needed
 - mcp
+
+To move to github:
 - settings
-- keyboard shortcuts
-- sketch: lost geometry
-- saving
+  - keyboard shortcuts (per workbench + global)
+  - themes
+  - sketch dimension precision
+  - navigation controls
+- icons in tool windows - to object, on sided, two sided, through all + popovers
+- 3d sketches
+- global tool invocation (like Fusion S, double shift)
+- skill: performance check

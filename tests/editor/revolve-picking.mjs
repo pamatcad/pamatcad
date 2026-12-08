@@ -178,8 +178,9 @@ export async function testRevolvePicking(browser,url) {
       await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();const profile=await s.regions.only();
       const base=await core.solid.extrude(profile,{length1:5});const start=await base.faces.endCap1({profile}).only();
       const extension=await core.solid.extrude(start,{length1:2,mode:"join"});return {cap:await extension.faces.endCap1({profile:start}).only(),feature:extension.id};`);
-    const savedName=await page.locator('#document-tabs [aria-selected="true"]').textContent();
+    const savedName=(await page.locator('#document-tabs [aria-selected="true"]').textContent()).trim().replace(/\*$/, "");
     await page.getByRole("button",{name:"Home",exact:true}).click();
+    await page.locator("#document-home-panel").getByRole("tab", {name:"Autosave", exact:true}).click();
     const savedCard=page.locator('.recent-document[data-kind="autosave"]').filter({has:page.locator("strong",{hasText:savedName})}).first();
     await savedCard.locator(".recent-open").click();await idle();
     await page.waitForFunction(()=>document.querySelector("#document-home-panel").hidden&&!document.querySelector("#js").disabled);

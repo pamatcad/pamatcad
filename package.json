@@ -32,7 +32,7 @@
     "dev:editor": "npm run dev -w @pamatcad/editor",
     "dev:desktop": "npm run build:sdk && npm run desktop-ui -w @pamatcad/editor && npm exec -w @pamatcad/editor -- tauri dev",
     "test:editor:web": "node tests/editor/browser.mjs",
-    "test:editor:desktop": "npm run desktop-ui -w @pamatcad/editor && cargo run --locked --release --manifest-path apps/editor/src-tauri/Cargo.toml --features editor-smoke"
+    "test:editor:desktop": "npm run desktop-ui -w @pamatcad/editor && node tests/editor/desktop.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

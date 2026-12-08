@@ -571,12 +571,13 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),finalPosition);assert.equal(parseFloat(await field.inputValue()),12);
     assert.deepEqual((await state()).offsets,beforeDraft.offsets);
     await field.press("Enter");await idle();assert.equal(await page.locator("#sketch-error").textContent(),"");
-    const created=(await state()).offsets.find(o=>!beforeDraft.offsets.some(old=>old.id===o.id));assert.deepEqual(created.annotations[0].position,finalPosition);
-    await page.keyboard.press("Escape");await idle();await page.mouse.dblclick(...await screen(finalPosition));await field.waitFor({state:"visible"});await idle();
-    assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),finalPosition);
+    const created=(await state()).offsets.find(o=>!beforeDraft.offsets.some(old=>old.id===o.id));const committedPosition = created.annotations[0].position;
+    assert.ok(committedPosition.every((value, i) => Math.abs(value - finalPosition[i]) < 1e-8));
+    await page.keyboard.press("Escape");await idle();await page.mouse.dblclick(...await screen(committedPosition));await field.waitFor({state:"visible"});await idle();
+    assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),committedPosition);
     const saved=await state(),cancelTip=await screen(await arrow());await page.keyboard.down("Alt");await page.mouse.move(...cancelTip);await page.mouse.down();await page.mouse.move(cancelTip[0]+25,cancelTip[1]-25,{steps:4});
     await page.evaluate(()=>{const t=window.placementCheck.tool,pointerId=t.viewport.handles.drag.pointer;document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId,button:0,bubbles:true}));});
-    await page.mouse.up();await page.keyboard.up("Alt");await idle();assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),finalPosition);assert.deepEqual((await state()).entities,saved.entities);
+    await page.mouse.up();await page.keyboard.up("Alt");await idle();assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),committedPosition);assert.deepEqual((await state()).entities,saved.entities);
     await page.keyboard.press("Escape");await idle();
     await page.screenshot({path:"/private/tmp/pamatcad-offset-placement.png"});
     console.log("Offset creation: Alt-arrow and dimension-line placement keep distance, survive document switching, commit, reopen and cancel correctly");

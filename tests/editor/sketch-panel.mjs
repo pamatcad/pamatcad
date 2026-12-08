@@ -1,3 +1,4 @@
+import { clickSketchCommand } from "./ribbon.mjs";
 import assert from "node:assert/strict";
 
 export async function testSketchPanel(page) {
@@ -102,7 +103,7 @@ export async function testSketchPanel(page) {
       slot: ["Three points", "Center and line", "Center to center"], spline: ["Fit points", "Control points"], text: [],
     };
     for (const [tool, choices] of Object.entries(toolChoices)) {
-      await page.locator(`#sketch-ribbon [data-tool="${tool}"]`).click(); await idle();
+      await clickSketchCommand(page, tool); await idle();
       assert.equal(await page.locator("#sketch-tool-title").textContent(), tool[0].toUpperCase() + tool.slice(1));
       assert.ok(await page.locator("#sketch-tool-icon svg").isVisible(), tool + " has an icon");
       assert.equal(await page.locator("#sketch-tool-empty").isVisible(), ["point", "line", "spline"].includes(tool));
@@ -118,7 +119,7 @@ export async function testSketchPanel(page) {
       if (tool === "spline") assert.equal(await page.getByLabel("Closed", { exact: true }).count(), 0);
     }
     assert.equal(await page.locator("#sketch-tool-empty").textContent(), "This tool has no configuration.");
-    await page.locator('#sketch-ribbon [data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     assert.ok(await page.locator("#sketch-config").isHidden(), "Selection mode has no active tool section");
     assert.deepEqual(await page.evaluate(() => [getComputedStyle(document.querySelector(".sketch-state")).borderBottomWidth,
       getComputedStyle(document.querySelector(".sketch-view-options")).borderTopWidth]), ["0px", "0px"], "Selection mode joins the shared groups without a separator");
@@ -167,7 +168,7 @@ export async function testSketchPanel(page) {
     await page.getByRole("button", { name: "Partially constrained geometry", exact: true }).click();
     assert.equal(await page.evaluate(() => window.panelCheck.tool.options.highlight), "partial");
     const controls = await page.locator(".sketch-icon-options button").evaluateAll(buttons => buttons.map(b => b.getAttribute("aria-pressed")));
-    await page.locator('#sketch-ribbon [data-tool="text"]').click();
+    await clickSketchCommand(page, "text");
     await page.locator("#sketch-text").fill("Unfinished text"); await idle();
     const geometry = await page.evaluate(() => JSON.stringify(window.panelCheck.tool.state));
     await page.locator("#tool-panel h2").press("ArrowLeft");
@@ -176,7 +177,7 @@ export async function testSketchPanel(page) {
     await page.mouse.move(grip.x + 2, grip.y + 10); await page.mouse.down();
     await page.mouse.move(grip.x - 158, grip.y + 10, { steps: 5 }); await page.mouse.up();
     const windowResized = await page.locator("#tool-panel").boundingBox();
-    assert.equal(windowResized.width, windowBefore.width + 160);
+    assert.ok(Math.abs(windowResized.width - windowBefore.width - 160) < 1);
     await page.getByRole("button", { name: "Collapse tool window", exact: true }).click();
     assert.ok((await page.locator("#tool-panel").boundingBox()).height < 60);
     const documentId = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");

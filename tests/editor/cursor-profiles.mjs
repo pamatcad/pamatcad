@@ -27,9 +27,9 @@ export async function testCursorProfiles(browser,url) {
     await page.getByRole("button",{name:"Finish sketch",exact:true}).waitFor();
     await page.locator('#sketch-ribbon [data-tool="line"]').click();
     const canvas=await page.locator("#model-canvas").boundingBox();
-    await page.mouse.click(canvas.x+canvas.width*.35,canvas.y+canvas.height*.5);
-    await page.mouse.move(canvas.x+canvas.width*.65,canvas.y+canvas.height*.5);
-    await page.mouse.click(canvas.x+canvas.width*.65,canvas.y+canvas.height*.5);
+    await page.mouse.click(canvas.x+canvas.width*.30,canvas.y+canvas.height*.5);
+    await page.mouse.move(canvas.x+canvas.width*.70,canvas.y+canvas.height*.5);
+    await page.mouse.click(canvas.x+canvas.width*.70,canvas.y+canvas.height*.5);
     await page.keyboard.press("Escape");
     await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
     await page.getByRole("button",{name:"Finish sketch",exact:true}).click();
@@ -39,7 +39,7 @@ export async function testCursorProfiles(browser,url) {
     assert.equal(state.status.cursor,1);assert.equal(state.regions,2);assert.deepEqual(state.bodies,[]);assert.equal(state.evaluations,initial.evaluations);
     await page.locator("#toggle-output").click();
     await page.locator(`button.timeline-feature[data-feature="${initial.feature}"]`).click({button:"right"});
-    await page.getByText("Edit",{exact:true}).click();
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
     await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
     assert.equal(await page.locator("#extrude-error").textContent(),"");
     await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#js").disabled);

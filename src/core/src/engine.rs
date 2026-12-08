@@ -164,6 +164,7 @@ impl Engine {
                 self.timeline_views.remove(&query.scene_id);
                 self.sketch_edits.remove(&query.scene_id);
                 self.trim_cache();
+                self.artifacts.clear_display_mesh();
                 Ok(Response::SceneClose(()))
             }
             Request::SketchCreate(input) => {

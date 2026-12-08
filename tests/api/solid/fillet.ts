@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unzipSync, zipSync } from "fflate";
-import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatcad/sdk";
+import { Core, WebSocketTransport, type BodyProxy, type Method, type Parameters } from "@pamatcad/sdk";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,6 +165,97 @@ test("fillet single edge preserves the body, exact volume, preview isolation and
   const restored=await rebuilt.scene.bodies.get(ref.id);
   near(await volume(restored),1000-40*(1-Math.PI/4));
   assert.deepEqual((await restored.faces.all()).map(f=>"faceKey" in f?f.faceKey:null),faces.map(f=>"faceKey" in f?f.faceKey:null));
+});
+
+test("fillet Apply reuses only a matching preview", async t => {
+  const {core, scene} = await startCore(t, "Fillet preview reuse");
+  const {feature: extrusion, profile, ref, body} = await block(core, scene, 0, 10);
+  const proxy = await scene.getProxyFor(ref);
+  const first = proxy.edges[0]!.edge;
+  const second = proxy.edges[1]!.edge;
+  const evaluations = async () => (await scene.cache.breakdown()).modelingEvaluations;
+
+  await core.solid.fillet([first], {radius:1}, {preview:true});
+  const beforeCreate = await evaluations();
+  const feature = await core.solid.fillet([first], {radius:1});
+  assert.equal(await evaluations(), beforeCreate);
+  near(await volume(body), 1000 - 10 * (1 - Math.PI / 4));
+
+  const edit = {editFeature:feature.id};
+  await core.solid.fillet([first], {radius:2}, {...edit, preview:true});
+  const beforeEdit = await evaluations();
+  await core.solid.fillet([first], {radius:2}, edit);
+  assert.equal(await evaluations(), beforeEdit);
+  near(await volume(body), 1000 - 40 * (1 - Math.PI / 4));
+
+  await core.solid.fillet([first], {radius:2.5}, {...edit, preview:true});
+  const beforeRadius = await evaluations();
+  await core.solid.fillet([first], {radius:3}, edit);
+  assert.equal(await evaluations(), beforeRadius + 1);
+  near(await volume(body), 1000 - 90 * (1 - Math.PI / 4));
+
+  await core.solid.fillet([first], {radius:1}, {...edit, preview:true});
+  const beforeSelection = await evaluations();
+  const changedEdge = await core.solid.fillet([second], {radius:1}, edit);
+  assert.equal(await evaluations(), beforeSelection + 1);
+  assert.equal(changedEdge.operation.inputs.edges[0]!.edgeId, second.edgeId);
+
+  const savedEdges = changedEdge.operation.inputs.edges;
+  await core.solid.fillet(savedEdges, {radius:2}, {...edit, preview:true});
+  await core.solid.extrude(profile, {length1:12}, {editFeature:extrusion.id});
+  const changedInput = (await scene.features.get(feature.id)).operation;
+  assert.equal(changedInput.type, "fillet");
+  assert.notEqual(changedInput.inputs.edges[0]!.revision, savedEdges[0]!.revision);
+  const beforeUpstream = await evaluations();
+  await core.solid.fillet(changedInput.inputs.edges, {radius:2}, edit);
+  assert.equal(await evaluations(), beforeUpstream + 1);
+});
+
+test("shared preview meshing preserves current picks for Fillet and Boolean cuts", async t => {
+  const {core, scene} = await startCore(t, "Shared display meshes");
+  const {body, ref} = await block(core, scene, 0, 10);
+  const cutter = await rectangle(scene, [2, 2], [4, 4]);
+  const original = await scene.getProxyFor(ref);
+  const edge = original.edges[0]!.edge;
+  const signature = (mesh: BodyProxy) => {
+    let area = 0;
+    for (let i = 0; i < mesh.triangles.length; i += 3) {
+      const [a, b, c] = mesh.triangles.slice(i, i + 3).map(index => index * 3);
+      const [ux, uy, uz] = [0, 1, 2].map(j => mesh.positions[b! + j]! - mesh.positions[a! + j]!);
+      const [vx, vy, vz] = [0, 1, 2].map(j => mesh.positions[c! + j]! - mesh.positions[a! + j]!);
+      area += Math.hypot(uy! * vz! - uz! * vy!, uz! * vx! - ux! * vz!, ux! * vy! - uy! * vx!) / 2;
+    }
+    return {
+      area,
+      bounds: [0, 1, 2].map(axis => {
+        const values = mesh.positions.filter((_, i) => i % 3 === axis);
+        return [Math.min(...values), Math.max(...values)];
+      }),
+    };
+  };
+  for (const preview of [
+    () => core.solid.fillet([edge], {radius:1}, {preview:true}),
+    () => core.solid.extrude(cutter.profile, {length1:4, mode:"cut"}, {preview:true}),
+  ]) {
+    await scene.cache.configure(64 * 1024 * 1024);
+    const evaluated = await preview();
+    const query = {preview:true, revision:evaluated.revision};
+    await scene.getProxyFor(ref, query);
+    const warm = await scene.getProxyFor(ref, query);
+    await scene.cache.configure(0);
+    const cold = await scene.getProxyFor(ref, query);
+    assert.deepEqual(warm.faces.map(face => [face.face, face.edgeIds]), cold.faces.map(face => [face.face, face.edgeIds]));
+    assert.deepEqual(warm.edges.map(edge => edge.edge), cold.edges.map(edge => edge.edge));
+    const warmGeometry = signature(warm);
+    const coldGeometry = signature(cold);
+    assert.deepEqual(warmGeometry.bounds, coldGeometry.bounds);
+    near(warmGeometry.area, coldGeometry.area, 1e-3);
+    const committed = await scene.getProxyFor(ref);
+    assert.equal(committed.revision, original.revision);
+    assert.deepEqual(committed.edges.map(edge => edge.edge), original.edges.map(edge => edge.edge));
+    near(await volume(body), 1000);
+    await scene.discardPreview();
+  }
 });
 
 test("fillet merges matching sketch rounds and preserves both face origins",async t=>{

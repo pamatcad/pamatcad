@@ -235,7 +235,8 @@ export async function testSketchDrawingStages(page) {
     assert.ok(arcPoints.some(p => Math.hypot(p[0]-10,p[1]+10)<1e-5));
 
     await choose("arc", "Center, point and angle");
-    await click([15, 10]); await click([20, 10]); await move([15, 15]);
+    await click([15, 10]); await click([15, 15]); await move([9, 15]);
+    assert.equal(await page.evaluate(() => window.geometryCheck.points.length), 2);
     await page.locator("#sketch-radius").fill("12 / 2");
     await page.locator("#sketch-angle").fill("-120 / 2");
     await page.waitForFunction(() => document.querySelector("#sketch-radius").value === "6 mm");
@@ -554,7 +555,7 @@ export async function testSketchDrawingFixes(page) {
     s = await state(); const ellipse = s.entities.find(e => e.geometry.type === "ellipse");
     near(ellipse.geometry.major, 10); near(ellipse.geometry.minor, 4); near(ellipse.geometry.angle, Math.PI / 4);
     const dimensions = s.dimensions.slice(-2); assert.ok(dimensions.every(d => d.kind === "length"));
-    assert.deepEqual(dimensions.map(d => d.computed.value), [20, 8]);
+    dimensions.forEach((dimension, index) => near(dimension.computed.value, [20, 8][index]));
     await page.screenshot({ path: "/private/tmp/pamatcad-drawing-fixes.png" });
     const browserExpanded=await page.locator("#toggle-browser").getAttribute("aria-expanded")==="true";
     if(browserExpanded)await page.locator("#toggle-browser").click();

@@ -3,9 +3,21 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRep_Tool.hxx>
+#include <BRep_Builder.hxx>
+#include <BinTools.hxx>
+#include <BinTools_SurfaceSet.hxx>
+#include <BinTools_CurveSet.hxx>
+#include <BinTools_Curve2dSet.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
+#include <unordered_map>
+#include <sstream>
+#include <memory>
+#include <cstdlib>
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
+#include <TopTools_ListOfShape.hxx>
 
 template<typename Point>
 static void append_xyz(std::vector<float>& target, const Point& point) {
@@ -13,12 +25,213 @@ static void append_xyz(std::vector<float>& target, const Point& point) {
         target.push_back(static_cast<float>(point.Coord(axis)));
 }
 
-extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, PamatProxyEdge edge_sink,
+namespace {
+struct ProxyMeshCache {
+    size_t bytes = 0;
+    std::unordered_map<std::string, TopoDS_Face> faces;
+};
+
+// A face name can survive geometry and trim changes. Use exact binary data
+// for the face's own surface, wires, and edge curves. Adjacent faces can change
+// the other pcurves carried by an edge without changing this face's trim.
+std::string face_mesh_key(const TopoDS_Shape& shape) {
+    const auto face = TopoDS::Face(shape);
+    std::ostringstream bytes(std::ios::binary);
+    BinTools_SurfaceSet surfaces;
+    BinTools_CurveSet curves;
+    BinTools_Curve2dSet trims;
+    const auto surface = BRep_Tool::Surface(face);
+    if (surface.IsNull()) return {};
+    surfaces.Add(surface);
+    BinTools::PutInteger(bytes, face.Orientation());
+    BinTools::PutBool(bytes, BRep_Tool::NaturalRestriction(face));
+    BinTools::PutReal(bytes, BRep_Tool::Tolerance(face));
+    const auto location = face.Location().Transformation();
+    for (int row = 1; row <= 3; ++row)
+        for (int column = 1; column <= 4; ++column)
+            BinTools::PutReal(bytes, location.Value(row, column));
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(face, TopAbs_EDGE, edges);
+    for (TopoDS_Iterator wire(face); wire.More(); wire.Next()) {
+        if (wire.Value().ShapeType() != TopAbs_WIRE) return {};
+        BinTools::PutInteger(bytes, wire.Value().Orientation());
+        for (TopoDS_Iterator item(wire.Value()); item.More(); item.Next()) {
+            const auto edge = TopoDS::Edge(item.Value());
+            BinTools::PutInteger(bytes, edges.FindIndex(edge));
+            BinTools::PutInteger(bytes, edge.Orientation());
+            BinTools::PutBool(bytes, BRep_Tool::Degenerated(edge));
+            BinTools::PutBool(bytes, BRep_Tool::SameParameter(edge));
+            BinTools::PutBool(bytes, BRep_Tool::SameRange(edge));
+            BinTools::PutReal(bytes, BRep_Tool::Tolerance(edge));
+            double first = 0, last = 0;
+            const auto curve = BRep_Tool::Curve(edge, first, last);
+            BinTools::PutInteger(bytes, curve.IsNull() ? 0 : curves.Add(curve));
+            BinTools::PutReal(bytes, first);
+            BinTools::PutReal(bytes, last);
+            first = last = 0;
+            const auto trim = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            BinTools::PutInteger(bytes, trim.IsNull() ? 0 : trims.Add(trim));
+            BinTools::PutReal(bytes, first);
+            BinTools::PutReal(bytes, last);
+            for (TopoDS_Iterator vertex(edge); vertex.More(); vertex.Next()) {
+                const auto point = TopoDS::Vertex(vertex.Value());
+                const auto position = BRep_Tool::Pnt(point);
+                BinTools::PutInteger(bytes, point.Orientation());
+                BinTools::PutReal(bytes, position.X());
+                BinTools::PutReal(bytes, position.Y());
+                BinTools::PutReal(bytes, position.Z());
+                BinTools::PutReal(bytes, BRep_Tool::Tolerance(point));
+            }
+            BinTools::PutInteger(bytes, -1);
+        }
+        BinTools::PutInteger(bytes, -1);
+    }
+    BinTools::PutInteger(bytes, -1);
+    surfaces.Write(bytes);
+    curves.Write(bytes);
+    trims.Write(bytes);
+    return std::move(bytes).str();
+}
+
+bool seed_face_mesh(const TopoDS_Face& source, const TopoDS_Face& target) {
+    TopLoc_Location source_location;
+    const auto mesh = BRep_Tool::Triangulation(source, source_location);
+    if (mesh.IsNull()) return false;
+    TopTools_IndexedMapOfShape old_edges, new_edges;
+    TopExp::MapShapes(source, TopAbs_EDGE, old_edges);
+    TopExp::MapShapes(target, TopAbs_EDGE, new_edges);
+    if (old_edges.Extent() != new_edges.Extent()) return false;
+    struct EdgeMesh {
+        occ::handle<Poly_PolygonOnTriangulation> first, second;
+    };
+    std::vector<EdgeMesh> polygons;
+    for (const auto& shape : old_edges) {
+        const auto edge = TopoDS::Edge(shape);
+        const auto first = BRep_Tool::PolygonOnTriangulation(edge, mesh, source_location);
+        const auto second = BRep_Tool::PolygonOnTriangulation(TopoDS::Edge(edge.Reversed()), mesh, source_location);
+        if (!BRep_Tool::Degenerated(edge) && first.IsNull()) return false;
+        polygons.push_back({first.IsNull() ? first : first->Copy(), first == second || second.IsNull() ?
+                            occ::handle<Poly_PolygonOnTriangulation>() : second->Copy()});
+    }
+    const auto reused = mesh->Copy();
+    BRep_Builder builder;
+    builder.UpdateFace(target, reused);
+    for (int i = 1; i <= new_edges.Extent(); ++i) {
+        const auto& polygon = polygons[i - 1];
+        const auto edge = TopoDS::Edge(new_edges(i));
+        if (polygon.first.IsNull()) continue;
+        if (polygon.second.IsNull()) builder.UpdateEdge(edge, polygon.first, reused, target.Location());
+        else builder.UpdateEdge(edge, polygon.first, polygon.second, reused, target.Location());
+    }
+    return true;
+}
+
+// The incremental mesher may replace a seed. Verify the resulting two face
+// polygons at a shared edge so a partial reuse cannot leave a viewport crack.
+bool matching_mesh_boundaries(const TopoDS_Shape& solid) {
+    NCollection_IndexedDataMap<TopoDS_Shape, TopTools_ListOfShape, TopTools_ShapeMapHasher> adjacency;
+    TopExp::MapShapesAndUniqueAncestors(solid, TopAbs_EDGE, TopAbs_FACE, adjacency);
+    for (int i = 1; i <= adjacency.Extent(); ++i) {
+        const auto edge = TopoDS::Edge(adjacency.FindKey(i));
+        const auto& faces = adjacency.FindFromIndex(i);
+        if (faces.Extent() < 2 || BRep_Tool::Degenerated(edge)) continue;
+        TopLoc_Location first_location;
+        const auto first_mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.First()), first_location);
+        if (first_mesh.IsNull()) return false;
+        const auto first = BRep_Tool::PolygonOnTriangulation(edge, first_mesh, first_location);
+        if (first.IsNull()) return false;
+        const auto first_point = [&](int j) {
+            return first_mesh->Node(first->Node(j)).Transformed(first_location.Transformation());
+        };
+        for (const auto& shape : faces) {
+            TopLoc_Location location;
+            const auto mesh = BRep_Tool::Triangulation(TopoDS::Face(shape), location);
+            if (mesh.IsNull()) return false;
+            const auto polygon = BRep_Tool::PolygonOnTriangulation(edge, mesh, location);
+            if (polygon.IsNull() || polygon->NbNodes() != first->NbNodes()) return false;
+            const auto point = [&](int j) { return mesh->Node(polygon->Node(j)).Transformed(location.Transformation()); };
+            const int count = polygon->NbNodes();
+            const double tolerance = std::max(Precision::Confusion(), BRep_Tool::Tolerance(edge));
+            const auto matches = [&](bool reverse) {
+                for (int j = 1; j <= count; ++j)
+                    if (first_point(j).SquareDistance(point(reverse ? count + 1 - j : j)) > tolerance * tolerance)
+                        return false;
+                return true;
+            };
+            if (!matches(false) && !matches(true)) return false;
+        }
+    }
+    return true;
+}
+}
+
+extern "C" void* pamat_proxy_cache_new(void) {
+    return new (std::nothrow) ProxyMeshCache;
+}
+
+extern "C" void pamat_proxy_cache_free(void* cache) {
+    delete static_cast<ProxyMeshCache*>(cache);
+}
+
+extern "C" size_t pamat_proxy_cache_bytes(const void* cache) {
+    return static_cast<const ProxyMeshCache*>(cache)->bytes;
+}
+
+extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t cache_budget,
+                           PamatProxyFace face_sink, PamatProxyEdge edge_sink,
                            void* context, char* error, size_t error_size) {
     return checked([&] {
+        auto* cache = static_cast<ProxyMeshCache*>(cache_handle);
         BRepBuilderAPI_Copy copy(shape->value, false, false);
-        const double deflection = mesh_for_display(copy.Shape());
+        double deflection;
+        std::vector<std::string> keys;
+        size_t matched = 0, seeded = 0;
+        bool remeshed = false;
+        const bool profiling = std::getenv("PAMATCAD_PROXY_PROFILE") != nullptr;
+        std::vector<occ::handle<Poly_Triangulation>> seeds;
+        if (profiling) seeds.resize(shape->faces.Extent());
+        if (cache && cache_budget) {
+            try {
+                keys.reserve(shape->faces.Extent());
+                for (const auto& face : shape->faces) keys.push_back(face_mesh_key(face));
+            } catch (const Standard_Failure&) {
+                keys.clear();
+            }
+        }
+        try {
+            // OCCT compares each seed's achieved deflection with the new request.
+            if (!keys.empty())
+                for (int f = 1; f <= shape->faces.Extent(); ++f) {
+                    if (keys[f - 1].empty()) continue;
+                    const auto old = cache->faces.find(keys[f - 1]);
+                    if (old == cache->faces.end()) continue;
+                    ++matched;
+                    const auto target = TopoDS::Face(copy.ModifiedShape(shape->faces(f)));
+                    if (seed_face_mesh(old->second, target)) {
+                        ++seeded;
+                        if (profiling) {
+                            TopLoc_Location location;
+                            seeds[f - 1] = BRep_Tool::Triangulation(target, location);
+                        }
+                    }
+                }
+            deflection = mesh_for_display(copy.Shape());
+            if (seeded && !matching_mesh_boundaries(copy.Shape()))
+                throw std::runtime_error("Cached face meshes no longer share matching edge samples");
+        } catch (const Standard_Failure&) {
+            if (!matched) throw;
+            remeshed = true;
+            copy.Perform(shape->value, false, false);
+            deflection = mesh_for_display(copy.Shape());
+        } catch (const std::runtime_error&) {
+            if (!matched) throw;
+            remeshed = true;
+            copy.Perform(shape->value, false, false);
+            deflection = mesh_for_display(copy.Shape());
+        }
 
+        ProxyMeshCache next;
+        size_t reused = 0;
         TopTools_IndexedMapOfShape edges;
         TopExp::MapShapes(shape->value, TopAbs_EDGE, edges);
         for (int f = 1; f <= shape->faces.Extent(); ++f) {
@@ -27,6 +240,7 @@ extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, Pa
             TopLoc_Location location;
             const auto mesh = BRep_Tool::Triangulation(face, location);
             if (mesh.IsNull()) throw std::runtime_error("Proxy face has no triangulation");
+            if (profiling && mesh == seeds[f - 1]) ++reused;
             BRepLib_ToolTriangulatedShape::ComputeNormals(face, mesh);
             const bool reversed = original.Orientation() == TopAbs_REVERSED;
             std::vector<float> xyz, normals;
@@ -47,6 +261,12 @@ extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, Pa
             TopExp::MapShapes(original, TopAbs_EDGE, boundary);
             std::vector<size_t> edge_ids;
             for (const auto& edge : boundary) if (!BRep_Tool::Degenerated(TopoDS::Edge(edge))) edge_ids.push_back(edges.FindIndex(edge) - 1);
+            if (!keys.empty() && !keys[f - 1].empty()) {
+                auto& key = keys[f - 1];
+                const size_t cost = key.size() + 512 + size_t(mesh->NbNodes()) * 64 + size_t(mesh->NbTriangles()) * 12;
+                if (cost <= cache_budget - next.bytes && next.faces.emplace(std::move(key), face).second)
+                    next.bytes += cost;
+            }
             face_sink(context, shape->selectable_slots[f], mesh->NbNodes(), xyz.data(), normals.data(),
                       mesh->NbTriangles(), indices.data(), edge_ids.data(), edge_ids.size());
         }
@@ -63,6 +283,10 @@ extern "C" int pamat_proxy(const PamatShape* shape, PamatProxyFace face_sink, Pa
             for (int j = 1; j <= count; ++j) append_xyz(xyz, line.Value(j));
             edge_sink(context, i - 1, count, xyz.data(), closed);
         }
+        if (profiling)
+            std::fprintf(stderr, "Display mesh: %zu matched, %zu seeded, %zu reused of %d faces, fallback %d, cache %zu bytes\n",
+                         matched, seeded, reused, shape->faces.Extent(), remeshed, next.bytes);
+        if (cache) *cache = std::move(next);
     }, error, error_size);
 }
 

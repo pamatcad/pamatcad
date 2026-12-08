@@ -20,7 +20,7 @@ export async function testExtrudeEditor(browser, url) {
       await page.getByText("File", { exact: true }).click();
       await page.locator("#menu-new").click();
       await page.waitForFunction(() => !document.querySelector("#js").disabled && !document.querySelector("#features").children.length);
-      await run(script);
+      return run(script);
     };
     const ready = async () => {
       try { await page.waitForFunction(() => document.querySelector("#apply") && !document.querySelector("#apply").disabled); }
@@ -30,6 +30,7 @@ export async function testExtrudeEditor(browser, url) {
       ? page.locator(`[data-extrude-type="${value}"]`).click()
       : page.locator("#" + id).selectOption(value);
     const row = (name) => page.locator("#object-list").getByRole("button", { name, exact: true });
+    const bodyRow = (id) => page.locator(`#object-list .tree-label[data-node-id="${id}"]`);
     const sketch = async (name = "Sketch 1") => { await page.locator("#sketches-tab").click(); await row(name).click(); };
     const volume = () => run(`const bodies = await scene.bodies.all(); return Promise.all(bodies.map(async b => (await (await scene.bodies.get(b.id)).properties()).volume.value));`);
     const volumes = async (expected) => {
@@ -224,12 +225,12 @@ export async function testExtrudeEditor(browser, url) {
     await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
     await page.locator("#new-sketch").click();
     await page.waitForFunction(() => !document.querySelector("#menu-reset-ui").disabled);
-    assert.equal((await page.locator("#tool-panel").boundingBox()).width, 280, "New document has default layout");
+    assert.deepEqual(await page.locator("#tool-panel").evaluate(p => [p.style.left, p.style.top, p.style.width]), ["", "", ""], "New document has default layout");
     await page.locator("#tool-panel h2").press("ArrowLeft");
     await page.locator('.tool-window-resize[data-edge="se"]').press("ArrowRight");
     await page.getByRole("button", { name: "Collapse tool window", exact: true }).click();
     await page.getByText("Help", { exact: true }).click(); await page.locator("#menu-reset-ui").click();
-    assert.equal((await page.locator("#tool-panel").boundingBox()).width, 280);
+    assert.equal(await page.locator("#tool-panel").evaluate(p => p.style.width), "");
     assert.ok(await page.locator("#cancel").isVisible(), "Reset expands the active draft");
     await page.locator(`#document-tabs [data-document="${draftId}"]`).click(); await ready();
     assert.equal(await page.locator("#offset").inputValue(), "-3 mm");
@@ -287,7 +288,8 @@ export async function testExtrudeEditor(browser, url) {
     await fresh(base + `await core.solid.extrude(await s.regions.only(), {start:{type:"offset",offset:-10},length1:8});`);
     await sketch(); await start(); await choose("extrude-mode", "newBody"); await choose("extent1", "toObject");
     await page.locator("#pick-limit1").click(); await page.locator("#bodies-tab").click(); await row("Body 1").click();
-    await page.locator("#extrude-reverse").check(); await apply(); await volumes([800, 200]);
+    assert.equal(await page.locator("#extrude-reverse").isChecked(), false);
+    await apply(); await volumes([800, 200]);
 
     // Pick a preselected planar cap through the actual canvas and join outward.
     await fresh(base + `await core.solid.extrude(await s.regions.only(), {length1:10});`);
@@ -333,11 +335,12 @@ export async function testExtrudeEditor(browser, url) {
     const blocks = `const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await s.primitives.add("rectangle", {from:[0,0],to:[10,10]}); await s.complete();
       const p = await s.regions.only();
-      await core.solid.extrude(p, {start:{type:"offset",offset:3},length1:1});
-      await core.solid.extrude(p, {start:{type:"offset",offset:8},length1:2});`;
-    await fresh(blocks); await sketch(); await start();
+      const lower = await core.solid.extrude(p, {start:{type:"offset",offset:3},length1:1});
+      const upper = await core.solid.extrude(p, {start:{type:"offset",offset:8},length1:2});
+      return {lower:lower.newSolids[0].id, upper:upper.newSolids[0].id};`;
+    const cutBlocks = await fresh(blocks); await sketch(); await start();
     await choose("extrude-mode", "cut"); await choose("target-scope", "selected");
-    await page.locator("#pick-targets").click(); await page.locator("#bodies-tab").click(); await row("Body 2").click();
+    await page.locator("#pick-targets").click(); await page.locator("#bodies-tab").click(); await bodyRow(cutBlocks.upper).click();
     await choose("extent1", "throughAll"); await apply();
     await volumes([100]);
 
@@ -357,10 +360,16 @@ export async function testExtrudeEditor(browser, url) {
     assert.ok(fragments.every(fragment => fragment.faces === 6));
 
     for (const [extent, height] of [["closest", 8], ["touch", 8], ["intersect", 8], ["farthest", 10]]) {
-      await fresh(blocks); await sketch(); await start(); await choose("extrude-mode", "newBody"); await choose("extent1", "toObject");
-      await page.locator("#pick-limit1").click(); await page.locator("#bodies-tab").click(); await row("Body 2").click();
+      const limits = await fresh(blocks); await sketch(); await start(); await choose("extrude-mode", "newBody"); await choose("extent1", "toObject");
+      await page.locator("#pick-limit1").click(); await page.locator("#bodies-tab").click(); await bodyRow(limits.upper).click();
       await choose("object-extent1", extent); await apply();
-      await volumes([100, 200, height * 100]);
+      const byId = await run(`return Object.fromEntries(await Promise.all((await scene.bodies.all()).map(async b =>
+        [b.id, (await (await scene.bodies.get(b.id)).properties()).volume.value])));`);
+      const created = Object.keys(byId).filter(id => id !== limits.lower && id !== limits.upper);
+      assert.equal(created.length, 1);
+      assert.ok(Math.abs(byId[limits.lower] - 100) < 1e-7);
+      assert.ok(Math.abs(byId[limits.upper] - 200) < 1e-7);
+      assert.ok(Math.abs(byId[created[0]] - height * 100) < 1e-7);
     }
 
     // From-face start has its own face-only selector; profiles remain selected separately.
