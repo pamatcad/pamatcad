@@ -31,6 +31,7 @@ struct PamatShape {
 
 double mesh_for_display(const TopoDS_Shape& copy);
 double validated_volume(const TopoDS_Shape& solid);
+double positive_volume(const TopoDS_Shape& shape);
 
 template <typename Operation>
 static int checked(Operation operation, char* error, size_t error_size) noexcept {

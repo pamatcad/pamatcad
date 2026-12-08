@@ -52,7 +52,7 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 # Test cases
 
 - Straight circular and rectangular sweeps: analytic volume, cap dimensions and boundary ancestry; compare preview/commit and repeat replay. Repeat with planar face input, holes (including a cleaned outer sweep), multiple disjoint profiles, reverse path and closed circular path.
-- Percentage scale 50/100/200 along a straight path: exact frustum volume and end-section dimensions; parameter edits, formula rename, and rejection of zero/negative/nonfinite values. Check unequal-length path edges use traveled distance.
+- Percentage scale 50/100/200 along a straight path: exact frustum volume and end-section dimensions, with matching Apply reusing the preview evaluation; parameter edits, formula rename, and rejection of zero/negative/nonfinite values. Check unequal-length path edges use traveled distance.
 - Exercise all seven frame modes with asymmetric sections; compare frame orientation at multiple stations on planar and spatial paths, initial rotation, fixed-frame parallelism, fixed binormal references, and discrete output validity.
 - Surface support on a cylinder/body edge and coincident sketch curve; reject off-surface paths and unavailable/ambiguous faces. Guide none/contact/border with length and normal-plane matching; reject impossible contact and scaling conflicts.
 - Transformed/miter/round transitions on bent paths; verify valid miter/round geometry, resolve overlapping transformed results where possible, and reject incompatible round alignment.

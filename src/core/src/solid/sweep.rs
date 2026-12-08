@@ -29,6 +29,8 @@ fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Shape, Option
     }
 }
 impl ModelingCommand for Sweep {
+    const REUSE_PREVIEW: bool = true;
+
     fn scene_id(&self) -> Result<&str> { profile_scene(&self.profile) }
     fn operation(self) -> Operation { Operation::Sweep { inputs: SweepInputs { profile: self.profile, path: self.path, targets: self.targets }, parameters: self.parameters, resolved_mode: None } }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {

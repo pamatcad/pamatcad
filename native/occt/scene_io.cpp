@@ -68,13 +68,20 @@ extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* con
     }, error, error_size);
 }
 
+static unsigned int cached_hex_digit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    throw std::runtime_error("Invalid cached face part label");
+}
+
 // Versioned shape codec. Document archives store this header in references.json
 // and the ordinary BREP separately. Preserve slot orientation as well as identity.
 extern "C" int pamat_shape_save(const PamatShape* shape, PamatBytes sink, void* context,
                                  char* error, size_t error_size) {
     return checked([&] {
         std::ostringstream output;
-        output << "PAMAT-SHAPE-2\n" << shape->named_faces.size() << ' ' << shape->faces.Extent() << '\n';
+        const bool has_parts = !shape->generated_parts.empty();
+        output << (has_parts ? "PAMAT-SHAPE-3\n" : "PAMAT-SHAPE-2\n") << shape->named_faces.size() << ' ' << shape->faces.Extent() << '\n';
         for (size_t slot = 0; slot < shape->named_faces.size(); ++slot) {
             const auto& faces = shape->named_faces[slot];
             output << shape->historical_slots.count(slot) << ' ' << faces.Extent();
@@ -82,6 +89,18 @@ extern "C" int pamat_shape_save(const PamatShape* shape, PamatBytes sink, void* 
                 const int index = shape->faces.FindIndex(face);
                 if (!index) throw std::runtime_error("Cached face is not part of body");
                 output << ' ' << index << ' ' << static_cast<int>(face.Orientation());
+            }
+            if (has_parts) {
+                const auto part = shape->generated_parts.find(slot);
+                output << ' ' << (part != shape->generated_parts.end());
+                if (part != shape->generated_parts.end()) {
+                    // The archive stores one header line per slot. Encode labels
+                    // so even unusual reference IDs cannot split a line.
+                    constexpr char hex[] = "0123456789abcdef";
+                    output << ' ' << part->second.first << ' ';
+                    for (unsigned char byte : part->second.second)
+                        output << hex[byte >> 4] << hex[byte & 15];
+                }
             }
             output << '\n';
         }
@@ -97,7 +116,9 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
         std::istringstream input(std::string(reinterpret_cast<const char*>(data), length));
         std::string version;
         std::getline(input, version);
-        if (version != "PAMAT-SHAPE-1" && version != "PAMAT-SHAPE-2") throw std::runtime_error("Incompatible shape cache version");
+        const bool has_parts = version == "PAMAT-SHAPE-3";
+        if (!has_parts && version != "PAMAT-SHAPE-1" && version != "PAMAT-SHAPE-2")
+            throw std::runtime_error("Incompatible shape cache version");
         size_t count = 0, face_count = 0;
         input >> count >> face_count;
         if (!input || count > length || face_count > length) throw std::runtime_error("Invalid shape cache header");
@@ -113,12 +134,30 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
                 input >> index;
                 if (!input || index < 1 || size_t(index) > face_count) throw std::runtime_error("Invalid cached face index");
                 int orientation = -1;
-                if (version == "PAMAT-SHAPE-2") {
+                if (version != "PAMAT-SHAPE-1") {
                     input >> orientation;
                     if (!input || orientation < TopAbs_FORWARD || orientation > TopAbs_EXTERNAL)
                         throw std::runtime_error("Invalid cached face orientation");
                 }
                 slots[slot].emplace_back(index, orientation);
+            }
+            if (has_parts) {
+                unsigned int present = 0;
+                input >> present;
+                if (!input || present > 1) throw std::runtime_error("Invalid cached face part");
+                if (present) {
+                    size_t parent = 0;
+                    std::string hex;
+                    input >> parent >> hex;
+                    if (!input || parent >= count || parent == slot || hex.empty() || hex.size() % 2)
+                        throw std::runtime_error("Invalid cached face part");
+                    std::string label;
+                    label.reserve(hex.size() / 2);
+                    for (size_t i = 0; i < hex.size(); i += 2)
+                        label.push_back(static_cast<char>(cached_hex_digit(hex[i]) * 16 + cached_hex_digit(hex[i + 1])));
+                    if (label.find('\0') != std::string::npos) throw std::runtime_error("Invalid cached face part label");
+                    shape->generated_parts.emplace(slot, std::make_pair(parent, std::move(label)));
+                }
             }
         }
         BRep_Builder builder;

@@ -62,6 +62,8 @@ Body IDs follow the [body identity rules](../../../../body-identity.md).
 
 # Test cases
 
+- Apply an identical creation or edit preview and verify it publishes the preview volume without another modeling evaluation. Change a length or a driving parameter after preview and verify Apply evaluates the new inputs.
+
 - Select a bounded planar face as the To Object limit. Verify the cap station for all four extent choices, reject a touch beyond the face boundary, and repeat after preview, edit and replay. Touch detects a sloped face wholly inside the swept profile.
 - Select a face behind the sketch plane with automatic direction enabled. Verify the preview and commit reach the face. Verify Reverse and existing explicit directions still report an unreachable face when pointing away.
 

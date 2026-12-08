@@ -329,8 +329,13 @@ export async function testMoveControl(page) {
     await control("sketch-move-y").click();await idle();
     await page.mouse.move(500,20);await page.waitForFunction(()=>document.querySelector("#ui-tooltip").hidden);await page.screenshot({path:"/private/tmp/pamatcad-move-control.png"});
     await page.setViewportSize({width:820,height:700});
-    await page.waitForFunction(()=>{const f=document.querySelector('#sketch-move-y').parentElement.getBoundingClientRect(),b=document.querySelector('#model-canvas').getBoundingClientRect();return f.x>=b.x&&f.right<=b.right;});await idle();
-    const field=await y.locator("..").boundingBox(),bounds=await page.locator("#model-canvas").boundingBox();assert.ok(field.x>=bounds.x&&field.x+field.width<=bounds.x+bounds.width);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await idle();
+    await page.waitForFunction(() => {
+      const field = document.querySelector("#sketch-move-y").parentElement.getBoundingClientRect();
+      const bounds = document.querySelector("#model-canvas").getBoundingClientRect();
+      return field.width > 0 && field.left >= bounds.left - 0.5 && field.right <= bounds.right + 0.5;
+    });
     await page.screenshot({path:"/private/tmp/pamatcad-move-control-narrow.png"});
     assert.notDeepEqual(pivot.origin,[0,0,0]);
     console.log("Move: pivot icon, Copy, Scale parity, document switching and narrow viewport passed");

@@ -154,3 +154,41 @@ test("extrusion replacement supports saved sides, starts, face profiles, targets
   assert.deepEqual(final.operation.parameters.extent1, extent);
   assert.equal((await scene.timeline.list()).length, 3);
 });
+
+
+test("extrude Apply reuses an exact preview and evaluates changed inputs", async t => {
+  const {core, scene} = await startCore(t, "Extrude preview reuse");
+  const {profile} = await rectangle(scene);
+  const height = await scene.parameters.add({name: "height", unit: "mm", formula: 10});
+  const parameters = {length1: "height"};
+  const evaluations = async () => (await scene.cache.breakdown()).modelingEvaluations;
+
+  const preview = await core.solid.extrude(profile, parameters, {preview: true});
+  const afterPreview = await evaluations();
+  const created = await core.solid.extrude(profile, parameters);
+  assert.equal(await evaluations(), afterPreview);
+  const body = await scene.bodies.get(created.newSolids[0]!.id);
+  near((await body.properties()).volume.value, preview.newSolidProperties[0]!.volume.value);
+
+  const edit = {editFeature: created.id};
+  await core.solid.extrude(profile, {length1: 12}, {...edit, preview: true});
+  const afterEditPreview = await evaluations();
+  await core.solid.extrude(profile, {length1: 12}, edit);
+  assert.equal(await evaluations(), afterEditPreview);
+  near((await body.properties()).volume.value, 1200);
+
+  await core.solid.extrude(profile, {length1: 8}, {...edit, preview: true});
+  const beforeDifferent = await evaluations();
+  await core.solid.extrude(profile, {length1: 9}, edit);
+  assert.equal(await evaluations(), beforeDifferent + 1);
+  near((await body.properties()).volume.value, 900);
+
+  await core.solid.extrude(profile, parameters, {...edit, preview: true});
+  await assert.rejects(scene.parameters.update(height.id, {formula: 15}), /solid tool/);
+  await scene.discardPreview();
+  await scene.parameters.update(height.id, {formula: 15});
+  const beforeParameterChange = await evaluations();
+  await core.solid.extrude(profile, parameters, edit);
+  assert.equal(await evaluations(), beforeParameterChange + 1);
+  near((await body.properties()).volume.value, 1500);
+});

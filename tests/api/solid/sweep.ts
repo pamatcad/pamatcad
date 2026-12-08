@@ -23,7 +23,9 @@ for(const endPercent of [50,100,200]) test(`sweep percentage ${endPercent}: exac
   const expected=Math.PI*4*20*(1+k+k*k)/3;
   const preview=await core.solid.sweep(profile,spine,options,{preview:true});near(preview.newSolidProperties[0]!.volume.value,expected,1e-3);
   assert.equal((await scene.bodies.all()).length,0);
+  const evaluations=(await scene.cache.breakdown()).modelingEvaluations;
   const f=await core.solid.sweep(profile,spine,options),body=await scene.bodies.get(f.newSolids[0]!.id);
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations);
   near(await volume(body),expected,1e-3);
   const cap=await f.faces.endCap1({profile}).only();near((await body.faces.properties(cap)).areaMm2,4*Math.PI*k*k,1e-4);
   near((await body.faces.properties(cap)).centroid[2],20);
@@ -197,6 +199,7 @@ for(const [kind,scale,radius,offset,cleanedVolume]of [
     for(let i=0;i<3;i++)near(rotatedCap.centroid[i]!,a.frame.origin[i]!-a.frame.u[i]!*a.centroid[1]+a.frame.v[i]!*a.centroid[0],1e-5);
   }else assert.equal((await feature.faces.endCap1({profile:a.profile}).all()).length,0);
   const saved=await scene.save(),opened=await core.scene.open(saved.file.base64);
+  if(kind==="spline")assert.equal(opened.rebuilt,false,"Generated face parts must survive cached reopen");
   try{
     const restored=await opened.scene.bodies.get(body.id);near(await volume(restored),expected,0.002);
     for(let i=0;i<2;i++){

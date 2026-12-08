@@ -38,6 +38,9 @@
 #include <TopTools_ListOfShape.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Pln.hxx>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -50,6 +53,21 @@ struct SweepOptions {
 };
 namespace {
 constexpr double tolerance=1e-7;
+class SweepPhase {
+    using Clock = std::chrono::steady_clock;
+    const char* label;
+    const bool enabled = std::getenv("PAMATCAD_SWEEP_PROFILE") != nullptr;
+    const Clock::time_point started = enabled ? Clock::now() : Clock::time_point{};
+public:
+    explicit SweepPhase(const char* label) : label(label) {}
+    ~SweepPhase() {
+        if (enabled) {
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+            std::fprintf(stderr, "PAMATCAD_SWEEP_PROFILE %s %.3f\n", label, ms);
+        }
+    }
+};
+
 TopoDS_Face face(const PamatShape* shape,size_t slot) {
     if(slot==std::numeric_limits<size_t>::max()) {
         if(shape->value.ShapeType()!=TopAbs_FACE)throw std::invalid_argument("Sweep needs a closed planar profile");
@@ -122,7 +140,11 @@ TopoDS_Wire path(const PamatShape* const* curves,size_t count,bool reverse,const
     return wire;
 }
 bool validate(const TopoDS_Shape& shape,bool allow_intersection=false) {
-    if(!BRepCheck_Analyzer(shape,true).IsValid())throw std::invalid_argument("Sweep would produce invalid geometry");
+    {
+        const SweepPhase phase("brep-validation");
+        if(!BRepCheck_Analyzer(shape,true).IsValid())throw std::invalid_argument("Sweep would produce invalid geometry");
+    }
+    const SweepPhase phase("self-intersection");
     pamat::SweepValidationBudget budget;
     BOPAlgo_ArgumentAnalyzer check;check.SetShape1(shape);check.SetRunParallel(false);
     check.SelfInterMode()=true;check.StopOnFirstFaulty()=true;check.Perform();
@@ -256,7 +278,10 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 sweep.SetLaw(loops[0][boundary],law,false,o.correction!=0);
             }else if(profile_count==1)sweep.Add(loops[0][boundary],false,o.correction!=0);
             else for(size_t i=0;i<loops.size();++i)sweep.Add(loops[i][boundary],stations[i],false,o.correction!=0);
-            try{sweep.Build();}
+            try {
+                const SweepPhase phase("build");
+                sweep.Build();
+            }
             catch(const Standard_NoSuchObject&){
                 throw std::invalid_argument("Sweep could not build consistent topology; check the profile placement and tight bends");
             }
@@ -286,10 +311,14 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 }
             }
             if(!validate(swept,true)){
+                const SweepPhase cleanup("overlap-cleanup");
                 pamat::SweepValidationBudget budget;
                 BOPAlgo_MakerVolume volumes;volumes.SetIntersect(true);volumes.SetNonDestructive(true);volumes.SetAvoidInternalShapes(true);
                 for(TopExp_Explorer it(swept,TopAbs_FACE);it.More();it.Next())volumes.AddArgument(it.Current());
-                volumes.Perform();
+                {
+                    const SweepPhase phase("overlap-partition");
+                    volumes.Perform();
+                }
                 if(volumes.HasErrors())throw std::invalid_argument("Sweep could not resolve overlapping faces");
                 const auto remap=[&](auto& operation){
                     TopTools_IndexedMapOfShape remaining;add_faces(remaining,operation.Shape());
@@ -401,7 +430,11 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                     }
                 }
             }
-            validated_volume(swept);
+            // The final (possibly repaired) solid already passed validate().
+            {
+                const SweepPhase phase("volume");
+                positive_volume(swept);
+            }
             if(boundary==0){result->value=swept;result->named_faces=std::move(names);}
             else {
                 BRepAlgoAPI_Cut cut(result->value,swept);cut.Build();if(!cut.IsDone())throw std::invalid_argument("Could not retain Sweep profile holes");
@@ -418,7 +451,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 result->value=next;
             }
         }
-        if(loops[0].size()>1){validate(result->value);validated_volume(result->value);}
+        if(loops[0].size()>1){validate(result->value);positive_volume(result->value);}
         result->index_faces();*output=result.release();
     },error,error_size);
 }

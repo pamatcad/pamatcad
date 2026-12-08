@@ -151,33 +151,11 @@ impl FaceTopology {
             })
             .collect()
     }
-    pub(crate) fn validate(&self, scene: &Scene) -> Result<()> {
-        for (key, definition) in &self.definitions {
-            if *key != definition.key() {
-                return Err(invalid("Invalid semantic face identity"));
-            }
-            let refs: Vec<&String> = match definition {
-                FaceDefinition::Generated {
-                    profile: FaceProfile::Face { key },
-                    ..
-                } => vec![key],
-                FaceDefinition::GeneratedPart { parent, .. } => vec![parent],
-                FaceDefinition::Derived {
-                    parents, boundary, ..
-                } => parents
-                    .iter()
-                    .chain(boundary.iter().flatten().flatten())
-                    .collect(),
-                _ => vec![],
-            };
-            if refs
-                .iter()
-                .any(|k| !self.definitions.contains_key(*k) || *k == key)
-            {
-                return Err(invalid("Invalid face ancestry"));
-            }
-        }
-        for key in self.bindings.keys() {
+    pub(crate) fn validate_bindings(&self, scene: &Scene) -> Result<()> {
+        // The archive loader verifies the shared definitions and ancestry once.
+        // Each checkpoint still has to resolve its bindings on its own bodies.
+        let mut slots = BTreeMap::<&str, BTreeSet<usize>>::new();
+        for (key, locations) in &self.bindings {
             let definition = self
                 .definitions
                 .get(key)
@@ -185,7 +163,19 @@ impl FaceTopology {
             if !scene.features.contains_key(definition.feature()) {
                 return Err(invalid("Face binding precedes its producer"));
             }
-            self.resolve(scene, key)?;
+            for (owner, slot) in locations {
+                let selectable = match slots.entry(owner) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let body = scene.bodies.get(owner)
+                            .ok_or_else(|| invalid("Face binding has a missing body"))?;
+                        entry.insert(body.shape.face_ids(None)?.into_iter().collect())
+                    }
+                };
+                if !selectable.contains(slot) {
+                    return Err(invalid("Face binding is not a current selectable face"));
+                }
+            }
         }
         Ok(())
     }

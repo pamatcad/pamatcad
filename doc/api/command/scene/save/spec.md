@@ -50,6 +50,8 @@ Report unsupported schema, malformed/truncated archives, invalid source structur
 
 ## Test cases
 
+- Save a spline Sweep with generated face parts. A current, intact archive restores its checkpoints and semantic faces without replaying the Sweep. Compare forced replay against the restored solid.
+
 - Reopen archives containing edge and vertex sketch projections after an engine change and without evaluation caches. Preserve linked projections and a repair-free timeline. Recover legacy references from checksum-validated matching-revision checkpoints; never infer identity from new numeric slots.
 
 - Exercise the shared [face-reference regression cases](../../../../dev/face-references.md), including semantic geometry after reopen/rebuild and restored viewport selection.

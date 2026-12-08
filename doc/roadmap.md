@@ -15,8 +15,6 @@ Investigate full-region/proxy reconstruction separately. The measured text's fir
 
 Goal: user should be able to take a save file and product a web app to configure a product
 
-- CAD tool: gear and tooth generator
-- demo: gridfinity box generator
 - demo: planetary gearbox generator
 - demo: cycloidal drive gearbox generator
 - demo: harmonic drive gearbox generator
@@ -25,29 +23,20 @@ Goal: user should be able to take a save file and product a web app to configure
 - settings: changeable parameters and descriptions, what export formats are supported, what can be exproted
 - website (link to pamatcad.com)
 
-## M4 - basic CAD
+- plugins as cad tools
+  - cad tool: gear generator
 
-Goal: basic CAD operations
-
-- construction plane, offset, tangent, at angle
-- axis to face at point
-- sketch patterns
-- feature and body patterns
-- fillets and chamfers
-- body split
-- STL export
-- sweep
-- g2 fillet radius
-- good positioning for size + angle handles
-- tangent chain selectors
-
-Boolean operations
-
--
+- boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
 - undo/redo stack
 - mcp
+- good positioning for size + angle handles
+- stl / 3mf export
+- step export
+- step import
+- chamfers
+- body split
 
 To move to github:
 - settings
@@ -59,3 +48,5 @@ To move to github:
 - 3d sketches
 - global tool invocation (like Fusion S, double shift)
 - skill: performance check
+- tangent chain selectors for most of the operations
+- g2 fillets

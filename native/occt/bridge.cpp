@@ -76,7 +76,7 @@ extern "C" int pamat_face_boundary(const PamatShape* shape, size_t slot, int pro
     },error,error_size);
 }
 
-static double volume(const TopoDS_Shape& shape) {
+double positive_volume(const TopoDS_Shape& shape) {
     GProp_GProps properties;
     BRepGProp::VolumeProperties(shape, properties, true, false, false);
     const double value = properties.Mass();
@@ -91,7 +91,7 @@ double validated_volume(const TopoDS_Shape& solid) {
         !BRepCheck_Analyzer(solid, true).IsValid()) {
         throw std::runtime_error("Operation did not produce a valid solid");
     }
-    return volume(solid);
+    return positive_volume(solid);
 }
 
 static gp_Dir outward_normal(const TopoDS_Face& face, const gp_Pln& plane) {
@@ -219,7 +219,7 @@ extern "C" int pamat_face_frame(const PamatShape* shape, size_t face_id, double*
 extern "C" int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size) {
     return checked([&] {
         if (!shape || !output) throw std::runtime_error("Invalid shape handle");
-        *output = volume(shape->value);
+        *output = positive_volume(shape->value);
     }, error, error_size);
 }
 

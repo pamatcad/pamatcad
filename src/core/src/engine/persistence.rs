@@ -190,6 +190,7 @@ impl SavedScene {
         references: &BTreeMap<String, String>,
         definitions: &BTreeMap<String, FaceDefinition>,
         shapes: &mut BTreeMap<String, crate::kernel::Shape>,
+        sketches: &mut BTreeMap<String, (Vec<u8>, Sketch)>,
     ) -> Result<Scene> {
         let mut scene = Scene::new(data.id.clone(), data.name.clone(), data.units);
         scene.data = data.clone();
@@ -199,7 +200,17 @@ impl SavedScene {
         scene.sketches = self
             .sketches
             .into_iter()
-            .map(|(id, s)| Ok((id, s.restore(engine.glyph_cache.clone(), true)?)))
+            .map(|(id, saved)| {
+                let key = serde_json::to_vec(&saved).map_err(invalid)?;
+                if let Some((previous, sketch)) = sketches.get(&id) {
+                    if *previous == key {
+                        return Ok((id, sketch.clone()));
+                    }
+                }
+                let sketch = saved.restore(engine.glyph_cache.clone(), true)?;
+                sketches.insert(id.clone(), (key, sketch.clone()));
+                Ok((id, sketch))
+            })
             .collect::<Result<_>>()?;
         scene.timeline = self.timeline;
         let mut load_shape = |path: &str| -> Result<crate::kernel::Shape> {
@@ -261,7 +272,7 @@ impl SavedScene {
             return Err(invalid("Rebuild feature pattern geometry from operations"));
         }
         validate_scene(&scene)?;
-        scene.face_topology.validate(&scene)?;
+        scene.face_topology.validate_bindings(&scene)?;
         Ok(scene)
     }
 }
@@ -595,6 +606,8 @@ impl Engine {
                 remap(&mut value, &old, &id);
                 serde_json::to_string(&value).ok()
             });
+        let archive_profile = std::env::var_os("PAMATCAD_ARCHIVE_PROFILE")
+            .map(|_| std::time::Instant::now());
         let mut restored = false;
         let needs_fillet_references = staged.timelines[&id].operations.values().any(|operation|
             matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
@@ -612,6 +625,9 @@ impl Engine {
             if let (Some(evaluation), Ok(references)) = (evaluation, refs) {
                 // Decode everything before replacing any branch or checkpoint.
                 let mut shapes = BTreeMap::new();
+                // Saved checkpoints repeat unchanged sketch definitions. Reuse an
+                // evaluation only when the entire remapped definition matches.
+                let mut sketches = BTreeMap::new();
                 let decoded: Result<BTreeMap<String, Vec<Scene>>> = evaluation
                     .branches
                     .into_iter()
@@ -622,7 +638,7 @@ impl Engine {
                         let mut scenes = Vec::new();
                         for saved in states.into_iter().take(limit + 1) {
                             let restored = saved.restore(&document.scene, &staged, &files, &references,
-                                &document.face_definitions, &mut shapes).and_then(|scene| {
+                                &document.face_definitions, &mut shapes, &mut sketches).and_then(|scene| {
                                 let index = scenes.len();
                                 if scene.timeline.len() != index || scene.timeline.iter().zip(&branch.info.entries).any(|(a,b)| a.id() != b.id()) {
                                     return Err(invalid("Incomplete saved checkpoints"));
@@ -662,6 +678,11 @@ impl Engine {
                         Ok((key, scenes))
                     })
                     .collect();
+                if archive_profile.is_some() {
+                    if let Err(error) = &decoded {
+                        eprintln!("PAMATCAD_ARCHIVE_PROFILE cache rejected: {}", error.message);
+                    }
+                }
                 if let Ok(decoded) = decoded {
                     // Early fillet edits persisted numbered picks but kept their
                     // input geometry in the evaluated checkpoints. Bind those
@@ -773,6 +794,10 @@ impl Engine {
                 ).cloned());
                 staged.publish_branch_result(&id, key, &definitions, &mut rebuilt, &report);
             }
+        }
+        if let Some(started) = archive_profile {
+            eprintln!("PAMATCAD_ARCHIVE_PROFILE {} {:.3}", if restored { "cached" } else { "rebuilt" },
+                started.elapsed().as_secs_f64() * 1000.0);
         }
         let active = document.active_branch;
         staged.timelines.get_mut(&id).unwrap().active = active.clone();

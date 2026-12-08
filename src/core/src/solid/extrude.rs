@@ -9,6 +9,8 @@ use crate::{
 };
 
 impl ModelingCommand for Extrude {
+    const REUSE_PREVIEW: bool = true;
+
     fn scene_id(&self) -> Result<&str> {
         match &self.profile {
             Profiles::Face(face) => Some(face.scene_id()),
