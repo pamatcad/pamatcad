@@ -21,6 +21,39 @@ export async function testNavigation(page) {
   try {
     await page.evaluate(() => chooseSketchPlane("XY"));
     await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+    for (const mode of ["orthographic", "perspective"]) {
+      for (const gridBase of ["metric", "imperial"]) {
+        for (const zoom of [0.2, 1, 5, 50]) {
+          const scale = await page.evaluate(({mode, gridBase, zoom}) => {
+            const viewport = window.navigationCheck.viewport;
+            const previousView = viewport.captureView();
+            const previousSettings = viewport.viewportSettings;
+            viewport.setViewportSettings({size: 10000, expression: "10 m", gridBase});
+            viewport.setCameraMode(mode);
+            viewport.orient(viewport.camera.position.clone().sub(viewport.orbit.target), zoom);
+            viewport.renderFrame();
+            const line = document.querySelector(".grid-scale-line");
+            const result = {
+              spacing: viewport.gridSpacing,
+              pixelLength: viewport.pixelLength,
+              width: parseFloat(line.style.width),
+              screenWidth: viewport.host.clientWidth,
+              label: document.querySelector("#grid-scale").getAttribute("aria-label"),
+            };
+            viewport.setViewportSettings(previousSettings);
+            viewport.restoreView(previousView);
+            return result;
+          }, {mode, gridBase, zoom});
+          const cells = scale.screenWidth * scale.pixelLength / scale.spacing;
+          assert.ok(cells >= 6.9 && cells <= 17.5, mode + " uses rounded grid steps near 11 cells: " + JSON.stringify(scale));
+          assert.ok(scale.width >= scale.screenWidth / 18 && scale.width <= scale.screenWidth / 8, mode + " scale bar remains compact");
+          assert.match(scale.label, gridBase === "imperial" ? / in$/ : / (mm|cm|m)$/, gridBase + " scale uses grid units");
+          const value = Number(scale.label.match(/[\d.]+/)[0]);
+          const normalized = value / 10 ** Math.floor(Math.log10(value));
+          assert.ok([1, 2, 2.5, 5, 7.5].some(choice => Math.abs(choice - normalized) < 1e-6), "Scale label uses a rounded value: " + scale.label);
+        }
+      }
+    }
     await page.evaluate(async () => {
       const { tool } = window.navigationCheck;
       await tool.sketch.primitives.add("rectangle", { from: [0, 0], to: [10, 10] });

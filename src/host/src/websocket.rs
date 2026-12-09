@@ -17,9 +17,7 @@ async fn upgrade(ws: WebSocketUpgrade, State(host): State<Host>) -> Response {
 }
 
 async fn connection(mut socket: WebSocket, host: Host) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
-    let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+    let session = crate::next_session();
     while let Some(Ok(message)) = socket.recv().await {
         match message {
             Message::Text(text) => {

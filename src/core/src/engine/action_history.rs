@@ -69,6 +69,29 @@ struct Action<'a> {
     restore_head: bool,
 }
 
+#[cfg(feature = "api-schema")]
+impl Request {
+    /// Identify changes that an editor sharing this engine should display.
+    pub fn editor_change(&self) -> Option<(&str, bool)> {
+        if let Some(action) = action(self) {
+            return Some((action.scene, action.document_changed));
+        }
+        match self {
+            Self::SceneUndo(input) | Self::SceneRedo(input) | Self::SceneClose(input) => {
+                Some((&input.scene_id, false))
+            }
+            Self::SketchEdit(input)
+            | Self::SketchGestureFinish(input)
+            | Self::SketchGestureCancel(input) => Some((&input.sketch.scene_id, false)),
+            Self::TimelineSeek(input) => Some((&input.scene_id, false)),
+            Self::BranchActivate(input) => Some((&input.scene_id, true)),
+            Self::TimelineRecompute(input) => Some((&input.scene_id, true)),
+            Self::TimelineReplay(input) => Some((&input.scene_id, true)),
+            _ => None,
+        }
+    }
+}
+
 fn model_action<'a, C: ModelingCommand>(
     input: &'a ModelingRequest<C>,
     create: &'static str,

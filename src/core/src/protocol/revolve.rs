@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum RevolveProfiles {
@@ -23,6 +24,7 @@ impl RevolveProfiles {
         }
     }
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum GlobalAxis {
@@ -31,6 +33,7 @@ pub enum GlobalAxis {
     Z,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RevolveAxis {
@@ -53,12 +56,14 @@ pub enum RevolveAxis {
         direction: Option<[f64; 3]>,
     },
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum RevolveLimit {
     Body(BodyRef),
     Face(FaceRef),
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RevolveExtent {
@@ -86,6 +91,7 @@ pub enum RevolveExtent {
         direction: Option<ExtrudeDirection>,
     },
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RevolveParameters {
@@ -105,6 +111,7 @@ pub struct RevolveInputs {
     #[ts(optional)]
     pub targets: Option<Vec<BodyRef>>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Revolve {

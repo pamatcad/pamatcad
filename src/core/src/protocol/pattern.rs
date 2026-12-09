@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SolidPatternSources {
@@ -7,6 +8,7 @@ pub enum SolidPatternSources {
     Features { features: Vec<String> },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SolidPatternDirection {
@@ -19,6 +21,7 @@ pub struct SolidPatternDirection {
     pub negative: Option<PatternSide>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
@@ -49,6 +52,7 @@ pub enum SolidPatternLayout {
     },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SolidPattern {

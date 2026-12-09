@@ -9,6 +9,7 @@ import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
 import { ToolHandles, type ToolHandle } from "./tool-handles";
 import { SketchCursor } from "./sketch-cursor";
+import { readViewportSettings, type ViewportSettings } from "./settings";
 
 export type Point = [number, number];
 export type Rectangle = { from: Point; to: Point };
@@ -312,7 +313,27 @@ export class Viewport {
   private perspective = new T.PerspectiveCamera(45, 1, 0.01, 100000);
   private camera: T.OrthographicCamera | T.PerspectiveCamera = this.orthographic;
   private orbit: OrbitControls;
-  private grid = new T.GridHelper(400, 80);
+  private grid = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({
+    uniforms: { spacing: { value: 1 }, extent: { value: 1 }, offset: { value: new T.Vector2() }, ink: { value: new T.Color() } },
+    vertexShader: `varying vec2 gridPoint;
+      uniform float extent; uniform vec2 offset;
+      void main() {
+        gridPoint = position.xy * extent + offset;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `varying vec2 gridPoint;
+      uniform float spacing; uniform vec3 ink;
+      void main() {
+        vec2 coordinate = gridPoint / spacing;
+        vec2 distanceToLine = abs(fract(coordinate + 0.5) - 0.5) / max(fwidth(coordinate), vec2(0.00001));
+        float alpha = 1.0 - min(min(distanceToLine.x, distanceToLine.y), 1.0);
+        gl_FragColor = vec4(ink, alpha);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, side: T.DoubleSide,
+  }));
+  private viewportSettings = readViewportSettings();
+  private gridScale?: HTMLElement;
   private axes = new T.Group();
   private triad: T.AxesHelper;
   private sketches = new T.Group();
@@ -398,6 +419,7 @@ export class Viewport {
     this.cubeEdges.renderOrder = 1;
     this.cube.add(this.cubeEdges);
     const canvas = this.renderer.domElement;
+    this.gridScale = host.querySelector<HTMLElement>("#grid-scale") ?? undefined;
     host.style.setProperty("--gizmo-size", `${gizmoSize}px`);
     canvas.id = "model-canvas";
     host.prepend(canvas);
@@ -444,8 +466,6 @@ export class Viewport {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endGizmo, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
-    this.grid.rotation.x = Math.PI / 2;
-    this.grid.position.z = -0.02;
     this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
@@ -721,18 +741,7 @@ export class Viewport {
     ["RIGHT", "LEFT", "TOP", "BOTTOM", "FRONT", "BACK"].forEach((label, i) => {
       cubeFace(label, theme, this.cube.material[i]);
     });
-    const positions = this.grid.geometry.getAttribute("position");
-    const colors = this.grid.geometry.getAttribute("color");
-    const major = new T.Color(theme.colors.gridMajor);
-    const minor = new T.Color(theme.colors.grid);
-    for (let i = 0; i < positions.count; i += 2) {
-      const center = (positions.getX(i) === 0 && positions.getX(i + 1) === 0) ||
-        (positions.getZ(i) === 0 && positions.getZ(i + 1) === 0);
-      const color = center ? major : minor;
-      colors.setXYZ(i, color.r, color.g, color.b);
-      colors.setXYZ(i + 1, color.r, color.g, color.b);
-    }
-    colors.needsUpdate = true;
+    this.grid.material.uniforms.ink.value.set(theme.colors.grid);
     for (const group of [this.sketches, this.draft, this.construction]) {
       for (const profile of group.children) {
         if (profile instanceof T.Mesh) styleProfile(profile, theme);
@@ -757,6 +766,54 @@ export class Viewport {
   }
 
   get pixelLength() { return this.span / this.viewZoom / Math.max(1, this.host.clientHeight); }
+  get gridSpacing() {
+    const base = this.viewportSettings.gridBase === "imperial" ? 25.4 : 1;
+    let visibleSize = this.pixelLength * this.host.clientWidth;
+    const frame = this.sketchMode ? this.sketchFrame : undefined;
+    const origin = new T.Vector3(...(frame?.origin ?? [0, 0, 0]));
+    const u = new T.Vector3(...(frame?.u ?? [1, 0, 0]));
+    const v = new T.Vector3(...(frame?.v ?? [0, 1, 0]));
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(new T.Vector3().crossVectors(u, v).normalize(), origin);
+    const ray = new T.Raycaster();
+    this.camera.updateMatrixWorld();
+    ray.setFromCamera(new T.Vector2(-1, 0), this.camera);
+    const left = ray.ray.intersectPlane(plane, new T.Vector3());
+    ray.setFromCamera(new T.Vector2(1, 0), this.camera);
+    const right = ray.ray.intersectPlane(plane, new T.Vector3());
+    if (left && right) {
+      const direction = right.sub(left);
+      visibleSize = Math.abs(direction.dot(u)) + Math.abs(direction.dot(v));
+    }
+    const target = Math.max(visibleSize / (11 * base), 1e-12);
+    const power = 10 ** Math.floor(Math.log10(target));
+    const choices = [1, 2, 5, 10].map(value => value * power);
+    return base * choices.reduce((best, value) =>
+      Math.abs(Math.log(value / target)) < Math.abs(Math.log(best / target)) ? value : best);
+  }
+
+  setViewportSettings(settings: ViewportSettings) {
+    this.viewportSettings = settings;
+    this.resize();
+  }
+
+  private updateViewLimits() {
+    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
+    const maxHeight = this.viewportSettings.size / Math.max(1, aspect);
+    this.orbit.minZoom = this.span / maxHeight;
+    this.orbit.maxZoom = Math.max(200, this.orbit.minZoom);
+    this.orbit.minDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.maxZoom : 0;
+    this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
+    this.orthographic.far = Math.max(100000, this.viewportSettings.size * 10);
+    this.perspective.far = Math.max(100000, this.viewportSettings.size * 10);
+    if (this.camera === this.orthographic) {
+      const direction = this.camera.position.clone().sub(this.orbit.target).normalize();
+      this.camera.position.copy(this.orbit.target).addScaledVector(direction, Math.max(100, this.viewportSettings.size * 2));
+      this.orthographic.zoom = Math.max(this.orthographic.zoom, this.orbit.minZoom);
+    }
+    this.perspective.updateProjectionMatrix();
+    this.orthographic.updateProjectionMatrix();
+    this.orbit.update();
+  }
 
   point(e: {clientX: number; clientY: number}): Point | null {
     if (this.gizmoDrag || this.inGizmo(e)) return null;
@@ -787,6 +844,7 @@ export class Viewport {
     this.orthographic.updateProjectionMatrix();
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();
+    this.updateViewLimits();
     this.render();
   }
 
@@ -831,6 +889,7 @@ export class Viewport {
     next.up.copy(this.camera.up);
     this.camera = next;
     this.orbit.object = next;
+    this.updateViewLimits();
     this.orient(direction, zoom);
   }
 
@@ -843,7 +902,7 @@ export class Viewport {
     }
     let distance = this.perspectiveHomeDistance / zoom;
     if (this.camera === this.orthographic) {
-      distance = Math.max(100, this.span * 2);
+      distance = Math.max(100, this.viewportSettings.size * 2);
       this.orthographic.zoom = zoom;
       this.orthographic.updateProjectionMatrix();
     }
@@ -865,8 +924,8 @@ export class Viewport {
       const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
       this.span = Math.max(12, (bounds.getSize(new T.Vector3()).length() * 1.4) / Math.min(1, aspect));
     }
-    this.orbit.minDistance = this.perspectiveHomeDistance / this.orbit.maxZoom;
-    this.orbit.maxDistance = this.perspectiveHomeDistance / this.orbit.minZoom;
+    this.orbit.minDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.maxZoom : 0;
+    this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
     this.orient(this.sketchMode ? new T.Vector3(0, 0, 1) : iso, 1);
     this.resize();
   }
@@ -902,8 +961,8 @@ export class Viewport {
         bounds.getCenter(this.orbit.target);
         const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
         this.span = Math.max(12, bounds.getSize(new T.Vector3()).length() * 1.25 / Math.min(1, aspect));
-        this.orbit.minDistance = this.perspectiveHomeDistance / this.orbit.maxZoom;
-        this.orbit.maxDistance = this.perspectiveHomeDistance / this.orbit.minZoom;
+        this.orbit.minDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.maxZoom : 0;
+        this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
         this.camera.zoom = 1;
         this.camera.updateProjectionMatrix();
         this.orient(normal, 1);
@@ -937,8 +996,8 @@ export class Viewport {
     this.camera.position.fromArray(view.position);
     this.camera.zoom = view.zoom;
     this.orbit.target.fromArray(view.target);
-    this.orbit.minDistance = this.perspectiveHomeDistance / this.orbit.maxZoom;
-    this.orbit.maxDistance = this.perspectiveHomeDistance / this.orbit.minZoom;
+    this.orbit.minDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.maxZoom : 0;
+    this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
     this.orbit.update();
     this.resize();
   }
@@ -1267,6 +1326,55 @@ export class Viewport {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (!w || !h) return;
     this.camera.updateMatrixWorld();
+    const spacing = this.gridSpacing;
+    if (this.gridScale && includeUi) {
+      const imperial = this.viewportSettings.gridBase === "imperial";
+      const base = imperial ? 25.4 : 1;
+      const target = Math.max(this.pixelLength * w / (12 * base), 1e-12);
+      const power = 10 ** Math.floor(Math.log10(target));
+      const choices = [1, 2, 2.5, 5, 7.5, 10].map(value => value * power);
+      const distance = base * choices.reduce((best, value) =>
+        Math.abs(Math.log(value / target)) < Math.abs(Math.log(best / target)) ? value : best);
+      const unit = imperial ? "in" : distance >= 1000 ? "m" : distance >= 10 ? "cm" : "mm";
+      const factor = unit === "in" ? 25.4 : unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
+      const value = Number((distance / factor).toPrecision(8));
+      const label = `${value} ${unit}`;
+      this.gridScale.querySelector<HTMLElement>(".grid-scale-line")!.style.width = `${value * factor / this.pixelLength}px`;
+      this.gridScale.querySelector<HTMLElement>(".grid-scale-label")!.textContent = label;
+      this.gridScale.setAttribute("aria-label", `Scale: ${label}`);
+    }
+    const frame = this.sketchMode ? this.sketchFrame : undefined;
+    const origin = new T.Vector3(...(frame?.origin ?? [0, 0, 0]));
+    const u = new T.Vector3(...(frame?.u ?? [1, 0, 0]));
+    const v = new T.Vector3(...(frame?.v ?? [0, 1, 0]));
+    const normal = new T.Vector3().crossVectors(u, v).normalize();
+    const offset = this.orbit.target.clone().sub(origin);
+    this.grid.position.copy(origin)
+      .addScaledVector(u, Math.round(offset.dot(u) / spacing) * spacing)
+      .addScaledVector(v, Math.round(offset.dot(v) / spacing) * spacing);
+    this.grid.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(u, v, normal));
+    // Cover the intersection of the grid plane and the complete camera frustum.
+    // A view almost parallel to the plane can see much farther than its target.
+    const corners = Array.from({ length: 8 }, (_, index) =>
+      new T.Vector3(index & 1 ? 1 : -1, index & 2 ? 1 : -1, index & 4 ? 1 : -1).unproject(this.camera));
+    const center = this.grid.position;
+    let radius = spacing * 2;
+    for (let i = 0; i < corners.length; i++) for (const bit of [1, 2, 4]) {
+      if (i & bit) continue;
+      const a = corners[i], b = corners[i | bit];
+      const da = a.clone().sub(origin).dot(normal), db = b.clone().sub(origin).dot(normal);
+      if (da * db > 0 || da === db) continue;
+      const intersection = a.clone().lerp(b, da / (da - db)).sub(center);
+      radius = Math.max(radius, Math.abs(intersection.dot(u)), Math.abs(intersection.dot(v)));
+    }
+    const gridExtent = (radius + spacing) * 2;
+    this.grid.scale.setScalar(gridExtent);
+    this.grid.material.uniforms.spacing.value = spacing;
+    this.grid.material.uniforms.extent.value = gridExtent;
+    this.grid.material.uniforms.offset.value.set(
+      Math.round(offset.dot(u) / spacing) * spacing,
+      Math.round(offset.dot(v) / spacing) * spacing,
+    );
     // Plane bounds stay in model units; labels, dots and point markers stay readable.
     const depth = -new T.Vector3().applyMatrix4(this.camera.matrixWorldInverse).z;
     const pixel = this.camera instanceof T.PerspectiveCamera

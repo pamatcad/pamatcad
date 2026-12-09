@@ -20,7 +20,6 @@ Goal: user should be able to take a save file and product a web app to configure
 - demo: harmonic drive gearbox generator
 - process: "save as web page" from editor
 - process: "compile web page" from cli
-- settings: changeable parameters and descriptions, what export formats are supported, what can be exproted
 - website (link to pamatcad.com)
 
 - plugins as cad tools
@@ -30,13 +29,13 @@ Goal: user should be able to take a save file and product a web app to configure
 - boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
-- mcp
 - good positioning for size + angle handles
 - stl / 3mf export
 - step export
 - step import
-- chamfers
 - body split
+- warn on close
+- autosave on desktop
 
 To move to github:
 - settings

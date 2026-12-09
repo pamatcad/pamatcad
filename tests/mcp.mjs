@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+
+async function connect(t, headless, desktopEnv = {}) {
+  const command = process.env.PAMATCAD_TEST_CLI ?? resolve("target/debug/pamatcad");
+  const env = headless ? process.env : { ...process.env, PAMATCAD_EDITOR_TEST: "mcp", ...desktopEnv };
+  const detached = process.platform !== "win32";
+  const child = spawn(command, headless ? ["mcp", "--headless"] : ["mcp"], { env, detached });
+  const closed = once(child, "close").then(([code]) => code);
+  let diagnostics = "";
+  child.stderr.setEncoding("utf8").on("data", data => { diagnostics += data; });
+  child.stdin.on("error", () => {});
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  t.after(() => {
+    child.stdin.end();
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      try { process.kill(detached ? -child.pid : child.pid); }
+      catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+  });
+  let serial = 0;
+  const send = request => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n");
+  const request = async (method, params) => {
+    const id = ++serial;
+    send({ id, method, params });
+    const { value, done } = await lines.next();
+    assert.ok(!done, `Server closed during ${method}\n${diagnostics}`);
+    const response = JSON.parse(value);
+    assert.equal(response.jsonrpc, "2.0");
+    assert.equal(response.id, id);
+    assert.ok(!response.error, JSON.stringify(response.error));
+    return response.result;
+  };
+  const init = await request("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "pamatcad-test", version: "1.0" },
+  });
+  assert.equal(init.protocolVersion, "2025-11-25");
+  assert.equal(init.serverInfo.name, "pamatcad");
+  assert.ok(init.capabilities.tools);
+  send({ method: "notifications/initialized" });
+  assert.deepEqual(await request("ping"), {});
+  const { tools } = await request("tools/list");
+  assert.ok(tools.some(tool => tool.name === "extrude" && tool.inputSchema.required.includes("length")));
+
+  return {
+    invoke: (name, args) => request("tools/call", { name, arguments: args }),
+    async tool(name, args) {
+      const result = await this.invoke(name, args);
+      assert.ok(!result.isError, `${name}: ${JSON.stringify(result.structuredContent)}`);
+      assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+      return result.structuredContent;
+    },
+    async expectExit() {
+      assert.equal(await closed, 0, diagnostics);
+      return diagnostics;
+    },
+    async disconnect() {
+      child.stdin.end();
+      await this.expectExit();
+    },
+  };
+}
+
+async function extrudeBox(client) {
+  const scene = await client.tool("create_scene", { name: "MCP geometry" });
+  const created = await client.tool("create_sketch", { plane: scene.construction.builtin.planes.xy });
+  const sketch = { sceneId: scene.id, id: created.id };
+  await client.tool("add_rectangle", { sketch, from: [0, 0], to: [10, 8] });
+  await client.tool("finish_sketch", { sketch });
+  const { items: [profile] } = await client.tool("list_regions", { sketch });
+  assert.ok(profile);
+  const invalid = await client.invoke("extrude", { profile });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.structuredContent.message, /length/);
+  const { newSolids: [body] } = await client.tool("extrude", { profile, length: 5 });
+  return { sceneId: scene.id, body };
+}
+
+test("headless MCP creates geometry, preserves history, and round-trips a document", { timeout: 30000 }, async t => {
+  const client = await connect(t, true);
+  assert.deepEqual(await client.tool("list_scenes"), { items: [] });
+  const { sceneId, body } = await extrudeBox(client);
+  const properties = await client.tool("get_body_properties", { body });
+  assert.ok(Math.abs(properties.volume.value - 400) < 1e-8);
+  assert.equal((await client.tool("list_faces", { body })).items.length, 6);
+  assert.equal((await client.tool("list_timeline", { sceneId })).items.length, 2);
+  await client.tool("undo", { sceneId });
+  assert.deepEqual(await client.tool("list_bodies", { sceneId }), { items: [] });
+  await client.tool("redo", { sceneId });
+  assert.equal((await client.tool("list_bodies", { sceneId })).items.length, 1);
+
+  const directory = await mkdtemp(join(tmpdir(), "pamatcad-mcp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "box.pamatcad");
+  const saved = await client.tool("save_document", { sceneId, path });
+  const original = await readFile(path);
+  assert.equal(saved.bytes, original.length);
+  assert.equal((await client.invoke("save_document", { sceneId, path })).isError, true);
+  assert.deepEqual(await readFile(path), original);
+  const opened = await client.tool("open_document", { path });
+  const { items: [reopenedBody] } = await client.tool("list_bodies", { sceneId: opened.scene.id });
+  const reopened = await client.tool("get_body_properties", { body: reopenedBody });
+  assert.ok(Math.abs(reopened.volume.value - 400) < 1e-8);
+  await client.disconnect();
+});
+
+test("desktop MCP drives the editor's shared document and timeline", {
+  timeout: 40000,
+  skip: process.env.PAMATCAD_TEST_MCP_EDITOR !== "1",
+}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "pamatcad-mcp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const report = join(directory, "report.json");
+  const client = await connect(t, false, {
+    PAMATCAD_MCP_DIR: directory,
+    PAMATCAD_EDITOR_TEST_REPORT: report,
+  });
+  assert.ok((await client.tool("list_scenes")).items.some(scene => scene.name === "Untitled 1"));
+  await extrudeBox(client);
+  await client.expectExit();
+  assert.deepEqual(JSON.parse(await readFile(report, "utf8")), { mcpEditor: true, entries: 2 });
+});

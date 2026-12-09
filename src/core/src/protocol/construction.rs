@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PointRef {
@@ -7,6 +8,7 @@ pub struct PointRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlaneDisplay {
@@ -35,6 +37,7 @@ impl Default for PlaneDisplay {
         }
     }
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ConstructionPlane {
     pub reference: PlaneRef,
@@ -42,6 +45,7 @@ pub struct ConstructionPlane {
     pub frame: PlaneFrame,
     pub display: PlaneDisplay,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ConstructionPoint {
     pub reference: PointRef,
@@ -49,6 +53,7 @@ pub struct ConstructionPoint {
     pub position: [f64; 3],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConstructionCurve {
@@ -62,6 +67,7 @@ pub enum ConstructionCurve {
         faces: Vec<FaceRef>,
     },
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConstructionPointInput {
@@ -78,6 +84,7 @@ pub enum ConstructionPointInput {
         point: PointRef,
     },
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionPath {
@@ -86,6 +93,7 @@ pub struct ConstructionPath {
     #[ts(optional, as = "Option<_>")]
     pub reverse: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConstructionCircle {
@@ -94,6 +102,7 @@ pub enum ConstructionCircle {
     Face { face: FaceRef },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConstructionDefinition {
@@ -187,12 +196,14 @@ pub struct ConstructionGuide {
     pub direction: [f64; 3],
     pub radial: [f64; 3],
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConstruction {
     pub scene_id: String,
     pub definition: ConstructionDefinition,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ResizePlane {

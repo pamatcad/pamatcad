@@ -13,7 +13,7 @@ import { SolidPatternTool, patternSources } from "./tools/solid-pattern";
 import { SweepTool } from "./tools/sweep";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
-import { Core, Sketch, type Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
+import { Core, Sketch, Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
 import { editorTransport } from "./runtime/transport";
 import { appendOutput, appendTimelineLog, initOutputDock, logCommand, setConsoleEnabled, updateSceneTree, captureOutput, restoreOutput, type OutputState } from "./dock";
 import { Viewport, type Point, type Rectangle, type ViewState } from "./viewport";
@@ -28,6 +28,7 @@ import { initHome } from "./files/home";
 import { storeDialog, storeColor, promptName, type StoreActions, type SaveChoice } from "./files/store-browser";
 import { resetUiSettings } from "./ui-settings";
 import { readDefaultUnits } from "./settings";
+import { unitScale } from "./formula-input";
 import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
 import { RevolveTool } from "./tools/revolve";
@@ -88,6 +89,8 @@ type EditorDocument = {
   status: string;
 };
 const documents = new Map<string, EditorDocument>();
+const mcpRefresh = new Set<string>();
+const mcpClosed = new Set<string>();
 let activeDocument: EditorDocument | undefined;
 let nextDocument = 0;
 let documentTabs: ReturnType<typeof initDocumentTabs>;
@@ -131,6 +134,12 @@ function updateWaitingCursor() {
 }
 
 function controls() {
+  if (!busy && !pendingPreview) {
+    for (const id of mcpClosed) {
+      mcpClosed.delete(id);
+      removeDocument(id);
+    }
+  }
   updateWaitingCursor();
   const doc = activeDocument;
   const unavailable = !doc?.timelineStatus?.canCreate;
@@ -164,6 +173,9 @@ function controls() {
   if (doc?.tool) {
     button("cancel").disabled = busy;
     button("apply").disabled = busy || (doc.tool === "sketch" ? !doc.sketchTool?.ready : !doc.solidTool?.ready);
+  }
+  if (desktop && doc && !busy && !pendingPreview && !doc.tool && mcpRefresh.delete(doc.scene.id)) {
+    void work(() => refresh(true));
   }
 }
 
@@ -401,7 +413,7 @@ async function changeHistory(redo: boolean) {
   });
 }
 
-async function refresh() {
+async function refresh(showExternalDraft = false) {
   const doc = activeDocument;
   if (!doc) return;
   doc.timelineHighlight = undefined;
@@ -424,6 +436,11 @@ async function refresh() {
   doc.sketches.clear();
   for (const entry of timeline.slice(0, timelineStatus.cursor)) if (entry.type === "sketch") {
     try { doc.sketches.set(entry.id, await doc.scene.sketches.getProxy(entry.id)); }
+    catch (error) { appendOutput(message(error), true); }
+  }
+  const draft = doc.actionHistory?.activeSketch;
+  if (showExternalDraft && draft && !doc.sketchTool) {
+    try { doc.sketches.set(draft.id, await doc.scene.sketches.getProxy(draft.id)); }
     catch (error) { appendOutput(message(error), true); }
   }
   doc.selection = doc.selection.map(item => {
@@ -736,6 +753,13 @@ function reorderDocument(id: string, beforeId: string | null) {
   controls();
 }
 
+function emptyEditorDocument(scene: Scene, timelineStatus?: TimelineStatus): EditorDocument {
+  return { workbench: "solid", scene, entries: [], sketches: new Map(), selection: [],
+    proxies: new Map(), objectTab: browser.initialTab, timelineStatus,
+    hiddenObjects: new Set(Object.values(scene.construction.builtin.planes).map(plane => plane.id)),
+    drawing: false, previewBodies: [], previewRemoved: [], panel: [], status: "Ready" };
+}
+
 async function newScene() {
   if (pendingPreview) return;
   activeDocument?.solidTool?.suspend();
@@ -743,10 +767,7 @@ async function newScene() {
   await work(async () => {
     const created = await core.scene.create("Untitled " + (++nextDocument), readDefaultUnits());
     saveDocument();
-    const doc: EditorDocument = { workbench: "solid", scene: created, entries: [], sketches: new Map(), selection: [],
-      proxies: new Map(), objectTab: browser.initialTab, timelineStatus: await created.timeline.status(),
-      hiddenObjects: new Set(Object.values(created.construction.builtin.planes).map((plane) => plane.id)),
-      drawing: false, previewBodies: [], previewRemoved: [], panel: [], status: "Ready" };
+    const doc = emptyEditorDocument(created, await created.timeline.status());
     documents.set(created.id, doc);
     showDocument(doc);
   });
@@ -765,16 +786,23 @@ async function closeDocument(id: string, confirmed=false) {
   await work(async () => {
     await doc.saveQueue;
     await doc.scene.close();
-    doc.solidTool?.close(false);
-    doc.sketchTool?.suspend();
-    const ids = [...documents.keys()];
-    const index = ids.indexOf(id);
-    documents.delete(id);
-    if (activeDocument === doc) {
-      const next = ids[index + 1] ?? ids[index - 1];
-      showDocument(next ? documents.get(next) : undefined);
-    }
+    removeDocument(id);
   });
+}
+
+function removeDocument(id: string) {
+  const doc = documents.get(id);
+  if (!doc) return;
+  doc.solidTool?.close(false);
+  doc.sketchTool?.suspend();
+  const ids = [...documents.keys()];
+  const index = ids.indexOf(id);
+  documents.delete(id);
+  mcpRefresh.delete(id);
+  if (activeDocument === doc) {
+    const next = ids[index + 1] ?? ids[index - 1];
+    showDocument(next ? documents.get(next) : undefined);
+  }
 }
 
 function changeVisibility(id: string, visible: boolean) {
@@ -1252,7 +1280,15 @@ export async function startEditor() {
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
     void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();selectTimelineFeature(feature);});
   });
-  menu = initMenu({ undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
+  menu = initMenu({ evaluateLength: async expression => {
+    const scene = await core.scene.create(null, { length: "mm", angle: "deg", weight: "g" });
+    try {
+      const result = await scene.evaluateFormula(expression, { expectedDimension: "length" });
+      if (result.references?.length) throw new Error("Viewport size cannot reference parameters.");
+      return result.computed.value * unitScale[result.computed.unit];
+    } finally { await scene.close(); }
+  }, applyViewport: settings => viewport.setViewportSettings(settings),
+    undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);
     } catch (error) {
@@ -1303,4 +1339,30 @@ export async function startEditor() {
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");
+  if (desktop) {
+    const [{ listen }, { invoke }] = await Promise.all([
+      import("@tauri-apps/api/event"), import("@tauri-apps/api/core"),
+    ]);
+    await listen<{ sceneId: string; scene: ConstructorParameters<typeof Scene>[1] | null; documentChanged: boolean; closed: boolean }>(
+      "editor-mcp-change", ({ payload }) => {
+        if (payload.closed) {
+          mcpClosed.add(payload.sceneId);
+          controls();
+          return;
+        }
+        let doc = documents.get(payload.sceneId);
+        const isNew = !doc && !!payload.scene;
+        if (!doc && payload.scene) {
+          doc = emptyEditorDocument(new Scene(transport, payload.scene));
+          documents.set(payload.sceneId, doc);
+        }
+        if (!doc) return;
+        if (payload.documentChanged) { doc.modified = true; queueAutosave(doc); }
+        mcpRefresh.add(payload.sceneId);
+        if (isNew) activateDocument(payload.sceneId);
+        controls();
+      },
+    );
+    await invoke("start_editor_mcp");
+  }
 }

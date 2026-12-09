@@ -61,7 +61,7 @@ async function testDocumentEditor() {
     find("menu-settings").click();
     const settings = document.querySelector(".settings-dialog");
     check(settings.open, "Settings should open from the File menu");
-    check(settings.querySelector("legend").textContent === "Default units", "Settings should show the default units section");
+    check(settings.querySelector(".settings-section > summary").textContent === "Default units", "Settings should show the default units section");
     settings.querySelector(".settings-cancel").click();
     check(!settings.open, "Settings should close on Cancel");
 

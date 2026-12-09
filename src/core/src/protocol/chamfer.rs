@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChamferEdge {
@@ -12,6 +13,7 @@ pub struct ChamferEdge {
     pub reference_face: Option<FaceRef>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ChamferParameters {
@@ -22,6 +24,7 @@ pub enum ChamferParameters {
     ThroatWithPenetration { offset: Formula<LengthUnit>, throat: Formula<LengthUnit> },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ChamferEdgeScope {
@@ -38,6 +41,7 @@ pub struct ChamferInputs {
     pub edge_scope: Option<ChamferEdgeScope>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Chamfer {

@@ -21,6 +21,7 @@ pub use crate::sketch::types::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Plane {
@@ -29,6 +30,7 @@ pub enum Plane {
     Yz,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlaneRef {
@@ -36,6 +38,7 @@ pub struct PlaneRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AxisRef {
@@ -43,12 +46,14 @@ pub struct AxisRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AxisGeometry {
     pub origin: [f64; 3],
     pub direction: [f64; 3],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ConstructionAxis {
     pub reference: AxisRef,
@@ -56,6 +61,7 @@ pub struct ConstructionAxis {
     pub geometry: AxisGeometry,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Axes {
     pub x: AxisRef,
@@ -63,6 +69,7 @@ pub struct Axes {
     pub z: AxisRef,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SketchRef {
@@ -70,6 +77,7 @@ pub struct SketchRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LineRef {
@@ -78,6 +86,7 @@ pub struct LineRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegionRef {
@@ -86,6 +95,7 @@ pub struct RegionRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 pub struct PlaneFrame {
     pub origin: [f64; 3],
@@ -128,6 +138,7 @@ pub struct SketchPointProxy {
     pub projected: bool,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BodyRef {
@@ -135,12 +146,14 @@ pub struct BodyRef {
     pub id: String,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FaceRole {
     EndCap1,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct FaceOrigin {
@@ -148,6 +161,7 @@ pub struct FaceOrigin {
     pub role: FaceRole,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum FaceRef {
@@ -176,6 +190,7 @@ impl FaceRef {
     }
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum SketchSupport {
@@ -192,6 +207,7 @@ impl SketchSupport {
     }
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Planes {
     pub xy: PlaneRef,
@@ -199,12 +215,14 @@ pub struct Planes {
     pub yz: PlaneRef,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct BuiltinConstruction {
     pub planes: Planes,
     pub axes: Axes,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Construction {
     pub builtin: BuiltinConstruction,
@@ -225,6 +243,7 @@ pub struct SceneData {
     pub construction: Construction,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum FormulaDimension {
@@ -233,12 +252,14 @@ pub enum FormulaDimension {
     Scalar,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ScalarUnit {
     Scalar,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LengthUnit {
@@ -250,6 +271,7 @@ pub enum LengthUnit {
     Ft,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum AngleUnit {
@@ -258,6 +280,7 @@ pub enum AngleUnit {
     Rad,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum WeightUnit {
@@ -267,6 +290,7 @@ pub enum WeightUnit {
     Lb,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum FormulaUnit {
@@ -275,6 +299,7 @@ pub enum FormulaUnit {
     Scalar(ScalarUnit),
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(default, deny_unknown_fields)]
 pub struct SceneUnits {
@@ -284,6 +309,7 @@ pub struct SceneUnits {
     pub weight: WeightUnit,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct FormulaQuantity<U> {
@@ -291,6 +317,7 @@ pub struct FormulaQuantity<U> {
     pub unit: U,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EvaluatedFormula<U> {
@@ -305,6 +332,7 @@ pub struct EvaluatedFormula<U> {
     pub references: Vec<FormulaReference>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Formula<U> {
@@ -313,6 +341,7 @@ pub enum Formula<U> {
     Evaluated(EvaluatedFormula<U>),
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EvaluateFormula {
@@ -342,6 +371,7 @@ pub struct RectangleData {
     pub constraints: Vec<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RectangleParameters {
@@ -358,6 +388,7 @@ pub struct RectangleParameters {
     pub angle: f64,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CircleParameters {
@@ -392,6 +423,7 @@ pub struct GeometryData {
     pub constraints: Vec<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
@@ -411,6 +443,7 @@ pub enum Primitive {
     Text(TextParameters),
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtrudeMode {
@@ -421,6 +454,7 @@ pub enum ExtrudeMode {
     Auto,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtrudeType {
@@ -430,6 +464,7 @@ pub enum ExtrudeType {
     Symmetric,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ObjectExtent {
@@ -439,6 +474,7 @@ pub enum ObjectExtent {
     Farthest,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ExtrudeStart {
@@ -447,6 +483,7 @@ pub enum ExtrudeStart {
     Object { face: FaceRef },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ExtrudeExtent {
@@ -463,6 +500,7 @@ pub enum ExtrudeExtent {
     },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SymmetricLength {
@@ -470,6 +508,7 @@ pub enum SymmetricLength {
     Half,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtrudeDirection {
@@ -477,6 +516,7 @@ pub enum ExtrudeDirection {
     Negative,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtrudeParameters {
@@ -518,6 +558,7 @@ pub struct ExtrudeParameters {
     pub mode: Option<ExtrudeMode>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Profiles {
@@ -527,6 +568,7 @@ pub enum Profiles {
     Faces(Vec<FaceRef>),
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum ProfileRef {
@@ -543,6 +585,7 @@ impl ProfileRef {
     }
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(tag = "role", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ExtrudeFaceSelector {
@@ -559,6 +602,7 @@ pub enum ExtrudeFaceSelector {
     },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ExtrudeFaceQuery {
@@ -694,6 +738,7 @@ impl Feature {
     }
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SceneQuery {
@@ -743,6 +788,7 @@ pub enum SurfaceType {
     Other,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CreateScene {
@@ -751,6 +797,7 @@ pub struct CreateScene {
     pub units: Option<SceneUnits>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CreateSketch {
@@ -759,6 +806,7 @@ pub struct CreateSketch {
     pub name: Option<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct AddPrimitive {
@@ -768,6 +816,7 @@ pub struct AddPrimitive {
     pub preview: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SketchViewQuery {
@@ -776,6 +825,7 @@ pub struct SketchViewQuery {
     pub preview: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SketchProxyQuery {
@@ -786,6 +836,7 @@ pub struct SketchProxyQuery {
     pub regions: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SketchQuery {
@@ -801,6 +852,7 @@ pub struct ActionHistoryStatus {
     pub document_changed: bool,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 pub struct ModelingRequest<T> {
     #[ts(optional)]
@@ -812,6 +864,7 @@ pub struct ModelingRequest<T> {
     pub command: T,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EdgeRef {
@@ -867,6 +920,7 @@ pub struct BodyProxy {
     pub vertices: Vec<BodyVertex>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyQuery {
@@ -877,6 +931,7 @@ pub struct ProxyQuery {
     pub revision: Option<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Extrude {
@@ -887,12 +942,14 @@ pub struct Extrude {
     pub targets: Option<Vec<BodyRef>>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct BodyQuery {
     pub body: BodyRef,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum FaceQuery {
@@ -900,30 +957,35 @@ pub enum FaceQuery {
     Normal { body: BodyRef, normal: [f64; 3] },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ShapeFormat {
     Step,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageFormat {
     Jpeg,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Projection {
     Orthographic,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum CameraFit {
     Bounds,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CameraOptions {
@@ -941,6 +1003,7 @@ pub struct CameraOptions {
     pub padding_px: Option<u32>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExportScene {
@@ -950,6 +1013,7 @@ pub struct ExportScene {
     pub bodies: Option<Vec<BodyRef>>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CaptureScene {
@@ -988,6 +1052,14 @@ macro_rules! api {
         pub const METHODS: &[&str] = &[$($method),+];
         pub const COMMAND_CAPABILITIES: &[(&str, Option<&str>)] = &[$(($method, api!(@source $($op)?))),+];
 
+        #[cfg(feature = "api-schema")]
+        pub fn method_schemas() -> impl Iterator<Item = (&'static str, serde_json::Value)> {
+            let schemas: &[(&str, fn() -> serde_json::Value)] = &[
+                $(($method, input_schema::<$input>)),+
+            ];
+            schemas.iter().map(|(method, schema)| (*method, schema()))
+        }
+
         impl Operation {
             pub(crate) fn supports_patterns(&self) -> bool {
                 match self { $($(Self::$op { .. } => true,)?) + _ => false }
@@ -996,6 +1068,15 @@ macro_rules! api {
     };
     (@source $op:ident) => { Some(stringify!($op)) };
     (@source) => { None };
+}
+
+#[cfg(feature = "api-schema")]
+fn input_schema<T: schemars::JsonSchema>() -> serde_json::Value {
+    let mut schema = serde_json::to_value(schemars::schema_for!(T))
+        .expect("API input schemas are serializable");
+    // API method parameters are JSON objects, including untagged object unions.
+    schema["type"] = serde_json::json!("object");
+    schema
 }
 
 api! {

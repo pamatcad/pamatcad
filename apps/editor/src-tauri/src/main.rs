@@ -75,6 +75,45 @@ async fn execute(host: State<'_, Host>, request: Request) -> Result<Response, Co
 }
 
 #[tauri::command]
+fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    #[cfg(not(unix))]
+    if std::env::var("PAMATCAD_MCP_STDIO").as_deref() != Ok("1") {
+        return;
+    }
+    #[cfg(all(unix, feature = "editor-smoke"))]
+    if std::env::var("PAMATCAD_EDITOR_TEST").as_deref() != Ok("mcp") {
+        return;
+    }
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let host = host.inner().clone();
+    let changed = move |change: pamatcad_host::mcp::Change| {
+        if let Err(error) = app.emit_to("main", "editor-mcp-change", change) {
+            eprintln!("Could not refresh the editor after an MCP action: {error}");
+        }
+    };
+    #[cfg(unix)]
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = pamatcad_host::mcp::desktop::serve(host, changed).await {
+            eprintln!("Could not serve desktop MCP: {error}");
+        }
+    });
+    #[cfg(not(unix))]
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = pamatcad_host::mcp::serve_stdio(host, changed).await {
+            eprintln!("PamatCAD MCP connection closed: {error}");
+        }
+        use std::io::Write;
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{}", pamatcad_host::mcp::EDITOR_STDIO_END)
+            .and_then(|_| stdout.flush());
+    });
+}
+
+#[tauri::command]
 async fn memory_footprint() -> Option<memory::Footprint> {
     tauri::async_runtime::spawn_blocking(memory::footprint)
         .await
@@ -111,7 +150,11 @@ async fn save_screenshot(window: tauri::WebviewWindow, filename: String, bytes: 
             if std::fs::read(&path).map_err(|e| e.to_string())? != bytes {
                 return Err("Saved screenshot bytes differ".into());
             }
-            println!("Screenshot PNG saved: {}", path.display());
+            if std::env::var("PAMATCAD_MCP_STDIO").as_deref() == Ok("1") {
+                eprintln!("Screenshot PNG saved: {}", path.display());
+            } else {
+                println!("Screenshot PNG saved: {}", path.display());
+            }
         }
         Ok(true)
     }).await.map_err(|e| e.to_string())?
@@ -128,7 +171,13 @@ fn click_pop_out(window: tauri::WebviewWindow) -> tauri::Result<()> {
 #[cfg(feature = "editor-smoke")]
 #[tauri::command]
 fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
-    println!("{report}");
+    if let Some(path) = std::env::var_os("PAMATCAD_EDITOR_TEST_REPORT") {
+        if let Err(error) = std::fs::write(path, &report) {
+            eprintln!("Could not write desktop smoke report: {error}");
+        }
+    }
+    if std::env::var_os("PAMATCAD_MCP_STDIO").is_some() { eprintln!("{report}"); }
+    else { println!("{report}"); }
     app.state::<std::sync::Arc<documents::Storage>>().cleanup();
     app.exit(if success { 0 } else { 1 });
 }
@@ -163,7 +212,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![list_fonts, load_font, execute, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, document_storage, update_file_menu, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![list_fonts, load_font, execute, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, document_storage, update_file_menu, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -178,6 +227,7 @@ fn main() {
                     Ok("construction") => ("Construction", include_str!("../../../../tests/editor/construction.js"), "testConstructionNative()"),
                     Ok("persistence") => ("Persistence", include_str!("../../../../tests/editor/persistence.js"), "testPersistenceEditor()"),
                     Ok("documents") => ("Documents", documents, "testDocumentEditor()"),
+                    Ok("mcp") => ("MCP", include_str!("../../../../tests/editor/mcp.js"), "testMcpEditor()"),
                     _ => ("Rectangle, screenshots, output and fonts", "", "testDesktopBasics()"),
                 };
                 webview.eval(format!(r#"{fixture}
@@ -207,6 +257,7 @@ fn main() {
         list_fonts,
         load_font,
         execute,
+        start_editor_mcp,
         close_output,
         memory_footprint,
         show_main_window,

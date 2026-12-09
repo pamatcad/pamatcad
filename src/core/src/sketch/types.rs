@@ -2,6 +2,7 @@ use crate::protocol::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SketchEntityRef {
@@ -61,6 +62,7 @@ pub struct SketchEntity {
     pub(crate) allow_collapse: bool,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ConstraintKind {
@@ -79,6 +81,7 @@ pub enum ConstraintKind {
     Collinear,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConstraintParameters {
@@ -97,6 +100,7 @@ pub struct SketchConstraint {
     pub parameters: ConstraintParameters,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum DimensionKind {
@@ -111,6 +115,7 @@ pub enum DimensionKind {
     Angle,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum DimensionMode {
@@ -118,12 +123,14 @@ pub enum DimensionMode {
     Driven,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionAnnotation {
     pub position: [f64; 2],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AngleBranch {
@@ -133,6 +140,7 @@ pub enum AngleBranch {
     ReversedSupplementary,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum LineDistanceSide {
@@ -140,6 +148,7 @@ pub enum LineDistanceSide {
     Negative,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DimensionParameters {
@@ -221,24 +230,30 @@ pub struct SketchState {
     pub patterns: Vec<SketchPattern>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PatternDistanceMode { Spacing, Total }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PatternSideMode { OneSided, TwoSided }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PatternCircularMode { Full, Partial }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PatternOrientation { Keep, Tangent }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct PatternSide {
     pub count: Formula<FormulaUnit>,
     pub length: Formula<LengthUnit>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct PatternDirection {
@@ -254,6 +269,7 @@ pub struct PatternDirection {
     #[ts(optional)]
     pub negative: Option<PatternSide>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum SketchPatternParameters {
@@ -299,6 +315,7 @@ pub struct SketchPattern {
     pub instances: Vec<PatternInstance>,
     pub generated_count: usize,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct AddSketchPattern {
@@ -307,6 +324,7 @@ pub struct AddSketchPattern {
     #[ts(optional)]
     pub preview: Option<bool>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSketchPattern {
@@ -317,6 +335,7 @@ pub struct UpdateSketchPattern {
     pub preview: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SketchOffsetMode {
@@ -337,6 +356,7 @@ pub struct SketchOffset {
     pub annotations: [Option<DimensionAnnotation>; 2],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SplineHandleMode {
@@ -361,6 +381,7 @@ pub struct SketchSpline {
     pub envelope: Vec<SketchEntityRef>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct JoinSplines {
@@ -369,6 +390,7 @@ pub struct JoinSplines {
     pub to: SketchEntityRef,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SetSplineHandleMode {
@@ -377,6 +399,7 @@ pub struct SetSplineHandleMode {
     pub mode: SplineHandleMode,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VertexRef {
@@ -385,6 +408,7 @@ pub struct VertexRef {
     pub vertex_id: usize,
     pub revision: String,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "reference", rename_all = "camelCase")]
 pub enum ProjectionSource {
@@ -405,6 +429,7 @@ pub struct SketchProjection {
     pub entities: Vec<SketchEntityRef>,
     pub warning: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectGeometry {
@@ -413,12 +438,14 @@ pub struct ProjectGeometry {
     #[ts(optional)]
     pub id: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSketchSupport {
     pub sketch: SketchRef,
     pub plane: SketchSupport,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct TransformSketchGeometry {
@@ -440,12 +467,14 @@ pub struct TransformSketchGeometry {
     #[ts(optional, as = "Option<_>")]
     pub copy: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct SetConstruction {
     pub sketch: SketchRef,
     pub entities: Vec<SketchEntityRef>,
     pub construction: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SketchCurveEdit {
@@ -483,6 +512,7 @@ pub enum SketchCurveEdit {
         dimension: Option<String>,
     },
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ModifySketchCurves {
@@ -501,6 +531,7 @@ pub struct SketchEditResult {
     pub removed_dimensions: Vec<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SketchFind {
@@ -511,6 +542,7 @@ pub struct SketchFind {
     pub name: Option<String>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SketchSettings {
@@ -521,18 +553,21 @@ pub struct SketchSettings {
     pub auto_recompute: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AddConstraint {
     pub sketch: SketchRef,
     pub kind: ConstraintKind,
     pub parameters: ConstraintParameters,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AddDimension {
     pub sketch: SketchRef,
     pub kind: DimensionKind,
     pub parameters: DimensionParameters,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDimension {
@@ -547,12 +582,14 @@ pub struct UpdateDimension {
     #[ts(optional)]
     pub name: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveSketchItems {
     pub sketch: SketchRef,
     pub ids: Vec<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct DragSketchPoint {
@@ -561,6 +598,7 @@ pub struct DragSketchPoint {
     pub position: [f64; 2],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct DragSketchPointTarget {
@@ -568,6 +606,7 @@ pub struct DragSketchPointTarget {
     pub position: [f64; 2],
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum DragSketchGeometry {
@@ -595,6 +634,7 @@ pub enum DragSketchGeometry {
     },
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct PointParameters {
@@ -603,6 +643,7 @@ pub struct PointParameters {
     #[ts(optional, as = "Option<_>")]
     pub construction: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct LineParameters {
@@ -615,12 +656,14 @@ pub struct LineParameters {
     #[ts(optional)]
     pub orientation: Option<LineOrientation>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum LineOrientation {
     Horizontal,
     Vertical,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ArcParameters {
@@ -632,6 +675,7 @@ pub struct ArcParameters {
     #[ts(optional, as = "Option<_>")]
     pub construction: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct EllipseParameters {
@@ -645,6 +689,7 @@ pub struct EllipseParameters {
     #[ts(optional, as = "Option<_>")]
     pub construction: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SlotParameters {
@@ -655,6 +700,7 @@ pub struct SlotParameters {
     #[ts(optional, as = "Option<_>")]
     pub construction: bool,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplineParameters {
@@ -672,6 +718,7 @@ pub struct SplineParameters {
     pub construction: bool,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TextHorizontalAlign {
@@ -680,6 +727,7 @@ pub enum TextHorizontalAlign {
     Center,
     Right,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TextVerticalAlign {
@@ -689,6 +737,7 @@ pub enum TextVerticalAlign {
     Middle,
     Top,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TextParameters {
@@ -757,6 +806,7 @@ fn text_update_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TextUpdateParameters {
@@ -811,6 +861,7 @@ pub struct TextUpdateParameters {
     pub construction: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSketchText {
@@ -821,6 +872,7 @@ pub struct UpdateSketchText {
     pub preview: Option<bool>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ExplodeSketchText {

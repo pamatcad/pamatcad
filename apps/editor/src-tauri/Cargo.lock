@@ -2466,6 +2466,7 @@ dependencies = [
  "jpeg-encoder",
  "png",
  "rustybuzz",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
  "sha2",
@@ -2496,7 +2497,9 @@ name = "pamatcad-host"
 version = "0.0.0-preview"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "clap",
+ "libc",
  "pamatcad-core",
  "serde",
  "serde_json",

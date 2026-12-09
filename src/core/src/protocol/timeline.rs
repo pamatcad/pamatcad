@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeatureQuery {
@@ -20,12 +21,14 @@ pub struct TimelineStatus {
     pub pattern_kinds: BTreeMap<String, String>,
     pub metadata: BTreeMap<String, FeatureMetadata>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineSeek {
     pub scene_id: String,
     pub after: usize,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CacheConfigure {
@@ -157,12 +160,14 @@ pub struct BranchInfo {
     pub entries: Vec<TimelineEntry>,
     pub diagnostics: Vec<FeatureDiagnostic>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeatureMetadata {
     pub name: Option<String>,
     pub color: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeatureMetadataUpdate {
@@ -170,6 +175,7 @@ pub struct FeatureMetadataUpdate {
     pub id: String,
     pub metadata: FeatureMetadata,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchCreate {
@@ -177,18 +183,21 @@ pub struct BranchCreate {
     pub after: Option<String>,
     pub name: String,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchQuery {
     pub scene_id: String,
     pub branch: String,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyQuery {
     pub scene_id: String,
     pub branch: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineRecompute {
@@ -197,6 +206,7 @@ pub struct TimelineRecompute {
     #[serde(default)]
     pub branches: Vec<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineReplay {
@@ -213,12 +223,14 @@ pub struct RecomputeReport {
     pub reused: Vec<String>,
     pub diagnostics: Vec<FeatureDiagnostic>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TimelineAction {
     Move { before: Option<String> },
     Delete,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineMutation {
@@ -243,6 +255,7 @@ pub struct TimelineImpact {
     pub conflicts: Vec<String>,
     pub branches: Vec<BranchImpact>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RelatedQuery {
@@ -256,6 +269,7 @@ pub struct RelatedFeatures {
     pub producers: Vec<String>,
     pub consumers: Vec<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogQuery {

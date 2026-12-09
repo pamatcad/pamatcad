@@ -1,8 +1,15 @@
 use clap::{Parser, Subcommand};
-use std::{net::SocketAddr, path::PathBuf};
+#[cfg(not(unix))]
+use std::io::{BufRead, Write};
+use std::{
+    env, io,
+    net::SocketAddr,
+    path::PathBuf,
+    process::{Command as Process, Stdio},
+};
 
 #[derive(Parser)]
-#[command(name = "pamatcad", version, about = "PamatCAD headless modeling core")]
+#[command(name = "pamatcad", version, about = "PamatCAD modeling command line")]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -17,6 +24,12 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:8787")]
         listen: SocketAddr,
     },
+    /// Serve PamatCAD tools over MCP stdio and open the desktop editor.
+    Mcp {
+        /// Run the modeling engine without opening the desktop editor.
+        #[arg(long)]
+        headless: bool,
+    },
     /// Generate the SDK's protocol types from the Rust contract.
     Bindings {
         #[arg(long)]
@@ -28,6 +41,10 @@ enum Command {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match Arguments::parse().command {
         Command::Serve { listen, .. } => pamatcad_host::serve(listen).await?,
+        Command::Mcp { headless: true } => {
+            pamatcad_host::mcp::serve_stdio(pamatcad_host::Host::default(), |_| {}).await?;
+        }
+        Command::Mcp { headless: false } => bridge_editor()?,
         Command::Bindings { output } => {
             let bindings = pamatcad_core::protocol::typescript();
             if std::fs::read_to_string(&output).ok().as_deref() != Some(&bindings) {
@@ -37,6 +54,142 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::fs::write(output, bindings)?;
             }
         }
+    }
+    Ok(())
+}
+
+fn editor_binary() -> io::Result<PathBuf> {
+    if let Some(path) = env::var_os("PAMATCAD_EDITOR_BIN") {
+        return PathBuf::from(path).canonicalize();
+    }
+    let exe = env::current_exe()?;
+    let directory = exe.parent().expect("executable has a parent");
+    let name = format!("pamatcad-editor{}", env::consts::EXE_SUFFIX);
+    let sibling = directory.join(&name);
+    let candidates = [
+        sibling,
+        directory.join("PamatCAD.app/Contents/MacOS").join(&name),
+    ];
+    for path in candidates
+        .into_iter()
+        .chain(exe.ancestors().filter_map(|root| {
+            if root.join("apps/editor/src-tauri/Cargo.toml").is_file() {
+                let profile = directory
+                    .file_name()
+                    .unwrap_or_else(|| std::ffi::OsStr::new("debug"));
+                Some(
+                    root.join("apps/editor/src-tauri/target")
+                        .join(profile)
+                        .join(&name),
+                )
+            } else {
+                None
+            }
+        }))
+    {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let installed =
+            std::path::Path::new("/Applications/PamatCAD.app/Contents/MacOS").join(&name);
+        if installed.is_file() {
+            return Ok(installed);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "PamatCAD editor executable not found. Set PAMATCAD_EDITOR_BIN or use mcp --headless.",
+    ))
+}
+
+#[cfg(unix)]
+fn bridge_editor() -> io::Result<()> {
+    use pamatcad_host::mcp::desktop;
+    #[cfg(target_os = "macos")]
+    use std::ffi::OsString;
+    use std::os::unix::process::CommandExt;
+
+    desktop::bridge(|directory| {
+        let editor = editor_binary()?;
+        #[cfg(target_os = "macos")]
+        if let Some(bundle) = editor
+            .ancestors()
+            .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+        {
+            let mut env = OsString::from(format!("{}=", desktop::DIRECTORY_ENV));
+            env.push(directory);
+            let status = Process::new("/usr/bin/open")
+                .arg("-a")
+                .arg(bundle)
+                .arg("--env")
+                .arg(env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .status()?;
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "Could not open PamatCAD: {status}"
+                )))
+            };
+        }
+
+        // For unbundled builds, let the short-lived launcher exit before connecting.
+        // The editor is reparented and runs in its own process group.
+        let status = Process::new("/bin/sh")
+            .args(["-c", r#""$1" &"#, "pamatcad-launcher"])
+            .arg(editor)
+            .env(desktop::DIRECTORY_ENV, directory)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "Could not launch PamatCAD: {status}"
+            )))
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn bridge_editor() -> io::Result<()> {
+    let mut child = Process::new(editor_binary()?)
+        .env("PAMATCAD_MCP_STDIO", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().expect("piped editor input");
+    let output = child.stdout.take().expect("piped editor output");
+    std::thread::spawn(move || {
+        if let Err(error) = io::copy(&mut io::stdin().lock(), &mut input) {
+            if error.kind() != io::ErrorKind::BrokenPipe {
+                eprintln!("Could not forward MCP input to PamatCAD: {error}");
+            }
+        }
+    });
+    let mut stdout = io::stdout().lock();
+    for line in io::BufReader::new(output).lines() {
+        let line = line?;
+        if line == pamatcad_host::mcp::EDITOR_STDIO_END {
+            // All queued replies were forwarded. The editor can remain open.
+            return Ok(());
+        }
+        writeln!(stdout, "{line}")?;
+        stdout.flush()?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "PamatCAD editor exited with {status}"
+        )));
     }
     Ok(())
 }

@@ -691,7 +691,8 @@ export class SketchTool {
     let result: Point = [...point];
     if (this.tool === "spline" && this.points.length >= 3 && distance(point, this.points[0]) < this.viewport.pixelLength * 8) return [...this.points[0]];
     if (this.snapGrid) {
-      result = result.map(v => Math.round(v)) as Point;
+      const spacing = this.viewport.gridSpacing;
+      result = result.map(v => Math.round(v / spacing) * spacing) as Point;
     }
     if (this.snapGeometry && this.state) {
       const limit = this.viewport.pixelLength * 8;

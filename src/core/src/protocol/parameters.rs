@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParameterRef {
@@ -40,6 +41,7 @@ impl From<SketchEntityRef> for FormulaValueRef {
     }
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum FormulaReference {
@@ -81,6 +83,7 @@ pub struct DocumentParameter {
     pub formula: Formula<FormulaUnit>,
     pub computed: FormulaQuantity<FormulaUnit>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParameterDraft {
@@ -107,6 +110,7 @@ pub struct ParameterUsage {
     pub branches: Vec<BranchImpact>,
     pub working_sketch: Option<String>,
 }
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParameterChanges {

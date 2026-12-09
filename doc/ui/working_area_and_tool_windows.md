@@ -10,6 +10,12 @@ Dragging the view cube with the left button orbits around the current view targe
 
 Navigation must preserve geometry, selection, and active tool parameters, including an unfinished sketch drawing. Left-button editing must preserve the camera. Middle/right presses on handle labels must not change their values.
 
+General → Viewport contains a global viewport size, default `10 m`, and Metric/Imperial grid base. Viewport size is a positive, parameter-free length formula and limits the larger visible dimension when zooming out. The grid follows the active sketch plane or world XY and remains anchored to its origin. Aim for 11 cells across the horizontal center, using the nearest 1, 2 or 5 decimal step in millimetres or inches. The count varies between steps. Grid snap uses the displayed spacing. Adapt camera depth and clipping to the configured size in both projection modes.
+
+A compact, display-only scale bar at the bottom-left independently shows a rounded distance in the grid-base units. Aim for one twelfth of the viewport width, using the nearest 1, 2, 2.5, 5 or 7.5 decimal step. Its length varies between steps; in perspective it represents the scale at the view target.
+
+Verify `666 ft`, arithmetic expressions, invalid values and parameter references, persistence and reset. In both projections and aspect ratios, zoom and pan a large model without clipping or a visible grid edge; check metric/imperial spacing, the scale bar's length and label, and grid snapping on origin and rotated sketch planes.
+
 Verify cube dragging and face clicks, including active sketches, extrusion previews, pointer cancellation, geometry beneath the cube, and release outside its bounds. Verify panning, orbiting, and wheel zoom in orthographic and perspective views; left/Shift-left selection and point/handle dragging; and navigating during sketch drawing and an extrusion preview without changing the working geometry, parameters, or timeline.
 
 # Waiting cursor

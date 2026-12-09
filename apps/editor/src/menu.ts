@@ -1,11 +1,11 @@
 import "./menu.css";
 import type { ScreenshotMode } from "./screenshot";
-import { initSettings } from "./settings";
+import { initSettings, type ViewportSettings } from "./settings";
 
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { undo: () => void; redo: () => void; open: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void> }) {
+export function initMenu(actions: { undo: () => void; redo: () => void; open: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -65,7 +65,7 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
   const newScene = nav.querySelector<HTMLButtonElement>("#menu-new")!;
   const resetUi = nav.querySelector<HTMLButtonElement>("#menu-reset-ui")!;
   const settings = nav.querySelector<HTMLButtonElement>("#menu-settings")!;
-  const showSettings = initSettings();
+  const showSettings = initSettings(actions.evaluateLength, actions.applyViewport);
   const about = document.createElement("dialog");
   about.id = "about";
   about.setAttribute("aria-labelledby", "about-title");

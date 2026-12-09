@@ -9,7 +9,21 @@
 .settings-dialog h2 {
   margin: 0;
   padding: 14px 20px;
+}
+.settings-search {
+  padding: 0 20px 12px;
   border-bottom: 1px solid var(--border);
+}
+.settings-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  color: var(--foreground);
+  background: var(--field-background);
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  font: inherit;
 }
 .settings-layout {
   display: grid;
@@ -25,30 +39,58 @@
 .settings-layout .settings-page {
   display: block;
   width: calc(100% - 16px);
+  margin-block: 4px;
   margin-inline-start: 16px;
   text-align: left;
+  background: transparent;
+  border-color: transparent;
+  color: var(--foreground);
+}
+.settings-layout .settings-page:hover:not([aria-current="page"]):not([data-search-match]) { background: var(--hover-background); }
+.settings-layout .settings-page:is([aria-current="page"], [data-search-match]) {
   background: var(--active-background);
+  border-color: var(--accent-border);
   color: var(--on-accent);
 }
 .settings-layout section { padding: 16px clamp(12px, 3vw, 24px) 20px; }
 .settings-layout h3 { margin: 0 0 16px; font-size: 15px; }
+.settings-section {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.settings-section + .settings-section { margin-top: 12px; }
+.settings-section > summary {
+  padding: 8px 10px;
+  color: var(--foreground-muted);
+}
+.settings-section[data-search-match] { border-color: var(--accent-border); }
+.settings-section[data-search-match] > summary { color: var(--foreground); }
+.settings-layout mark {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--highlight) 35%, var(--panel-background));
+  border-radius: 2px;
+}
 .settings-layout fieldset {
   display: grid;
   gap: 10px;
   min-width: 0;
   margin: 0;
-  padding: 10px 0 0;
+  padding: 10px;
   border: 0;
   border-top: 1px solid var(--border);
 }
-.settings-layout legend { padding: 0 8px 0 0; color: var(--foreground-muted); }
 .settings-layout label {
   display: grid;
   grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
   gap: 8px;
   align-items: center;
 }
-.settings-layout select {
+.settings-layout label[data-search-match] > span {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.settings-no-matches { margin: 16px 24px; color: var(--foreground-muted); }
+.settings-layout :is(select, input:not([type="checkbox"])) {
   min-width: 0;
   min-height: 32px;
   padding: 4px 8px;
@@ -67,13 +109,21 @@
   border-top: 1px solid var(--border);
 }
 .settings-dialog footer button { min-width: 72px; min-height: 32px; }
+.settings-dialog .settings-reset {
+  margin-inline-end: auto;
+  border: 1px solid var(--field-border);
+  background: var(--field-background);
+}
+.settings-dialog .settings-reset:hover { background: var(--hover-background); }
 .settings-dialog .settings-save {
   background: var(--accent);
   border-color: var(--accent-border);
   color: var(--on-accent);
 }
 .settings-dialog .settings-save:hover { background: var(--accent-hover); }
-.settings-dialog .settings-error { margin: 0 auto 0 0; color: var(--error); }
+.settings-dialog :is(.settings-error, .settings-notice) { flex-basis: 100%; margin: 0; }
+.settings-dialog .settings-error { color: var(--error); }
+.settings-dialog .settings-notice { color: var(--foreground-muted); }
 
 @media (max-width: 450px) {
   .settings-layout label { grid-template-columns: minmax(0, 1fr); gap: 4px; }

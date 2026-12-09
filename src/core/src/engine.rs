@@ -36,6 +36,10 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn scene_catalog(&self) -> impl Iterator<Item = &SceneData> {
+        self.scenes.values().map(|scene| &scene.data)
+    }
+
     fn id(&mut self, kind: &str) -> String {
         self.next_id += 1;
         format!("{kind}-{}", self.next_id)
