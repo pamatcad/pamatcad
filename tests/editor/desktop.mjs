@@ -14,7 +14,7 @@ const executable = messages.find(message =>
   message.reason === "compiler-artifact" && message.target.name === "pamatcad-editor" && message.executable)?.executable;
 if (!executable) throw new Error("Cargo did not report the desktop smoke executable");
 
-const cases = ["basics", "documents", "revolve", "fillet", "sweep", "construction", "persistence"];
+const cases = ["basics", "documents", "revolve", "fillet", "chamfer", "sweep", "construction", "persistence"];
 const selected = process.env.PAMATCAD_EDITOR_TEST;
 if (selected && !cases.includes(selected)) throw new Error(`Unknown desktop smoke case ${selected}`);
 for (const name of selected ? [selected] : cases) {

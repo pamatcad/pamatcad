@@ -6,6 +6,7 @@ mod branches;
 mod parameters;
 mod persistence;
 mod construction;
+mod action_history;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -23,6 +24,8 @@ pub struct Engine {
     next_revision: u64,
     histories: BTreeMap<String, timeline::TimelineHistory>,
     timeline_views: BTreeMap<String, Scene>,
+    action_histories: BTreeMap<String, action_history::ActionHistory>,
+    action_before: Option<std::rc::Rc<action_history::Version>>,
     sketch_edits: BTreeMap<String, timeline::SketchEdit>,
     artifacts: timeline::ArtifactCache,
     modeling_evaluations: u64,
@@ -102,6 +105,7 @@ impl Engine {
     }
 
     pub fn end_session(&mut self, session: u64) {
+        self.cancel_session_gestures(session);
         self.previews.retain(|(owner, _), _| *owner != session);
         self.sketch_previews
             .retain(|(owner, _), _| *owner != session);
@@ -113,7 +117,13 @@ impl Engine {
     }
 
     pub fn execute_for(&mut self, session: u64, request: Request) -> Result<Response> {
+        self.execute_with_history(session, request)
+    }
+
+    fn dispatch(&mut self, session: u64, request: Request) -> Result<Response> {
         match request {
+            Request::SceneHistoryStatus(_) | Request::SceneUndo(_) | Request::SceneRedo(_)
+            | Request::SketchGestureBegin(_) | Request::SketchGestureFinish(_) | Request::SketchGestureCancel(_) => unreachable!(),
             Request::SceneSave(input) => self.save_archive(input).map(Response::SceneSave),
             Request::SceneOpen(input) => self.open_archive(input).map(Response::SceneOpen),
             Request::SceneExport(input) => Ok(Response::SceneExport(
@@ -163,6 +173,7 @@ impl Engine {
                 self.timelines.remove(&query.scene_id);
                 self.timeline_views.remove(&query.scene_id);
                 self.sketch_edits.remove(&query.scene_id);
+                self.action_histories.remove(&query.scene_id);
                 self.trim_cache();
                 self.artifacts.clear_display_mesh();
                 Ok(Response::SceneClose(()))
@@ -446,6 +457,7 @@ impl Engine {
             )),
             Request::SolidPattern(input) => self.execute_modeling(session,input).map(Response::SolidPattern),
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
+            Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),
             Request::SolidExtrude(input) => self

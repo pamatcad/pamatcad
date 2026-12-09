@@ -10,33 +10,37 @@ fn invalid(message: &str) -> CoreError { CoreError::new(ErrorCode::InvalidParame
 
 impl FilletEdge {
     pub(crate) fn bind(&mut self, scene: &Scene) -> Result<()> {
-        if self.edge.scene_id != scene.data.id { return Err(invalid("Fillet edges must belong to one scene")); }
-        let mut body = scene.bodies.get(&self.edge.body_id);
-        let mut slots = vec![];
-        let current_pick = body.is_some_and(|body| self.edge.revision == body.revision.to_string());
-        // Two faces can share multiple sharp edges. A current pick already identifies one.
-        if !current_pick {
-            for face in &self.faces {
-                let (owner, slot) = scene.resolve_face(face)?;
-                if !slots.is_empty() && body.map(|b| &b.reference) != Some(&owner.reference) {
-                    return Err(invalid("Fillet edge supports no longer belong to one body"));
-                }
-                body = Some(owner);
-                slots.push(slot);
-            }
-        }
-        let body = body.ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Fillet body is missing"))?;
-        if slots.is_empty() && !current_pick {
-            return Err(invalid("Fillet edge revision has changed; select the edge again"));
-        }
-        let (id, supports) = body.shape.fillet_edge(self.edge.edge_id, &slots)?;
-        self.faces = supports.into_iter().map(|slot| scene.named_face(&body.reference.id, slot)).collect::<Result<_>>()?;
-        self.edge.body_id = body.reference.id.clone();
-        self.edge.edge_id = id;
-        self.edge.revision = body.revision.to_string();
-
-        Ok(())
+        bind_sharp_edge(&mut self.edge, &mut self.faces, scene, "Fillet")
     }
+}
+
+pub(super) fn bind_sharp_edge(edge: &mut EdgeRef, faces: &mut Vec<FaceRef>, scene: &Scene, operation: &str) -> Result<()> {
+    if edge.scene_id != scene.data.id { return Err(invalid(&format!("{operation} edges must belong to one scene"))); }
+    let mut body = scene.bodies.get(&edge.body_id);
+    let mut slots = vec![];
+    let current_pick = body.is_some_and(|body| edge.revision == body.revision.to_string());
+    // Two faces can share multiple sharp edges. A current pick already identifies one.
+    if !current_pick {
+        for face in faces.iter() {
+            let (owner, slot) = scene.resolve_face(face)?;
+            if !slots.is_empty() && body.map(|b| &b.reference) != Some(&owner.reference) {
+                return Err(invalid(&format!("{operation} edge supports no longer belong to one body")));
+            }
+            body = Some(owner);
+            slots.push(slot);
+        }
+    }
+    let body = body.ok_or_else(|| CoreError::new(ErrorCode::NotFound, format!("{operation} body is missing")))?;
+    if slots.is_empty() && !current_pick {
+        return Err(invalid(&format!("{operation} edge revision has changed; select the edge again")));
+    }
+    let (id, supports) = body.shape.fillet_edge(edge.edge_id, &slots)?;
+    *faces = supports.into_iter().map(|slot| scene.named_face(&body.reference.id, slot)).collect::<Result<_>>()?;
+    edge.body_id = body.reference.id.clone();
+    edge.edge_id = id;
+    edge.revision = body.revision.to_string();
+
+    Ok(())
 }
 
 impl ModelingCommand for Fillet {

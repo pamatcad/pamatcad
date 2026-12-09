@@ -28,12 +28,13 @@ struct Snapshot {
 }
 #[derive(Clone, Default)]
 pub(super) struct TimelineHistory {
-    states: Vec<Snapshot>,
+    states: Vec<Rc<Snapshot>>,
     keys: BTreeMap<String, super::dependencies::EvaluationKey>,
     valid_through: usize,
     pub(super) revision: u64,
 }
 
+#[derive(Clone)]
 pub(super) struct SketchEdit {
     pub(super) sketch: String,
     pub(super) previous_view: Option<Scene>,
@@ -379,7 +380,7 @@ impl Engine {
         let scene = self.scenes.get(id).unwrap();
         let history = self.histories.entry(id.to_owned()).or_default();
         if history.states.is_empty() {
-            history.states.push(Snapshot {
+            history.states.push(Rc::new(Snapshot {
                 construction: Scene::new(id.into(), scene.data.name.clone(), scene.data.units).data.construction,
                 sketches: BTreeMap::new(),
                 bodies: vec![],
@@ -387,7 +388,7 @@ impl Engine {
                 lineage: BTreeMap::new(),
                 face_topology: Default::default(),
                 timeline: vec![],
-            });
+            }));
         }
         let previous = history.states.last().unwrap();
         if let Some(entry) = scene.timeline.last() {
@@ -434,7 +435,7 @@ impl Engine {
         };
         // A boundary is published only once, after its feature is complete.
         history.states.truncate(scene.timeline.len());
-        history.states.push(state);
+        history.states.push(Rc::new(state));
         history.valid_through = scene.timeline.len();
         history.revision += 1;
         self.sync_active_branch(id);
@@ -578,15 +579,23 @@ impl Engine {
             })
             .collect()
     }
-    pub(super) fn trim_cache(&mut self) {
-        let live: BTreeSet<_> = self
-            .histories
-            .values()
+    fn model_histories(&self) -> impl Iterator<Item = &TimelineHistory> {
+        self.histories.values()
             .chain(self.timelines.values().flat_map(|d| d.branches.values().map(|b| &b.history)))
-            .flat_map(|h| &h.states)
-            .flat_map(|s| &s.bodies)
+    }
+
+    fn artifact_keys<'a>(histories: impl Iterator<Item = &'a TimelineHistory>) -> BTreeSet<String> {
+        let mut visited = BTreeSet::new();
+        histories.flat_map(|history| &history.states)
+            .filter(|state| visited.insert(Rc::as_ptr(state)))
+            .flat_map(|state| &state.bodies)
             .map(BodyVersion::key)
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn trim_cache(&mut self) {
+        let live = Self::artifact_keys(self.model_histories()
+            .chain(self.action_versions().flat_map(|version| version.histories())));
         self.artifacts.entries.retain(|key, _| live.contains(key));
         self.artifacts.evict(&self.cache_pins());
     }
@@ -613,7 +622,13 @@ impl Engine {
             - memory.iter().map(|e| e.bytes).sum::<usize>();
         let checkpoints = self.timelines.values().flat_map(|d| d.branches.values()).map(|b| b.history.states.len()).sum();
         let (glyphs, glyph_bytes) = self.glyph_cache.borrow().stats();
+        let model_keys = Self::artifact_keys(self.model_histories());
+        let stored_shapes = c.entries.keys().filter(|key| model_keys.contains(*key)).count();
+        let retained_for_actions = c.entries.len() - stored_shapes;
         let mut notes = vec!["Engine-wide totals across open scenes. Shape resident bytes use serialized BRep size, not OCCT heap usage.".to_owned(), "Branch heads, displayed shapes, and pending-edit return states are pinned and may exceed the configured budget. Kernel working memory, renderer/GPU buffers and sketch internal caches are not included in the byte totals.".to_owned()];
+        if retained_for_actions > 0 {
+            notes.push(format!("Undo/Redo retains {retained_for_actions} additional shapes. Byte totals include their backing and resident data."));
+        }
         if let Some(w) = &c.warning {
             notes.push(w.clone());
         }
@@ -625,7 +640,7 @@ impl Engine {
             evictable_bytes: resident_bytes - pinned_bytes,
             resident_shapes: resident.len(),
             pinned_shapes: pinned.len(),
-            stored_shapes: c.entries.len(),
+            stored_shapes,
             checkpoints,
             hits: c.hits,
             restores: c.restores,
@@ -841,7 +856,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());

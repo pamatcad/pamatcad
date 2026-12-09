@@ -86,6 +86,18 @@ double positive_volume(const TopoDS_Shape& shape) {
     return value;
 }
 
+TopoDS_Shape single_solid(const TopoDS_Shape& shape, const char* operation) {
+    TopTools_IndexedMapOfShape solids, all_faces, solid_faces;
+    TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+    if (solids.Extent() != 1)
+        throw std::invalid_argument(std::string(operation) + " did not produce one valid solid");
+    TopExp::MapShapes(shape, TopAbs_FACE, all_faces);
+    TopExp::MapShapes(solids(1), TopAbs_FACE, solid_faces);
+    if (all_faces.Extent() != solid_faces.Extent())
+        throw std::invalid_argument(std::string(operation) + " left disconnected faces");
+    return solids(1);
+}
+
 double validated_volume(const TopoDS_Shape& solid) {
     if (solid.IsNull() || solid.ShapeType() != TopAbs_SOLID ||
         !BRepCheck_Analyzer(solid, true).IsValid()) {

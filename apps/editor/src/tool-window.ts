@@ -22,6 +22,7 @@ export function initToolWindow(panel: HTMLElement, changed: (state: ToolWindowSt
       toggle.setAttribute("aria-expanded", String(!state.collapsed));
     }
     panel.toggleAttribute("data-custom-size", !!state.size);
+    panel.toggleAttribute("data-custom-position", !!state.position);
     panel.style.width = state.size ? Math.min(viewport.clientWidth, state.size.width) + "px" : "";
     panel.style.height = state.size && !state.collapsed ? Math.min(viewport.clientHeight, state.size.height) + "px" : "";
     panel.style.maxHeight = state.size ? viewport.clientHeight + "px" : "";

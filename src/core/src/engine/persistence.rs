@@ -66,6 +66,8 @@ struct SavedFeature {
     faces_by_body: BTreeMap<String, Vec<(usize, Range<usize>)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     fillet_faces: BTreeMap<String, Vec<(usize, bool, Vec<String>)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    chamfer_faces: BTreeMap<String, Vec<(usize, bool, Vec<String>)>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -169,6 +171,7 @@ impl SavedScene {
                             data: f.data.clone(),
                             faces_by_body: f.faces_by_body.clone(),
                             fillet_faces: f.fillet_faces.clone(),
+                            chamfer_faces: f.chamfer_faces.clone(),
                         },
                     ))
                 })
@@ -247,6 +250,7 @@ impl SavedScene {
                         data: f.data,
                         faces_by_body: f.faces_by_body,
                         fillet_faces: f.fillet_faces,
+                        chamfer_faces: f.chamfer_faces,
                     }),
                 ))
             })
@@ -289,7 +293,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -560,7 +564,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 tool_revision: 0,
@@ -568,6 +572,7 @@ impl Engine {
                                 data: feature.clone(),
                                 faces_by_body: BTreeMap::new(),
                                 fillet_faces: BTreeMap::new(),
+                                chamfer_faces: BTreeMap::new(),
                             }));
                         }
                     }
@@ -836,7 +841,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
         if *key != definition.key() { return Err(invalid("Invalid face definition checksum")); }
         let dependencies: BTreeSet<String> = match definition {
             FaceDefinition::Generated {profile: crate::model::face_identity::FaceProfile::Face{key},..} => BTreeSet::from([key.clone()]),
-            FaceDefinition::Fillet {supports,..} => supports.iter().cloned().collect(),
+            FaceDefinition::Fillet {supports,..} | FaceDefinition::Chamfer {supports,..} => supports.iter().cloned().collect(),
             FaceDefinition::GeneratedPart {parent,..} => BTreeSet::from([parent.clone()]),
             FaceDefinition::Derived {parents,boundary,..} => parents.iter().chain(boundary.iter().flatten().flatten()).cloned().collect(),
             _ => BTreeSet::new(),
@@ -855,7 +860,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::Chamfer {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };
@@ -865,6 +870,7 @@ fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
         let mut body = after.bodies.get(id).ok_or_else(||invalid("Missing saved feature output"))?.clone();
         body.shape.profile_slots = groups.clone();
         body.shape.fillet_faces = stored.fillet_faces.get(id).cloned().unwrap_or_default();
+        body.shape.chamfer_faces = stored.chamfer_faces.get(id).cloned().unwrap_or_default();
         Ok(body)
     }).collect::<Result<Vec<_>>>()?;
     let mut remapped = BTreeMap::new();

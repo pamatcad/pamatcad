@@ -1,5 +1,6 @@
 mod pattern;
 pub mod fillet;
+pub mod chamfer;
 pub mod extrude;
 mod extrude_extent;
 mod extrude_faces;

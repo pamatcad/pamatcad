@@ -4,7 +4,7 @@ use crate::{
     kernel::Shape,
     model::{Body, Scene},
     protocol::{
-        BodyProperties, BodyProxy, BodyRef, Feature, FeaturePreview, FeatureResult,
+        BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult,
         ModelingRequest, Operation, ProxyQuery, Volume, VolumeUnit,
     },
 };
@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 pub(super) struct PreviewOverlay {
     revision: String,
     shapes: BTreeMap<String, Shape>,
+    face_keys: BTreeMap<String, BTreeMap<usize, Vec<String>>>,
     reusable: Option<ReusablePreview>,
 }
 
@@ -55,9 +56,10 @@ impl ProposedChanges {
             .collect()
     }
 
-    fn preview(self, scene: &str, revision: String) -> Result<(FeaturePreview, PreviewOverlay)> {
+    fn preview(self, scene: &Scene, revision: String) -> Result<(FeaturePreview, PreviewOverlay)> {
         let affected_solids = self.affected_solids();
         let mut shapes = BTreeMap::new();
+        let mut face_keys = BTreeMap::<String, BTreeMap<usize, Vec<String>>>::new();
         let mut new_solids = Vec::with_capacity(self.created.len());
         let mut new_solid_properties = Vec::with_capacity(self.created.len());
         for (index, shape) in self.created.into_iter().enumerate() {
@@ -69,7 +71,7 @@ impl ProposedChanges {
                 },
             });
             new_solids.push(BodyRef {
-                scene_id: scene.to_owned(),
+                scene_id: scene.data.id.clone(),
                 id: id.clone(),
             });
             shapes.insert(id, shape);
@@ -81,6 +83,21 @@ impl ProposedChanges {
         {
             shapes.insert(update.body.reference.id, update.body.shape);
         }
+        if let Operation::Chamfer { inputs, .. } = &self.operation {
+            for edge in &inputs.edges {
+                let Some(reference @ FaceRef::Named { face_key, .. }) = &edge.reference_face else { continue };
+                let (body, slot) = scene.resolve_face(reference)?;
+                let id = &body.reference.id;
+                let Some(shape) = shapes.get(id) else { continue };
+                // Carry the selected input face onto its surviving preview fragments.
+                for (_, descendants) in shape.inherited_faces.iter().filter(|((owner, source), _)| owner == id && *source == slot) {
+                    for descendant in descendants {
+                        let keys = face_keys.entry(id.clone()).or_default().entry(*descendant).or_default();
+                        if !keys.contains(face_key) { keys.push(face_key.clone()); }
+                    }
+                }
+            }
+        }
         let result = FeaturePreview {
             operation: self.operation,
             revision: revision.clone(),
@@ -89,13 +106,13 @@ impl ProposedChanges {
             affected_solids,
             removed_solids: self.removed,
         };
-        Ok((result, PreviewOverlay { revision, shapes, reusable: None }))
+        Ok((result, PreviewOverlay { revision, shapes, face_keys, reusable: None }))
     }
 }
 
 impl Engine {
     pub(super) fn proxy_for(&self, session: u64, query: ProxyQuery) -> Result<BodyProxy> {
-        let (shape, revision) = if query.preview.unwrap_or(false) {
+        let (shape, revision, preview_keys) = if query.preview.unwrap_or(false) {
             let overlay = self.previews.get(&(session, query.body.scene_id.clone()));
             let (overlay, shape) = overlay
                 .and_then(|p| p.shapes.get(&query.body.id).map(|s| (p, s)))
@@ -105,10 +122,10 @@ impl Engine {
                         "No cached preview B-rep for this body",
                     )
                 })?;
-            (shape, overlay.revision.clone())
+            (shape, overlay.revision.clone(), overlay.face_keys.get(&query.body.id))
         } else {
             let body = self.body(&query.body)?;
-            (&body.shape, body.revision.to_string())
+            (&body.shape, body.revision.to_string(), None)
         };
         if query
             .revision
@@ -120,7 +137,17 @@ impl Engine {
                 "Geometry revision has changed",
             ));
         }
-        if query.preview.unwrap_or(false) { self.artifacts.display_proxy(shape, query.body, revision) }
+        if query.preview.unwrap_or(false) {
+            let mut proxy = self.artifacts.display_proxy(shape, query.body, revision)?;
+            if let Some(keys) = preview_keys {
+                for face in &mut proxy.faces {
+                    if let FaceRef::Selected { face_id, .. } = &face.face {
+                        if let Some(keys) = keys.get(face_id) { face.face_keys.clone_from(keys); }
+                    }
+                }
+            }
+            Ok(proxy)
+        }
         else {
             let scene = self.scene(&query.body.scene_id)?;
             let mut proxy = self.artifacts.proxy(self.body(&query.body)?, query.body, revision)?;
@@ -150,7 +177,7 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
@@ -201,7 +228,8 @@ impl Engine {
             let reusable = reuse_key.map(|(document_revision, command)| ReusablePreview {
                 document_revision, command, changes: changes.clone(),
             });
-            let (result, mut overlay) = changes.preview(&scene_id, self.next_revision.to_string())?;
+            let source = input.as_ref().unwrap_or(self.scene(&scene_id)?);
+            let (result, mut overlay) = changes.preview(source, self.next_revision.to_string())?;
             overlay.reusable = reusable;
             self.previews.insert(session_key, overlay);
             return Ok(FeatureResult::Preview(result));
@@ -331,9 +359,11 @@ impl Engine {
         }
         let mut faces_by_body = std::collections::BTreeMap::new();
         let mut fillet_faces = BTreeMap::new();
+        let mut chamfer_faces = BTreeMap::new();
         for mut body in bodies {
             body.revision = self.next_revision;
             if !body.shape.fillet_faces.is_empty() { fillet_faces.insert(body.reference.id.clone(), std::mem::take(&mut body.shape.fillet_faces)); }
+            if !body.shape.chamfer_faces.is_empty() { chamfer_faces.insert(body.reference.id.clone(), std::mem::take(&mut body.shape.chamfer_faces)); }
             faces_by_body.insert(
                 body.reference.id.clone(),
                 std::mem::take(&mut body.shape.profile_slots),
@@ -351,6 +381,7 @@ impl Engine {
                 pattern_tools: changes.pattern_tools,
                 faces_by_body,
                 fillet_faces,
+                chamfer_faces,
             }),
         );
         Ok(feature)

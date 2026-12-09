@@ -134,8 +134,15 @@ fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
 }
 
 #[tauri::command]
-fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool) -> Result<(), String> {
+fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
     let menu = app.menu().ok_or("Application menu is unavailable")?;
+    let edit = menu.get("edit").ok_or("Edit menu is unavailable")?;
+    let edit = edit.as_submenu().ok_or("Edit menu is not a submenu")?;
+    for (id, enabled) in [("undo", undo_enabled), ("redo", redo_enabled)] {
+        let item = edit.get(id).ok_or("History action is unavailable")?;
+        item.as_menuitem().ok_or("History action is not a menu item")?
+            .set_enabled(enabled).map_err(|error| error.to_string())?;
+    }
     let item = menu.get("file").ok_or("File menu is unavailable")?;
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
     for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
@@ -165,6 +172,7 @@ fn main() {
                 let (name, script, run) = match std::env::var("PAMATCAD_EDITOR_TEST").as_deref() {
                     Ok("revolve") => ("Revolve", include_str!("../../../../tests/editor/revolve.js"), "testRevolveNative()"),
                     Ok("fillet") => ("Fillet", include_str!("../../../../tests/editor/fillet.js"), "testFilletNative()"),
+                    Ok("chamfer") => ("Chamfer", include_str!("../../../../tests/editor/chamfer.js"), "testChamferNative()"),
                     Ok("sweep") => ("Sweep", include_str!("../../../../tests/editor/sweep.js"), "testSweepEditorControls()"),
                     Ok("construction") => ("Construction", include_str!("../../../../tests/editor/construction.js"), "testConstructionNative()"),
                     Ok("persistence") => ("Persistence", include_str!("../../../../tests/editor/persistence.js"), "testPersistenceEditor()"),
@@ -289,9 +297,10 @@ fn main() {
                     .build()?;
                 menu.item(&application)
             };
-            let edit = SubmenuBuilder::new(app, "Edit")
-                .undo()
-                .redo()
+            let undo = tauri::menu::MenuItem::with_id(app, "undo", "Undo", false, None::<&str>)?;
+            let redo = tauri::menu::MenuItem::with_id(app, "redo", "Redo", false, None::<&str>)?;
+            let edit = SubmenuBuilder::with_id(app, "edit", "Edit")
+                .items(&[&undo, &redo])
                 .separator()
                 .cut()
                 .copy()
@@ -302,7 +311,7 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

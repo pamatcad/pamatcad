@@ -200,6 +200,26 @@ fn rewrite_operation(
         }
         return;
     }
+    if let Operation::Chamfer { parameters, .. } = operation {
+        use crate::protocol::ChamferParameters;
+        match parameters.as_mut() {
+            ChamferParameters::EqualDistance { distance } => rewrite_formula(distance,None,old,next),
+            ChamferParameters::TwoDistances { distance1, distance2 } => {
+                rewrite_formula(distance1,None,old,next);
+                rewrite_formula(distance2,None,old,next);
+            }
+            ChamferParameters::DistanceAngle { distance, angle } => {
+                rewrite_formula(distance,None,old,next);
+                rewrite_formula(angle,None,old,next);
+            }
+            ChamferParameters::ConstantThroat { throat } => rewrite_formula(throat,None,old,next),
+            ChamferParameters::ThroatWithPenetration { offset, throat } => {
+                rewrite_formula(offset,None,old,next);
+                rewrite_formula(throat,None,old,next);
+            }
+        }
+        return;
+    }
     if let Operation::Fillet { parameters, .. } = operation {
         use crate::protocol::{FilletRadiusType, FilletConnection};
         match parameters.radius_type {

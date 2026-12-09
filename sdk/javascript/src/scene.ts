@@ -26,6 +26,7 @@ export class Scene {
   readonly sketches;
   readonly bodies;
   readonly timeline;
+  readonly history;
   readonly features;
   readonly cache;
   readonly log;
@@ -41,6 +42,11 @@ export class Scene {
       resizePlane: (plane: PlaneRef, display: PlaneDisplay) => transport.request("scene.construction.resizePlane", {plane,display}),
     };
     this.units = Object.freeze({ ...data.units });
+    this.history = {
+      status: () => transport.request("scene.history.status", { sceneId: this.id }),
+      undo: () => transport.request("scene.history.undo", { sceneId: this.id }),
+      redo: () => transport.request("scene.history.redo", { sceneId: this.id }),
+    };
     this.timeline = {
       list: () => transport.request("scene.timeline.list", { sceneId: this.id }),
       status: () => transport.request("scene.timeline.status", { sceneId: this.id }),

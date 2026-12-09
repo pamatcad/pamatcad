@@ -83,15 +83,9 @@ static FilletBuild copied(const FilletBuild& input) {
 }
 
 static void require_solid(FilletBuild& result, bool validate_geometry = true) {
-    TopTools_IndexedMapOfShape solids, all_faces, solid_faces;
-    TopExp::MapShapes(result.shape, TopAbs_SOLID, solids);
-    if (solids.Extent() != 1) throw std::invalid_argument("Fillet did not produce one valid solid");
-    TopExp::MapShapes(result.shape, TopAbs_FACE, all_faces);
-    TopExp::MapShapes(solids(1), TopAbs_FACE, solid_faces);
-    if (all_faces.Extent() != solid_faces.Extent())
-        throw std::invalid_argument("Fillet left disconnected faces");
-    if (validate_geometry) validated_volume(solids(1));
-    result.shape = solids(1);
+    auto solid = single_solid(result.shape, "Fillet");
+    if (validate_geometry) validated_volume(solid);
+    result.shape = std::move(solid);
 }
 
 static FilletBuild combine(const FilletBuild& left, const FilletBuild& right, bool cut);

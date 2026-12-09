@@ -32,6 +32,7 @@ pub(crate) enum GeneratedFaceRole {
 pub(crate) enum FaceDefinition {
     Pattern { feature: String, origin: String },
     Fillet { feature: String, corner: bool, supports: Vec<String> },
+    Chamfer { feature: String, corner: bool, supports: Vec<String> },
     Generated {
         feature: String,
         profile: FaceProfile,
@@ -51,7 +52,7 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Pattern { feature, .. } | Self::Fillet { feature, .. }
+            Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
             | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
@@ -121,7 +122,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. })
+                    Some(FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. })
                 )
             })
             .collect()
@@ -296,6 +297,13 @@ impl FaceTopology {
             for ((corner, supports), locations) in origins {
                 next.insert(FaceDefinition::Fillet { feature: feature.id.clone(), corner, supports }, locations)?;
             }
+            let mut origins = BTreeMap::<(bool, Vec<String>), Vec<Location>>::new();
+            for (slot, corner, supports) in &body.shape.chamfer_faces {
+                origins.entry((*corner, supports.clone())).or_default().push((body.reference.id.clone(), *slot));
+            }
+            for ((corner, supports), locations) in origins {
+                next.insert(FaceDefinition::Chamfer { feature: feature.id.clone(), corner, supports }, locations)?;
+            }
         }
         // Every genuinely split output needs its own recipe. Boundary labels use
         // generated origins, never recursively chosen neighboring fragment names.
@@ -452,7 +460,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} => (vec![], false),
+            Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Chamfer {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

@@ -1,4 +1,5 @@
 if (!process.env.PAMATCAD_EDITOR_TEST || process.env.PAMATCAD_EDITOR_TEST === "persistence") await import("./store-browser.mjs");
+import { testActionHistory } from "./history.mjs";
 import { testCursorProfiles } from "./cursor-profiles.mjs";
 import { testConstructionEditor } from "./construction.mjs";
 import assert from "node:assert/strict";
@@ -17,6 +18,7 @@ import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testFilletEditor } from "./fillet.mjs";
+import { testChamferEditor } from "./chamfer.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
@@ -52,6 +54,8 @@ try {
   });
   if(process.env.PAMATCAD_EDITOR_TEST === "solid-pattern"){
     await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "history") {
+    await testActionHistory(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "cursor") {
     await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "construction") {
@@ -62,6 +66,8 @@ try {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
     await testSweepEditor(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "chamfer") {
+    await testChamferEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "fillet") {
     await testFilletEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "extrude") {
@@ -258,9 +264,11 @@ try {
   await testRevolveEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testRevolvePicking(browser);
   await testFilletEditor(browser);
+  await testChamferEditor(browser);
   await testSweepEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
+  await testActionHistory(browser, "http://127.0.0.1:" + server.address().port);
   await testToolInputs(browser);
   await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);

@@ -1,6 +1,7 @@
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
+export type { ChamferEdge, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";
 export { Scene } from "./scene.js";
@@ -23,7 +24,7 @@ export type { SketchText, SketchTextFrame, TextUpdateParameters } from "./genera
 
 export type { DimensionAnnotation, AngleBranch, LineDistanceSide } from "./generated/protocol.js";
 
-export type { TimelineStatus, DependencyGraph, DependencyNode, DependencyEdge, CacheBreakdown } from "./generated/protocol.js";
+export type { ActionHistoryStatus, TimelineStatus, DependencyGraph, DependencyNode, DependencyEdge, CacheBreakdown } from "./generated/protocol.js";
 
 export type { BranchInfo, BranchState, FeatureMetadata, FeatureDiagnostic, RecomputeReport, TimelineAction, TimelineImpact, RelatedFeatures, LogEntry, LogPage } from "./generated/protocol.js";
 

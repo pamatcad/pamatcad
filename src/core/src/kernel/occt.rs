@@ -1,4 +1,5 @@
 mod fillet;
+mod chamfer;
 mod revolve;
 mod sweep;
 pub(crate) use sweep::SweepOptions;
@@ -229,6 +230,7 @@ pub struct Shape {
     // Source face slots and their canonical descendants on this proposed body.
     pub(crate) inherited_faces: Vec<((String, usize), Vec<usize>)>,
     pub(crate) fillet_faces: Vec<(usize, bool, Vec<String>)>,
+    pub(crate) chamfer_faces: Vec<(usize, bool, Vec<String>)>,
 }
 
 fn failure(error: &[c_char]) -> CoreError {
@@ -284,6 +286,7 @@ impl Shape {
             profile_slots: Vec::new(),
             inherited_faces: Vec::new(),
             fillet_faces: Vec::new(),
+            chamfer_faces: Vec::new(),
         }
     }
 

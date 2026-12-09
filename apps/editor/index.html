@@ -50,6 +50,7 @@
           <div class="tool-group">
             <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
               <button id="fillet" aria-label="Fillet" data-tooltip="Fillet" data-tooltip-command="solid.fillet" disabled><img alt="" /><span class="ribbon-command-label">Fillet</span></button>
+              <button id="chamfer" aria-label="Chamfer" data-tooltip="Chamfer" data-tooltip-command="solid.chamfer" disabled><img alt="" /><span class="ribbon-command-label">Chamfer</span></button>
               <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/sketch-grid-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
               <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/sketch-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
               <button id="pattern-line" data-solid-pattern="line" aria-label="Line Pattern" data-tooltip="Line Pattern" disabled><img src="./src/icons/sketch-along-line-pattern.svg" alt="" /><span class="ribbon-command-label">Line Pattern</span></button>
@@ -238,6 +239,29 @@
           <label id="fillet-chaining-row" class="extrude-row" hidden><span>Chaining</span><select id="fillet-chaining" aria-label="Fillet chaining"><option value="everyEdge">Every edge</option><option value="chain" selected>Chain</option></select></label>
         </section>
         <p id="fillet-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
+    </template>
+    <template id="chamfer-fields">
+      <h2 class="extrude-heading" tabindex="0">Chamfer</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <h3>Edges</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-edges" class="extrude-pick" data-tooltip="Select edges" aria-label="Select edges" aria-describedby="selection-hint" type="button"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select edges…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-edges" class="extrude-clear" data-tooltip="Clear edges" aria-label="Clear edges" type="button">×</button>
+          </div>
+          <p id="selection-hint">The chamfer follows the tangent contour from each selected edge.</p>
+          <label class="extrude-row"><span>Mode</span><select id="chamfer-mode" aria-label="Chamfer mode"><option value="equalDistance">Equal distance</option><option value="twoDistances">Two distances</option><option value="distanceAngle">Distance and angle</option><option value="constantThroat">Constant throat</option><option value="throatWithPenetration">Throat with penetration</option></select></label>
+          <label class="extrude-row formula-field chamfer-dimension"><span>Distance</span><textarea rows="1" id="chamfer-distance" aria-label="Distance">1</textarea></label>
+          <label class="extrude-row formula-field chamfer-dimension" hidden><span>Distance 1</span><textarea rows="1" id="chamfer-distance1" aria-label="Distance 1">1</textarea></label>
+          <label class="extrude-row formula-field chamfer-dimension" hidden><span>Distance 2</span><textarea rows="1" id="chamfer-distance2" aria-label="Distance 2">2</textarea></label>
+          <label class="extrude-row formula-field chamfer-dimension" hidden><span>Angle</span><textarea rows="1" id="chamfer-angle" aria-label="Angle">45 deg</textarea></label>
+          <label class="extrude-row formula-field chamfer-dimension" hidden><span>Throat</span><textarea rows="1" id="chamfer-throat" aria-label="Throat">2</textarea></label>
+          <label class="extrude-row formula-field chamfer-dimension" hidden><span>Penetration offset</span><textarea rows="1" id="chamfer-offset" aria-label="Penetration offset">1</textarea></label>
+          <div id="chamfer-sides" hidden></div>
+        </section>
+        <p id="chamfer-error" class="field-error" role="status"></p>
       </div>
       <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
     </template>

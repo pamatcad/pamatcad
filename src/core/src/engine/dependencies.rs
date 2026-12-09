@@ -285,6 +285,43 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::Chamfer { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
+                    let Operation::Chamfer { inputs, parameters } = &feature.operation else { unreachable!() };
+                    graph.nodes.push(DependencyNode { id:id.clone(), kind:"chamfer".into(), label:id.clone(), feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
+                        outputs:feature.affected_solids.clone(), diagnostics:vec![] });
+                    for selected in &inputs.edges {
+                        body_input(&mut graph,&selected.edge.body_id,id,"edge","inputs.edges",&writers);
+                        for face in &selected.faces {
+                            face_input(&mut graph,face,id,"edge","inputs.edges.faces",&writers,&scene.face_topology,input_faces);
+                        }
+                        if let Some(face) = &selected.reference_face {
+                            face_input(&mut graph,face,id,"face","inputs.edges.referenceFace",&writers,&scene.face_topology,input_faces);
+                        }
+                    }
+                    match parameters.as_ref() {
+                        ChamferParameters::EqualDistance { distance } => formula_inputs(&mut graph,distance,id,"parameters.distance"),
+                        ChamferParameters::TwoDistances { distance1, distance2 } => {
+                            formula_inputs(&mut graph,distance1,id,"parameters.distance1");
+                            formula_inputs(&mut graph,distance2,id,"parameters.distance2");
+                        }
+                        ChamferParameters::DistanceAngle { distance, angle } => {
+                            formula_inputs(&mut graph,distance,id,"parameters.distance");
+                            formula_inputs(&mut graph,angle,id,"parameters.angle");
+                        }
+                        ChamferParameters::ConstantThroat { throat } => formula_inputs(&mut graph,throat,id,"parameters.throat"),
+                        ChamferParameters::ThroatWithPenetration { offset, throat } => {
+                            formula_inputs(&mut graph,offset,id,"parameters.offset");
+                            formula_inputs(&mut graph,throat,id,"parameters.throat");
+                        }
+                    }
+                    for body in &feature.affected_solids {
+                        if let Some(previous)=writers.get(&body.id) { edge(&mut graph,previous,id,"bodyVersion","effects",&body.id); }
+                        writers.insert(body.id.clone(),id.clone());
+                    }
+                }
                 TimelineEntry::Fillet { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
@@ -346,7 +383,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} => unreachable!(),
+                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Sweep {inputs,parameters,..} => {
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.path).unwrap(), id, "inputs.path", &writers, &scene.face_topology, input_faces);
@@ -627,7 +664,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

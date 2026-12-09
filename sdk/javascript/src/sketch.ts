@@ -18,6 +18,7 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
   readonly patterns;
   readonly splines;
   readonly support;
+  readonly gesture;
   private readonly reference: SketchRef;
 
   constructor(private readonly transport: Transport, data: SketchData & { plane: P }) {
@@ -25,6 +26,11 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
     this.sceneId = data.sceneId;
     this.plane = data.plane;
     this.reference = { sceneId: data.sceneId, id: data.id };
+    this.gesture = {
+      begin: () => this.transport.request("sketch.gesture.begin", { sketch: this.reference }),
+      finish: () => this.transport.request("sketch.gesture.finish", { sketch: this.reference }),
+      cancel: () => this.transport.request("sketch.gesture.cancel", { sketch: this.reference }),
+    };
     this.origin = { sceneId: this.sceneId, sketchId: this.id, id: "origin" };
     const sketch = this.reference;
     function add(type: "rectangle", parameters: RectangleParameters, options?: { preview?: boolean }): Promise<RectangleData>;

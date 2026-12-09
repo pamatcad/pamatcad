@@ -86,6 +86,8 @@ export class SketchTool {
   private dragCircle = false;
   private dragEntity?: SketchEntityRef;
   private dragStart?: Point;
+  private dragGestureOpen = false;
+  private dragGestureEnding?: boolean;
   private dragLine?: { cursor: Point; from: Point; to: Point };
   private dragSpline?: { cursor: Point; points: { point: SketchEntityRef; position: Point }[] };
   private dragExcluded = new Set<string>();
@@ -238,6 +240,7 @@ export class SketchTool {
   get pending() {
     return this.pendingCount > 0;
   }
+  get historyBusy() { return !!this.dragEntity || this.dragGestureOpen || this.dragGestureEnding !== undefined; }
   get blocking() {
     return this.creating || this.blockingCount > 0;
   }
@@ -281,6 +284,12 @@ export class SketchTool {
     else if (support) {
       await this.setSupport(support);
     }
+  }
+  async restoreHistory(sketch: Sketch) {
+    this.sketch = sketch;
+    this.selected.clear();
+    this.choose("select");
+    await this.reload();
   }
   private async setSupport(support: SketchSupport) {
     if (this.sketch) {
@@ -707,6 +716,16 @@ export class SketchTool {
   }
   private flushUpdates() {
     if (this.updateRunning || this.pending || !this.active || this.creating) return;
+    if (!this.dragQueued && this.dragGestureEnding !== undefined) {
+      const commit = this.dragGestureEnding;
+      this.dragGestureEnding = undefined;
+      if (this.dragGestureOpen) {
+        this.dragGestureOpen = false;
+        this.regionsPending = false;
+        void this.run(() => commit ? this.sketch!.gesture.finish() : this.sketch!.gesture.cancel());
+        return;
+      }
+    }
     if (!this.dragQueued && !this.previewQueued) {
       if (this.regionsPending && !this.dragEntity && !this.points.length && !this.editingText) {
         this.regionsPending = false;
@@ -719,9 +738,17 @@ export class SketchTool {
     this.previewQueued = false;
     this.updateRunning = true;
     if (request) this.regionsPending = true;
-    const update = request ? this.run(() => this.state?.texts.some(t => t.id === request.entity.id)
-      ? this.sketch!.texts.update(request.entity.id, { origin: request.position as Point })
-      : this.sketch!.drag(request.entity, request.position), true, true) : this.preview();
+    const update = request ? this.run(async () => {
+      if (!this.dragGestureOpen) {
+        await this.sketch!.gesture.begin();
+        this.dragGestureOpen = true;
+      }
+      if (this.state?.texts.some(t => t.id === request.entity.id)) {
+        await this.sketch!.texts.update(request.entity.id, { origin: request.position as Point });
+      } else {
+        await this.sketch!.drag(request.entity, request.position);
+      }
+    }, true, true) : this.preview();
     void update.finally(() => {
       this.updateRunning = false;
       this.flushUpdates();
@@ -1190,54 +1217,63 @@ export class SketchTool {
     this.previewQueued = false;
     const primitive = await this.primitive();
     if (version !== this.version) return;
-    const result = await this.add(primitive);
-    if (primitive.type === "rectangle") {
-      for (const [id, index] of [["width", 0], ["height", 1]] as const) {
-        if (this.dirty.has(id)) {
-          await this.sketch!.dimensions.add("length", { line: result.curves[index], value: this.fieldSource(id), mode: "driving" });
+    const gesture = this.sketch!.gesture;
+    await gesture.begin();
+    let result: Awaited<ReturnType<SketchTool["add"]>>;
+    try {
+      result = await this.add(primitive);
+      if (primitive.type === "rectangle") {
+        for (const [id, index] of [["width", 0], ["height", 1]] as const) {
+          if (this.dirty.has(id)) {
+            await this.sketch!.dimensions.add("length", { line: result.curves[index], value: this.fieldSource(id), mode: "driving" });
+          }
         }
       }
-    }
-    else if (["circle", "arc", "slot"].includes(primitive.type) && this.dirty.has("sketch-radius")) {
-      await this.sketch!.dimensions.add("radius", { curve: result.curves[0], value: this.fieldSource("sketch-radius"), mode: "driving" });
-    }
-    if (primitive.type === "ellipse") {
-      const p = primitive.parameters;
-      const angle = this.variant === 2 ? bearing(this.points[0], this.points[1]) : 0;
-      const widthIsMajor = Math.abs(Math.cos((p.angle ?? 0) * Math.PI / 180 - angle)) > 0.5;
-      for (const [id, index] of [["width", widthIsMajor ? 1 : 2], ["height", widthIsMajor ? 2 : 1]] as const) {
-        if (this.dirty.has(id)) {
-          await this.sketch!.dimensions.add("length", { line: result.curves[index], mode: "driving", value: this.fieldSource(id) });
+      else if (["circle", "arc", "slot"].includes(primitive.type) && this.dirty.has("sketch-radius")) {
+        await this.sketch!.dimensions.add("radius", { curve: result.curves[0], value: this.fieldSource("sketch-radius"), mode: "driving" });
+      }
+      if (primitive.type === "ellipse") {
+        const p = primitive.parameters;
+        const angle = this.variant === 2 ? bearing(this.points[0], this.points[1]) : 0;
+        const widthIsMajor = Math.abs(Math.cos((p.angle ?? 0) * Math.PI / 180 - angle)) > 0.5;
+        for (const [id, index] of [["width", widthIsMajor ? 1 : 2], ["height", widthIsMajor ? 2 : 1]] as const) {
+          if (this.dirty.has(id)) {
+            await this.sketch!.dimensions.add("length", { line: result.curves[index], mode: "driving", value: this.fieldSource(id) });
+          }
         }
       }
-    }
-    if (primitive.type === "arc" && this.variant === 0 && this.dirty.has("sketch-angle")) {
-      await this.sketch!.dimensions.add("angle", { curve: result.curves[0], mode: "driving", value: this.fieldSource("sketch-angle") });
-    }
-    if (primitive.type === "line" && this.dirty.has("width")) {
-      await this.sketch!.dimensions.add("length", { line: result.curves[0], mode: "driving", value: this.fieldSource("width") });
-    }
-    if (this.tool === "circle" && this.variant >= 3) {
-      for (const entity of this.geometry()) {
-        await this.sketch!.constraints.add("tangent", { curves: [entity.reference, result.curves[0]] });
+      if (primitive.type === "arc" && this.variant === 0 && this.dirty.has("sketch-angle")) {
+        await this.sketch!.dimensions.add("angle", { curve: result.curves[0], mode: "driving", value: this.fieldSource("sketch-angle") });
       }
-    }
-    const state = await this.sketch!.state();
-    for (const point of primitive.type === "text" ? [] : result.points) {
-      const position = pointOf(state, point.id);
-      const reference = [...this.snapRefs].find(([key]) => distance(key.split(",").map(Number) as Point, position) < 1e-7)?.[1];
-      if (reference) {
-        if (primitive.type === "spline" && !primitive.parameters.closed && [result.points[0].id, result.points.at(-1)!.id].includes(point.id) && this.splineEndpoint(reference.id)) {
-          await this.sketch!.splines.join({ from: point, to: reference });
-        } else if (reference.id !== point.id) await this.sketch!.constraints.add("coincident", { points: [reference, point] });
+      if (primitive.type === "line" && this.dirty.has("width")) {
+        await this.sketch!.dimensions.add("length", { line: result.curves[0], mode: "driving", value: this.fieldSource("width") });
       }
-    }
-    if (primitive.type === "circle" && [1, 2].includes(this.variant) || primitive.type === "arc" && this.variant === 1) {
-      for (const point of this.points.slice(0, this.dirty.has("sketch-radius") ? 2 : 3)) {
-        const reference = this.snapRefs.get(point.join(","));
-        if (!reference) continue;
-        await this.sketch!.constraints.add("pointOnCurve", { points: [reference], curves: [result.curves[0]] });
+      if (this.tool === "circle" && this.variant >= 3) {
+        for (const entity of this.geometry()) {
+          await this.sketch!.constraints.add("tangent", { curves: [entity.reference, result.curves[0]] });
+        }
       }
+      const state = await this.sketch!.state();
+      for (const point of primitive.type === "text" ? [] : result.points) {
+        const position = pointOf(state, point.id);
+        const reference = [...this.snapRefs].find(([key]) => distance(key.split(",").map(Number) as Point, position) < 1e-7)?.[1];
+        if (reference) {
+          if (primitive.type === "spline" && !primitive.parameters.closed && [result.points[0].id, result.points.at(-1)!.id].includes(point.id) && this.splineEndpoint(reference.id)) {
+            await this.sketch!.splines.join({ from: point, to: reference });
+          } else if (reference.id !== point.id) await this.sketch!.constraints.add("coincident", { points: [reference, point] });
+        }
+      }
+      if (primitive.type === "circle" && [1, 2].includes(this.variant) || primitive.type === "arc" && this.variant === 1) {
+        for (const point of this.points.slice(0, this.dirty.has("sketch-radius") ? 2 : 3)) {
+          const reference = this.snapRefs.get(point.join(","));
+          if (!reference) continue;
+          await this.sketch!.constraints.add("pointOnCurve", { points: [reference], curves: [result.curves[0]] });
+        }
+      }
+      await gesture.finish();
+    } catch (error) {
+      await gesture.cancel();
+      throw error;
     }
     this.points = [];
     this.cursor = undefined;
@@ -1738,6 +1774,15 @@ export class SketchTool {
       }
       this.moveGesture = undefined; this.moveCandidate = undefined; this.writeMove(true);
     }
+    if (this.dragEntity || this.dragGestureOpen) {
+      const sketch = this.sketch;
+      this.queue = this.queue.then(async () => {
+        if (!this.dragGestureOpen || !sketch) return;
+        this.dragGestureOpen = false;
+        await sketch.gesture.cancel();
+      }).catch(error => this.showError(errorText(error)));
+    }
+    this.dragGestureEnding = undefined;
     this.annotationDrag = undefined;
     this.dimensionPosition = undefined;
     this.viewport.pickVertices = false;
@@ -2086,9 +2131,14 @@ export class SketchTool {
       this.dragText = undefined;
       this.dragLine = undefined;
       this.dragSpline = undefined;
+      this.dragGestureEnding = true;
       if (join) {
         const to = join;
         void this.run(async () => {
+          if (!this.dragGestureOpen) {
+            await this.sketch!.gesture.begin();
+            this.dragGestureOpen = true;
+          }
           await this.sketch!.splines.join({ from: ref, to });
           if (this.selected.delete(ref.id)) this.selected.add(to.id);
         });
@@ -2102,7 +2152,7 @@ export class SketchTool {
     const clearDrag = () => {
       if (this.annotationDrag) this.finishAnnotation(true);
       // A normal release has already cleared dragEntity and must retain its queued target.
-      if (this.dragEntity) this.dragQueued = undefined;
+      if (this.dragEntity) { this.dragQueued = undefined; this.dragGestureEnding = false; }
       this.dragEntity = undefined;
       this.dragText = undefined;
       this.dragLine = undefined;
@@ -2127,7 +2177,7 @@ export class SketchTool {
   async finish() {
     if (this.editingText !== undefined) throw new Error("Finish or cancel the text edit before finishing the sketch.");
     if (this.points.length) throw new Error("Complete or cancel the current geometry before finishing the sketch.");
-    if (this.dragEntity || this.annotationDrag || this.dragQueued) throw new Error("Finish the current drag before finishing the sketch.");
+    if (this.dragEntity || this.annotationDrag || this.dragQueued || this.dragGestureOpen || this.dragGestureEnding !== undefined) throw new Error("Finish the current drag before finishing the sketch.");
     this.version++;
     this.interaction++;
     this.previewQueued = false;
@@ -2151,6 +2201,10 @@ export class SketchTool {
     this.previewQueued = false;
     await this.queue;
     if (this.sketch) {
+      if (this.dragGestureOpen) {
+        await this.sketch.gesture.cancel();
+        this.dragGestureOpen = false;
+      }
       await this.sketch.cancel();
     }
   }

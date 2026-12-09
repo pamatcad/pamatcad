@@ -5,6 +5,8 @@ mod pattern;
 pub use pattern::*;
 mod fillet;
 pub use fillet::*;
+mod chamfer;
+pub use chamfer::*;
 mod sweep;
 pub use sweep::*;
 mod revolve;
@@ -582,6 +584,7 @@ pub enum Operation {
         #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
     Fillet { inputs: FilletInputs, parameters: Box<FilletParameters> },
+    Chamfer { inputs: ChamferInputs, parameters: Box<ChamferParameters> },
     Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
         inputs: RevolveInputs,
@@ -641,6 +644,7 @@ pub type ExtrudeResult = FeatureResult;
 pub type SweepResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 pub type FilletResult = FeatureResult;
+pub type ChamferResult = FeatureResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -651,13 +655,14 @@ pub enum TimelineEntry {
     Sweep { id: String },
     Revolve { id: String },
     Fillet { id: String },
+    Chamfer { id: String },
     Branch { id: String },
     Construction { id: String, kind: ConstructionKind },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -666,6 +671,7 @@ impl Feature {
         match self.operation {
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
+            Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Sweep { .. } => TimelineEntry::Sweep { id: self.id.clone() },
             Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
@@ -772,6 +778,15 @@ pub struct SketchProxyQuery {
 #[serde(deny_unknown_fields)]
 pub struct SketchQuery {
     pub sketch: SketchRef,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionHistoryStatus {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    pub active_sketch: Option<SketchData>,
+    pub document_changed: bool,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -979,6 +994,12 @@ api! {
     SceneOpen(OpenScene) -> OpenedArchive = "scene.open",
     SceneCreate(CreateScene) -> SceneData = "scene.create",
     SceneClose(SceneQuery) -> () = "scene.close",
+    SceneHistoryStatus(SceneQuery) -> ActionHistoryStatus = "scene.history.status",
+    SceneUndo(SceneQuery) -> ActionHistoryStatus = "scene.history.undo",
+    SceneRedo(SceneQuery) -> ActionHistoryStatus = "scene.history.redo",
+    SketchGestureBegin(SketchQuery) -> () = "sketch.gesture.begin",
+    SketchGestureFinish(SketchQuery) -> () = "sketch.gesture.finish",
+    SketchGestureCancel(SketchQuery) -> () = "sketch.gesture.cancel",
     ParametersList(SceneQuery) -> ParameterTable = "scene.parameters.list",
     ParametersChange(ParameterChanges) -> ParameterTable = "scene.parameters.change",
     SceneEvaluateFormula(EvaluateFormula) -> EvaluatedFormula<FormulaUnit> = "scene.evaluateFormula",
@@ -1030,6 +1051,7 @@ api! {
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
+    SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
     SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
     SweepFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.sweep.faces.only",
@@ -1090,6 +1112,7 @@ pub fn typescript() -> String {
         Formula::<FormulaUnit>::decl(),
         EvaluateFormula::decl(),
         SceneData::decl(),
+        ActionHistoryStatus::decl(),
         persistence::persistence_declarations().join("\nexport "),
         SketchData::decl(),
         RectangleData::decl(),
@@ -1101,6 +1124,7 @@ pub fn typescript() -> String {
         Primitive::decl(),
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        [ChamferEdge::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),
@@ -1176,6 +1200,9 @@ pub fn typescript() -> String {
         "export type FilletFeature = Feature & { operation: Extract<Operation, { type: \"fillet\" }> };\n",
         "export type FilletPreview = FeaturePreview & { operation: FilletFeature[\"operation\"] };\n",
         "export type FilletResult = FilletFeature | FilletPreview;\n",
+        "export type ChamferFeature = Feature & { operation: Extract<Operation, { type: \"chamfer\" }> };\n",
+        "export type ChamferPreview = FeaturePreview & { operation: ChamferFeature[\"operation\"] };\n",
+        "export type ChamferResult = ChamferFeature | ChamferPreview;\n",
         "export type SweepFeature = Feature & { operation: Extract<Operation, { type: \"sweep\" }> };\n",
         "export type SweepPreview = FeaturePreview & { operation: SweepFeature[\"operation\"] };\n",
         "export type SweepResult = SweepFeature | SweepPreview;\n",

@@ -1,4 +1,6 @@
 import type { TimelineEntry, TimelineStatus, BranchInfo, TimelineAction, TimelineImpact, FeatureMetadata } from "@pamatcad/sdk";
+import undoIcon from "./icons/undo.svg?raw";
+import redoIcon from "./icons/redo.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import branchIcon from "./icons/branch.svg?raw";
@@ -6,6 +8,7 @@ import patternIcon from "./icons/sketch-grid-pattern.svg?raw";
 import circularPatternIcon from "./icons/sketch-circular-pattern.svg?raw";
 import linePatternIcon from "./icons/sketch-along-line-pattern.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
+import chamferIcon from "./icons/chamfer.svg?raw";
 import sweepIcon from "./icons/sweep.svg?raw";
 import revolveIcon from "./icons/revolve.svg?raw";
 import constructionAxisIcon from "./icons/construction-axis.svg?raw";
@@ -13,9 +16,11 @@ import constructionPointIcon from "./icons/construction-point.svg?raw";
 import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
-export const featureIcons = { pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, sweep: sweepIcon, fillet: filletIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
+    undo(): void;
+    redo(): void;
     seek(after: number): void | Promise<void>;
     select(id: string): void;
     edit(id: string): void;
@@ -40,9 +45,19 @@ export function initTimeline(actions: Actions) {
     const toolbar = document.createElement("div"); toolbar.className = "timeline-toolbar";
     const current = makeButton(""); current.className = "timeline-current-branch";
     const expand = makeButton("Show all"); expand.className = "timeline-expand";
+    const undo = makeButton("", "Undo"), redo = makeButton("", "Redo");
+    for (const [control, name, icon, action] of [
+        [undo, "Undo", undoIcon, actions.undo], [redo, "Redo", redoIcon, actions.redo],
+    ] as const) {
+        control.className = "timeline-history-button";
+        control.setAttribute("aria-label", name);
+        control.innerHTML = icon;
+        control.disabled = true;
+        control.onclick = action;
+    }
     const switchBranch = makeButton("Switch branch"); switchBranch.className = "timeline-switch";
     const all = makeButton("Recalculate all"); all.className = "timeline-recalculate";
-    toolbar.append(current, expand, switchBranch, all);
+    toolbar.append(current, expand, undo, redo, switchBranch, all);
     const row = document.createElement("div"); row.className = "timeline-main";
     const branchList = document.createElement("div"); branchList.className = "timeline-branches";
     branchList.setAttribute("aria-label", "All branches");
@@ -120,7 +135,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { pattern:0, sketch: 0, extrude: 0, revolve: 0, sweep: 0, fillet: 0, branch: 0, construction: 0 };
+            const counts = { pattern:0, sketch: 0, extrude: 0, revolve: 0, sweep: 0, fillet: 0, chamfer: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -611,7 +626,12 @@ export function initTimeline(actions: Actions) {
         event.preventDefault(); if (!locked()) seek(Math.max(0, Math.min(status?.head ?? 0, next)));
     };
     new ResizeObserver(() => paint()).observe(track);
-    return { showFailure, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[]) {
+    return { showFailure, setHistory(undoLabel?: string | null, redoLabel?: string | null) {
+        undo.disabled = !undoLabel;
+        redo.disabled = !redoLabel;
+        undo.dataset.tooltip = undoLabel ? `Undo ${undoLabel}` : "Undo";
+        redo.dataset.tooltip = redoLabel ? `Redo ${redoLabel}` : "Redo";
+    }, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[]) {
         patternPicks=picks;patternSelection=picked;
         closeMenu();
         const focus = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset : undefined;

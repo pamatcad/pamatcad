@@ -1,0 +1,628 @@
+use super::{
+    branches::DocumentTimeline,
+    modeling::ModelingCommand,
+    timeline::{SketchEdit, TimelineHistory},
+    *,
+};
+use std::{collections::VecDeque, rc::Rc};
+
+const LIMIT: usize = 100;
+const FINISH_SKETCH: &str = "Finish sketch";
+
+pub(super) struct Version {
+    scene: Scene,
+    document: DocumentTimeline,
+    history: Option<TimelineHistory>,
+    view: Option<Scene>,
+    edit: Option<SketchEdit>,
+}
+
+impl Version {
+    pub(super) fn histories(&self) -> impl Iterator<Item = &TimelineHistory> {
+        self.history.iter().chain(
+            self.document
+                .branches
+                .values()
+                .map(|branch| &branch.history),
+        )
+    }
+
+    fn draft(&self) -> Option<&Sketch> {
+        self.view
+            .as_ref()
+            .unwrap_or(&self.scene)
+            .sketches
+            .values()
+            .find(|sketch| !sketch.data.completed)
+    }
+}
+
+struct Entry {
+    label: &'static str,
+    before: Rc<Version>,
+    after: Rc<Version>,
+    document_changed: bool,
+}
+
+struct Gesture {
+    owner: u64,
+    sketch: String,
+    label: Option<&'static str>,
+    before: Rc<Version>,
+}
+
+#[derive(Default)]
+pub(super) struct ActionHistory {
+    undo: VecDeque<Entry>,
+    redo: Vec<Entry>,
+    // Draft edits have their own redo path until a changed draft is published.
+    sketch_future: Vec<Entry>,
+    gesture: Option<Gesture>,
+    sketch_versions: BTreeMap<String, (u64, u64)>,
+}
+
+struct Action<'a> {
+    scene: &'a str,
+    sketch: Option<&'a str>,
+    label: &'static str,
+    document_changed: bool,
+    restore_head: bool,
+}
+
+fn model_action<'a, C: ModelingCommand>(
+    input: &'a ModelingRequest<C>,
+    create: &'static str,
+    edit: &'static str,
+) -> Option<Action<'a>> {
+    if input.preview == Some(true) {
+        return None;
+    }
+    Some(Action {
+        scene: input.command.scene_id().ok()?,
+        sketch: None,
+        label: if input.edit_feature.is_some() {
+            edit
+        } else {
+            create
+        },
+        document_changed: true,
+        restore_head: input.edit_feature.is_some(),
+    })
+}
+
+fn sketch_action<'a>(
+    reference: &'a SketchRef,
+    label: &'static str,
+    document_changed: bool,
+) -> Action<'a> {
+    Action {
+        scene: &reference.scene_id,
+        sketch: Some(&reference.id),
+        label,
+        document_changed,
+        restore_head: false,
+    }
+}
+
+fn action(request: &Request) -> Option<Action<'_>> {
+    let (scene, label, document_changed) = match request {
+        Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
+        Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),
+        Request::SolidSweep(input) => return model_action(input, "Sweep", "Edit Sweep"),
+        Request::SolidFillet(input) => return model_action(input, "Fillet", "Edit Fillet"),
+        Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),
+        Request::SolidPattern(input) => return model_action(input, "Pattern", "Edit Pattern"),
+        Request::ConstructionCreate(input) => {
+            return model_action(
+                input,
+                "Create construction geometry",
+                "Edit construction geometry",
+            )
+        }
+        Request::SketchCreate(input) => (input.plane.scene_id(), "Create sketch", false),
+        Request::ConstructionResize(input) => {
+            (&*input.plane.scene_id, "Resize construction plane", true)
+        }
+        Request::ParametersChange(input) if !input.preview => {
+            (&*input.scene_id, "Change parameters", true)
+        }
+        Request::BranchCreate(input) => (&*input.scene_id, "Create branch", true),
+        Request::TimelineMutation(input) if input.apply => {
+            (&*input.scene_id, "Change timeline", true)
+        }
+        Request::FeatureMetadataUpdate(input) => {
+            (&*input.scene_id, "Change feature properties", true)
+        }
+        Request::PrimitiveAdd(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Draw sketch geometry", false))
+        }
+        Request::SketchTextUpdate(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Edit sketch text", false))
+        }
+        Request::SketchTextExplode(input) => {
+            return Some(sketch_action(&input.sketch, "Explode sketch text", false))
+        }
+        Request::SketchPatternAdd(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Add sketch pattern", false))
+        }
+        Request::SketchPatternUpdate(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Edit sketch pattern", false))
+        }
+        Request::SketchComplete(input) => {
+            return Some(sketch_action(&input.sketch, FINISH_SKETCH, true))
+        }
+        Request::SketchCancel(input) => {
+            return Some(sketch_action(&input.sketch, "Cancel sketch", false))
+        }
+        Request::SketchSettings(input) => {
+            return Some(sketch_action(
+                &input.sketch,
+                "Change sketch settings",
+                false,
+            ))
+        }
+        Request::SketchRecompute(input) => {
+            return Some(sketch_action(&input.sketch, "Recompute sketch", false))
+        }
+        Request::SketchConstraintAdd(input) => {
+            return Some(sketch_action(&input.sketch, "Add sketch constraint", false))
+        }
+        Request::SketchDimensionAdd(input) => {
+            return Some(sketch_action(&input.sketch, "Add sketch dimension", false))
+        }
+        Request::SketchDimensionUpdate(input) => {
+            return Some(sketch_action(
+                &input.sketch,
+                "Change sketch dimension",
+                false,
+            ))
+        }
+        Request::SketchRemove(input) => {
+            return Some(sketch_action(&input.sketch, "Remove sketch items", false))
+        }
+        Request::SketchModifyCurves(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Modify sketch curves", false))
+        }
+        Request::SketchTransform(input) if input.preview != Some(true) => {
+            return Some(sketch_action(
+                &input.sketch,
+                "Transform sketch geometry",
+                false,
+            ))
+        }
+        Request::SketchConstruction(input) => {
+            return Some(sketch_action(
+                &input.sketch,
+                "Change sketch line type",
+                false,
+            ))
+        }
+        Request::SketchProject(input) => {
+            return Some(sketch_action(&input.sketch, "Project geometry", false))
+        }
+        Request::SketchSplineJoin(input) => {
+            return Some(sketch_action(&input.sketch, "Join splines", false))
+        }
+        Request::SketchSplineHandleMode(input) => {
+            return Some(sketch_action(&input.sketch, "Change spline handle", false))
+        }
+        Request::SketchSupportUpdate(input) => {
+            return Some(sketch_action(&input.sketch, "Change sketch support", false))
+        }
+        Request::SketchDrag(input) => {
+            let reference = match input {
+                DragSketchGeometry::Point(input) => &input.sketch,
+                DragSketchGeometry::Spline { sketch, .. }
+                | DragSketchGeometry::Line { sketch, .. }
+                | DragSketchGeometry::Circle { sketch, .. }
+                | DragSketchGeometry::Curve { sketch, .. } => sketch,
+            };
+            return Some(sketch_action(reference, "Move sketch geometry", false));
+        }
+        _ => return None,
+    };
+    Some(Action {
+        scene,
+        sketch: None,
+        label,
+        document_changed,
+        restore_head: false,
+    })
+}
+
+fn equal_sketches(a: &Sketch, b: &Sketch) -> bool {
+    let comparable = |sketch: &Sketch| {
+        let mut state = sketch.state();
+        state.revision = 0;
+        serde_json::to_value(state).expect("serializable sketch state")
+    };
+    comparable(a) == comparable(b)
+}
+
+fn equal_drafts(before: &Version, after: &Version) -> bool {
+    match (before.draft(), after.draft()) {
+        (Some(a), Some(b)) => equal_sketches(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn matching_finish(entries: &[Entry], draft: &Sketch) -> bool {
+    entries.last().is_some_and(|entry| {
+        entry.label == FINISH_SKETCH
+            && entry
+                .before
+                .draft()
+                .is_some_and(|saved| equal_sketches(saved, draft))
+    })
+}
+
+impl Engine {
+    fn action_version(&self, id: &str) -> Option<Rc<Version>> {
+        let mut document = self.timelines.get(id)?.clone();
+        document.log.clear();
+        Some(Rc::new(Version {
+            scene: self.scenes.get(id)?.clone(),
+            document,
+            history: self.histories.get(id).cloned(),
+            view: self.timeline_views.get(id).cloned(),
+            edit: self.sketch_edits.get(id).cloned(),
+        }))
+    }
+
+    pub(super) fn action_versions(&self) -> impl Iterator<Item = &Version> {
+        self.action_histories
+            .values()
+            .flat_map(|history| {
+                history
+                    .undo
+                    .iter()
+                    .chain(&history.redo)
+                    .chain(&history.sketch_future)
+                    .flat_map(|entry| [entry.before.as_ref(), entry.after.as_ref()])
+                    .chain(
+                        history
+                            .gesture
+                            .iter()
+                            .map(|gesture| gesture.before.as_ref()),
+                    )
+            })
+            .chain(self.action_before.as_deref())
+    }
+
+    fn action_status(&self, id: &str, document_changed: bool) -> Result<ActionHistoryStatus> {
+        let scene = self.scene(id)?;
+        let history = self.action_histories.get(id);
+        Ok(ActionHistoryStatus {
+            undo: history.and_then(|h| h.undo.back()).map(|e| e.label.into()),
+            redo: history.and_then(|h| h.redo.last()).map(|e| e.label.into()),
+            active_sketch: scene
+                .sketches
+                .values()
+                .find(|s| !s.data.completed)
+                .map(|s| s.data.clone()),
+            document_changed,
+        })
+    }
+
+    fn record_action(
+        &mut self,
+        id: &str,
+        before: Rc<Version>,
+        label: &'static str,
+        document_changed: bool,
+    ) {
+        let after = self.action_version(id).expect("existing document");
+        if !document_changed && equal_drafts(&before, &after) {
+            return;
+        }
+        let history = self.action_histories.entry(id.into()).or_default();
+        for draft in [before.draft(), after.draft()].into_iter().flatten() {
+            let (id, revision) = history
+                .sketch_versions
+                .entry(draft.data.id.clone())
+                .or_default();
+            *id = (*id).max(draft.next_id);
+            *revision = (*revision).max(draft.revision);
+        }
+        let editing_same_draft = !document_changed
+            && before
+                .draft()
+                .zip(after.draft())
+                .is_some_and(|(a, b)| a.data.id == b.data.id);
+        if !editing_same_draft {
+            history.sketch_future.clear();
+        } else if history.sketch_future.is_empty()
+            && matching_finish(&history.redo, before.draft().unwrap())
+        {
+            history.sketch_future = std::mem::take(&mut history.redo);
+        }
+        history.redo.clear();
+        history.undo.push_back(Entry {
+            label,
+            before,
+            after,
+            document_changed,
+        });
+        if history.undo.len() + history.sketch_future.len() > LIMIT {
+            history.undo.pop_front();
+        }
+        self.trim_cache();
+    }
+
+    fn restore_action_version(&mut self, id: &str, version: &Version) {
+        let mut document = version.document.clone();
+        let current = &self.timelines[id];
+        document.revision = current.revision + 1;
+        document.log = current.log.clone();
+        document.sequence = current.sequence;
+        self.timelines.insert(id.into(), document);
+        self.scenes.insert(id.into(), version.scene.clone());
+        self.histories.remove(id);
+        if let Some(history) = &version.history {
+            self.histories.insert(id.into(), history.clone());
+        }
+        self.timeline_views.remove(id);
+        if let Some(view) = &version.view {
+            self.timeline_views.insert(id.into(), view.clone());
+        }
+        self.sketch_edits.remove(id);
+        if let Some(edit) = &version.edit {
+            self.sketch_edits.insert(id.into(), edit.clone());
+        }
+        if let Some(draft) = (if version.view.is_some() {
+            self.timeline_views.get_mut(id)
+        } else {
+            self.scenes.get_mut(id)
+        })
+        .and_then(|scene| scene.sketches.values_mut().find(|s| !s.data.completed))
+        {
+            let (next_id, revision) = self
+                .action_histories
+                .get_mut(id)
+                .unwrap()
+                .sketch_versions
+                .entry(draft.data.id.clone())
+                .or_default();
+            draft.next_id = draft.next_id.max(*next_id);
+            *revision = draft.revision.max(*revision) + 1;
+            draft.revision = *revision;
+        }
+        self.invalidate_previews(id);
+    }
+
+    fn travel_actions(&mut self, id: &str, redo: bool) -> Result<ActionHistoryStatus> {
+        self.scene(id)?;
+        if self
+            .action_histories
+            .get(id)
+            .is_some_and(|h| h.gesture.is_some())
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "Finish or cancel the sketch gesture first",
+            ));
+        }
+        let history = self.action_histories.entry(id.into()).or_default();
+        let entry = if redo {
+            history.redo.pop()
+        } else {
+            history.undo.pop_back()
+        };
+        let Some(entry) = entry else {
+            return self.action_status(id, false);
+        };
+        self.restore_action_version(id, if redo { &entry.after } else { &entry.before });
+        let changed = entry.document_changed;
+        let history = self.action_histories.get_mut(id).unwrap();
+        if changed
+            || self.scenes[id].sketches.values().all(|s| s.data.completed)
+                && !self.sketch_edits.contains_key(id)
+        {
+            history.sketch_future.clear();
+        }
+        if redo {
+            history.undo.push_back(entry);
+        } else {
+            history.redo.push(entry);
+        }
+        self.trim_cache();
+        self.action_status(id, changed)
+    }
+
+    fn finish_from_history(&mut self, reference: &SketchRef) -> Result<Option<SketchData>> {
+        let id = &reference.scene_id;
+        let Some(history) = self.action_histories.get(id) else {
+            return Ok(None);
+        };
+        if history.redo.is_empty() && history.sketch_future.is_empty() {
+            return Ok(None);
+        }
+        let draft = self.sketch(reference)?;
+        if draft.data.completed {
+            return Ok(None);
+        }
+        let use_future = matching_finish(&history.sketch_future, draft);
+        if !use_future && !matching_finish(&history.redo, draft) {
+            return Ok(None);
+        }
+        if use_future {
+            let history = self.action_histories.get_mut(id).unwrap();
+            history.redo = std::mem::take(&mut history.sketch_future);
+        }
+        self.travel_actions(id, true)?;
+        Ok(Some(self.sketch(reference)?.data.clone()))
+    }
+
+    fn begin_action_gesture(&mut self, session: u64, reference: &SketchRef) -> Result<()> {
+        self.require_sketch_writable(reference)?;
+        self.sketch(reference)?.ensure_editable()?;
+        let before = self
+            .action_version(&reference.scene_id)
+            .expect("existing document");
+        let history = self
+            .action_histories
+            .entry(reference.scene_id.clone())
+            .or_default();
+        if history.gesture.is_some() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "A sketch gesture is already active",
+            ));
+        }
+        history.gesture = Some(Gesture {
+            owner: session,
+            sketch: reference.id.clone(),
+            label: None,
+            before,
+        });
+        Ok(())
+    }
+
+    fn end_action_gesture(
+        &mut self,
+        session: u64,
+        reference: &SketchRef,
+        cancel: bool,
+    ) -> Result<()> {
+        let id = &reference.scene_id;
+        let history = self
+            .action_histories
+            .get_mut(id)
+            .ok_or_else(|| CoreError::new(ErrorCode::InvalidState, "No active sketch gesture"))?;
+        if !history
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.owner == session && g.sketch == reference.id)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "No active sketch gesture for this session",
+            ));
+        }
+        let gesture = history.gesture.take().unwrap();
+        if cancel {
+            self.restore_action_version(id, &gesture.before);
+        } else if let Some(label) = gesture.label {
+            self.record_action(id, gesture.before, label, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn cancel_session_gestures(&mut self, session: u64) {
+        let refs: Vec<_> = self
+            .action_histories
+            .iter()
+            .filter_map(|(id, h)| {
+                let gesture = h.gesture.as_ref().filter(|g| g.owner == session)?;
+                Some(SketchRef {
+                    scene_id: id.clone(),
+                    id: gesture.sketch.clone(),
+                })
+            })
+            .collect();
+        for reference in refs {
+            let _ = self.end_action_gesture(session, &reference, true);
+        }
+    }
+
+    pub(super) fn execute_with_history(
+        &mut self,
+        session: u64,
+        request: Request,
+    ) -> Result<Response> {
+        match request {
+            Request::SceneHistoryStatus(input) => {
+                return self
+                    .action_status(&input.scene_id, false)
+                    .map(Response::SceneHistoryStatus)
+            }
+            Request::SceneUndo(input) => {
+                return self
+                    .travel_actions(&input.scene_id, false)
+                    .map(Response::SceneUndo)
+            }
+            Request::SceneRedo(input) => {
+                return self
+                    .travel_actions(&input.scene_id, true)
+                    .map(Response::SceneRedo)
+            }
+            Request::SketchGestureBegin(input) => {
+                return self
+                    .begin_action_gesture(session, &input.sketch)
+                    .map(Response::SketchGestureBegin)
+            }
+            Request::SketchGestureFinish(input) => {
+                return self
+                    .end_action_gesture(session, &input.sketch, false)
+                    .map(Response::SketchGestureFinish)
+            }
+            Request::SketchGestureCancel(input) => {
+                return self
+                    .end_action_gesture(session, &input.sketch, true)
+                    .map(Response::SketchGestureCancel)
+            }
+            _ => {}
+        }
+        let Some(action) = action(&request) else {
+            return self.dispatch(session, request);
+        };
+        if let Some(gesture) = self
+            .action_histories
+            .get(action.scene)
+            .and_then(|h| h.gesture.as_ref())
+        {
+            if gesture.owner != session
+                || action.sketch != Some(&gesture.sketch)
+                || action.document_changed
+                || matches!(request, Request::SketchCancel(_))
+            {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidState,
+                    "Finish or cancel the sketch gesture first",
+                ));
+            }
+            let (id, label) = (action.scene.to_owned(), action.label);
+            let result = self.dispatch(session, request);
+            if result.is_ok() {
+                self.action_histories
+                    .get_mut(&id)
+                    .unwrap()
+                    .gesture
+                    .as_mut()
+                    .unwrap()
+                    .label
+                    .get_or_insert(label);
+            }
+            return result;
+        }
+        if let Request::SketchComplete(input) = &request {
+            if let Some(sketch) = self.finish_from_history(&input.sketch)? {
+                return Ok(Response::SketchComplete(sketch));
+            }
+        }
+        let (id, label, changed, restore_head) = (
+            action.scene.to_owned(),
+            action.label,
+            action.document_changed,
+            action.restore_head,
+        );
+        self.action_before = self.action_version(&id);
+        if restore_head {
+            if let Some(before) = &mut self.action_before {
+                Rc::get_mut(before).expect("newly captured version").view = None;
+            }
+        }
+        let result = self.dispatch(session, request);
+        let before = self.action_before.take();
+        if let (Ok(_), Some(before)) = (&result, before) {
+            let unchanged_feature = restore_head
+                && serde_json::to_value(&before.document.operations).ok()
+                    == serde_json::to_value(&self.timelines[&id].operations).ok();
+            if !unchanged_feature {
+                self.record_action(&id, before, label, changed);
+            }
+        }
+        result
+    }
+}

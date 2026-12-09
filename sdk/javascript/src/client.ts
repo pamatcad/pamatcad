@@ -6,6 +6,7 @@ import { Body } from "./solid.js";
 import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
+import type { ChamferEdge, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
 
 type SweepOptions = SweepParameters & { targets?: Body[] };
@@ -108,7 +109,12 @@ export class Core {
     function pattern(command: import("./generated/protocol.js").SolidPattern, execution?: { preview?: boolean; editFeature?: string }) {
       return transport.request("solid.pattern", { ...command, ...execution });
     }
-    this.solid = { extrude, revolve, fillet, sweep, pattern };
+    function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution?: {preview?: false; editFeature?: string}): Promise<ChamferFeature>;
+    function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution: {preview: true; editFeature?: string}): Promise<ChamferPreview>;
+    function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.chamfer", {edges, parameters, ...execution});
+    }
+    this.solid = { extrude, revolve, fillet, chamfer, sweep, pattern };
   }
 
   static async connect(url: string): Promise<Core> {
