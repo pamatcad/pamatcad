@@ -58,6 +58,13 @@ async function testDocumentEditor() {
     await wait(() => !find("document-home-panel").hidden, "Show document Home");
     find("document-home-panel").querySelector('[data-home="close"]').click();
 
+    find("menu-settings").click();
+    const settings = document.querySelector(".settings-dialog");
+    check(settings.open, "Settings should open from the File menu");
+    check(settings.querySelector("legend").textContent === "Default units", "Settings should show the default units section");
+    settings.querySelector(".settings-cancel").click();
+    check(!settings.open, "Settings should close on Cancel");
+
     find("menu-about").click();
     check(find("about").open, "About should open");
     check(find("about-versions").textContent.includes("PamatCAD") &&

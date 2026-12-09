@@ -9,7 +9,7 @@ npm ci
 npm test
 ```
 
-The first build downloads the pinned Rust toolchain and OCCT 8.0.1, builds OCCT, and generates SDK types from Rust. Later builds reuse Cargo/CMake caches; OCCT version changes trigger a fresh kernel build. No system OCCT installation or manual compiler flags are needed.
+The first build downloads the pinned Rust toolchain and OCCT 8.0.2, builds OCCT, and generates SDK types from Rust. Later builds reuse Cargo/CMake caches; OCCT version changes trigger a fresh kernel build. No system OCCT installation or manual compiler flags are needed.
 
 `VERSION` is the release version source. After editing it, run `npm run version:sync` and commit the updated manifests and lockfiles. Run `npm run version:check` locally or in CI to detect mismatches without changing files. The editor reads `VERSION` directly; desktop bundles inherit the synchronized Cargo version. Builds do not synchronize versions automatically.
 

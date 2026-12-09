@@ -8,7 +8,7 @@ Wrapper for formulas like "parameter1 + 2.5 * (1mm)"
 
 # Description
 
-A formula calculates a length or an angle. The field supplies the expected dimension. A numeric argument is a length in millimetres or an angle in degrees. A string accepts decimals, arithmetic (`+`, `-`, `*`, `/`), parentheses, and units (`mm`, `cm`, `m`, `in`, `deg`, `rad`). Addition and subtraction require matching dimensions. A dimensionless final result takes the scene unit for the field.
+A formula calculates a length or an angle. The field supplies the expected dimension. A numeric argument is a length in millimetres or an angle in degrees. A string accepts decimals, arithmetic (`+`, `-`, `*`, `/`), parentheses, and units (`mm`, `cm`, `m`, `in`, `ft`, `deg`, `rad`). Addition and subtraction require matching dimensions. A dimensionless final result takes the scene unit for the field.
 
 Scenes default to `{ length: "mm", angle: "deg" }`. To select other units, pass them to `core.scene.create(name, { length: "in", angle: "rad" })`. For example, `"2"` in a length field then means two inches, while `"2 cm"` has the same physical length in either scene.
 

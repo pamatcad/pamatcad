@@ -1,5 +1,5 @@
 import type {
-  AngleUnit, BodyProxy, ChamferEdge, ChamferParameters, FaceRef, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport,
+  AngleUnit, BodyProxy, ChamferEdge, ChamferEdgeScope, ChamferParameters, FaceRef, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport,
 } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
@@ -19,13 +19,13 @@ const dimensions = {
   throatWithPenetration: ["offset", "throat"],
 } as const;
 type Dimension = typeof dimensions[keyof typeof dimensions][number];
-
 export class ChamferTool {
   private edges: ChamferEdge[] = [];
   private selector: GeometrySelector;
   private fields: Record<Dimension, FormulaInput>;
   private mode: HTMLSelectElement;
-  private sides: HTMLElement;
+  private edgeScope: ChamferEdgeScope = "selectedEdges";
+  private flip: HTMLButtonElement;
   private error: HTMLElement;
   private active = true;
   private disposed = false;
@@ -38,7 +38,7 @@ export class ChamferTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.mode = panel.querySelector("#chamfer-mode")!;
-    this.sides = panel.querySelector("#chamfer-sides")!;
+    this.flip = panel.querySelector("#chamfer-flip-side")!;
     this.error = panel.querySelector("#chamfer-error")!;
     const field = (name: Dimension) => new FormulaInput(panel.querySelector("#chamfer-" + name)!,
       name === "angle" ? "angle" : "length", scene, () => this.change());
@@ -106,6 +106,7 @@ export class ChamferTool {
     if (feature.operation.type !== "chamfer") throw new Error("Expected a Chamfer feature");
     this.editFeature = feature.id;
     this.edges = feature.operation.inputs.edges.map(edge => ({...edge}));
+    this.edgeScope = feature.operation.inputs.edgeScope ?? "tangentChain";
     const parameters = feature.operation.parameters;
     this.mode.value = parameters.type;
     const values: Partial<Record<Dimension, Formula<LengthUnit | AngleUnit>>> = parameters;
@@ -117,39 +118,21 @@ export class ChamferTool {
     const visible = new Set<Dimension>(dimensions[this.type]);
     for (const [name, field] of Object.entries(this.fields)) field.input.parentElement!.hidden = !visible.has(name as Dimension);
     this.selector.update(this.edgeSelection, true, this.sketches, this.bodies);
-    this.sides.hidden = !this.needsSide || !this.edges.length;
-    this.sides.replaceChildren();
-    if (this.sides.hidden) return;
-    const note = document.createElement("small");
-    note.textContent = this.type === "twoDistances" ? "Distance 1 uses the highlighted face."
-      : this.type === "distanceAngle" ? "Distance and angle use the highlighted face."
-        : "Offset uses the highlighted face.";
-    this.sides.append(note);
-    this.edges.forEach(selected => {
-      const {edge} = selected;
+    this.flip.hidden = !this.needsSide || !this.edges.length;
+    if (this.flip.hidden) return;
+    const oppositeFaces = this.edges.map(selected => {
       const ref = this.referenceFace(selected);
-      const faces = this.supportFaces(selected);
-      const key = (face: FaceRef) => selectionKey({kind: "face", ref: face, revision: edge.revision});
-      const current = ref && faces.length === 2 ? faces.findIndex(face => key(face) === key(ref)) : -1;
-      const side = current >= 0 ? faces[1 - current] : undefined;
-      const row = document.createElement("div");
-      row.className = "extrude-row";
-      const label = document.createElement("span");
-      const body = [...this.bodies.keys()].indexOf(edge.bodyId);
-      label.textContent = this.edges.length > 1 && body >= 0 ? `Body ${body + 1} · Edge ${edge.edgeId}` : `Edge ${edge.edgeId}`;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Flip side";
-      button.setAttribute("aria-label", `Flip side for ${label.textContent}`);
-      button.disabled = !side;
-      button.onclick = () => {
-        if (!side) return;
-        selected.referenceFace = side;
-        this.change();
-      };
-      row.append(label, button);
-      this.sides.append(row);
+      if (!ref || !("faceKey" in ref)) return;
+      const [first, second] = this.supportFaces(selected);
+      if (first?.faceKey === ref.faceKey) return second;
+      if (second?.faceKey === ref.faceKey) return first;
     });
+    this.flip.disabled = oppositeFaces.some(face => !face);
+    this.flip.onclick = () => {
+      if (this.flip.disabled) return;
+      this.edges.forEach((selected, i) => { selected.referenceFace = oppositeFaces[i]; });
+      this.change();
+    };
   }
 
   private change() {
@@ -190,6 +173,7 @@ export class ChamferTool {
       if (!current()) return;
       const request: Request = {
         edges: this.edges.map(edge => ({...edge})), parameters,
+        edgeScope: this.edgeScope,
         ...(this.editFeature ? {editFeature: this.editFeature} : {}),
       };
       const result = await this.transport.request("solid.chamfer", {...request, preview: true});

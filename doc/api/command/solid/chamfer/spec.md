@@ -4,15 +4,15 @@ Chamfer
 
 # Short Description
 
-Bevel solid edges with an editable setback, angle or throat.
+Bevel selected solid edges by distance, angle, or throat.
 
 # Description
 
-Open Solid → Edit → Chamfer, select the seed edges, and choose a sizing mode. Asymmetric modes highlight the reference face for each seed. Use **Flip side** to switch to the other face while keeping the dimensions. Preview shows the bevel across the tangent contours. Apply updates the selected bodies. Timeline Edit restores the selections, sides, and formulas.
+Open Solid → Edit → Chamfer, select the edges, and choose a sizing mode. Asymmetric modes highlight the reference faces. **Flip side** reverses the reference face for every selected edge while keeping the dimensions. Timeline Edit restores the selections, edge scope, sides, and formulas.
 
 # Scope
 
-Chamfers on sharp edges of solid bodies. OCCT propagates each seed along its tangent contour. Each contour has one sizing definition.
+Chamfers on sharp edges of solid bodies. Selected-edge chamfers stop where selected and unselected edges meet. Tangent-chain chamfers size the full contour from its seed.
 
 # Intent
 
@@ -20,7 +20,7 @@ Create a planar or curved bevel with a constant sizing definition and persistent
 
 # Inputs
 
-Select one or more sharp body edges in the same scene. Each edge must be shared by two faces. Asymmetric modes use one seed per tangent contour. The core defaults to the adjacent face with the lexicographically smallest persistent face key. API callers can provide an adjacent `referenceFace` explicitly. Save both supporting faces and the chosen reference face for replay. Deduplicate identical picks and reject conflicting picks or stale and ambiguous references.
+Select one or more sharp body edges in the same scene. Each edge must be shared by two faces. An asymmetric tangent-chain chamfer accepts one seed per contour. The core defaults to the adjacent face with the lexicographically smallest persistent face key. API callers can provide an adjacent `referenceFace` explicitly. Save both supporting faces and the chosen reference face for replay. Deduplicate identical picks and reject conflicting picks or stale and ambiguous references. The API and saved features use tangent-chain behavior when `edgeScope` is absent.
 
 # Parameters
 
@@ -51,8 +51,15 @@ Report invalid formulas, distances, selections and incompatible chamfer geometry
 - Chamfer a vertical edge of a 10 × 10 × 10 mm box using each sizing mode. Check face count, the cross-section or removed volume, stable body identity, and a valid Preview and Apply. For the penetration mode, check the plane and offsets of the right-angle section.
 - Reverse the reference face on an asymmetric box chamfer. Check that the bevel orientation reverses while material removal follows the corresponding setbacks. Reject a face that does not bound the seed.
 - Chamfer a tangent contour from one seed and check that the bevel continues across the adjoining tangent segment.
+- Chamfer one and then two adjacent edges of a slot rim in selected-edge mode. Check that the unselected edges survive, compare the removed material with the full contour, and replay the selected scope after reopening. Verify that asymmetric modes accept adjacent selected edges.
+- Chamfer a straight edge that joins a fillet with constant throat. Check the sharp stop and the equivalent equal setback on the right-angle faces.
+- Fillet one edge of a 10 mm cube at radius 2 mm. Chamfer the adjoining straight edge with distances 2.5/1 mm, distance 3 mm at 45°, and throat 2 mm with penetration offset 1 mm. Verify section dimensions, the exact endpoint, preserved unselected arc, and Preview, Apply and cache-free replay. Reject a throat equal to its offset. With the straight edge and arc both selected, verify the straight and curved bevel meet at the tangent junction without a stop face when their setbacks match and the radial setback is less than the fillet radius.
+- Apply a 1.5 mm constant throat to the straight edge between two 1 mm-radius fillet arcs. Check that the bevel stops at both ends, keeps both arcs, removes the expected triangular prism, and replays from a cache-free archive.
+- Apply a 2 mm constant throat to the straight side and top edges on either side of an unselected fillet arc. Check that the arc survives, the two cuts remove the expected volume including their overlap, and replay preserves the result.
+- Apply a 2 mm constant throat to only a quarter-circle edge at the end of a 1 mm convex fillet. Check the cone apex, retained neighboring edges, removed volume and cache-free replay.
+- Chamfer the end contour of a box with three connected 1 mm fillets using an equal 1 mm setback. Check both cone apices in Preview, the removed volume and cone faces after Apply, and repeatability after cache-free reopen and replay.
 - Exercise formula updates, edit rollback, generated and surviving face references, cached and cache-free reopen, forced replay, and public command replay. Check that a later independent feature evaluates after a failed chamfer.
-- In the editor, select an edge, preview the automatic side, and flip it. Check the highlighted face, unchanged formulas, and restored side in timeline Edit. Edit and apply a constant-throat chamfer in the native editor.
+- In the editor, select two edges in an asymmetric mode. Check that one Flip side button reverses both highlighted faces, keeps the formulas, and restores the saved side in timeline Edit. Edit and apply a constant-throat chamfer in the native editor.
 
 # History
 

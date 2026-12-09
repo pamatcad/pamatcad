@@ -30,7 +30,7 @@ export function initParameters(options: {
   let drafts: ParameterDraft[] = [], removed: string[] = [], generation = 0, editing = false, valid = false, pending = false, dirty = false;
   let usageSignature = "";
   let previewParameters: ParameterTable["parameters"] = [];
-  const units: FormulaUnit[] = ["mm","cm","m","in","deg","rad","scalar"];
+  const units: FormulaUnit[] = ["mm","cm","m","in","ft","deg","rad","scalar"];
   const source = (formula: ParameterDraft["formula"]) => typeof formula === "object" ? formula.expression : String(formula);
   const showError = (message: string) => { error.textContent = message; error.hidden = !message; };
   const value = (p: {computed: {value:number;unit:FormulaUnit}}) => `${Number(p.computed.value.toPrecision(12))}${p.computed.unit === "scalar" ? "" : " " + p.computed.unit}`;

@@ -30,6 +30,16 @@ function meshVolume({positions, triangles}: BodyProxy) {
   return Math.abs(total / 6);
 }
 
+function retainsEdge(before: BodyProxy, after: BodyProxy, source: BodyProxy["edges"][number]) {
+  const points = before.edgePoints.slice(source.firstPoint * 3, (source.firstPoint + source.pointCount) * 3);
+  return after.edges.some(edge => edge.pointCount === source.pointCount && [false, true].some(reverse =>
+    points.every((value, i) => {
+      const point = Math.floor(i / 3);
+      const sample = reverse ? edge.pointCount - 1 - point : point;
+      return Math.abs(value - after.edgePoints[(edge.firstPoint + sample) * 3 + i % 3]!) < 1e-5;
+    })));
+}
+
 const modes: [ChamferParameters, number, number][] = [
   [{type: "equalDistance", distance: 2}, 2, 2],
   [{type: "twoDistances", distance1: 1, distance2: 3}, 1, 3],
@@ -136,6 +146,303 @@ test("chamfer propagates across a slot rim from one seed", async t => {
   assert.equal((await scene.features.faces(one.id)).length, 4);
 });
 
+test("selected-edge chamfer stops on a tangent rim and preserves its scope through replay", async t => {
+  const {core} = await startCore(t, "Chamfer selected slot edges");
+  const {scene, ref, body} = await slotPlate(core);
+  const proxy = await scene.getProxyFor(ref);
+  const rim = [15, 18, 21, 23].map(id => proxy.edges.find(item => item.edge.edgeId === id)!);
+  const [first, second, ...unselected] = rim.map(({edge}) => ({edge}));
+  const parameters = {type: "equalDistance", distance: 0.5} as const;
+  const initial = await volume(body);
+  const preview = async (edges: typeof rim[number]["edge"][], edgeScope: "selectedEdges" | "tangentChain") => {
+    const result = await core.solid.chamfer(edges.map(edge => ({edge})), parameters, {preview: true, edgeScope});
+    return scene.getProxyFor(ref, {preview: true, revision: result.revision});
+  };
+  const one = await preview([first!.edge], "selectedEdges");
+  const two = await preview([first!.edge, second!.edge], "selectedEdges");
+  const all = await preview(rim.map(({edge}) => edge), "selectedEdges");
+  const chain = await preview([first!.edge], "tangentChain");
+  assert.ok(meshVolume(one) > meshVolume(two) && meshVolume(two) > meshVolume(chain));
+  near(meshVolume(all), meshVolume(chain), 1e-5);
+  near(await volume(body), initial);
+  for (const {edge} of unselected) {
+    const source = rim.find(item => item.edge.edgeId === edge.edgeId)!;
+    assert.ok(retainsEdge(proxy, two, source));
+  }
+  const asymmetric = {type: "twoDistances", distance1: 0.35, distance2: 0.5} as const;
+  await core.solid.chamfer([first!, second!], asymmetric, {preview: true, edgeScope: "selectedEdges"});
+  const feature = await core.solid.chamfer([first!, second!], parameters, {edgeScope: "selectedEdges"});
+  assert.ok(feature.operation.type === "chamfer");
+  assert.equal(feature.operation.inputs.edgeScope, "selectedEdges");
+  const expected = await volume(body);
+  const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+  delete files["scene.json"];
+  const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  try {
+    assert.ok((await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null})).success);
+    near(await volume(await reopened.bodies.get(body.id)), expected, 1e-5);
+    const stored = await reopened.features.get(feature.id);
+    assert.ok(stored.operation.type === "chamfer");
+    assert.equal(stored.operation.inputs.edgeScope, "selectedEdges");
+  } finally { await reopened.close(); }
+});
+
+async function filletedEnd(core: Core, scene: Scene,
+  from: [number, number] = [0, 0], to: [number, number] = [10, 10], height = 10) {
+  const {profile} = await rectangle(scene, from, to);
+  const [ref] = (await core.solid.extrude(profile, {length1: height})).newSolids;
+  assert.ok(ref);
+  const body = await scene.bodies.get(ref.id);
+  const beforeFillet = await scene.getProxyFor(ref);
+  const coordinate = (proxy: BodyProxy, edge: BodyProxy["edges"][number], axis: number) =>
+    Array.from({length: edge.pointCount}, (_, point) => proxy.edgePoints[(edge.firstPoint + point) * 3 + axis]!);
+  const on = (proxy: BodyProxy, edge: BodyProxy["edges"][number], axis: number, value: number) =>
+    coordinate(proxy, edge, axis).every(position => Math.abs(position - value) < 1e-6);
+  const filletEdges = beforeFillet.edges.filter(edge => on(beforeFillet, edge, 1, from[1]) &&
+    (on(beforeFillet, edge, 0, from[0]) || on(beforeFillet, edge, 2, 0) || on(beforeFillet, edge, 2, height)));
+  assert.equal(filletEdges.length, 3);
+  await core.solid.fillet(filletEdges.map(({edge}) => edge), {radius: 1});
+  const before = await scene.getProxyFor(ref);
+  const arcs = before.edges.filter(edge => edge.pointCount > 2 && on(before, edge, 0, to[0]));
+  const arc = arcs.find(edge => coordinate(before, edge, 2).every(z => z >= height - 1 - 1e-6));
+  assert.ok(arc);
+  const straight = before.edges.find(edge => on(before, edge, 0, to[0]) && on(before, edge, 2, height));
+  assert.ok(straight);
+  const between = before.edges.find(edge => on(before, edge, 0, to[0]) && on(before, edge, 1, from[1]));
+  assert.ok(between);
+  return {body, ref, before, arcs, arc, straight, between};
+}
+
+// Match the reported box placement and dimensions that expose the split failure.
+const throatStopBox: [[number, number], [number, number], number] = [
+  [-1.7265624999999984, -8.9650390625000007], [9.1748046874999964, 3.9587890624999993], 8,
+];
+
+const asymmetricFilletStops = [
+  {parameters: {type: "twoDistances", distance1: 2.5, distance2: 1}, axial: 2.5, radial: 1, selectArc: false},
+  {parameters: {type: "twoDistances", distance1: 2.5, distance2: 1}, axial: 2.5, radial: 1, selectArc: true},
+  {parameters: {type: "distanceAngle", distance: 3, angle: 45}, axial: 3, radial: 3, selectArc: false},
+  {parameters: {type: "throatWithPenetration", throat: 2, offset: 1}, axial: Math.sqrt(3), radial: 3, selectArc: false},
+] as const;
+for (const {parameters, axial, radial, selectArc} of asymmetricFilletStops) {
+  test(`${parameters.type} on a 2 mm fillet with the ${selectArc ? "line and arc" : "straight edge"} selected`, async t => {
+    const {core, scene} = await startCore(t, "Asymmetric chamfer at a cube fillet");
+    const {body, ref} = await block(core, scene, 0, 10);
+    const liesOn = (proxy: BodyProxy, edge: BodyProxy["edges"][number], axis: number, value: number) =>
+      Array.from({length: edge.pointCount}, (_, point) => proxy.edgePoints[(edge.firstPoint + point) * 3 + axis]!)
+        .every(coordinate => Math.abs(coordinate - value) < 1e-6);
+    const cube = await scene.getProxyFor(ref);
+    const seed = cube.edges.find(edge => liesOn(cube, edge, 1, 0) && liesOn(cube, edge, 2, 10))!;
+    await core.solid.fillet([seed.edge], {radius: 2});
+    const before = await scene.getProxyFor(ref);
+    const onEnd = (edge: BodyProxy["edges"][number]) => liesOn(before, edge, 0, 10);
+    const line = before.edges.find(edge => onEnd(edge) && liesOn(before, edge, 2, 10))!;
+    const arc = before.edges.find(edge => onEnd(edge) && edge.pointCount > 2)!;
+    const vertical = before.edges.find(edge => onEnd(edge) && liesOn(before, edge, 1, 0))!;
+    const picked = selectArc ? [line, arc] : [line];
+    const supports = (edge: typeof line.edge) => before.faces.filter(face => face.edgeIds.includes(edge.edgeId));
+    const end = supports(line.edge).find(face => supports(arc.edge).includes(face))!;
+    const edges = picked.map(({edge}) => ({
+      edge, referenceFace: supports(edge).find(face => face !== end)!.face,
+    }));
+    const scope = {edgeScope: "selectedEdges"} as const;
+    const original = await volume(body);
+    if (parameters.type === "throatWithPenetration") {
+      await assert.rejects(core.solid.chamfer(edges, {...parameters, throat: 1}, {...scope, preview: true}), /throat must exceed/);
+    }
+    const preview = await core.solid.chamfer(edges, parameters, {...scope, preview: true});
+    const draft = await scene.getProxyFor(ref, {preview: true, revision: preview.revision});
+    near(await volume(body), original);
+    assert.ok(retainsEdge(before, draft, vertical));
+    if (!selectArc) assert.ok(retainsEdge(before, draft, arc));
+    const planeSetback = (x: number, y: number, z: number) =>
+      draft.vertices.some(({position}) => Math.hypot(position[0] - x, position[1] - y, position[2] - z) < 1e-6);
+    assert.ok(planeSetback(10 - axial, 2, 10));
+    assert.ok(planeSetback(10, 2, 10 - radial));
+
+    const feature = await core.solid.chamfer(edges, parameters, scope);
+    const generated = await Promise.all((await scene.features.faces(feature.id)).map(face => body.faces.properties(face)));
+    const bevel = generated.find(face => face.surface === "plane" && Math.abs(face.centroid[1] - 6) < 1e-6)!;
+    near(bevel.centroid[0], 10 - axial / 2);
+    near(bevel.centroid[2], 10 - radial / 2);
+    near(bevel.areaMm2, 8 * Math.hypot(axial, radial));
+    const stop = generated.find(face => face.surface === "plane" && Math.abs(face.centroid[1] - 2) < 1e-6);
+    let removed = 8 * axial * radial / 2;
+    if (selectArc) {
+      assert.equal(stop, undefined, "Compatible bevels have no cap between the straight edge and arc");
+      assert.equal(generated.filter(face => face.surface === "cone").length, 1);
+      const retainedRadius = 2 - radial;
+      removed += Math.PI / 4 * axial * (4 - (4 + 2 * retainedRadius + retainedRadius ** 2) / 3);
+    } else {
+      assert.ok(stop, "The stop face lies at the original tangent point");
+      near(stop.areaMm2, axial * radial / 2);
+    }
+    near(await volume(body), original - removed, 1e-6);
+    near(meshVolume(await scene.getProxyFor(ref)), meshVolume(draft), 1e-6);
+    const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+    delete files["scene.json"];
+    const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+    try {
+      const replay = await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null});
+      assert.ok(replay.success);
+      near(await volume(await reopened.bodies.get(body.id)), original - removed, 1e-6);
+    } finally { await reopened.close(); }
+  });
+}
+
+test("constant throat stops a 1.5 mm bevel on the straight edge between two fillet arcs", async t => {
+  const {core, scene} = await startCore(t, "Constant throat between two fillets");
+  const {body, ref, before, arcs, between} = await filletedEnd(core, scene, ...throatStopBox);
+  assert.equal(arcs.length, 2);
+  const original = await volume(body);
+  const edgeScope = "selectedEdges" as const;
+  for (const throat of [1, 1.5, 2]) {
+    const preview = await core.solid.chamfer([{edge: between.edge}], {type: "constantThroat", throat}, {edgeScope, preview: true});
+    const proxy = await scene.getProxyFor(ref, {preview: true, revision: preview.revision});
+    assert.ok(arcs.every(arc => retainsEdge(before, proxy, arc)));
+  }
+  near(await volume(body), original);
+
+  const throat = 1.5;
+  const span = 6;
+  const feature = await core.solid.chamfer([{edge: between.edge}], {type: "constantThroat", throat}, {edgeScope});
+  assert.deepEqual(feature.affectedSolids, [ref]);
+  // The equal right-angle setbacks are throat * sqrt(2), giving cross-section area throat².
+  const expected = original - throat ** 2 * span;
+  near(await volume(body), expected, 1e-6);
+  const faces = await Promise.all((await scene.features.faces(feature.id)).map(face => body.faces.properties(face)));
+  assert.ok(faces.some(face => face.surface === "plane" && Math.abs(face.areaMm2 - 2 * throat * span) < 1e-6));
+  const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+  delete files["scene.json"];
+  const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  try {
+    const restored = await reopened.bodies.get(body.id);
+    near(await volume(restored), expected, 1e-6);
+    assert.ok((await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null})).success);
+    near(await volume(restored), expected, 1e-6);
+    const replayed = await reopened.getProxyFor({...ref, sceneId: reopened.id});
+    assert.ok(arcs.every(arc => retainsEdge(before, replayed, arc)));
+  } finally { await reopened.close(); }
+});
+
+test("a 2 mm constant throat stops two selected straight edges at their unselected fillet arc", async t => {
+  const {core, scene} = await startCore(t, "Constant throat stops around an unselected fillet");
+  const {body, ref, before, arcs, between, straight} = await filletedEnd(core, scene, ...throatStopBox);
+  const edges = [between, straight].map(({edge}) => ({edge}));
+  const options = {type: "constantThroat", throat: 2} as const;
+  const edgeScope = "selectedEdges" as const;
+  const original = await volume(body);
+  const preview = await core.solid.chamfer(edges, options, {edgeScope, preview: true});
+  const proxy = await scene.getProxyFor(ref, {preview: true, revision: preview.revision});
+  assert.equal(arcs.length, 2);
+  assert.ok(arcs.every(arc => retainsEdge(before, proxy, arc)));
+  near(await volume(body), original);
+
+  const feature = await core.solid.chamfer(edges, options, {edgeScope});
+  assert.deepEqual(feature.affectedSolids, [ref]);
+  // Both cuts are triangular prisms. Their overlap behind the preserved arc
+  // has square sections that shrink from (setback - radius) to zero.
+  const [from, to, height] = throatStopBox;
+  const setback = options.throat * Math.SQRT2;
+  const length = height - 2 + to[1] - from[1] - 1;
+  const expected = original - (options.throat ** 2 * length - (setback - 1) ** 3 / 3);
+  near(await volume(body), expected, 1e-6);
+  const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+  delete files["scene.json"];
+  const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  try {
+    assert.ok((await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null})).success);
+    near(await volume(await reopened.bodies.get(body.id)), expected, 1e-6);
+    const replayed = await reopened.getProxyFor({...ref, sceneId: reopened.id});
+    assert.ok(arcs.every(arc => retainsEdge(before, replayed, arc)));
+  } finally { await reopened.close(); }
+});
+
+test("constant throat can pass the fillet apex on just the selected arc", async t => {
+  const {core, scene} = await startCore(t, "Constant throat beyond the fillet radius");
+  const {body, ref, arc} = await filletedEnd(core, scene);
+  const original = await volume(body);
+  const parameters = {type: "constantThroat", throat: 2} as const;
+  const edgeScope = "selectedEdges" as const;
+  const preview = await core.solid.chamfer([{edge: arc.edge}], parameters, {edgeScope, preview: true});
+  const proxy = await scene.getProxyFor(ref, {preview: true, revision: preview.revision});
+  const setback = 2 * Math.SQRT2;
+  assert.ok(proxy.vertices.some(({position: [x, y, z]}) =>
+    Math.hypot(x - (11 - setback), y - 1, z - 9) < 1e-6));
+  // The straight edges on both sides of the arc keep their original endpoints.
+  for (const [a, b] of [[[10, 1, 10], [10, 10, 10]], [[10, 0, 1], [10, 0, 9]]]) {
+    const matches = (point: number[], start: number) =>
+      point.every((coordinate, axis) => Math.abs(proxy.edgePoints[start + axis]! - coordinate) < 1e-6);
+    assert.ok(proxy.edges.some(({firstPoint, pointCount}) => {
+      const start = firstPoint * 3, end = (firstPoint + pointCount - 1) * 3;
+      return (matches(a!, start) && matches(b!, end)) || (matches(b!, start) && matches(a!, end));
+    }));
+  }
+  near(await volume(body), original);
+
+  const feature = await core.solid.chamfer([{edge: arc.edge}], parameters, {edgeScope});
+  assert.deepEqual(feature.affectedSolids, [ref]);
+  // The removed material is a quarter-cylinder of length setback minus a
+  // quarter-cone of height and base radius 1 mm.
+  const expected = original - Math.PI / 4 * (setback - 1 / 3);
+  near(await volume(body), expected, 1e-5);
+  const faces = await Promise.all((await scene.features.faces(feature.id)).map(face => body.faces.properties(face)));
+  assert.equal(faces.filter(face => face.surface === "cone").length, 1);
+  const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+  delete files["scene.json"];
+  const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  try {
+    const restored = await reopened.bodies.get(body.id);
+    near(await volume(restored), expected, 1e-5);
+    const replay = await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null});
+    assert.ok(replay.success);
+    near(await volume(restored), expected, 1e-5);
+  } finally { await reopened.close(); }
+});
+
+test("equal-distance chamfer meets the end face at exact fillet apices", async t => {
+  const {core, scene} = await startCore(t, "Chamfer at the fillet radius");
+  const {body, ref, arc, straight} = await filletedEnd(core, scene);
+  const original = await volume(body);
+  const throat = 0.5 / Math.SQRT2;
+  const scope = {preview: true, edgeScope: "selectedEdges"} as const;
+  const volumes = [];
+  for (const parameters of [{type: "constantThroat", throat}, {type: "equalDistance", distance: 0.5}] as const) {
+    const selected = await core.solid.chamfer([{edge: straight.edge}], parameters, scope);
+    volumes.push(meshVolume(await scene.getProxyFor(ref, {preview: true, revision: selected.revision})));
+  }
+  near(volumes[0]!, volumes[1]!, 1e-5);
+  const options = {type: "equalDistance", distance: 1} as const;
+  const preview = await core.solid.chamfer([{edge: arc.edge}], options, {preview: true});
+  const previewBody = await scene.getProxyFor(ref, {preview: true, revision: preview.revision});
+  for (const height of [1, 9]) {
+    assert.ok(previewBody.vertices.some(({position: [x, y, z]}) =>
+      Math.hypot(x - 10, y - 1, z - height) < 1e-6), `Expected a cone apex at [10, 1, ${height}]`);
+  }
+  near(await volume(body), original);
+
+  const feature = await core.solid.chamfer([{edge: arc.edge}], options);
+  assert.deepEqual(feature.affectedSolids, [ref]);
+  // Integrate the removed section over the final 1 mm of the box. At depth u
+  // into the bevel from its start, the retained section is (10-u) by (10-2u)
+  // with two rounded corners of radius 1-u.
+  const expected = original - (13 + Math.PI / 3);
+  near(await volume(body), expected, 1e-5);
+  const faces = await Promise.all((await scene.features.faces(feature.id)).map(face => body.faces.properties(face)));
+  assert.equal(faces.filter(face => face.surface === "cone").length, 2);
+
+  const files = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
+  delete files["scene.json"];
+  const {scene: reopened} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  try {
+    const restored = await reopened.bodies.get(body.id);
+    near(await volume(restored), expected, 1e-5);
+    const replay = await reopened.timeline.replay({branch: (await reopened.timeline.status()).branch, after: null});
+    assert.ok(replay.success);
+    near(await volume(restored), expected, 1e-5);
+  } finally { await reopened.close(); }
+});
+
 test("failed archived chamfer preserves the base and replays later geometry", async t => {
   const {core, scene} = await startCore(t, "Chamfer replay diagnostics");
   const {body, edge} = await corner(core, scene);
@@ -171,7 +478,7 @@ test("public chamfer commands replay through a fresh CLI", {skip: process.env.PA
   });
   const scene = await core.scene.create("Chamfer public commands");
   const {edge, body} = await corner(core, scene);
-  const feature = await core.solid.chamfer([{edge}], {type: "twoDistances", distance1: 1, distance2: 3});
+  const feature = await core.solid.chamfer([{edge}], {type: "twoDistances", distance1: 1, distance2: 3}, {edgeScope: "selectedEdges"});
   const faces = await scene.features.faces(feature.id);
   const expected = await volume(body);
   const fresh = await startCore(t, "Chamfer command replay");

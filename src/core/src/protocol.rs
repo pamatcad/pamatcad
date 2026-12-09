@@ -247,6 +247,7 @@ pub enum LengthUnit {
     Cm,
     M,
     In,
+    Ft,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
@@ -255,6 +256,15 @@ pub enum AngleUnit {
     #[default]
     Deg,
     Rad,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum WeightUnit {
+    #[default]
+    G,
+    Kg,
+    Lb,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
@@ -270,6 +280,8 @@ pub enum FormulaUnit {
 pub struct SceneUnits {
     pub length: LengthUnit,
     pub angle: AngleUnit,
+    #[ts(optional, as = "Option<_>")]
+    pub weight: WeightUnit,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1104,6 +1116,7 @@ pub fn typescript() -> String {
         ScalarUnit::decl(),
         LengthUnit::decl(),
         AngleUnit::decl(),
+        WeightUnit::decl(),
         FormulaUnit::decl(),
         SceneUnits::decl(),
         FormulaQuantity::<FormulaUnit>::decl(),
@@ -1124,7 +1137,7 @@ pub fn typescript() -> String {
         Primitive::decl(),
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
-        [ChamferEdge::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
+        [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),

@@ -27,6 +27,7 @@ import { createDocumentStorage, type DocumentStorage, type StoredDocument, type 
 import { initHome } from "./files/home";
 import { storeDialog, storeColor, promptName, type StoreActions, type SaveChoice } from "./files/store-browser";
 import { resetUiSettings } from "./ui-settings";
+import { readDefaultUnits } from "./settings";
 import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
 import { RevolveTool } from "./tools/revolve";
@@ -516,6 +517,20 @@ function queueAutosave(doc: EditorDocument) {
 const storeActions: StoreActions = {
   open: async entry => { if (!busy && !pendingPreview) await openStored(await documentStorage.read(entry.id)); },
   delete: deleteStored,
+  discardAutosaves: async () => {
+    if (busy || pendingPreview) throw new Error("Wait for the current operation to finish.");
+    if (!window.confirm("Discard autosaves for closed documents? Autosaves for open documents will be kept.")) return;
+    await work(async () => {
+      const openDocuments = [...documents.values()];
+      await Promise.all(openDocuments.map(doc => doc.saveQueue));
+      const openRecoveryIds = new Set(openDocuments.map(doc => doc.recoveryId));
+      const autosaves = (await documentStorage.list()).filter(entry =>
+        entry.kind === "autosave" && !openRecoveryIds.has(entry.id));
+      for (const entry of autosaves) {
+        await documentStorage.delete(entry.id);
+      }
+    }, true);
+  },
   saveAs: async entry => {
     const opened = [activeDocument, ...documents.values()].find(doc => doc && (doc.savedFile?.id === entry.id || doc.recoveryId === entry.id));
     if (opened) await manualSave(true, undefined, opened);
@@ -726,7 +741,7 @@ async function newScene() {
   activeDocument?.solidTool?.suspend();
   activeDocument?.sketchTool?.suspend();
   await work(async () => {
-    const created = await core.scene.create("Untitled " + (++nextDocument));
+    const created = await core.scene.create("Untitled " + (++nextDocument), readDefaultUnits());
     saveDocument();
     const doc: EditorDocument = { workbench: "solid", scene: created, entries: [], sketches: new Map(), selection: [],
       proxies: new Map(), objectTab: browser.initialTab, timelineStatus: await created.timeline.status(),

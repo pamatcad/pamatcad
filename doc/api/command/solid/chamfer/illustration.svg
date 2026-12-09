@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Beveling a solid edge with Chamfer</title>
+  <desc id="desc">The selected sharp top edge of a block is replaced by a single flat diagonal face.</desc>
+  <g stroke="#234b58" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M39 101 128 61l88 45-89 40Z" fill="#d0e9e6"/>
+    <path d="m39 101 88 45v77l-88-45Z" fill="#a9cbd2"/>
+    <path d="m127 146 89-40v77l-89 40Z" fill="#6a9eae"/>
+    <path d="m39 101 88 45" stroke="#a64a20" stroke-width="4"/>
+    <path d="M228 143h44m-9-8 9 8-9 8" fill="none" stroke="#70858c"/>
+    <path d="M322 90 386 61l88 45-64 29Z" fill="#d0e9e6"/>
+    <path d="m297 124 88 45v54l-88-45Z" fill="#a9cbd2"/>
+    <path d="m410 135 64-29v77l-89 40v-54Z" fill="#6a9eae"/>
+    <path d="m322 90 88 45-25 34-88-45Z" fill="#b9dac6" stroke="#487561" stroke-width="3"/>
+  </g>
+</svg>

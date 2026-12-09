@@ -1,0 +1,80 @@
+.settings-dialog {
+  box-sizing: border-box;
+  width: min(660px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border-radius: 8px;
+}
+.settings-dialog h2 {
+  margin: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) minmax(0, 1fr);
+  min-height: 240px;
+}
+.settings-layout nav {
+  padding: 12px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--background);
+}
+.settings-layout summary { padding: 6px 8px; cursor: pointer; }
+.settings-layout .settings-page {
+  display: block;
+  width: calc(100% - 16px);
+  margin-inline-start: 16px;
+  text-align: left;
+  background: var(--active-background);
+  color: var(--on-accent);
+}
+.settings-layout section { padding: 16px clamp(12px, 3vw, 24px) 20px; }
+.settings-layout h3 { margin: 0 0 16px; font-size: 15px; }
+.settings-layout fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.settings-layout legend { padding: 0 8px 0 0; color: var(--foreground-muted); }
+.settings-layout label {
+  display: grid;
+  grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.settings-layout select {
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--foreground);
+  background: var(--field-background);
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+}
+.settings-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+.settings-dialog footer button { min-width: 72px; min-height: 32px; }
+.settings-dialog .settings-save {
+  background: var(--accent);
+  border-color: var(--accent-border);
+  color: var(--on-accent);
+}
+.settings-dialog .settings-save:hover { background: var(--accent-hover); }
+.settings-dialog .settings-error { margin: 0 auto 0 0; color: var(--error); }
+
+@media (max-width: 450px) {
+  .settings-layout label { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

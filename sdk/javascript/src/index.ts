@@ -1,7 +1,7 @@
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
-export type { ChamferEdge, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
+export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";
 export { Scene } from "./scene.js";
@@ -10,7 +10,7 @@ export { Body } from "./solid.js";
 export { CoreError, WebSocketTransport } from "./transports/websocket.js";
 export type { Method, Parameters, Result, Transport } from "./transport.js";
 export type { PlaneFrame, SketchProxy, SketchRegionProxy, Profiles } from "./generated/protocol.js";
-export type { AngleUnit, EvaluatedFormula, Formula, FormulaDimension, FormulaQuantity, FormulaUnit, LengthUnit, SceneUnits } from "./generated/protocol.js";
+export type { AngleUnit, EvaluatedFormula, Formula, FormulaDimension, FormulaQuantity, FormulaUnit, LengthUnit, SceneUnits, WeightUnit } from "./generated/protocol.js";
 export type { TriangleMesh, ProxyFace, ProxyEdge, EdgeRef, BodyRef, CircleParameters, FaceOrigin, FaceRef, FaceProperties, ExtrudeType, ExtrudeStart, ExtrudeExtent, ObjectExtent, SymmetricLength, ExtrudeDirection, ExtrudeMode, ExtrudePreview, TimelineEntry, ExtrudeParameters, LineRef, PlaneRef, ProfileRef, RectangleParameters, RegionRef } from "./generated/protocol.js";
 
 

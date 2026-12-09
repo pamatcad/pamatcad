@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M3 9 10 5h11v9l-7 5H3zM3 9h11l7-4M14 9v10"/>
-  <path d="m3 9 7-4h3l-7 4v10H3z" fill="currentColor" fill-opacity=".26"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Chamfer</title>
+  <path class="icon-surface-fill" fill="#e4e8ea" d="M3.5 9 16 2.75l8.25 4.125-12.5 6.25Z"/>
+  <path class="icon-surface-fill" fill="#ced3d5" d="m3.5 9 8.25 4.125L16 20.5v8.25L3.5 22.5Z"/>
+  <path class="icon-preview-fill" fill="#aebec3" d="m16 20.5 12.5-6.25v8.25L16 28.75Z"/>
+  <path class="icon-selection-fill" fill="#c0d8cc" d="m11.75 13.125 12.5-6.25 4.25 7.375L16 20.5Z"/>
+  <path class="icon-selection-detail" fill="#487561" fill-opacity=".26" d="m14.75 18.33 12.5-6.25 1.25 2.17L16 20.5Z"/>
+  <path class="icon-solid-edge" stroke="#65727b" stroke-width="1.5" d="M3.5 9 16 2.75l8.25 4.125 4.25 7.375v8.25L16 28.75 3.5 22.5Zm0 0 8.25 4.125M16 20.5v8.25"/>
+  <path class="icon-selection-edge" stroke="#487561" stroke-width="1.6" d="m11.75 13.125 12.5-6.25 4.25 7.375L16 20.5Z"/>
 </svg>

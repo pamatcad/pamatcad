@@ -41,7 +41,7 @@ export class Scene {
       create: (definition: ConstructionDefinition, options: {preview?: boolean; editFeature?: string} = {}) => transport.request("scene.construction.create", {sceneId:this.id,definition,...options}),
       resizePlane: (plane: PlaneRef, display: PlaneDisplay) => transport.request("scene.construction.resizePlane", {plane,display}),
     };
-    this.units = Object.freeze({ ...data.units });
+    this.units = Object.freeze({ ...data.units, weight: data.units.weight ?? "g" });
     this.history = {
       status: () => transport.request("scene.history.status", { sceneId: this.id }),
       undo: () => transport.request("scene.history.undo", { sceneId: this.id }),

@@ -253,8 +253,53 @@ export async function testPersistence(browser,url) {
         await (await picker).setFiles({name:"Same name.pamatcad",mimeType:"application/octet-stream",buffer});
         await legacy.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length===count && !document.getElementById("menu-new").disabled,initialTabs+index+1);
       }
+
+      const home = legacy.locator("#document-home-panel");
+      const autosaveCards = '.recent-document[data-kind="autosave"]';
+      const discardLabel = "Discard all auto saves";
+      await legacy.reload();
+      await legacy.waitForFunction(()=>document.getElementById("loading-screen").hidden);
+      await legacy.getByRole("button", {name:"Home", exact:true}).click();
+      await home.getByRole("tab", {name:"Autosave", exact:true}).click();
+      await home.locator(autosaveCards).nth(1).waitFor();
+      const ids = await home.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId));
+      assert.equal(ids.length, 2);
+      const [openRecovery, closedRecovery] = ids;
+      await home.locator(`[data-file-id="${openRecovery}"] .recent-open`).click();
+      await home.waitFor({state:"hidden"});
+      await legacy.waitForFunction(()=>!document.getElementById("menu-new").disabled);
+      await legacy.getByRole("button", {name:"Home", exact:true}).click();
+      await home.getByRole("tab", {name:"Recents", exact:true}).click();
+      await home.locator('[data-file-id="legacy-file"] .recent-open').click();
+      await home.waitFor({state:"hidden"});
+      await legacy.waitForFunction(()=>!document.getElementById("menu-new").disabled);
+      assert.equal(await legacy.locator('#document-tabs [aria-selected="true"]').textContent(), "Legacy");
+      const tabsBeforeDiscard = await legacy.locator('#document-tabs [role="tab"]').count();
+      await legacy.getByRole("button", {name:"Home", exact:true}).click();
+      await home.getByRole("tab", {name:"Autosave", exact:true}).click();
+      const discard = home.getByRole("button", {name:discardLabel, exact:true});
+      legacy.once("dialog", dialog => dialog.dismiss());
+      await discard.click();
+      await home.locator('.store-browser[aria-busy="true"]').waitFor({state:"hidden"});
+      const afterCancel = await home.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId));
+      assert.deepEqual(new Set(afterCancel), new Set(ids));
+
+      await home.getByRole("button", {name:"Back to editor", exact:true}).click();
+      await legacy.evaluate(()=>document.getElementById("menu-open").click());
+      const openDialog = legacy.getByRole("dialog", {name:"Open document"});
+      const discardInDialog = openDialog.getByRole("button", {name:discardLabel, exact:true});
+      const closedCard = openDialog.locator(`[data-file-id="${closedRecovery}"]`);
+      await closedCard.waitFor();
+      legacy.once("dialog", dialog => dialog.accept());
+      await discardInDialog.click();
+      await closedCard.waitFor({state:"detached"});
+      assert.deepEqual(await openDialog.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId)), [openRecovery]);
+      await openDialog.getByRole("tab", {name:"Recents", exact:true}).click();
+      await openDialog.locator('[data-file-id="legacy-file"]').waitFor();
+      assert.equal(await discardInDialog.count(), 0);
+      assert.equal(await legacy.locator('#document-tabs [role="tab"]').count(), tabsBeforeDiscard);
     } finally {await legacy.close();}
-    console.log("Persistence: archive editing, folders, migration, save/copy/move, rename/delete, upload/download, colors, cancellation and write failures passed");
+    console.log("Persistence: archive editing, folders, migration, save/copy/move, rename/delete, upload/download, bulk autosave discard, colors, cancellation and write failures passed");
   }catch(error){
     console.error(await page.evaluate(()=>({status:document.getElementById('status')?.textContent,errors:[...document.querySelectorAll('.home-error')].filter(e=>!e.hidden).map(e=>e.textContent),output:document.getElementById('console-output')?.textContent.slice(-1200)})));
     await page.screenshot({path:'/tmp/pamatcad-persistence-failure.png'});throw error;

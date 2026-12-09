@@ -1,5 +1,6 @@
 import "./menu.css";
 import type { ScreenshotMode } from "./screenshot";
+import { initSettings } from "./settings";
 
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
@@ -20,6 +21,7 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
         <button id="menu-close" type="button" data-action="close">Close...</button>
         <button id="menu-download" type="button" data-action="download">Download...</button>
         <button id="menu-save" type="button" data-action="save">Save…</button>
+        <button id="menu-settings" type="button" data-action="settings">Settings</button>
       </div>
     </details>
     <details>
@@ -62,6 +64,8 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
   const redo = nav.querySelector<HTMLButtonElement>('[data-action="redo"]')!;
   const newScene = nav.querySelector<HTMLButtonElement>("#menu-new")!;
   const resetUi = nav.querySelector<HTMLButtonElement>("#menu-reset-ui")!;
+  const settings = nav.querySelector<HTMLButtonElement>("#menu-settings")!;
+  const showSettings = initSettings();
   const about = document.createElement("dialog");
   about.id = "about";
   about.setAttribute("aria-labelledby", "about-title");
@@ -106,6 +110,10 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
       if(control&&!control.disabled&&!control.hidden)actions[id as "upload"|"saveAs"|"rename"|"delete"|"close"|"download"]();
     }
     if (id === "save" && !nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled) actions.save();
+    if (id === "settings" && !settings.disabled) {
+      if (!native) nav.querySelector<HTMLElement>('[aria-controls="file-menu-items"]')!.focus();
+      showSettings();
+    }
     if (id === "reset-ui" && !resetUi.disabled) actions.resetUi();
     const mode = id.slice("screenshot-".length);
     if (id.startsWith("screenshot-") && ["app", "viewport-ui", "viewport"].includes(mode) && !capturing) {
@@ -197,7 +205,7 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
       for(const id of ["upload","saveAs","rename","delete","close","download"]){const item=nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!;item.hidden=id==="upload"?native:id==="close"?saved:!saved||(id==="download"&&native);item.disabled=busy||(id!=="upload"&&!hasDocument);}
       if(native){const input={busy,hasDocument,saved,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
 
-      newScene.disabled = resetUi.disabled = busy;
+      newScene.disabled = resetUi.disabled = settings.disabled = busy;
       nav.querySelector<HTMLButtonElement>("#menu-open")!.disabled = busy;
       nav.querySelector<HTMLButtonElement>("#menu-save")!.disabled = busy || !hasDocument;
     },

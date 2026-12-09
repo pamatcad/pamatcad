@@ -22,6 +22,7 @@ import { testChamferEditor } from "./chamfer.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
+import { testSettings } from "./settings.mjs";
 import { testScreenshots } from "./screenshots.mjs";
 
 const root = resolve("build/web");
@@ -64,6 +65,8 @@ try {
     await testToolInputs(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "persistence") {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "settings") {
+    await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
     await testSweepEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "chamfer") {
@@ -274,6 +277,7 @@ try {
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
   }
   if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
 } finally {
   await browser?.close();
   server.close();

@@ -23,14 +23,27 @@ pub enum ChamferParameters {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct ChamferInputs {
-    pub edges: Vec<ChamferEdge>,
+#[serde(rename_all = "camelCase")]
+pub enum ChamferEdgeScope {
+    SelectedEdges,
+    TangentChain,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChamferInputs {
+    pub edges: Vec<ChamferEdge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edge_scope: Option<ChamferEdgeScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Chamfer {
     pub edges: Vec<ChamferEdge>,
     pub parameters: Box<ChamferParameters>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edge_scope: Option<ChamferEdgeScope>,
 }

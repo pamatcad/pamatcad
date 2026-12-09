@@ -30,17 +30,18 @@ impl From<AngleUnit> for FormulaUnit {
 
 impl FormulaUnit {
     // Preserve exact units alongside dimension powers until additive inference.
-    fn factors(self) -> [i32; 6] {
+    fn factors(self) -> [i32; 7] {
         let index = match self {
             Self::Length(LengthUnit::Mm) => 0,
             Self::Length(LengthUnit::Cm) => 1,
             Self::Length(LengthUnit::M) => 2,
             Self::Length(LengthUnit::In) => 3,
-            Self::Angle(AngleUnit::Deg) => 4,
-            Self::Angle(AngleUnit::Rad) => 5,
-            Self::Scalar(_) => return [0; 6],
+            Self::Length(LengthUnit::Ft) => 4,
+            Self::Angle(AngleUnit::Deg) => 5,
+            Self::Angle(AngleUnit::Rad) => 6,
+            Self::Scalar(_) => return [0; 7],
         };
-        let mut factors = [0; 6];
+        let mut factors = [0; 7];
         factors[index] = 1;
         factors
     }
@@ -60,6 +61,7 @@ impl FormulaUnit {
             Self::Length(LengthUnit::Cm) => 10.,
             Self::Length(LengthUnit::M) => 1000.,
             Self::Length(LengthUnit::In) => 25.4,
+            Self::Length(LengthUnit::Ft) => 304.8,
             Self::Angle(AngleUnit::Rad) => 1_f64.to_degrees(),
             Self::Scalar(_) => 1.,
         }
@@ -199,8 +201,8 @@ impl<U: Copy + Into<FormulaUnit>> Formula<U> {
 pub(crate) struct Quantity {
     pub expression: Expression,
     pub powers: [i32; 2],
-    // mm, cm, m, in, deg, rad. None means an explicit sum of different units.
-    units: Option<[i32; 6]>,
+    // mm, cm, m, in, ft, deg, rad. None means an explicit sum of different units.
+    units: Option<[i32; 7]>,
 }
 
 impl Quantity {
@@ -270,7 +272,7 @@ impl Parser<'_, '_> {
                         .map(|(_, q)| q.powers)
                         .find(|p| *p != [0, 0])
                         .unwrap_or([0, 0]);
-                    let mut units = Some([0; 6]);
+                    let mut units = Some([0; 7]);
                     let mut first_unit = true;
                     let mut has_unitless = false;
                     for (_, term) in &terms {
@@ -296,7 +298,7 @@ impl Parser<'_, '_> {
                                 "Unitless terms have ambiguous units; specify a unit explicitly",
                             )
                         })?;
-                        [1_f64, 10., 1000., 25.4, 1., 1_f64.to_degrees()]
+                        [1_f64, 10., 1000., 25.4, 304.8, 1., 1_f64.to_degrees()]
                             .iter()
                             .zip(factors)
                             .map(|(scale, power)| scale.powi(power))
@@ -346,7 +348,7 @@ impl Parser<'_, '_> {
                 }
             }
             if left.powers == [0, 0] {
-                left.units = Some([0; 6]);
+                left.units = Some([0; 7]);
             }
         }
         Ok(left)
@@ -402,7 +404,7 @@ impl Parser<'_, '_> {
             Quantity {
                 expression: Expression::number(self.number()?),
                 powers: [0, 0],
-                units: Some([0; 6]),
+                units: Some([0; 7]),
             }
         };
         if sign < 0. {
@@ -421,6 +423,7 @@ impl Parser<'_, '_> {
                 "cm" => LengthUnit::Cm.into(),
                 "m" => LengthUnit::M.into(),
                 "in" => LengthUnit::In.into(),
+                "ft" => LengthUnit::Ft.into(),
                 "deg" => AngleUnit::Deg.into(),
                 "rad" => AngleUnit::Rad.into(),
                 _ => return Err(invalid("Unknown formula unit")),

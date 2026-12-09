@@ -1,7 +1,7 @@
 import type { Formula, FormulaDimension, FormulaUnit, Scene } from "@pamatcad/sdk";
 import { parameterAutocomplete, resizeFormulaField } from "./formula-autocomplete";
 
-export const unitScale: Record<FormulaUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, deg: 1, rad: 180 / Math.PI, scalar: 1 };
+export const unitScale: Record<FormulaUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8, deg: 1, rad: 180 / Math.PI, scalar: 1 };
 
 /** Values exchanged with viewport handles use millimetres and degrees. */
 export class FormulaInput {
@@ -182,6 +182,6 @@ export function niceValue(desired: number): number {
 /** Round numeric presentation only; expressions and stored values retain their precision. */
 export function formatDimension(value: number | string): string {
   if (typeof value === "number") return String(Number(value.toFixed(4)));
-  const literal = value.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(\s*(?:mm|cm|m|in|deg|rad))?$/i);
+  const literal = value.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(\s*(?:mm|cm|m|in|ft|deg|rad))?$/i);
   return literal ? formatDimension(Number(literal[1])) + (literal[2] ?? "") : value;
 }

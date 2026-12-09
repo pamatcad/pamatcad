@@ -47,7 +47,7 @@ impl ModelingCommand for Chamfer {
     }
 
     fn operation(self) -> Operation {
-        Operation::Chamfer { inputs: ChamferInputs { edges: self.edges }, parameters: self.parameters }
+        Operation::Chamfer { inputs: ChamferInputs { edges: self.edges, edge_scope: self.edge_scope }, parameters: self.parameters }
     }
 
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
@@ -93,7 +93,8 @@ impl ModelingCommand for Chamfer {
                 Ok((slot, face_key))
             }).collect::<Result<BTreeMap<_, _>>>()?;
             let (ids, sides): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
-            let mut shape = body.shape.chamfer(&ids, &sides, mode, first, second, &keys)?;
+            let selected_only = matches!(self.edge_scope, Some(ChamferEdgeScope::SelectedEdges));
+            let mut shape = body.shape.chamfer(&ids, &sides, mode, first, second, selected_only, &keys)?;
             for slot in 0..body.shape.slot_count() {
                 shape.inherited_faces.push(((id.clone(), slot), shape.face_ids(Some(slot..slot + 1))?));
             }

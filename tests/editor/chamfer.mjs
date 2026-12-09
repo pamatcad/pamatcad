@@ -80,7 +80,22 @@ export async function testChamferEditor(browser) {
       const view = window.chamferViewport;
       view.restoreView({...view.captureView(), position: [24, -32, 23], target: [5, 5, 5], span: 30, zoom: 1});
     });
-    await page.locator("#chamfer").click();
+    const chamfer = page.locator("#chamfer");
+    const tooltip = page.getByRole("tooltip");
+    await chamfer.hover();
+    await page.waitForFunction(() => {
+      const tip = document.querySelector("#ui-tooltip");
+      const image = tip.querySelector("img");
+      return !tip.hidden && tip.classList.contains("ui-tooltip-expanded") &&
+        !image.hidden && image.complete && image.naturalWidth > 0;
+    });
+    assert.equal(await tooltip.locator(".ui-tooltip-name").textContent(), "Chamfer");
+    assert.equal(await tooltip.locator(".ui-tooltip-description").textContent(), "Bevel selected solid edges by distance, angle, or throat.");
+    assert.equal(await tooltip.locator("img").getAttribute("alt"), "Chamfer illustration");
+    await chamfer.click();
+    await tooltip.waitFor({state: "hidden"});
+    assert.equal(await page.locator("#chamfer-edge-scope").count(), 0);
+    assert.equal(await page.locator("#tool-panel .chamfer-guide").count(), 0);
     assert.ok(await page.locator("#apply").isDisabled());
     await pick([10, 0, 5], "edge");
     await ready();
@@ -91,18 +106,22 @@ export async function testChamferEditor(browser) {
     await ready();
     const original = await highlightedSide();
     assert.ok(original.selected && original.visible, JSON.stringify(original));
-    const flip = page.getByRole("button", {name: /^Flip side/});
+    const flip = page.getByRole("button", {name: "Flip side", exact: true});
     const firstDistance = await page.locator("#chamfer-distance1").inputValue();
     const secondDistance = await page.locator("#chamfer-distance2").inputValue();
     await pick([10, 10, 5], "edge");
     await ready();
-    assert.equal(await flip.count(), 2);
+    assert.equal(await flip.count(), 1);
+    assert.equal(await flip.evaluate(button => getComputedStyle(button).borderTopWidth), "1px");
     const selectedSides = () => page.evaluate(() => window.chamferViewport.selection
       .filter(item => item.kind === "face").map(item => item.ref.faceKey));
-    const [, secondSide] = await selectedSides();
-    await flip.first().click();
+    const beforeFlip = await selectedSides();
+    assert.equal(beforeFlip.length, 2);
+    await flip.click();
     await ready();
-    assert.equal((await selectedSides())[1], secondSide);
+    const afterFlip = await selectedSides();
+    assert.equal(afterFlip.length, 2);
+    afterFlip.forEach((face, index) => assert.notEqual(face, beforeFlip[index]));
     await pick([10, 10, 5], "edge");
     await ready();
     assert.equal(await flip.count(), 1);
@@ -121,6 +140,7 @@ export async function testChamferEditor(browser) {
     const entry = page.getByRole("button", {name: "Chamfer 1 timeline feature"});
     await entry.waitFor();
     assert.ok(Math.abs(await run('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;') - 990) < 1e-6);
+    assert.equal(await run('const entry=(await scene.timeline.list()).find(e=>e.type==="chamfer");return (await scene.features.get(entry.id)).operation.inputs.edgeScope;'), "selectedEdges");
     await page.locator("#toggle-output").click();
     await entry.click({button: "right"});
     await page.getByRole("menuitem", {name: "Edit", exact: true}).click();

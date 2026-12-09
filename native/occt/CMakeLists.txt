@@ -36,6 +36,8 @@ ExternalProject_Add(occt_build
     -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
     COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
   CMAKE_ARGS ${occt_options}
   BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release --parallel ${PAMATCAD_BUILD_JOBS}
   INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config Release
@@ -45,6 +47,7 @@ ExternalProject_Add_StepDependencies(occt_build patch
   "${CMAKE_CURRENT_SOURCE_DIR}/patches/same-domain-frames.cmake"
   "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
   "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
   "${CMAKE_CURRENT_SOURCE_DIR}/sweep_validation.hxx")
 
 add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp chamfer.cpp extrusion.cpp revolution.cpp sweep.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)

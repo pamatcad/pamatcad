@@ -10,6 +10,7 @@ export type SaveChoice = { destination: string; preserve: boolean };
 export type StoreActions = {
   open(entry:RecentDocument):Promise<void>;
   delete(entry:RecentDocument):Promise<void>;
+  discardAutosaves():Promise<void>;
   saveAs(entry:RecentDocument):Promise<void>;
   create(folder?:string):Promise<void>;
   deleteFolder(id:string):Promise<void>;
@@ -186,7 +187,22 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       if(selected!=="local"){
         const entries=(await storage.list()).filter(e=>selected==="autosave"?e.kind==="autosave":e.kind==="manual");
         if(current!==generation||disposed)return;
-        const list=document.createElement("div");list.className="recent-documents";list.append(...entries.map(card));if(!entries.length)list.textContent=selected==="autosave"?"No autosaves yet.":"No recent documents yet.";content.replaceChildren(list);return;
+        const list=document.createElement("div");
+        list.className="recent-documents";
+        list.append(...entries.map(card));
+        if(!entries.length)list.textContent=selected==="autosave"?"No autosaves yet.":"No recent documents yet.";
+        if(selected==="autosave"){
+          const toolbar=document.createElement("div");
+          toolbar.className="store-toolbar";
+          const discard=button("Discard all auto saves",async()=>{
+            try { await actions.discardAutosaves(); }
+            finally { await refresh(); }
+          });
+          discard.disabled=!entries.length;
+          toolbar.append(discard);
+          content.replaceChildren(toolbar,list);
+        }else content.replaceChildren(list);
+        return;
       }
       directory=undefined;save.disabled=true;
       const next=await storage.browse(folder,{showHidden});if(current!==generation||disposed)return;directory=next;save.disabled=false;folder=next.id;if(!root)root=next;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { CoreError } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { near } from "../../support/extrude.js";
@@ -25,7 +26,7 @@ test("explicit sketch context shares local formula syntax and rejects ambiguous 
 
 test("evaluate an angle formula in scene units without creating a feature", async t => {
   const { core, scene } = await startCore(t, "evaluate-formula");
-  assert.deepEqual(scene.units, { length: "mm", angle: "deg" });
+  assert.deepEqual(scene.units, { length: "mm", angle: "deg", weight: "g" });
   const angle = { expectedDimension: "angle" } as const;
   const result = await scene.evaluateFormula("90 / 2", angle);
   assert.deepEqual(result, {
@@ -44,6 +45,34 @@ test("evaluate an angle formula in scene units without creating a feature", asyn
   await assert.rejects(scene.evaluateFormula("1 / 0", angle), invalid);
   assert.deepEqual(await scene.timeline.list(), []);
   assert.deepEqual(await radians.timeline.list(), []);
+});
+
+test("document units convert feet and preserve weight through archive reopen", async t => {
+  const {core, scene: metric} = await startCore(t, "Metric defaults");
+  const length = {expectedDimension: "length"} as const;
+  near((await metric.evaluateFormula("2 ft", length)).computed.value, 609.6);
+  near((await metric.evaluateFormula("1 ft + 2", length)).computed.value, 914.4);
+  near((await metric.evaluateFormula("1 ft + 12 in", length)).computed.value, 609.6);
+  const imperial = await core.scene.create("Custom defaults", {length: "ft", angle: "rad", weight: "lb"});
+  const implicit = await imperial.evaluateFormula("1 / 2", length);
+  assert.equal(implicit.implicitUnit, "ft");
+  assert.equal(implicit.computed.unit, "ft");
+  near(implicit.computed.value, 0.5);
+
+  const archive = (await imperial.save()).file.base64;
+  const {scene: reopened} = await core.scene.open(archive);
+  assert.deepEqual(reopened.units, imperial.units);
+  await reopened.close();
+
+  const files = unzipSync(Buffer.from(archive, "base64"));
+  const document = JSON.parse(strFromU8(files["document.json"]!));
+  delete document.scene.units.weight;
+  files["document.json"] = strToU8(JSON.stringify(document));
+  delete files["scene.json"];
+  const {scene: older} = await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  assert.deepEqual(older.units, {length: "ft", angle: "rad", weight: "g"});
+  await older.close();
+  await imperial.close();
 });
 
 test("additive inference preserves the five requested multiplication and division examples", async t => {

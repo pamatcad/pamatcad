@@ -149,8 +149,9 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     let mut entries = vec![("new", "New"), ("open", "Open"), ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
+    entries.push(("settings", "Settings"));
     for (id, text) in entries {
-        let enabled = !busy && (has_document || id == "new" || id == "open");
+        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"));
         let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
         file.append(&item).map_err(|e|e.to_string())?;
     }
@@ -272,6 +273,7 @@ fn main() {
                 .text("new", "New")
                 .text("open", "Open…")
                 .text("save", "Save…")
+                .text("settings", "Settings")
                 .build()?;
             let help = SubmenuBuilder::new(app, "Help")
                 .text("reset-ui", "Reset UI")
@@ -311,7 +313,7 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "undo" | "redo" | "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

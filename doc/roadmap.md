@@ -26,10 +26,10 @@ Goal: user should be able to take a save file and product a web app to configure
 - plugins as cad tools
   - cad tool: gear generator
 
+- object properties
 - boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
-- undo/redo stack
 - mcp
 - good positioning for size + angle handles
 - stl / 3mf export
