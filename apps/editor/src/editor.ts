@@ -222,7 +222,11 @@ function drawViewportSelection() {
   }
   if(doc?.solidTool instanceof ConstructionTool){
     const hidden=new Set(doc.hiddenObjects);
-    if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
+    if (constructionTools[doc.solidTool.kind].group === "plane" && !doc.featureEdit) {
+      for (const ref of [...Object.values(doc.scene.construction.builtin.planes), ...Object.values(doc.scene.construction.builtin.axes)]) hidden.delete(ref.id);
+    } else if (doc.solidTool.filter === "support") {
+      for (const plane of doc.scene.construction.planes) hidden.delete(plane.reference.id);
+    }
     viewport.setVisibility(hidden);
   }
   if(doc?.solidTool instanceof SweepTool) {
@@ -916,7 +920,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
       visibility(choosing) {
         if (activeDocument !== doc) return;
         const hidden = new Set(doc.hiddenObjects);
-        if (choosing) for (const plane of doc.scene.construction.planes) hidden.delete(plane.reference.id);
+        if (choosing) for (const ref of [...Object.values(doc.scene.construction.builtin.planes), ...Object.values(doc.scene.construction.builtin.axes)]) hidden.delete(ref.id);
         if (doc.sketchTool?.sketch) hidden.delete(doc.sketchTool.sketch.id);
         viewport.setVisibility(hidden);
         drawSelection();

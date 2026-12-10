@@ -35,7 +35,6 @@ Goal: user should be able to take a save file and product a web app to configure
 - step import
 - body split
 - warn on close
-- autosave on desktop
 
 To move to github:
 - settings

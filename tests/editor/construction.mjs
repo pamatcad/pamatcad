@@ -75,6 +75,29 @@ export async function testConstructionEditor(browser) {
     assert.ok(await page.evaluate(()=>window.constructionViewport.constructionPoints.children.some(p=>p.userData.item.ref.id==="construction-path-start")));
     await page.locator("#apply").click();await idle();
     await start("twoPointAxis");await pick([0,0,0]);await pick([20,10,0]);await ready();await page.locator("#apply").click();await idle();
+    phase("temporary origin visibility");
+    await row("Hide Origin").click();
+    await row("Hide Axis through two points 1").click();
+    const referenceVisibility = () => page.evaluate(() => {
+      const v = window.constructionViewport;
+      return { planes: v.construction.children.filter(n => n.userData.plane !== "construction-preview").map(n => [n.userData.plane, n.visible]),
+        axes: v.axes.children.filter(n => n.userData.axis.id !== "construction-preview").map(n => [n.userData.axis.id, n.visible]) };
+    });
+    const verifyReferences = async originVisible => {
+      const refs = await referenceVisibility();
+      for (const [id, visible] of [...refs.planes, ...refs.axes]) assert.equal(visible, id.includes(":origin:") && originVisible, id);
+    };
+    await verifyReferences(false);
+    await page.locator("#new-sketch").click();await idle();
+    await verifyReferences(true);
+    await page.locator("#cancel").click();await idle();
+    await verifyReferences(false);
+    await start("offsetPlane");
+    await verifyReferences(true);
+    await page.locator("#cancel").click();await idle();
+    await verifyReferences(false);
+    await row("Show Origin").click();
+    await row("Show Axis through two points 1").click();
     await start("threePointPlane");await pick([0,0,0]);await pick([20,0,0]);await pick([20,10,0]);await ready();await page.locator("#apply").click();await idle();
     await row("Plane through three points 1").click();await page.locator("#new-sketch").click();await page.waitForFunction(()=>document.querySelector("#sketch-workspace")&&!document.querySelector("#sketch-workspace").hidden);await page.locator("#cancel").click();await idle();
     await start("anglePlane");await pick([10,0,0]);await ready();

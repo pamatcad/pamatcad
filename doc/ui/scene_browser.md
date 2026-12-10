@@ -16,6 +16,8 @@ Right-clicking a geometry row opens Find in viewport and Highlight in timeline. 
 
 ## Verification
 
+- With origin geometry and user-created planes and axes hidden, start a sketch and a construction plane: only origin geometry is temporarily revealed, and closing each tool restores its visibility.
+
 - Context actions reveal and frame hidden objects, highlight their timeline features, and disable timeline highlighting for origin geometry.
 
 - Select each origin axis in the tree and viewport, hide/show it individually and through Origin, and verify it is accepted by Revolve's Axis picker. Editing/replay and document switching preserve the axis reference and eye state.

@@ -16,7 +16,7 @@ Verify new-sketch and timeline-edit Finish leave no selected sketch, region or c
 
 A sketch icon appears near the gizmo in sketch mode, so the user can return to the initial sketch orientation after scene has been rotated.
 
-For user convenience the origin (xy/xz/yz) planes become visible during sketch creation. Their labeled patches occupy positive quadrants, with a side length of one eighth of the shorter viewport dimension at the origin and an offset of one eighth of that side length. Size follows zoom and resize in both camera modes, with natural foreshortening. Hover and labels use the shared theme. The creation panel shows “Choose a construction plane or a planar solid face”.
+While choosing support for a new sketch or creating a construction plane, the origin planes and axes are temporarily visible; other construction objects retain their visibility. Choosing sketch support or closing the tool restores the prior visibility. Their labeled patches occupy positive quadrants, with a side length of one eighth of the shorter viewport dimension at the origin and an offset of one eighth of that side length. Size follows zoom and resize in both camera modes, with natural foreshortening. Hover and labels use the shared theme. The creation panel shows “Choose a construction plane or a planar solid face”.
 
 # General UI considerations
 
