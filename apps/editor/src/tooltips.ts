@@ -1,3 +1,6 @@
+import rectangularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-rectangular.svg?url";
+import circularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-circular.svg?url";
+import linePatternIllustration from "../../../doc/api/command/solid/pattern/illustration-line.svg?url";
 declare const __PAMATCAD_COMMAND_HELP__: Record<string, { name: string; shortDescription: string }>;
 const commandHelp = __PAMATCAD_COMMAND_HELP__;
 const illustrations = import.meta.glob<string>("../../../doc/api/command/**/illustration.svg", { query: "?url", import: "default", eager: true });
@@ -54,8 +57,14 @@ export function initTooltips(roots: HTMLElement[]) {
     if (!valid()) { hide(); return; }
     if (tooltip.hidden) return;
     const command = active!.dataset.tooltipCommand ?? "";
-    const help = Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined;
-    const image = help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`];
+    const patternHelp: Record<string, {name:string; shortDescription:string; image:string}> = {
+      rectangular: {name:"Rectangular Pattern", shortDescription:"Repeat bodies in one or two directions using a count and spacing.", image:rectangularPatternIllustration},
+      circular: {name:"Circular Pattern", shortDescription:"Repeat bodies around an axis using a count and angle.", image:circularPatternIllustration},
+      line: {name:"Line Pattern", shortDescription:"Repeat bodies along connected curves using a count and spacing.", image:linePatternIllustration},
+    };
+    const pattern = patternHelp[active!.dataset.solidPattern ?? ""];
+    const help = pattern || (Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined);
+    const image = pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
     name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
     description.hidden = !expanded || !help?.shortDescription;
     description.textContent = description.hidden ? "" : help!.shortDescription;
@@ -84,7 +93,7 @@ export function initTooltips(roots: HTMLElement[]) {
   };
   const expandLater = () => {
     clearTimeout(detailTimer);
-    if (expanded || tooltip.hidden || !active || !Object.hasOwn(commandHelp, active.dataset.tooltipCommand ?? "")) return;
+    if (expanded || tooltip.hidden || !active || (!active.dataset.solidPattern && !Object.hasOwn(commandHelp, active.dataset.tooltipCommand ?? ""))) return;
     detailTimer = setTimeout(() => {
       expanded = true;
       position();

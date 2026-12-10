@@ -290,8 +290,7 @@ test("project circular edges analytically and retain exact oblique projections a
     const travel=(2-q[2])/normal[2];near(Math.hypot(q[0]+normal[0]*travel,q[1]+normal[1]*travel),5);
   }
   await sketch.complete(); await scene.timeline.seek((await scene.timeline.status()).head);const result=await core.solid.extrude(await sketch.regions.only(),{length1:3,mode:"newBody"});
-  // The kernel's non-adaptive mass integration is approximate for rational spline surfaces.
-  // Exact curve samples above verify the projection independently of that integration.
+  // The interior volume complements the direct curve samples above.
   const volume=(await (await scene.bodies.get(result.newSolids[0]!.id)).properties()).volume.value,expected=Math.PI*25*Math.abs(normal[2])*3;
   assert.ok(Math.abs(volume-expected)/expected<0.002);
 });

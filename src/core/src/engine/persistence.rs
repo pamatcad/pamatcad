@@ -14,11 +14,11 @@ use std::{
 const FORMAT_VERSION: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FINGERPRINT: &str = env!("PAMATCAD_ENGINE_FINGERPRINT");
-const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 fn invalid(message: impl ToString) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message.to_string())
 }
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
@@ -293,7 +293,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -371,6 +371,12 @@ impl Engine {
                 f.operation = operation.clone();
             }
         }
+        let live_imports: BTreeSet<_> = doc.branches.values().flat_map(|branch|
+            branch.info.entries.iter().filter_map(|entry| match entry {
+                TimelineEntry::ImportSolid {id} => Some(id.as_str()), _ => None,
+            })).collect();
+        features.retain(|id, feature| !matches!(feature.operation, Operation::ImportSolid {..})
+            || live_imports.contains(id.as_str()));
         let document = Document {
             format: "pamatcad".into(),
             format_version: FORMAT_VERSION,
@@ -433,9 +439,26 @@ impl Engine {
             ("thumbnail.png".into(), thumbnail.clone()),
         ]);
         members.extend(geometry.files);
-        for (path, bytes) in members {
+        let mut total_size = 0u64;
+        let mut write_member = |path, bytes: &[u8]| -> Result<()> {
+            total_size = total_size.checked_add(bytes.len() as u64)
+                .filter(|total| *total <= MAX_ARCHIVE)
+                .ok_or_else(|| invalid("Document archive is too large"))?;
             zip.start_file(path, options).map_err(invalid)?;
-            zip.write_all(&bytes).map_err(invalid)?;
+            zip.write_all(bytes).map_err(invalid)?;
+            Ok(())
+        };
+        for (path, bytes) in members {
+            write_member(path, &bytes)?;
+        }
+        let mut written_imports = BTreeSet::new();
+        for feature in document.features.values() {
+            let Operation::ImportSolid {inputs} = &feature.operation else { continue };
+            let Some(bytes) = &inputs.source else { continue };
+            let path = inputs.archive_path();
+            if written_imports.insert(path.clone()) {
+                write_member(path, bytes)?;
+            }
         }
         let bytes = zip.finish().map_err(invalid)?.into_inner();
         Ok(SavedArchive {
@@ -518,6 +541,21 @@ impl Engine {
         let id = staged.id("scene");
         document = remapped(source, &old, &id)?;
         document.scene.id = id.clone();
+        let mut import_sources = BTreeMap::<String, Option<std::sync::Arc<[u8]>>>::new();
+        let mut imports_valid = true;
+        for feature in document.features.values_mut() {
+            let Operation::ImportSolid {inputs} = &mut feature.operation else { continue };
+            if inputs.asset.len() == 64 && inputs.asset.bytes().all(|byte|
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                let path = inputs.archive_path();
+                inputs.source = import_sources.entry(path.clone()).or_insert_with(|| {
+                    files.get(&path).filter(|bytes| !bytes.is_empty() && hash(bytes) == inputs.asset)
+                        .map(|bytes| std::sync::Arc::from(bytes.as_slice()))
+                }).clone();
+            }
+            imports_valid &= inputs.source.is_some();
+        }
         let saved_sketches: BTreeMap<String, SavedSketch> = remapped(sketches, &old, &id)?;
         validate_definitions(&document.face_definitions)?;
         let definitions: BTreeMap<String, Sketch> = saved_sketches
@@ -564,7 +602,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 tool_revision: 0,
@@ -618,7 +656,7 @@ impl Engine {
             matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
         let needs_projection_references = staged.timelines[&id].sketches.values().any(|sketch|
             sketch.projections.values().any(|p| p.faces.is_empty() && matches!(p.source, ProjectionSource::Edge(_) | ProjectionSource::Vertex(_))));
-        if (current || needs_fillet_references || needs_projection_references)
+        if imports_valid && (current || needs_fillet_references || needs_projection_references)
             && evaluation
                 .as_ref()
                 .is_some_and(|e| e.source_hash == expected)
@@ -864,7 +902,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };

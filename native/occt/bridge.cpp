@@ -5,8 +5,10 @@
 #include <TopoDS.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <gp_Pln.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
+#include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
 #include <TopoDS_Face.hxx>
@@ -231,6 +233,33 @@ extern "C" int pamat_face_frame(const PamatShape* shape, size_t face_id, double*
 extern "C" int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size) {
     return checked([&] {
         if (!shape || !output) throw std::runtime_error("Invalid shape handle");
+        for (TopExp_Explorer it(shape->value, TopAbs_FACE); it.More(); it.Next()) {
+            const auto type = BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType();
+            if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone ||
+                type == GeomAbs_Sphere || type == GeomAbs_Torus) continue;
+
+            // Integrate trimmed spline faces adaptively for repeatable volume
+            // after replay. Use the shortest extent as the plane normal so
+            // long spline walls contribute to the integral along a transverse axis.
+            Bnd_Box bounds;
+            BRepBndLib::Add(shape->value, bounds, false);
+            const gp_Pnt min = bounds.CornerMin();
+            const gp_Pnt max = bounds.CornerMax();
+            const gp_Vec extent(min, max);
+            gp_Dir normal(0, 0, 1);
+            if (extent.X() < extent.Z() || extent.Y() < extent.Z()) {
+                normal = extent.X() <= extent.Y() ? gp_Dir(1, 0, 0) : gp_Dir(0, 1, 0);
+            }
+            const gp_Pln reference_plane(min.Translated(extent * 0.5), normal);
+            GProp_GProps properties;
+            const double estimate = BRepGProp::VolumePropertiesGK(
+                shape->value, properties, reference_plane, 1e-9, true);
+            const double volume = properties.Mass();
+            if (estimate < 0. || !std::isfinite(volume) || volume <= 0.)
+                throw std::runtime_error("Could not measure a positive finite solid volume");
+            *output = volume;
+            return;
+        }
         *output = positive_volume(shape->value);
     }, error, error_size);
 }

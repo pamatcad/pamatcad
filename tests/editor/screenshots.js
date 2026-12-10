@@ -53,7 +53,7 @@ async function testScreenshotEditor() {
     return count;
   };
   try {
-    check([...document.querySelectorAll('#web-menu > details > summary')].map(node => node.textContent).join() === "File,Tools,Help", "Web menu order");
+    check([...document.querySelectorAll('#web-menu > details > summary')].map(node => node.textContent).join() === "File,Edit,Tools,Help", "Web menu order");
     document.getElementById("sketches-tab").click();
     [...document.querySelectorAll('#object-list .tree-label')].find(node => node.textContent === "Sketch 1").click();
     document.getElementById("extrude").click();

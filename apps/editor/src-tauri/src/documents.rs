@@ -547,6 +547,25 @@ pub async fn document_choose_file(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn choose_solid_import(window: tauri::WebviewWindow) -> Result<Option<serde_json::Value>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    use std::io::Read;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = window.dialog().file().set_parent(&window)
+            .add_filter("Solid geometry", &["step", "stp", "brep", "brp"])
+            .blocking_pick_file() else { return Ok(None); };
+        let path = file.into_path().map_err(|error| error.to_string())?;
+        let filename = path.file_name().ok_or("Import file has no filename")?.to_string_lossy();
+        let limit = 512 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path).map_err(|error| error.to_string())?
+            .take(limit + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > limit { return Err("Import file is too large".into()); }
+        Ok(Some(serde_json::json!({"filename": filename, "base64": STANDARD.encode(bytes)})))
+    }).await.map_err(|error| error.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

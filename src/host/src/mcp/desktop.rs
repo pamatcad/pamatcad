@@ -9,6 +9,7 @@ use std::{
         net::{UnixListener as StdListener, UnixStream as StdStream},
     },
     path::{Path, PathBuf},
+    process::Child,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -61,6 +62,10 @@ fn try_lock(path: &Path) -> io::Result<Option<File>> {
 }
 
 pub async fn serve(host: Host, changed: impl Fn(Change) + Send + Sync + 'static) -> io::Result<()> {
+    serve_with_connection(host, changed, || {}).await
+}
+
+pub async fn serve_with_connection(host: Host, changed: impl Fn(Change) + Send + Sync + 'static, connected: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
     let directory = directory()?;
     let Some(_owner) = try_lock(&directory.join("editor.lock"))? else {
         return Ok(());
@@ -79,6 +84,7 @@ pub async fn serve(host: Host, changed: impl Fn(Change) + Send + Sync + 'static)
     let changed = Arc::new(changed);
     loop {
         let (stream, _) = listener.accept().await?;
+        connected();
         let (host, tools, changed) = (host.clone(), tools.clone(), changed.clone());
         tokio::spawn(async move {
             let session = next_session();
@@ -117,9 +123,13 @@ async fn serve_connection(
 }
 
 pub fn bridge(launch: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    bridge_owned(|directory| { launch(directory)?; Ok(None) })
+}
+
+pub fn bridge_owned(launch: impl FnOnce(&Path) -> io::Result<Option<(Child, PathBuf)>>) -> io::Result<()> {
     let directory = directory()?;
     let path = directory.join("mcp.sock");
-    let stream = connect_or_launch(&directory, &path, launch)?;
+    let stream = connect_or_launch(&directory, &path, launch, Duration::from_secs(8))?;
     let mut input = stream.try_clone()?;
     std::thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut input);
@@ -132,22 +142,40 @@ pub fn bridge(launch: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
 fn connect_or_launch(
     directory: &Path,
     path: &Path,
-    launch: impl FnOnce(&Path) -> io::Result<()>,
+    launch: impl FnOnce(&Path) -> io::Result<Option<(Child, PathBuf)>>,
+    timeout: Duration,
 ) -> io::Result<StdStream> {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + timeout;
     let mut launch = Some(launch);
     let mut launch_lock = None;
+    let mut launched: Option<(Child, PathBuf)> = None;
     loop {
         match StdStream::connect(path) {
-            Ok(stream) => return Ok(stream),
+            Ok(stream) => {
+                if let Some((_, acknowledgement)) = launched.take() { let _ = fs::remove_file(acknowledgement); }
+                return Ok(stream);
+            },
             Err(error)
                 if matches!(
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                 ) => {}
-            Err(error) => return Err(error),
+            Err(error) => {
+                if let Some((mut child, acknowledgement)) = launched {
+                    if acknowledgement.exists() { let _ = child.kill(); let _ = child.wait(); }
+                    let _ = fs::remove_file(acknowledgement);
+                }
+                return Err(error);
+            }
         }
         if Instant::now() >= deadline {
+            if let Some((mut child, acknowledgement)) = launched {
+                if acknowledgement.exists() && child.try_wait()?.is_none() {
+                    child.kill()?;
+                    child.wait()?;
+                }
+                let _ = fs::remove_file(acknowledgement);
+            }
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "PamatCAD editor did not open its MCP socket. Check that the editor build supports desktop MCP.",
@@ -160,9 +188,82 @@ fn connect_or_launch(
                 if let Ok(stream) = StdStream::connect(path) {
                     return Ok(stream);
                 }
-                launch.take().unwrap()(directory)?;
+                launched = launch.take().unwrap()(directory)?;
             }
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{process::Command, sync::{Arc, atomic::{AtomicU32, AtomicUsize, Ordering}}, thread};
+
+    fn test_directory(label: &str) -> PathBuf {
+        let path = env::temp_dir().join(format!("pamatcad-mcp-launch-{label}-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn timeout_stops_and_reaps_only_launched_child() {
+        let dir = test_directory("timeout");
+        let pid = AtomicU32::new(0);
+        let result = connect_or_launch(&dir, &dir.join("mcp.sock"), |_| {
+            let child = Command::new("/bin/sleep").arg("30").spawn()?;
+            pid.store(child.id(), Ordering::SeqCst);
+            let acknowledgement = dir.join("bootstrap-test");
+            fs::write(&acknowledgement, b"hidden")?;
+            Ok(Some((child, acknowledgement)))
+        }, Duration::from_millis(150));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let id = pid.load(Ordering::SeqCst);
+        assert_ne!(id, 0);
+        assert_eq!(unsafe { libc::kill(id as i32, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn timeout_does_not_stop_unacknowledged_legacy_editor() {
+        let dir = test_directory("legacy");
+        let pid = AtomicU32::new(0);
+        let result = connect_or_launch(&dir, &dir.join("mcp.sock"), |_| {
+            let child = Command::new("/bin/sleep").arg("30").spawn()?;
+            pid.store(child.id(), Ordering::SeqCst);
+            Ok(Some((child, dir.join("missing-acknowledgement"))))
+        }, Duration::from_millis(150));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let id = pid.load(Ordering::SeqCst) as i32;
+        let alive = unsafe { libc::kill(id, 0) };
+        unsafe { libc::kill(id, libc::SIGTERM); libc::waitpid(id, std::ptr::null_mut(), 0); }
+        assert_eq!(alive, 0, "an unacknowledged editor must not be terminated");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_connections_launch_once_and_reuse_running_editor() {
+        let dir = test_directory("concurrent");
+        let socket = dir.join("mcp.sock");
+        let starts = Arc::new(AtomicUsize::new(0));
+        let server_path = socket.clone();
+        let server = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            let listener = StdListener::bind(server_path).unwrap();
+            let _first = listener.accept().unwrap();
+            let _second = listener.accept().unwrap();
+        });
+        let clients: Vec<_> = (0..2).map(|_| {
+            let dir = dir.clone(); let socket = socket.clone(); let starts = starts.clone();
+            thread::spawn(move || connect_or_launch(&dir, &socket, |_| {
+                starts.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            }, Duration::from_secs(2)).unwrap())
+        }).collect();
+        for client in clients { drop(client.join().unwrap()); }
+        server.join().unwrap();
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

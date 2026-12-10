@@ -1,5 +1,7 @@
 # UI definition
 
+Closing a changed document requires confirmation. Closing the desktop app or its main window confirms once for all unsaved open documents; cancellation keeps them open. Clean documents close without a warning. Verify inactive dirty tabs, active tools, cancellation, confirmation and clean closes; web document-close behavior remains unchanged.
+
 ## UI structure
 
 UI should look the same on desktop and in browser. Mobile UI is not supported. During initial load the app should display a loading screen.

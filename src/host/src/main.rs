@@ -112,7 +112,7 @@ fn bridge_editor() -> io::Result<()> {
     use std::ffi::OsString;
     use std::os::unix::process::CommandExt;
 
-    desktop::bridge(|directory| {
+    desktop::bridge_owned(|directory| {
         let editor = editor_binary()?;
         #[cfg(target_os = "macos")]
         if let Some(bundle) = editor
@@ -130,7 +130,7 @@ fn bridge_editor() -> io::Result<()> {
                 .stdout(Stdio::null())
                 .status()?;
             return if status.success() {
-                Ok(())
+                Ok(None)
             } else {
                 Err(io::Error::other(format!(
                     "Could not open PamatCAD: {status}"
@@ -138,24 +138,19 @@ fn bridge_editor() -> io::Result<()> {
             };
         }
 
-        // For unbundled builds, let the short-lived launcher exit before connecting.
-        // The editor is reparented and runs in its own process group.
-        let status = Process::new("/bin/sh")
-            .args(["-c", r#""$1" &"#, "pamatcad-launcher"])
-            .arg(editor)
+        let token = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?.as_nanos();
+        let acknowledgement = directory.join(format!("bootstrap-{}-{token}", std::process::id()));
+        let child = Process::new(editor)
             .env(desktop::DIRECTORY_ENV, directory)
+            .env("PAMATCAD_MCP_BOOTSTRAP", "1")
+            .env("PAMATCAD_MCP_BOOTSTRAP_ACK", &acknowledgement)
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!(
-                "Could not launch PamatCAD: {status}"
-            )))
-        }
+            .spawn()?;
+        Ok(Some((child, acknowledgement)))
     })
 }
 

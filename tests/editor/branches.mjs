@@ -70,7 +70,7 @@ export async function testBranches(page) {
         assert.equal(await page.locator("#timeline-log .entry").count(), logLines);
         await page.locator("#toggle-output").click();
         // Moving layout nodes is independent of the dependency graph and survives Refresh.
-        await page.locator('#web-menu > details').nth(1).locator(':scope > summary').click();
+        await page.locator('#web-menu summary[aria-controls="tools-menu-items"]').click();
         await page.locator('[data-action="dependency-graph"]').click();
         await page.waitForSelector(".graph-node");
         const graphBefore = await page.evaluate(() => window.branchCheck.tool.scene.dependencies());

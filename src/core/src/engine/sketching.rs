@@ -997,7 +997,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1056,9 +1056,11 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::ImportSolid { inputs } => inputs.scene_id(),
             Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::OffsetFace { inputs } => inputs.scene_id(),
+            Operation::SplitBody { inputs } => inputs.scene_id(),
             Operation::Chamfer { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing chamfer edges")),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
             Operation::Loft { inputs, .. } => inputs.scene_id(),
@@ -1081,9 +1083,11 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::ImportSolid { inputs } => inputs.evaluate(scene),
             Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::OffsetFace { inputs } => inputs.evaluate(scene),
+            Operation::SplitBody { inputs } => inputs.evaluate(scene),
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
             Operation::Loft { inputs, .. } => inputs.evaluate(scene),

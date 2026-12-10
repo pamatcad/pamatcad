@@ -1,6 +1,8 @@
 mod fillet;
 mod chamfer;
 mod offset_face;
+mod split_body;
+pub(crate) use split_body::SplitTool;
 mod revolve;
 mod sweep;
 mod loft;
@@ -202,6 +204,9 @@ extern "C" {
     fn pamat_shape_free(shape: *mut c_void);
     fn pamat_shape_save(shape: *const c_void, sink: extern "C" fn(*mut c_void, *const u8, usize), context: *mut c_void, error: *mut c_char, error_size: usize) -> i32;
     fn pamat_shape_load(data: *const u8, length: usize, output: *mut *mut c_void, error: *mut c_char, error_size: usize) -> i32;
+    fn pamat_read_solid(data: *const u8, length: usize, step: i32, scale: f64,
+        sink: extern "C" fn(*mut c_void, *mut c_void), context: *mut c_void,
+        error: *mut c_char, error_size: usize) -> i32;
 }
 
 // Owns the last display mesh independently of model geometry and undo history.
@@ -515,6 +520,21 @@ impl Shape {
         let status = unsafe { pamat_shape_load(bytes.as_ptr(), bytes.len(), &mut raw, error.as_mut_ptr(), error.len()) };
         if status != 0 { return Err(failure(&error)); }
         NonNull::new(raw).map(Self::from_raw).ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Empty cached shape"))
+    }
+
+    pub(crate) fn import_solids(bytes: &[u8], step: bool, scale: f64) -> Result<Vec<Self>> {
+        extern "C" fn receive(context: *mut c_void, shape: *mut c_void) {
+            let shape = Shape::from_raw(NonNull::new(shape).expect("OCCT returned a null imported shape"));
+            unsafe { (*context.cast::<Vec<Shape>>()).push(shape); }
+        }
+        let mut shapes = Vec::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_read_solid(bytes.as_ptr(), bytes.len(), i32::from(step), scale,
+                receive, (&mut shapes as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(failure(&error)); }
+        Ok(shapes)
     }
 
     pub fn write_step(shapes: &[&Shape]) -> Result<Vec<u8>> {

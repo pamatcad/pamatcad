@@ -128,9 +128,8 @@ for (const fit of [false, true]) test(`${fit ? "fit" : "control"} spline taper r
   }
   assert.ok(values[0]! > straightVolume && values[1]! < straightVolume);
   near(values[2]!, values[0]!);
-  // The existing non-adaptive volume query integrates trimmed spline faces
-  // differently after fusion. Replay is exact; cross-topology mass comparisons
-  // use the same 0.2% allowance as the rational-spline projection tests.
+  // The fused bodies use the same 0.2% cross-topology allowance as the
+  // rational-spline projection tests.
   near(values[3]! / (values[0]! + values[1]!), 1, 0.002);
   near(values[4]! / (2 * values[0]!), 1, 0.002);
   const saved = await scene.save(), opened = await core.scene.open(saved.file.base64);

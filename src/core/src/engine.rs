@@ -7,6 +7,7 @@ mod parameters;
 mod persistence;
 mod construction;
 mod action_history;
+mod import;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -462,7 +463,9 @@ impl Engine {
             Request::SolidPattern(input) => self.execute_modeling(session,input).map(Response::SolidPattern),
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
+            Request::SolidSplitBody(input) => self.execute_modeling(session,input).map(Response::SolidSplitBody),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
+            Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),

@@ -8,6 +8,8 @@ import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
 import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
+import type { Feature, FeaturePreview, SplitBody } from "./generated/protocol.js";
+import type { ImportSolid } from "./generated/protocol.js";
 import type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
 
@@ -126,7 +128,13 @@ export class Core {
     function offsetFace(command: OffsetFace, execution?: {preview?: boolean; editFeature?: string}) {
       return transport.request("solid.offsetFace", {...command, ...execution});
     }
-    this.solid = { offsetFace, extrude, revolve, fillet, chamfer, sweep, loft, pattern };
+    const importSolid = (source: ImportSolid) => transport.request("solid.import", source);
+    function splitBody(command: SplitBody, execution?: {preview?: false; editFeature?: string}): Promise<Feature>;
+    function splitBody(command: SplitBody, execution: {preview: true; editFeature?: string}): Promise<FeaturePreview>;
+    function splitBody(command: SplitBody, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.splitBody", {...command, ...execution});
+    }
+    this.solid = { import: importSolid, offsetFace, splitBody, extrude, revolve, fillet, chamfer, sweep, loft, pattern };
   }
 
   static async connect(url: string): Promise<Core> {

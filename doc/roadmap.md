@@ -25,6 +25,8 @@ Goal: user should be able to take a save file and product a web app to configure
 - plugins as cad tools
   - cad tool: gear generator
 
+- spline to cut surface
+
 - object properties
 - boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
@@ -34,6 +36,7 @@ Goal: user should be able to take a save file and product a web app to configure
 - step export
 - step import
 - body split
+- remove 
 - warn on close
 
 To move to github:

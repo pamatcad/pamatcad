@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <title>Split Body</title>
+  <!-- The cutting plane crosses the top at (10, 8) and (22, 14), then exits at (22, 26). -->
+  <path class="icon-selection-fill icon-selection-edge" fill="#c0d8cc" fill-opacity=".65" stroke="#487561" stroke-width="1.05" d="M7 3.5 25 12.5v16L7 19.5Z"/>
+  <path class="icon-surface-fill" fill="#ced3d5" d="M4 11 16 5l12 6-12 6Z"/>
+  <path class="icon-preview-fill" fill="#aebec3" d="M4 11l12 6v12L4 23Z"/>
+  <path class="icon-surface-fill" fill="#b9c3c6" d="M16 17l12-6v12l-12 6Z"/>
+  <path class="icon-solid-edge" stroke="#65727b" stroke-width="1.3" d="M4 11 16 5l12 6v12l-12 6-12-6Zm0 0 12 6 12-6m-12 6v12"/>
+  <path class="icon-selection-fill" fill="#c0d8cc" fill-opacity=".78" d="M10 5 25 12.5v16L22 27V14L10 8Z"/>
+  <path class="icon-selection-edge" stroke="#487561" stroke-width="1.05" d="M10 5 25 12.5v16L22 27v-1"/>
+  <path class="icon-selection-edge" stroke="#487561" stroke-width="1.55" d="M10 8 22 14v12"/>
+</svg>

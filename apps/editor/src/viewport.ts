@@ -657,7 +657,7 @@ export class Viewport {
       }
       if (range) return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
     } else {
-      const plane = ["all", "support"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.plane)), false)[0] : undefined;
+      const plane = ["all", "support", "splitCutters"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.plane)), false)[0] : undefined;
       if (plane) return { kind: "plane", id: plane.object.userData.plane };
     }
   }
@@ -1429,8 +1429,8 @@ export class Viewport {
       const depth=-plane.localToWorld(label.position.clone()).applyMatrix4(this.camera.matrixWorldInverse).z;
       const size=this.camera instanceof T.PerspectiveCamera
         ? 2*Math.max(this.camera.near,depth)*Math.tan(T.MathUtils.degToRad(this.camera.fov/2))/this.camera.zoom/h : this.pixelLength;
-      label.position.x+=Math.min(size*3,(maxU-minU)/2);
-      label.position.y-=Math.min(size*3,(maxV-minV)/2);
+      label.position.x+=Math.min(size*3,(maxU-minU)/4);
+      label.position.y-=Math.min(size*3,(maxV-minV)/4);
       label.scale.set(image.width*size/2,image.height*size/2,1);
     }
     this.construction.updateMatrixWorld(true);

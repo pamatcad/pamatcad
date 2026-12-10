@@ -33,9 +33,13 @@ export async function testNavigation(page) {
             viewport.orient(viewport.camera.position.clone().sub(viewport.orbit.target), zoom);
             viewport.renderFrame();
             const line = document.querySelector(".grid-scale-line");
+            const canvas = viewport.renderer.domElement.getBoundingClientRect();
+            const clientY = canvas.top + canvas.height / 2;
+            const left = viewport.point({clientX: canvas.left, clientY});
+            const right = viewport.point({clientX: canvas.right, clientY});
             const result = {
               spacing: viewport.gridSpacing,
-              pixelLength: viewport.pixelLength,
+              planeWidth: left && right ? Math.abs(right[0] - left[0]) + Math.abs(right[1] - left[1]) : null,
               width: parseFloat(line.style.width),
               screenWidth: viewport.host.clientWidth,
               label: document.querySelector("#grid-scale").getAttribute("aria-label"),
@@ -44,7 +48,8 @@ export async function testNavigation(page) {
             viewport.restoreView(previousView);
             return result;
           }, {mode, gridBase, zoom});
-          const cells = scale.screenWidth * scale.pixelLength / scale.spacing;
+          assert.ok(scale.planeWidth > 0, "Both viewport edges must intersect the sketch plane");
+          const cells = scale.planeWidth / scale.spacing;
           assert.ok(cells >= 6.9 && cells <= 17.5, mode + " uses rounded grid steps near 11 cells: " + JSON.stringify(scale));
           assert.ok(scale.width >= scale.screenWidth / 18 && scale.width <= scale.screenWidth / 8, mode + " scale bar remains compact");
           assert.match(scale.label, gridBase === "imperial" ? / in$/ : / (mm|cm|m)$/, gridBase + " scale uses grid units");

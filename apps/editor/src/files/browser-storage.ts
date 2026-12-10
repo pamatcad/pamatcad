@@ -1,4 +1,5 @@
 import { documentName, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageFolder, type StorageDirectory } from "./storage";
+import { chooseBrowserFile, fileBase64 } from "./browser-file";
 
 type Stored = RecentDocument & { file: Blob; listed: boolean };
 
@@ -24,17 +25,11 @@ export class BrowserDocumentStorage implements DocumentStorage {
     });
   }
   private metadata({file:_,listed:__,...entry}:Stored):RecentDocument { return entry; }
-  private async base64(blob:Blob):Promise<string> {
-    return new Promise((resolve,reject) => { const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result).split(",")[1]); reader.onerror=()=>reject(reader.error); reader.readAsDataURL(blob); });
-  }
   async chooseOpen():Promise<StoredDocument|null> {
-    const file = await new Promise<File|null>(resolve => {
-      const input=document.createElement("input"); input.type="file"; input.accept=".pamatcad";
-      input.onchange=()=>resolve(input.files?.[0]??null); input.oncancel=()=>resolve(null); input.click();
-    });
+    const file = await chooseBrowserFile(".pamatcad");
     if (!file) return null;
     // Publish only after the engine has validated the uploaded archive.
-    return {entry:{id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"autosave",modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:""},base64:await this.base64(file)};
+    return {entry:{id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"autosave",modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:""},base64:await fileBase64(file)};
   }
   async browse(id="root"):Promise<StorageDirectory> {
     const folders = await this.transaction<StorageFolder[]>("readonly",s=>s.getAll(),"folders");
@@ -108,7 +103,7 @@ export class BrowserDocumentStorage implements DocumentStorage {
   async read(id:string):Promise<StoredDocument> {
     const entry=await this.transaction<Stored|undefined>("readonly",s=>s.get(id));
     if(!entry) throw new Error("This document is no longer in browser storage.");
-    return {entry:this.metadata(entry),base64:await this.base64(entry.file)};
+    return {entry:this.metadata(entry),base64:await fileBase64(entry.file)};
   }
   async remember(entry:RecentDocument):Promise<void> {
     const stored=await this.transaction<Stored|undefined>("readonly",s=>s.get(entry.id));

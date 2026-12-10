@@ -3,7 +3,7 @@
 mod fonts;
 mod documents;
 mod thumbnails;
-use documents::{document_choose_file, document_storage};
+use documents::{choose_solid_import, document_choose_file, document_storage};
 mod memory;
 
 use pamatcad_core::{
@@ -31,8 +31,47 @@ async fn load_font(app: tauri::AppHandle, id: String) -> Result<fonts::FontData,
         .map_err(|e| e.to_string())?
 }
 
+#[cfg(feature = "editor-smoke")]
+static CLOSE_TEST: std::sync::Mutex<(bool, Vec<String>, usize)> = std::sync::Mutex::new((false, Vec::new(), 0));
+
+#[cfg(feature = "editor-smoke")]
+#[tauri::command]
+fn close_test_state(accept: Option<bool>) -> (Vec<String>, usize) {
+    let mut state = CLOSE_TEST.lock().unwrap();
+    if let Some(value) = accept { state.0 = value; }
+    (state.1.clone(), state.2)
+}
+
+#[tauri::command]
+async fn confirm_discard(window: tauri::WebviewWindow, message: String) -> Result<bool, String> {
+    #[cfg(feature = "editor-smoke")]
+    if matches!(std::env::var("PAMATCAD_EDITOR_TEST").as_deref(), Ok("persistence" | "documents")) {
+        let mut state = CLOSE_TEST.lock().unwrap();
+        state.1.push(message);
+        return Ok(state.0);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        window.dialog().message(message).title("Unsaved changes")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Discard changes".into(), "Cancel".into()))
+            .parent(&window).blocking_show()
+    }).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn exit_editor(app: tauri::AppHandle) {
+    #[cfg(feature = "editor-smoke")]
+    if std::env::var("PAMATCAD_EDITOR_TEST").as_deref() == Ok("persistence") {
+        CLOSE_TEST.lock().unwrap().2 += 1;
+        return;
+    }
+    app.exit(0);
+}
+
 #[tauri::command]
 fn show_main_window(app: tauri::AppHandle) -> tauri::Result<()> {
+    if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() { return Ok(()); }
     if let Some(window) = app.get_webview_window("main") {
         window.show()?;
         #[cfg(feature = "editor-smoke")]
@@ -90,15 +129,26 @@ fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
         return;
     }
     let host = host.inner().clone();
+    let changed_app = app.clone();
     let changed = move |change: pamatcad_host::mcp::Change| {
-        if let Err(error) = app.emit_to("main", "editor-mcp-change", change) {
+        if let Err(error) = changed_app.emit_to("main", "editor-mcp-change", change) {
             eprintln!("Could not refresh the editor after an MCP action: {error}");
         }
     };
     #[cfg(unix)]
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = pamatcad_host::mcp::desktop::serve(host, changed).await {
+        let ready_app = app.clone();
+        let connected = move || {
+            if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() {
+                if let Some(window) = ready_app.get_webview_window("main") { let _ = window.show(); }
+            }
+        };
+        if let Err(error) = pamatcad_host::mcp::desktop::serve_with_connection(host, changed, connected).await {
             eprintln!("Could not serve desktop MCP: {error}");
+            if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() { app.exit(1); }
+        } else if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() {
+            // Another editor acquired the socket while this editor was starting.
+            app.exit(0);
         }
     });
     #[cfg(not(unix))]
@@ -162,6 +212,10 @@ async fn save_screenshot(window: tauri::WebviewWindow, filename: String, bytes: 
 
 #[cfg(feature = "editor-smoke")]
 #[tauri::command]
+fn request_editor_close(window: tauri::WebviewWindow) -> tauri::Result<()> { window.close() }
+
+#[cfg(feature = "editor-smoke")]
+#[tauri::command]
 fn click_pop_out(window: tauri::WebviewWindow) -> tauri::Result<()> {
     // WebKit requires user activation for window.open. Start this click in its own
     // evaluation, after the asynchronous modeling portion of the smoke test.
@@ -195,7 +249,7 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     let item = menu.get("file").ok_or("File menu is unavailable")?;
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
     for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
-    let mut entries = vec![("new", "New"), ("open", "Open"), ("save", if saved { "Save" } else { "Save..." })];
+    let mut entries = vec![("new", "New"), ("open", "Open"), ("importSolid", "Import Solid…"), ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
     entries.push(("settings", "Settings"));
@@ -209,10 +263,16 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
 
 fn main() {
     if thumbnails::run_worker() { return; }
+    if let Some(path) = std::env::var_os("PAMATCAD_MCP_BOOTSTRAP_ACK") {
+        if let Err(error) = std::fs::write(path, b"hidden") {
+            eprintln!("Could not acknowledge MCP startup: {error}");
+            return;
+        }
+    }
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![list_fonts, load_font, execute, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, document_storage, update_file_menu, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -254,6 +314,8 @@ fn main() {
         });
     #[cfg(not(feature = "editor-smoke"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        confirm_discard,
+        exit_editor,
         list_fonts,
         load_font,
         execute,
@@ -264,6 +326,7 @@ fn main() {
         open_project,
         save_screenshot,
         document_choose_file,
+        choose_solid_import,
         document_storage,
         update_file_menu
     ]);
@@ -307,6 +370,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.emit("editor-close-requested", ());
+                }
+            }
             if let WindowEvent::Destroyed = event {
                 match window.label() {
                     "output" => {
@@ -323,6 +392,7 @@ fn main() {
             let file = SubmenuBuilder::with_id(app, "file", "File")
                 .text("new", "New")
                 .text("open", "Open…")
+                .text("importSolid", "Import Solid…")
                 .text("save", "Save…")
                 .text("settings", "Settings")
                 .build()?;
@@ -364,11 +434,17 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "undo" | "redo" | "new" | "open" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Could not launch PamatCAD");
+        .build(tauri::generate_context!())
+        .expect("Could not launch PamatCAD")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+                let _ = app.emit_to("main", "editor-close-requested", ());
+            }
+        });
 }

@@ -289,6 +289,36 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::ImportSolid { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
+                    graph.nodes.push(DependencyNode {
+                        id: id.clone(), kind: "importSolid".into(), label: id.clone(), feature: Some(id.clone()),
+                        definition_version: fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
+                        outputs: feature.new_solids.clone(), diagnostics: vec![],
+                    });
+                    for body in &feature.new_solids { writers.insert(body.id.clone(), id.clone()); }
+                }
+                TimelineEntry::SplitBody { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
+                    let Operation::SplitBody { inputs } = &feature.operation else { unreachable!() };
+                    let outputs: Vec<_> = feature.affected_solids.iter().chain(&feature.new_solids).cloned().collect();
+                    graph.nodes.push(DependencyNode { id:id.clone(), kind:"splitBody".into(), label:id.clone(), feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
+                        outputs:outputs.clone(), diagnostics:vec![] });
+                    body_input(&mut graph, &inputs.target.id, id, "target", "inputs.target", &writers);
+                    for (index, tool) in inputs.tools.iter().enumerate() {
+                        let path = format!("inputs.tools.{index}");
+                        match tool {
+                            SplitBodyTool::Plane { plane } =>
+                                edge(&mut graph, &plane.id, id, "construction", &path, &plane.id),
+                            SplitBodyTool::Face { face } =>
+                                face_input(&mut graph, face, id, "cutter", &path, &writers, &scene.face_topology, input_faces),
+                        }
+                    }
+                    for body in outputs { writers.insert(body.id, id.clone()); }
+                }
                 TimelineEntry::OffsetFace { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
@@ -403,7 +433,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -702,7 +732,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

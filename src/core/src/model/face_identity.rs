@@ -30,10 +30,12 @@ pub(crate) enum GeneratedFaceRole {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
+    Imported { feature: String, body: String, slot: usize },
     Loft { feature: String, first: FaceProfile, last: FaceProfile, panel: Option<usize>, panels: usize },
     Pattern { feature: String, origin: String },
     Fillet { feature: String, corner: bool, supports: Vec<String> },
     Chamfer { feature: String, corner: bool, supports: Vec<String> },
+    SplitBody { feature: String, piece: String, cutter: usize },
     Generated {
         feature: String,
         profile: FaceProfile,
@@ -53,8 +55,8 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
-            | Self::Generated { feature, .. }
+            Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
+            | Self::SplitBody { feature, .. } | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
         }
@@ -123,7 +125,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. })
+                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::SplitBody { .. })
                 )
             })
             .collect()
@@ -218,8 +220,24 @@ impl FaceTopology {
         }
         let (profiles, double) = scene.face_profiles(&feature.operation)?;
         for body in bodies {
+            if matches!(feature.operation, Operation::ImportSolid { .. }) {
+                for slot in body.shape.face_ids(None)? {
+                    let body = body.reference.id.clone();
+                    next.insert(FaceDefinition::Imported {
+                        feature: feature.id.clone(), body: body.clone(), slot,
+                    }, vec![(body, slot)])?;
+                }
+                continue;
+            }
             let parts = body.shape.face_parts();
             for (index, slots) in &body.shape.profile_slots {
+                if matches!(feature.operation, Operation::SplitBody { .. }) {
+                    let piece = body.reference.id.clone();
+                    let locations = body.shape.face_ids(Some(slots.clone()))?.into_iter()
+                        .map(|slot| (piece.clone(), slot)).collect();
+                    next.insert(FaceDefinition::SplitBody { feature: feature.id.clone(), piece, cutter: *index }, locations)?;
+                    continue;
+                }
                 if let Operation::Loft { inputs, connections, .. } = &feature.operation {
                     let panels = connections.first().map_or(0, Vec::len);
                     if inputs.sections.len() < 2 || panels == 0 || connections.len() != inputs.sections.len()
@@ -487,7 +505,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Loft {..} | Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} => (vec![], false),
+            Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

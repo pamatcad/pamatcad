@@ -8,6 +8,8 @@ import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
 import offsetFaceIcon from "./icons/offset-face.svg?raw";
 import { OffsetFaceTool } from "./tools/offset-face";
+import { SplitBodyTool } from "./tools/split-body";
+import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import { ChamferTool } from "./tools/chamfer";
 import sweepIcon from "./icons/sweep.svg?raw";
@@ -28,6 +30,7 @@ import { initMenu } from "./menu";
 import { captureScreenshot, saveScreenshot } from "./screenshot";
 import { initDocumentTabs } from "./documents";
 import { createDocumentStorage, type DocumentStorage, type StoredDocument, type RecentDocument } from "./files/storage";
+import { chooseBrowserFile, fileBase64 } from "./files/browser-file";
 import { initHome } from "./files/home";
 import { storeDialog, storeColor, promptName, type StoreActions, type SaveChoice } from "./files/store-browser";
 import { resetUiSettings } from "./ui-settings";
@@ -75,13 +78,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | OffsetFaceTool | ConstructionTool;
+  solidTool?: ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | OffsetFaceTool | SplitBodyTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction";
+  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -110,17 +113,21 @@ const status = (text: string) => {
   if (activeDocument) activeDocument.status = text;
 };
 
-const transport = editorTransport((method, params) => logCommand(method, method === "scene.open" ? { base64: "<PamatCAD archive>" } : params), (method, input, result) => {
+const transport = editorTransport((method, params) => {
+  const logged = method === "scene.open" ? { base64: "<PamatCAD archive>" }
+    : method === "solid.import" ? { ...(params as object), base64: "<import file>" } : params;
+  return logCommand(method, logged);
+}, (method, input, result) => {
   const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId?:string;edge?:{sceneId:string}}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
   if (/^sketch\.(create|cancel|complete|gesture\.(finish|cancel)|settings|recompute|remove|construction|project|transform|primitives\.add|patterns\.(add|update)|texts\.(update|explode)|constraints\.add|dimensions\.(add|update)|curves\.modify|splines\.(join|setHandleMode)|support\.update)$/.test(method)
-      || /^solid\.(extrude|fillet|chamfer|offsetFace|loft|sweep|revolve|pattern)$/.test(method)
+      || /^solid\.(import|extrude|fillet|chamfer|offsetFace|splitBody|loft|sweep|revolve|pattern)$/.test(method)
       || /^scene\.(construction\.(create|resizePlane)|parameters\.change|features\.metadata|timeline\.(mutate|branches\.create))$/.test(method)) {
     const changed = documents.get(params.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
     if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
   }
 
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.fillet", "solid.chamfer", "solid.offsetFace", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.import", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.fillet", "solid.chamfer", "solid.offsetFace", "solid.splitBody", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -158,11 +165,12 @@ function controls() {
   button("sweep").disabled = button("extrude").disabled;
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
   button("offsetFace").disabled = button("fillet").disabled;
+  button("splitBody").disabled = button("fillet").disabled;
   button("chamfer").disabled = button("fillet").disabled;
   for(const command of document.querySelectorAll<HTMLButtonElement>("#construction-ribbon [data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["offsetFace", "offsetFace"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
@@ -232,7 +240,7 @@ function drawViewportSelection() {
   if(doc?.solidTool instanceof SweepTool) {
     const hidden=new Set(doc.hiddenObjects);
     if(doc.solidTool.editFeature)for(const item of doc.solidTool.profiles)if(item.kind==="region")hidden.delete(item.ref.sketchId);
-    if(doc.solidTool.filter==="support")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
+    if(doc.solidTool.filter==="support" || doc.solidTool.filter==="splitCutters")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
     viewport.setVisibility(hidden);
   }
   const highlight = doc?.timelineHighlight;
@@ -638,7 +646,7 @@ async function renameFile() {
 }
 async function discardAutosave() {
   const doc=activeDocument;if(!doc||doc.savedFile||busy||pendingPreview)return;
-  if(!window.confirm(`Close "${doc.displayName??doc.scene.name}" and discard its autosave?`))return;
+  if(!(await confirmDiscard(`Close "${doc.displayName??doc.scene.name}" and discard its autosave?`)))return;
   await work(async()=>{
     await doc.saveQueue;
     const recovery=doc.recoveryId;
@@ -693,6 +701,38 @@ async function openFile() {
   if (busy || pendingPreview) return;
   try {const file=await documentStorage.chooseOpen();if(file)await openStored(file,!desktop);}
   catch(error){status("Open failed: "+message(error));appendOutput(message(error),true);}
+}
+async function importSolid() {
+  const doc = activeDocument;
+  if (!doc || busy || pendingPreview) return;
+  if (doc.tool) {
+    status("Finish or cancel the current tool before importing a solid.");
+    return;
+  }
+  try {
+    let source: {filename: string; base64: string} | null;
+    if (desktop) {
+      const {invoke} = await import("@tauri-apps/api/core");
+      source = await invoke("choose_solid_import");
+    } else {
+      const file = await chooseBrowserFile(".step,.stp,.brep,.brp");
+      source = file ? {filename: file.name, base64: await fileBase64(file)} : null;
+    }
+    if (!source || activeDocument !== doc || busy || pendingPreview || doc.tool) return;
+    const format = /\.(step|stp)$/i.test(source.filename) ? "step"
+      : /\.(brep|brp)$/i.test(source.filename) ? "brep" : undefined;
+    if (!format) throw new Error("Choose a STEP or BREP file.");
+    await work(async () => {
+      const feature = await core.solid.import({sceneId: doc.scene.id, ...source, format});
+      home.hide();
+      await refresh();
+      const count = feature.newSolids.length;
+      status(`Imported ${count} ${count === 1 ? "body" : "bodies"} from ${source.filename}`);
+    });
+  } catch (error) {
+    status("Import failed: " + message(error));
+    appendOutput(message(error), true);
+  }
 }
 async function showHome() {
   if (busy || pendingPreview) return;
@@ -785,13 +825,23 @@ async function newScene() {
   if (doc?.solidTool) doc.solidTool.resume();
 }
 
+function hasUnsavedChanges(doc: EditorDocument) {
+  return !!(doc.tool || (doc.savedFile ? doc.modified : doc.entries.length || doc.modified));
+}
+
+async function confirmDiscard(text: string) {
+  if (!desktop) return window.confirm(text);
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<boolean>("confirm_discard", { message: text });
+}
+
 async function closeDocument(id: string, confirmed=false) {
   if (busy || pendingPreview) return;
   const doc = documents.get(id);
   if (!doc) return;
-  const unsaved = doc.tool || (doc.savedFile ? doc.modified : doc.entries.length || doc.modified);
+  const unsaved = hasUnsavedChanges(doc);
   const name = doc.savedFile?.name ?? doc.displayName ?? doc.scene.name;
-  if (!confirmed && unsaved && !window.confirm(`Discard unsaved changes to "${name}"?`)) return;
+  if (!confirmed && unsaved && !(await confirmDiscard(`Discard unsaved changes to "${name}"?`))) return;
   if (doc === activeDocument) saveDocument();
   await work(async () => {
     await doc.saveQueue;
@@ -836,11 +886,11 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
-  if (name === "extrude" || name === "revolve" || name === "loft" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "offsetFace") {
+  if (name === "extrude" || name === "revolve" || name === "loft" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "offsetFace" || name === "splitBody") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
     icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
     icon.removeAttribute("aria-labelledby");
@@ -970,7 +1020,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   else await work(open, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: "rectangular"|"circular"|"line") {
+async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: "rectangular"|"circular"|"line") {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
@@ -1006,7 +1056,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fill
       : kind === "pattern" ? new SolidPatternTool(el("tool-panel"), doc.scene, transport,
         feature?.operation.type==="pattern"?feature.operation.parameters.layout.type:patternKind!,
         doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks)
-      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="offsetFace"?OffsetFaceTool:kind==="chamfer"?ChamferTool:kind==="loft"?LoftTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
+      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="offsetFace"?OffsetFaceTool:kind==="splitBody"?SplitBodyTool:kind==="chamfer"?ChamferTool:kind==="loft"?LoftTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
@@ -1027,7 +1077,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fill
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { await refresh(); }
-      status(`${kind === "pattern" ? "Pattern" : kind === "construction" ? "Construction" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "offsetFace" ? "Offset Face" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "pattern" ? "Pattern" : kind === "construction" ? "Construction" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -1120,6 +1170,7 @@ export async function startEditor() {
   document.querySelector("#sweep img")!.outerHTML = sweepIcon;
   document.querySelector("#fillet img")!.outerHTML = filletIcon;
   document.querySelector("#offsetFace img")!.outerHTML = offsetFaceIcon;
+  document.querySelector("#splitBody img")!.outerHTML = splitBodyIcon;
   document.querySelector("#chamfer img")!.outerHTML = chamferIcon;
   document.querySelector("#new-sketch img")!.outerHTML = sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg")) icon.setAttribute("aria-hidden", "true");
@@ -1148,6 +1199,7 @@ export async function startEditor() {
   button("sweep").onclick = () => { void beginSolid("sweep"); };
   button("fillet").onclick = () => { void beginSolid("fillet"); };
   button("offsetFace").onclick = () => { void beginSolid("offsetFace"); };
+  button("splitBody").onclick = () => { void beginSolid("splitBody"); };
   button("chamfer").onclick = () => { void beginSolid("chamfer"); };
   initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
   viewport.onPlaneResize=async(plane,display)=>{
@@ -1296,6 +1348,7 @@ export async function startEditor() {
       if (doc.entries.find(entry => entry.id === id)?.type === "pattern") { void beginSolid("pattern", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "fillet") { void beginSolid("fillet", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "offsetFace") { void beginSolid("offsetFace", id); return; }
+      if (doc.entries.find(entry => entry.id === id)?.type === "splitBody") { void beginSolid("splitBody", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "chamfer") { void beginSolid("chamfer", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "loft") { void beginSolid("loft", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "sweep") { void beginSolid("sweep", id); return; }
@@ -1318,6 +1371,7 @@ export async function startEditor() {
     if (activeDocument) { activeDocument.timelineRelated = related; selectTimelineFeature(id); }
   }, id => {
     const type = activeDocument?.entries.find(entry => entry.id === id)?.type;
+    if (type === "importSolid") return;
     if (type === "sketch") void beginSketch(id);
     else void beginSolid(type && type !== "branch" ? type : "extrude", id);
   });
@@ -1334,7 +1388,7 @@ export async function startEditor() {
       return result.computed.value * unitScale[result.computed.unit];
     } finally { await scene.close(); }
   }, applyViewport: settings => viewport.setViewportSettings(settings),
-    undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
+    undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, importSolid: () => {void importSolid();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);
     } catch (error) {
@@ -1389,6 +1443,20 @@ export async function startEditor() {
     const [{ listen }, { invoke }] = await Promise.all([
       import("@tauri-apps/api/event"), import("@tauri-apps/api/core"),
     ]);
+    let closing = false;
+    await listen("editor-close-requested", async () => {
+      if (closing) return;
+      if (busy || pendingPreview) { status("Wait for the current operation to finish before closing"); return; }
+      closing = true;
+      try {
+        const unsaved = [...documents.values()].filter(hasUnsavedChanges);
+        const names = unsaved.map(doc => doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled");
+        if (names.length && !(await confirmDiscard(`Discard unsaved changes to these documents?\n\n${names.join("\n")}`))) return;
+        await Promise.all([...documents.values()].map(doc => doc.saveQueue));
+        await invoke("exit_editor");
+      } catch (error) { status(message(error)); appendOutput(message(error), true); }
+      finally { closing = false; }
+    });
     await listen<{ sceneId: string; scene: ConstructorParameters<typeof Scene>[1] | null; documentChanged: boolean; closed: boolean }>(
       "editor-mcp-change", ({ payload }) => {
         if (payload.closed) {

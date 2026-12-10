@@ -350,7 +350,8 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
                 guided.push_back(hit!=railSources.end());
                 if(hit!=railSources.end()){
                     const auto& r=rails[hit-railSources.begin()];
-                    uprights.push_back({r.curve,r.parameters[s-1],r.parameters[s]});
+                    const Handle(Geom_Curve) curve(r.curve.get());
+                    uprights.push_back({curve,r.parameters[s-1],r.parameters[s]});
                 }
                 else uprights.push_back(span(BRepBuilderAPI_MakeEdge(rings[s-1][i].point(0),rings[s][i].point(0)).Edge()));
             }

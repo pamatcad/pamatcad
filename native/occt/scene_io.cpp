@@ -5,6 +5,11 @@
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
+#include <BinTools.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <STEPControl_Reader.hxx>
 #include <TopExp.hxx>
 #include <memory>
 #include <Bnd_Box.hxx>
@@ -14,6 +19,72 @@
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
+
+extern "C" int pamat_read_solid(const unsigned char* data, size_t length, int step, double scale,
+                               void (*sink)(void*, PamatShape*), void* context,
+                               char* error, size_t error_size) {
+    return checked([&] {
+        std::string bytes(reinterpret_cast<const char*>(data), length);
+        const auto start = bytes.find_first_not_of(" \t\r\n");
+        const bool binary = start != std::string::npos && bytes.compare(start, 21, "Open CASCADE Topology") == 0;
+        std::istringstream input(std::move(bytes), std::ios::in | std::ios::binary);
+        TopoDS_Shape source;
+        if (step) {
+            STEPControl_Reader reader;
+            if (reader.ReadStream("import.step", input) != IFSelect_RetDone)
+                throw std::invalid_argument("Could not read the STEP file");
+            reader.SetSystemLengthUnit(1.0); // Kernel coordinates are millimeters.
+            if (!reader.TransferRoots())
+                throw std::invalid_argument("STEP file did not transfer any shapes");
+            source = reader.OneShape();
+        } else if (binary) {
+            BinTools::Read(source, input);
+        } else {
+            BRep_Builder builder;
+            BRepTools::Read(source, input, builder);
+        }
+        if (source.IsNull()) throw std::invalid_argument("Import did not contain readable geometry");
+        TopTools_IndexedMapOfShape solids;
+        TopExp::MapShapes(source, TopAbs_SOLID, solids);
+        if (solids.IsEmpty()) throw std::invalid_argument("Import did not contain any solids");
+
+        const auto repaired_solid = [](const TopoDS_Shape& shape) {
+            ShapeFix_Shape repair(shape);
+            repair.Perform();
+            return single_solid(repair.Shape(), "Import Solid");
+        };
+        std::vector<std::unique_ptr<PamatShape>> bodies;
+        for (const auto& imported : solids) {
+            auto solid = imported;
+            if (!step && scale != 1.) {
+                gp_Trsf transform;
+                transform.SetScale(gp_Pnt(0., 0., 0.), scale);
+                solid = BRepBuilderAPI_Transform(solid, transform, true).Shape();
+            }
+            try {
+                validated_volume(solid);
+            } catch (const std::runtime_error&) {
+                solid = repaired_solid(solid);
+            }
+            ShapeUpgrade_UnifySameDomain unify(solid, true, true, false);
+            unify.SetSafeInputMode(true);
+            unify.AllowInternalEdges(false);
+            unify.Build();
+            auto result = std::make_unique<PamatShape>();
+            result->value = single_solid(unify.Shape(), "Import Solid");
+            try {
+                validated_volume(result->value);
+            } catch (const std::runtime_error&) {
+                // Face unification can leave a closed shell marked open.
+                result->value = repaired_solid(result->value);
+                validated_volume(result->value);
+            }
+            result->index_faces();
+            bodies.push_back(std::move(result));
+        }
+        for (auto& body : bodies) sink(context, body.release());
+    }, error, error_size);
+}
 
 extern "C" int pamat_write_step(const PamatShape* const* shapes, size_t count, PamatBytes sink,
                                 void* context, char* error, size_t error_size) {

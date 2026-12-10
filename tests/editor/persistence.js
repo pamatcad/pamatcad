@@ -12,6 +12,8 @@ async function testPersistenceEditor() {
   };
   const openHome=async()=>{find("document-home").click();await wait(()=>!find("document-home-panel").hidden&&find("document-home").getAttribute("aria-pressed")==="true"&&!document.querySelector('.store-browser[aria-busy="true"]'),"Home recents");};
   const native=!!window.__TAURI_INTERNALS__;
+  const nativeInvoke=native?window.__TAURI_INTERNALS__.invoke:undefined;
+  const closeState=accept=>nativeInvoke("close_test_state",{accept});
   const savedConfirm=window.confirm,savedFileMode=localStorage.getItem("pamatcad.ui.store-file-mode");window.confirm=()=>true;
   try {
     await wait(()=>find("menu-new")&&!find("menu-new").disabled,"New document enabled");find("menu-new").click();
@@ -135,7 +137,29 @@ async function testPersistenceEditor() {
     await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});return {ok:true};`);
     window.confirm=message=>{prompts.push(message);return false;};
     find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
-    check(prompts.length===1&&prompts[0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
+    if(native){
+      await wait(async()=>(await closeState(null))[0].length===1,"Unsaved document confirmation");
+      check((await closeState(null))[0][0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
+      prompts.push((await closeState(null))[0][0]);
+    } else {
+      await wait(()=>prompts.length===1,"Unsaved document confirmation");
+      check(prompts[0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
+    }
+    if(native){
+      find("menu-new").click();
+      await wait(()=>!find("menu-new").disabled&&find("document-tabs").querySelector('[aria-selected="true"]').textContent!==savedName+"*","Open clean inactive-document test tab");
+      const cleanId=find("document-tabs").querySelector('[aria-selected="true"]').dataset.document;
+      await nativeInvoke("request_editor_close");
+      await wait(async()=>(await closeState(null))[0].length===2,"App close confirmation");
+      check((await closeState(null))[0][1].includes(savedName)&&(await closeState(null))[1]===0,"App close includes inactive dirty document and cancellation keeps app open");
+      await closeState(true);
+      await nativeInvoke("request_editor_close");
+      await wait(async()=>(await closeState(null))[1]===1,"Confirmed app close");
+      check((await closeState(null))[0][2].includes(savedName),"Confirming app close proceeds once");
+      find("document-tabs").querySelector(`[data-document="${cleanId}"]`).closest('.document-tab-group').querySelector('.close-document').click();
+      await wait(()=>!find("document-tabs").querySelector(`[data-document="${cleanId}"]`)&&!find("menu-new").disabled,"Close clean tab");
+      prompts.length=1;
+    }
     window.confirm=()=>true;
     await openHome();
     await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"Saved edit storage settled");
@@ -160,7 +184,8 @@ async function testPersistenceEditor() {
     check(latest&&latest.dataset.fileId!==recovery,"The never-saved copy still autosaves");
     return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:draft.body,sketch:draft.sketch,parameter:draft.parameter,expectedVolume:300,
       savedBody:created.body,savedParameter:created.parameter};
-  } finally {window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
+  } finally {
+    window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
 }
 function persistenceStoredFile(id) {
   return new Promise((resolve,reject)=>{const open=indexedDB.open("pamatcad-documents");open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,request=db.transaction("files").objectStore("files").get(id);request.onsuccess=()=>{resolve(request.result);db.close();};request.onerror=()=>reject(request.error);};});

@@ -7,7 +7,7 @@ async function testDocumentEditor() {
   const check = (condition, reason) => { if (!condition) throw new Error(reason); };
   const wait = async (condition, reason) => {
     const start = Date.now();
-    while (!condition()) {
+    while (!await condition()) {
       if (Date.now() - start > 60000) throw new Error(reason + ": " + find("status")?.textContent);
       await new Promise((resolve) => setTimeout(resolve, 30));
     }
@@ -46,12 +46,15 @@ async function testDocumentEditor() {
     tabFor(id).parentElement.querySelector(".close-document").click();
     await wait(() => !tabFor(id) && !find("menu-new").disabled, "Close document");
   };
+  const native = !!window.__TAURI_INTERNALS__;
+  const closeState = (accept) => window.__TAURI_INTERNALS__.invoke("close_test_state", {accept});
   const originalConfirm = window.confirm;
   const originalAlert = window.alert;
   try {
-    await wait(() => !find("new-sketch").disabled, "Ready for document checks");
+    await wait(() => find("loading-screen").hidden && !find("new-sketch").disabled, "Ready for document checks");
     check(find("loading-screen").hidden && !document.body.hasAttribute("data-loading"),
       "Loading screen should finish after editor initialization");
+    check(find("menu-import-solid")?.textContent === "Import Solid…", "File menu should offer Import Solid");
     let homeMessage;
     window.alert = (message) => { homeMessage = message; };
     find("document-home").click();
@@ -180,12 +183,16 @@ async function testDocumentEditor() {
     let confirmations = 0;
     window.confirm = () => { confirmations++; return false; };
     tabFor(first).parentElement.querySelector(".close-document").click();
-    await wait(() => confirmations === 1, "Confirm closing a populated document");
+    if (native) {
+      await wait(async () => (await closeState(null))[0].length === 1, "Confirm closing a populated document");
+      check((await closeState(null))[0][0].includes(tabFor(first).textContent.replace(/\*$/, "")), "Confirmation names the document");
+    } else await wait(() => confirmations === 1, "Confirm closing a populated document");
     check(tabFor(first) && active() === first && find("features").children.length === 2,
       "Canceling close should preserve the document");
 
     // All documents in this fixture are disposable test scenes.
     window.confirm = () => true;
+    if (native) await closeState(true);
     await close(second);
     check(active() === first && find("features").children.length === 2,
       "Closing an inactive tab should preserve the active document");

@@ -9,6 +9,7 @@ import circularPatternIcon from "./icons/sketch-circular-pattern.svg?raw";
 import linePatternIcon from "./icons/sketch-along-line-pattern.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import offsetFaceIcon from "./icons/offset-face.svg?raw";
+import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import loftIcon from "./icons/loft.svg?raw";
 import sweepIcon from "./icons/sweep.svg?raw";
@@ -18,7 +19,8 @@ import constructionPointIcon from "./icons/construction-point.svg?raw";
 import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
-export const featureIcons = { pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, branch: branchIcon, construction:constructionIcon };
+import importSolidIcon from "./icons/import-solid.svg?raw";
+export const featureIcons = { importSolid: importSolidIcon, pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -137,7 +139,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { pattern:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, branch: 0, construction: 0 };
+            const counts = { importSolid: 0, pattern:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -377,7 +379,7 @@ export function initTimeline(actions: Actions) {
         const active = id === undefined || activeIndices.has(id);
         if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
         if (id) {
-            menuItem("Edit", () => actions.edit(id), !active);
+            if (node?.entry.type !== "importSolid") menuItem("Edit", () => actions.edit(id), !active);
             menuItem("View after feature", () => seek(activeIndices.get(id)! + 1), !active);
         }
         menuItem("Go to end", () => seek(status?.head ?? 0), status?.cursor === status?.head);
@@ -424,7 +426,9 @@ export function initTimeline(actions: Actions) {
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
         }
-        const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${entry.type === "offsetFace" ? "Offset Face" : entry.type[0].toUpperCase() + entry.type.slice(1)} ${number}`;
+        const typeLabel = entry.type === "importSolid" ? "Import Solid"
+            : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
+        const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
         const issues = diagnostics.get(entry.id) ?? [];
         const diagnostic = issues.find(issue => issue.kind === "failed") ?? issues.find(issue => issue.kind !== "blocked") ?? issues[0];

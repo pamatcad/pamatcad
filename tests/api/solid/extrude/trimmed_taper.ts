@@ -81,15 +81,17 @@ test("saved spline taper ignores intersections outside trimmed faces",async t=>{
   const original=await baseBody.faces.properties(await base.faces.startCap({profile})!.only());
   const saved:{id:string;mass:number;faces:{ref:FaceRef;area:number}[]}[]=[];
   let previousArea=original.areaMm2,previousVolume=Infinity;
-  for(const [angle,expectedVolume] of [
+  const referenceVolumeTolerance = 0.0005;
+  for(const [angle,referenceVolume] of [
     [-14,1154.798559506061],[-15,1138.520212487407],[-16,1122.194298860919],
     [-17,1105.419493433850],[-18,1088.734311792042],[-20,1055.837313980235],
   ] as const){
     const parameters={length1:5,taperAngle1:angle,mode:"newBody" as const};
     const timeline=await scene.timeline.list(),revisions=await scene.bodies.revisions();
+    const previewVolumes:number[]=[];
     for(let repeat=0;repeat<2;repeat++){
       const preview=await core.solid.extrude(profile,parameters,{preview:true});
-      near(preview.newSolidProperties[0]!.volume.value,expectedVolume);
+      previewVolumes.push(preview.newSolidProperties[0]!.volume.value);
       const proxy=await scene.getProxyFor(preview.newSolids[0]!,{preview:true,revision:preview.revision});
       assert.ok(proxy.triangles.length);
       assert.ok(proxy.positions.every(Number.isFinite));
@@ -97,9 +99,12 @@ test("saved spline taper ignores intersections outside trimmed faces",async t=>{
       assert.deepEqual(await scene.timeline.list(),timeline);
       assert.deepEqual(await scene.bodies.revisions(),revisions);
     }
+    // Historical volumes came from the previous integration method.
+    near(previewVolumes[0]!,referenceVolume,referenceVolume * referenceVolumeTolerance);
+    near(previewVolumes[1]!,previewVolumes[0]!);
     const feature:ExtrudeFeature=await core.solid.extrude(profile,parameters);
     const body=await scene.bodies.get(feature.newSolids[0]!.id);
-    const mass=await volume(body);near(mass,expectedVolume);assert.ok(mass<previousVolume);previousVolume=mass;
+    const mass=await volume(body);near(mass,previewVolumes[0]!);assert.ok(mass<previousVolume);previousVolume=mass;
     const start=await feature.faces.startCap({profile})!.only(),end=await feature.faces.endCap1({profile}).only();
     const a=await body.faces.properties(start),b=await body.faces.properties(end);
     near(a.areaMm2,original.areaMm2);
@@ -114,7 +119,8 @@ test("saved spline taper ignores intersections outside trimmed faces",async t=>{
     saved.push({id:body.id,mass,faces});
   }
   await scene.cache.configure(0);const status=await scene.timeline.status();
-  await scene.timeline.replay({branch:status.branch,after:null});
+  const replay=await scene.timeline.replay({branch:status.branch,after:null});
+  assert.ok(replay.success,JSON.stringify(replay.diagnostics));
   for(const item of saved){
     const body=await scene.bodies.get(item.id);near(await volume(body),item.mass);
     for(const face of item.faces)near((await body.faces.properties(face.ref)).areaMm2,face.area);

@@ -135,7 +135,9 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::SolidSweep(input) => return model_action(input, "Sweep", "Edit Sweep"),
         Request::SolidFillet(input) => return model_action(input, "Fillet", "Edit Fillet"),
         Request::SolidOffsetFace(input) => return model_action(input, "Offset Face", "Edit Offset Face"),
+        Request::SolidSplitBody(input) => return model_action(input, "Split Body", "Edit Split Body"),
         Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),
+        Request::SolidImport(input) => (&*input.scene_id, "Import Solid", true),
         Request::SolidPattern(input) => return model_action(input, "Pattern", "Edit Pattern"),
         Request::ConstructionCreate(input) => {
             return model_action(

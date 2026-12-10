@@ -71,7 +71,8 @@ export async function testOffsetFaceEditor(browser) {
       view.restoreView({...view.captureView(),position:[24,-32,23],target:[5,5,5],span:30,zoom:1});
     });
     const tool=page.locator("#offsetFace");
-    assert.equal(await tool.evaluate(b=>b.nextElementSibling.id),"pattern-rectangular");
+    assert.equal(await tool.evaluate(b=>b.nextElementSibling.id),"splitBody");
+    assert.equal(await tool.evaluate(b=>b.nextElementSibling.nextElementSibling.id),"pattern-rectangular");
     await tool.hover();
     await page.waitForFunction(()=>{
       const image=document.querySelector("#ui-tooltip img");

@@ -1256,11 +1256,14 @@ main { position: relative; }
 #sketch-pattern-controls .pattern-side { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 #sketch-pattern-controls .pattern-side > span { font-size: 12px; color: var(--foreground-muted); }
 #sketch-pattern-controls .pattern-side:has(> span[hidden]) { margin-top: 0; padding-top: 0; border: 0; }
-#tool-panel #sketch-pattern-controls :is(textarea, select:not([data-pattern-choice])) { min-width: 0; min-height: 28px; padding-block: 3px; max-width: 100%; box-sizing: border-box; color: var(--foreground); font-size: 13px; }
+#tool-panel #sketch-pattern-controls :is(textarea, select:not([data-pattern-choice])) { min-width: 0; padding-block: 3px; max-width: 100%; box-sizing: border-box; color: var(--foreground); font-size: 13px; }
+#tool-panel #sketch-pattern-controls textarea { min-height: 30px; }
+#tool-panel #sketch-pattern-controls select:not([data-pattern-choice]) { min-height: 28px; }
 #tool-panel #sketch-pattern-controls select { width: 100%; min-width: 0; max-width: none; }
 #pattern-selection-hint { margin: 0; }
 #pattern-result { display: block; font-size: 12px; }
 #sketch-pattern-actions { display: grid; grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+#tool-panel > .actions #sketch-pattern-actions button { min-height: 32px; }
 #tool-panel > .actions:has(> #sketch-pattern-actions:not([hidden])) > button { display: none; }
 
 #tool-panel .sweep-station { display: grid; gap: 8px; margin: 8px 0; }

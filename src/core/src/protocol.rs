@@ -7,6 +7,8 @@ mod fillet;
 pub use fillet::*;
 mod chamfer;
 pub use chamfer::*;
+mod split_body;
+pub use split_body::*;
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -644,6 +646,8 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    #[serde(rename = "importSolid")]
+    ImportSolid { inputs: ImportSolidInputs },
     Pattern { parameters: Box<SolidPattern>,
         #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
         #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String> },
@@ -656,6 +660,8 @@ pub enum Operation {
     Fillet { inputs: FilletInputs, parameters: Box<FilletParameters> },
     #[serde(rename = "offsetFace")]
     OffsetFace { inputs: Box<OffsetFace> },
+    #[serde(rename = "splitBody")]
+    SplitBody { inputs: Box<SplitBody> },
     Chamfer { inputs: ChamferInputs, parameters: Box<ChamferParameters> },
     Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
@@ -720,9 +726,56 @@ pub type FilletResult = FeatureResult;
 pub type OffsetFaceResult = FeatureResult;
 pub type ChamferResult = FeatureResult;
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportSolidFormat {
+    Step,
+    Brep,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportSolid {
+    pub scene_id: String,
+    pub filename: String,
+    pub format: ImportSolidFormat,
+    pub base64: String,
+    #[ts(optional)]
+    pub source_unit: Option<LengthUnit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportSolidInputs {
+    pub scene_id: String,
+    pub filename: String,
+    pub format: ImportSolidFormat,
+    pub asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_unit: Option<LengthUnit>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) source: Option<std::sync::Arc<[u8]>>,
+}
+
+impl ImportSolidInputs {
+    pub(crate) fn archive_path(&self) -> String {
+        let extension = match self.format {
+            ImportSolidFormat::Step => "step",
+            ImportSolidFormat::Brep => "brep",
+        };
+        format!("imports/{}.{}", self.asset, extension)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    #[serde(rename = "importSolid")]
+    ImportSolid { id: String },
     Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
@@ -733,22 +786,26 @@ pub enum TimelineEntry {
     Chamfer { id: String },
     #[serde(rename = "offsetFace")]
     OffsetFace { id: String },
+    #[serde(rename = "splitBody")]
+    SplitBody { id: String },
     Branch { id: String },
     Construction { id: String, kind: ConstructionKind },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::ImportSolid {id} | Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
 impl Feature {
     pub(crate) fn timeline_entry(&self) -> TimelineEntry {
         match self.operation {
+            Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
+            Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Loft { .. } => TimelineEntry::Loft { id: self.id.clone() },
@@ -1168,7 +1225,9 @@ api! {
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
+    SolidSplitBody(ModelingRequest<SplitBody>) -> FeatureResult = "solid.splitBody",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
+    SolidImport(ImportSolid) -> Feature = "solid.import",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
     SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
@@ -1244,7 +1303,10 @@ pub fn typescript() -> String {
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
         OffsetFace::decl(),
+        SplitBodyTool::decl(),
+        SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
+        [ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         sweep::sweep_declarations().join("\nexport "),

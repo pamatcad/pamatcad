@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Splitting a body with a plane</title>
+  <desc id="desc">A green plane crosses a blue cube. The cube separates into two solid pieces with matching green cut faces.</desc>
+  <g stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Behind the cube and above it, the same plane continues past each edge. -->
+    <path d="M52 43 179 106.5v110L52 153Z" fill="#b9dac6" stroke="#487561"/>
+    <g stroke="#234b58">
+      <path d="M30 98 116 55l86 43-86 43Z" fill="#d0e9e6"/>
+      <path d="M30 98l86 43v78l-86-43Z" fill="#a9cbd2"/>
+      <path d="m116 141 86-43v78l-86 43Z" fill="#6a9eae"/>
+    </g>
+    <path d="M73 53.5 179 106.5v110l-20-10v-87l-86-43Z" fill="#b9dac6" fill-opacity=".92"/>
+    <path d="M73 53.5 179 106.5v110l-20-10v-9" fill="none" stroke="#487561"/>
+    <path d="m73 76.5 86 43v78" fill="none" stroke="#487561" stroke-width="4"/>
+
+    <path d="M226 137h36m-9-8 9 8-9 8" fill="none" stroke="#70858c" stroke-width="3"/>
+
+    <!-- Turn the two pieces toward the viewer to expose both sides of the cut. -->
+    <g transform="translate(23 9) scale(.93)" stroke="#234b58">
+      <path d="M279 114 351 78l36 18-72 36Z" fill="#d0e9e6"/>
+      <path d="m279 114 36 18v78l-36-18Z" fill="#a9cbd2"/>
+      <path d="m315 132 72-36v78l-72 36Z" fill="#b9dac6" stroke="#487561" stroke-width="3.5"/>
+      <path d="m398 112 36-18 72 36-36 18Z" fill="#d0e9e6"/>
+      <path d="m470 148 36-18v78l-36 18Z" fill="#6a9eae"/>
+      <path d="m398 112 72 36v78l-72-36Z" fill="#b9dac6" stroke="#487561" stroke-width="3.5"/>
+    </g>
+  </g>
+</svg>

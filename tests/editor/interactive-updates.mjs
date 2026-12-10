@@ -208,7 +208,7 @@ export async function testInteractiveUpdates(page, sdk) {
         check(curveStroke.visible && curveStroke.material.linewidth===3 && !curveStroke.material.worldUnits,"Selected curves retain their pixel width in both camera modes");
       }
       viewport.restoreView({mode:"orthographic",position:[40,-35,40],target:[15,5,0],span:45,zoom:1});
-      viewport.setTheme(lightTheme);viewport.setSelection([]);move([5,15,0]);frame();
+      viewport.setTheme(lightTheme);viewport.setSelection([],"curves");move([5,15,0]);frame();
       const constructionLine=viewport.sketchCurves.children.find(line=>line.userData.entity.id===construction.curves[0].id),constructionStroke=constructionLine.children[0];
       check(viewport.hover?.kind==="sketchCurve" && viewport.hover.ref.id===construction.curves[0].id && constructionStroke?.visible && constructionStroke.material.dashed,"Open construction lines must highlight without losing their dashes");
       const constructionPick=pick([5,15,0]);viewport.setSelection([constructionPick]);frame();

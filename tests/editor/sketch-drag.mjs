@@ -145,8 +145,16 @@ export async function testSketchDragging(page) {
 
     // A horizontal edge drag translates both endpoints from the start of the gesture.
     const top = await edge(1, 20), bottom = await edge(1, returned[1]);
+    const edgeView = await page.evaluate(() => {
+      const { viewport } = window.dragCheck, view = viewport.captureView();
+      view.position[1] += 12;
+      view.target[1] += 12;
+      viewport.restoreView(view);
+      return viewport.captureView();
+    });
     // Integer event coordinates keep the expected pointer delta independent of browser rounding.
     p = (await screen([(top.from[0] + top.to[0]) / 2, 20])).map(Math.round);
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, p), "model-canvas");
     await page.evaluate(() => { window.dragCheck.calls = []; });
     await page.mouse.click(...p);
     assert.equal(await page.evaluate(() => window.dragCheck.calls.length), 0);
@@ -185,8 +193,9 @@ export async function testSketchDragging(page) {
     near(await point(right.toId), [right.to[0] + across, right.to[1]]);
     near(await point(left.fromId), left.from); near(await point(left.toId), left.to);
     assert.equal(await page.evaluate(() => window.dragCheck.tool.state.status.degreesOfFreedom), 6);
-    assert.deepEqual(await page.evaluate(() => window.dragCheck.viewport.captureView()), setup.view);
+    assert.deepEqual(await page.evaluate(() => window.dragCheck.viewport.captureView()), edgeView);
     await page.screenshot({ path: "/private/tmp/pamatcad-edge-drag.png" });
+    await page.evaluate(view => window.dragCheck.viewport.restoreView(view), setup.view);
 
     // Two verticals plus a parallel-line distance contain valid redundant relations.
     const spaced = await page.evaluate(async () => {

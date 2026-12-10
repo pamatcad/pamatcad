@@ -18,6 +18,15 @@ export async function testSolidPatterns(browser, url) {
       );
     await page.locator("#js").press("Enter");
     await page.waitForFunction(() => document.querySelectorAll(".timeline-feature").length === 2);
+    for (const [kind, description] of [["rectangular", "one or two directions"], ["circular", "around an axis"], ["line", "along connected curves"]]) {
+      await page.locator("#pattern-" + kind).hover();
+      await page.waitForFunction(expected => {
+        const tip = document.querySelector("#ui-tooltip"), image = tip.querySelector("img");
+        return !tip.hidden && !tip.querySelector(".ui-tooltip-description").hidden &&
+          tip.querySelector(".ui-tooltip-description").textContent.includes(expected) &&
+          !image.hidden && image.complete && image.naturalWidth === 512;
+      }, description);
+    }
     for (const kind of ["line", "circular"]) {
       await page.locator("#pattern-" + kind).click();
       assert.equal(await page.locator("#pattern-copy").inputValue(), "bodies");

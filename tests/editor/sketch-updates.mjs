@@ -90,8 +90,17 @@ export async function testSketchUpdates(page) {
     // Continuous pointer movement must display intermediate results without waiting for a pause.
     await page.locator('#sketch-ribbon [data-tool="rectangle"]').click();
     assert.equal(await page.locator("#sketch-action").isVisible(), false);
-    await page.evaluate(() => { window.sketchUpdates.capture = true; });
-    await page.mouse.click(...await screen([-20, 20]));
+    const initialView = await page.evaluate(() => {
+      const check = window.sketchUpdates, { viewport } = check.tool;
+      const view = viewport.captureView();
+      const [x, y, z] = view.position, [u, v, w] = view.target;
+      viewport.restoreView({ ...view, position: [x, y + 10, z], target: [u, v + 10, w] });
+      check.capture = true;
+      return view;
+    });
+    const start = await screen([-20, 20]);
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, start), "model-canvas");
+    await page.mouse.click(...start);
     await page.mouse.move(...await screen([-10, 10]));
     await waitReply("sketch.primitives.add");
     await page.mouse.move(...await screen([0, -5]), { steps: 12 });
@@ -134,6 +143,7 @@ export async function testSketchUpdates(page) {
     assert.equal(current.requests.filter(r => r.method === "sketch.primitives.add").length, 2);
     assert.ok(current.state.entities.some(e => e.geometry.type === "point" && Math.hypot(e.geometry.position[0] - 5, e.geometry.position[1] + 10) < 1e-5));
     const committed = current.state;
+    await page.evaluate(view => window.sketchUpdates.tool.viewport.restoreView(view), initialView);
 
     // Cancellation and a different drawing tool invalidate an old response, including its queued follow-up.
     await page.locator('#sketch-ribbon [data-tool="circle"]').click();

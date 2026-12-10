@@ -58,6 +58,13 @@ int pamat_partition_result(PamatPartition* partition, size_t group, size_t survi
                            void (*sink)(void*, PamatShape*), void* context,
                            int* material_changed, char* error, size_t error_size);
 void pamat_partition_free(PamatPartition* partition);
+typedef struct {
+    const PamatShape* body;
+    size_t slot;
+    double origin[3], normal[3];
+} PamatSplitTool;
+int pamat_split_body(const PamatShape* target, const PamatSplitTool* tools, size_t count,
+                     void (*sink)(void*, PamatShape*), void* context, char* error, size_t error_size);
 size_t pamat_face_count(const PamatShape* shape, size_t face_id);
 size_t pamat_face_slots(const PamatShape* shape);
 void pamat_face_parts(const PamatShape* shape, void (*sink)(void*, size_t, size_t, const char*), void* context);
@@ -68,6 +75,8 @@ int pamat_face_by_normal(const PamatShape* shape, const double* normal, size_t* 
                          char* error, size_t error_size);
 int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size);
 typedef void (*PamatBytes)(void* context, const unsigned char* data, size_t length);
+int pamat_read_solid(const unsigned char* data, size_t length, int step, double scale,
+                    void (*sink)(void*, PamatShape*), void* context, char* error, size_t error_size);
 typedef void (*PamatTriangle)(void* context, const double* xyz);
 int pamat_write_step(const PamatShape* const* shapes, size_t count, PamatBytes sink, void* context,
                      char* error, size_t error_size);

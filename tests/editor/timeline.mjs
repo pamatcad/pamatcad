@@ -77,11 +77,11 @@ export async function testTimeline(page) {
   await page.locator('.timeline-boundary[aria-current="true"]').focus(); await page.keyboard.press("End"); await idle();
   assert.equal(await page.locator("#new-sketch").isEnabled(), true);
 
-  const open = async action => {
-    await page.locator('#web-menu > details').nth(1).locator(':scope > summary').click();
-    await page.locator(`[data-action="${action}"]`).click();
+  const open = async name => {
+    await page.locator("#web-menu").getByText("Tools", {exact: true}).click();
+    await page.getByRole("button", {name, exact: true}).click();
   };
-  await open("dependency-graph");
+  await open("View dependency graph");
   await page.waitForSelector("#scene-inspector .graph-node");
   assert.ok(await page.locator(".graph-node").count() > 6, "Implicit query nodes are shown");
   await page.locator(".graph-node").first().click();
@@ -94,7 +94,7 @@ export async function testTimeline(page) {
   await page.screenshot({path: "/private/tmp/pamatcad-dependency-graph.png"});
   await page.locator("#scene-inspector").getByRole("button", {name: "Close", exact: true}).click();
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6");
-  await open("cache-breakdown");
+  await open("Cache breakdown");
   await page.waitForSelector("#scene-inspector tbody tr");
   assert.match(await page.locator("#scene-inspector").textContent(), /Pinned.*Evictable/s);
   assert.match(await page.locator("#scene-inspector").textContent(), /Serialized backing in memory/);

@@ -53,9 +53,10 @@
               <button id="fillet" aria-label="Fillet" data-tooltip="Fillet" data-tooltip-command="solid.fillet" disabled><img alt="" /><span class="ribbon-command-label">Fillet</span></button>
               <button id="chamfer" aria-label="Chamfer" data-tooltip="Chamfer" data-tooltip-command="solid.chamfer" disabled><img alt="" /><span class="ribbon-command-label">Chamfer</span></button>
               <button id="offsetFace" aria-label="Offset Face" data-tooltip="Offset Face" data-tooltip-command="solid.offsetFace" disabled><img alt="" /><span class="ribbon-command-label">Offset Face</span></button>
-              <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/sketch-grid-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
-              <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/sketch-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
-              <button id="pattern-line" data-solid-pattern="line" aria-label="Line Pattern" data-tooltip="Line Pattern" disabled><img src="./src/icons/sketch-along-line-pattern.svg" alt="" /><span class="ribbon-command-label">Line Pattern</span></button>
+              <button id="splitBody" aria-label="Split Body" data-tooltip="Split Body" data-tooltip-command="solid.splitBody" disabled><img alt="" /><span class="ribbon-command-label">Split Body</span></button>
+              <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/solid-rectangular-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
+              <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/solid-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
+              <button id="pattern-line" data-solid-pattern="line" aria-label="Line Pattern" data-tooltip="Line Pattern" disabled><img src="./src/icons/solid-line-pattern.svg" alt="" /><span class="ribbon-command-label">Line Pattern</span></button>
             </div>
             <span>Edit</span>
           </div>
@@ -276,6 +277,25 @@
         <label class="extrude-row formula-field"><span>Distance</span><textarea rows="1" id="offset-distance" aria-label="Offset distance" data-tooltip="Positive adds material. Negative removes material.">1</textarea></label>
       </div>
       <div class="actions"><p id="offset-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="splitBody-fields">
+      <h2 class="extrude-heading" tabindex="0">Split Body</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section"><h3>Body</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-split-target" class="extrude-pick" type="button" aria-label="Select body"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-split-target" class="extrude-clear" type="button" aria-label="Clear body">×</button>
+          </div>
+        </section>
+        <section class="extrude-section"><h3>Cutting tools</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-split-tools" class="extrude-pick" type="button" aria-label="Select cutting tools"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select planes or faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-split-tools" class="extrude-clear" type="button" aria-label="Clear cutting tools">×</button>
+          </div>
+        </section>
+        <p id="split-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
     <template id="chamfer-fields">
       <h2 class="extrude-heading" tabindex="0">Chamfer</h2>
