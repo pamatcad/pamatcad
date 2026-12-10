@@ -1,10 +1,22 @@
 use super::*;
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LoftContinuity {
+    G0,
+    G1,
+    G2,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct LoftSection {
     pub profile: ProfileRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continuity: Option<LoftContinuity>,
     // Cyclic advance from the automatic seam, in connection points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -17,9 +29,28 @@ pub struct LoftSection {
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LoftEnd {
+    Free,
+    Normal,
+    Tangent { faces: Vec<FaceRef> },
+    Curvature { faces: Vec<FaceRef> },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Loft {
     pub sections: Vec<LoftSection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub smooth: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub start: Option<LoftEnd>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub end: Option<LoftEnd>,
     #[serde(default)]
     #[ts(optional, as = "Option<_>")]
     pub rails: Vec<ConstructionPath>,

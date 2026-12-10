@@ -18,6 +18,15 @@
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomAPI_IntCS.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomFill_Profiler.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
+#include <AdvApprox_ApproxAFunction.hxx>
+#include <AdvApprox_EvaluatorFunction.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <array>
+#include <functional>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
@@ -96,7 +105,7 @@ struct Section {
             GeomAPI_ProjectPointOnCurve projection(p,e.curve,std::min(e.a,e.b),std::max(e.a,e.b));
             if(projection.NbPoints())consider((projection.LowerDistanceParameter()-e.a)/(e.b-e.a));
         }
-        require(location>=0,"Each Loft rail must intersect the boundary of every profile");
+
         return location;
     }
 };
@@ -127,21 +136,48 @@ void align(std::vector<Section>& sections) {
     if(normal.Coord(major)<0)normal.Reverse();
     gp_Vec x=std::abs(normal.X())<0.9?gp_Vec(1,0,0):gp_Vec(0,1,0);
     x-=gp_Vec(normal)*x.Dot(normal);x.Normalize();
-    gp_Vec y=gp_Vec(normal).Crossed(x);
+    const gp_Dir firstNormal=normal;
+    const bool parallel=std::all_of(sections.begin(),sections.end(),[&](const Section& s){
+        return firstNormal.IsParallel(s.plane.Axis().Direction(),1e-8);
+    });
+    std::vector<gp_Ax2> frames;
     double previous=0,direction=0, circleAngle=0;
     size_t divisions=4;
     bool haveCorner=false;
+    for(auto& s:sections){
+        if(s.circle())s.center=Handle(Geom_Circle)::DownCast(s.edges[0].curve)->Location();
+        else{
+            gp_XYZ sum(0,0,0);
+            for(const auto& e:s.edges)sum+=e.point(0).XYZ();
+            s.center=gp_Pnt(sum/static_cast<double>(s.edges.size()));
+        }
+    }
     for(size_t i=0;i<sections.size();++i) {
         auto& s=sections[i];
-        require(normal.IsParallel(s.plane.Axis().Direction(),1e-8),"Loft profiles must lie on parallel planes");
-        double z=gp_Vec(sections.front().plane.Location(),s.plane.Location()).Dot(normal);
-        if(i==1)direction=z>0?1:-1;
-        if(i)require((z-previous)*direction>tol,"Order Loft profiles on distinct, successive parallel planes");
-        previous=z;
+        auto next=s.plane.Axis().Direction();
+        double cosine=next.Dot(normal);
+        if(cosine < -1e-10)next.Reverse();
+        if(i && std::abs(cosine)<=1e-10){
+            // At a right angle either winding is equally close. Orient both
+            // profile normals consistently with travel through the bend.
+            gp_Vec travel(sections[i-1].center,s.center);
+            if(travel.Dot(normal)*travel.Dot(next)<0)next.Reverse();
+        }
+        if(parallel){
+            double z=gp_Vec(sections.front().plane.Location(),s.plane.Location()).Dot(firstNormal);
+            if(i==1)direction=z>0?1:-1;
+            if(i)require((z-previous)*direction>tol,"Order Loft profiles on distinct, successive parallel planes");
+            previous=z;
+        }else if(i && normal.IsParallel(next,1e-8)){
+            require(s.plane.Distance(sections[i-1].plane.Location())>tol,"Consecutive Loft profiles must occupy distinct planes");
+        }
+        // Parallel transport preserves winding and avoids an arbitrary seam jump on a tilted plane.
+        gp_Vec axis=gp_Vec(normal).Crossed(next);
+        if(axis.Magnitude()>1e-10)x.Rotate(gp_Ax1(gp::Origin(),axis),normal.Angle(next));
+        normal=next;
+        gp_Vec y=gp_Vec(normal).Crossed(x);
+        frames.emplace_back(s.plane.Location(),normal,x);
         if(s.circle())continue;
-        gp_XYZ sum(0,0,0);
-        for(auto& e:s.edges)sum+=e.point(0).XYZ();
-        s.center=gp_Pnt(sum/static_cast<double>(s.edges.size()));
         double area=0;
         for(auto& e:s.edges)for(int j=0;j<8;++j)
             area+=gp_Vec(s.center,e.point(j/8.)).Crossed(gp_Vec(s.center,e.point((j+1)/8.))).Dot(normal);
@@ -152,9 +188,11 @@ void align(std::vector<Section>& sections) {
         std::rotate(s.edges.begin(),first,s.edges.end());
         if(!haveCorner){circleAngle=startAngle;divisions=std::max<size_t>(3,s.edges.size());haveCorner=true;}
     }
-    for(auto& s:sections)if(s.circle()){
+    for(size_t i=0;i<sections.size();++i){
+        auto& s=sections[i];
+        if(!s.circle())continue;
         auto original=Handle(Geom_Circle)::DownCast(s.edges[0].curve);
-        Handle(Geom_Circle) c=new Geom_Circle(gp_Ax2(original->Location(),normal,x),original->Radius());
+        Handle(Geom_Circle) c=new Geom_Circle(gp_Ax2(original->Location(),frames[i].Direction(),frames[i].XDirection()),original->Radius());
         s.edges.clear();
         for(size_t i=0;i<divisions;++i)s.edges.push_back({c,circleAngle+turn*i/divisions,circleAngle+turn*(i+1)/divisions});
     }
@@ -182,9 +220,12 @@ Rail rail(const PamatShape* const* curves,size_t count,const std::vector<Section
         for(int j=1;j<=intersection.NbPoints();++j){double u,v,w;intersection.Parameters(j,u,v,w);hits.push_back(w);}
         for(double p:{r.curve->FirstParameter(),r.curve->LastParameter()})
             if(s.plane.Distance(r.curve->Value(p))<=tol)hits.push_back(p);
+        hits.erase(std::remove_if(hits.begin(),hits.end(),[&](double p){
+            return s.locate(r.curve->Value(p))<0;
+        }),hits.end());
         std::sort(hits.begin(),hits.end());
         require(!hits.empty() && std::abs(hits.back()-hits.front())<Precision::PConfusion()*10,
-            "Loft rail must cross each profile plane exactly once");
+            "Loft rail must cross each profile boundary exactly once");
         r.parameters.push_back(hits.front());
         r.boundary.push_back(s.locate(r.curve->Value(hits.front())));
     }
@@ -226,11 +267,13 @@ bool coincident(double a,double b){
     return std::abs(std::remainder(a-b,1.))<knotTol;
 }
 Handle(Geom_BSplineCurve) spline(const Span& e) {return GeomConvert::CurveToBSplineCurve(e.trim());}
+#include "loft_continuity.hxx"
 }
 
 extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,const int64_t* offsets,
     const double (*pins)[2],const size_t* pinCounts,size_t count,
     const PamatShape* const* curves,const size_t* lengths,size_t railCount,
+    const int* joints,const int* modes,const PamatShape* const* supports,const size_t* supportSlots,const size_t* supportCounts,
     void (*connection)(void*,size_t,double,double,double,double,double,bool,bool,const double (*)[3],size_t),void* context,PamatShape** output,char* error,size_t size) {
     *output=nullptr;
     return checked([&]{
@@ -292,6 +335,13 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
             BRepBuilderAPI_MakeWire wire;for(const auto& e:rings[s])wire.Add(e.edge());
             add(BRepBuilderAPI_MakeFace(sections[s].plane,wire.Wire(),true).Face());
         }
+        std::array<std::vector<Handle(Geom_Surface)>,2> walls;
+        for(size_t end=0;end<2;++end){
+            if(supportCounts[end])
+                walls[end]=supportSurfaces(sections[end?count-1:0],rings[end?count-1:0],
+                    supports,supportSlots,supportCounts[end]);
+            supports+=supportCounts[end];supportSlots+=supportCounts[end];
+        }
         for(size_t s=1;s<count;++s) {
             std::vector<Span> uprights;
             std::vector<bool> guided;
@@ -307,12 +357,38 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
             for(size_t i=0;i<cuts.size();++i){
                 size_t j=(i+1)%cuts.size();
                 const auto& a=rings[s-1][i];const auto& b=rings[s][i];
-                if(!guided[i] && !guided[j])add(BRepFill::Face(a.edge(),b.edge()));
+                if((s==1 ? modes[0] : joints[s-1]) || (s+1==count ? modes[1] : joints[s])){
+                    add(continuousPanel(rings,sections,s,i,joints,modes,walls,uprights,guided));
+                }
+                else if(!guided[i] && !guided[j])add(BRepFill::Face(a.edge(),b.edge()));
                 else if(a.curve->IsKind(STANDARD_TYPE(Geom_Line)) && b.curve->IsKind(STANDARD_TYPE(Geom_Line)))
                     add(BRepFill::Face(uprights[i].edge(),uprights[j].edge()));
                 else {
                     GeomFill_BSplineCurves fill(spline(a),spline(uprights[j]),spline(b),spline(uprights[i]),GeomFill_StretchStyle);
                     add(BRepBuilderAPI_MakeFace(fill.Surface(),tol).Face());
+                }
+            }
+        }
+        for(size_t station=1;station+1<count;++station){
+            if(!joints[station])continue;
+            for(size_t i=0;i<cuts.size();++i){
+                auto before=BRep_Tool::Surface(faces[2+(station-1)*cuts.size()+i]);
+                auto after=BRep_Tool::Surface(faces[2+station*cuts.size()+i]);
+                double a,b,c,d,e,f,g,h;before->Bounds(a,b,c,d);after->Bounds(e,f,g,h);
+                for(int k=0;k<=8;++k){
+                    gp_Pnt p,q;gp_Vec pu,pv,puu,pvv,puv,qu,qv,quu,qvv,quv;
+                    before->D2(a+(b-a)*k/8.,d,p,pu,pv,puu,pvv,puv);
+                    after->D2(e+(f-e)*k/8.,g,q,qu,qv,quu,qvv,quv);
+                    const auto n1=pu.Crossed(pv),n2=qu.Crossed(qv);
+                    require(p.Distance(q)<=tol && n1.Magnitude()>1e-12 && n2.Magnitude()>1e-12 &&
+                        n1.Normalized().Dot(n2.Normalized())>1.-5e-9,
+                        "Loft cannot match the profile tangents. Check the rails and connections.");
+                    if(joints[station]==2){
+                        WallFrame incoming(pu,pv,puu,pvv,puv);
+                        require(incoming.matches(qu,quu) && incoming.matches(qv,qvv) &&
+                            incoming.matches(qu+qv,quu+2*quv+qvv),
+                            "Loft cannot match the profile curvature. Check the rails and connections.");
+                    }
                 }
             }
         }

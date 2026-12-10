@@ -397,6 +397,13 @@ impl Engine {
                                     ProfileRef::Face(f) => face_input(&mut graph, f, id, "profile", &path, &writers, &scene.face_topology, input_faces),
                                 }
                             }
+                            for (name, end) in [("start", &inputs.start), ("end", &inputs.end)] {
+                                if let Some(LoftEnd::Tangent { faces } | LoftEnd::Curvature { faces }) = end {
+                                    for (index, face) in faces.iter().enumerate() {
+                                        face_input(&mut graph, face, id, "support", &format!("inputs.{name}.faces.{index}"), &writers, &scene.face_topology, input_faces);
+                                    }
+                                }
+                            }
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.rails).unwrap(), id, "inputs.rails", &writers, &scene.face_topology, input_faces);
                             (Profiles::Multiple(vec![]), &inputs.targets, inputs.mode, false)
                         },

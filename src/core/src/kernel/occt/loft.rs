@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    protocol::{LoftConnection, LoftSection},
+    protocol::{LoftConnection, LoftContinuity, LoftSection},
     sketch::Frame,
 };
 
@@ -9,6 +9,9 @@ impl Shape {
         profiles: &[(Shape, Option<usize>, Frame)],
         sections: &[LoftSection],
         rails: &[Vec<Shape>],
+        smooth: bool,
+        modes: [i32; 2],
+        supports: [Vec<(&Shape, usize)>; 2],
     ) -> Result<(Self, Vec<Vec<LoftConnection>>)> {
         type Points = Vec<Vec<LoftConnection>>;
         extern "C" fn add_point(
@@ -51,6 +54,11 @@ impl Shape {
                 curves: *const *const c_void,
                 lengths: *const usize,
                 rail_count: usize,
+                joints: *const i32,
+                modes: *const i32,
+                support_shapes: *const *const c_void,
+                support_slots: *const usize,
+                support_counts: *const usize,
                 callback: extern "C" fn(
                     *mut c_void,
                     usize,
@@ -93,6 +101,15 @@ impl Shape {
             .map(|s| s.raw.as_ptr().cast_const())
             .collect();
         let lengths: Vec<_> = rails.iter().map(Vec::len).collect();
+        let joints: Vec<i32> = sections.iter().map(|section| match section.continuity {
+            Some(LoftContinuity::G0) => 0,
+            Some(LoftContinuity::G1) => 1,
+            Some(LoftContinuity::G2) => 2,
+            None => i32::from(smooth),
+        }).collect();
+        let support_shapes: Vec<_> = supports.iter().flatten().map(|(s, _)| s.raw.as_ptr().cast_const()).collect();
+        let support_slots: Vec<_> = supports.iter().flatten().map(|(_, i)| *i).collect();
+        let support_counts = supports.each_ref().map(Vec::len);
         let mut points: Points = vec![vec![]; profiles.len()];
         let mut output = std::ptr::null_mut();
         let mut error = [0; 1024];
@@ -107,6 +124,7 @@ impl Shape {
                 curves.as_ptr(),
                 lengths.as_ptr(),
                 lengths.len(),
+                joints.as_ptr(), modes.as_ptr(), support_shapes.as_ptr(), support_slots.as_ptr(), support_counts.as_ptr(),
                 add_point,
                 (&mut points as *mut Points).cast(),
                 &mut output,

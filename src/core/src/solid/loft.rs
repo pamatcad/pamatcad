@@ -52,7 +52,38 @@ impl ModelingCommand for Loft {
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
-        let (mut shape, connections) = Shape::loft(&profiles, &input.sections, &rails)?;
+        let mut modes = [0; 2];
+        let mut supports = [vec![], vec![]];
+        for (i, end) in [&input.start, &input.end].into_iter().enumerate() {
+            let section = if i == 0 { &input.sections[0] } else { input.sections.last().unwrap() };
+            if let Some(continuity) = section.continuity {
+                if end.is_some() {
+                    return Err(invalid("Specify only one continuity condition for each Loft end"));
+                }
+                modes[i] = match continuity {
+                    LoftContinuity::G0 => 0,
+                    LoftContinuity::G1 => 1,
+                    LoftContinuity::G2 => 4,
+                };
+                continue;
+            }
+            modes[i] = match end {
+                None | Some(LoftEnd::Free) => 0,
+                Some(LoftEnd::Normal) => 1,
+                Some(LoftEnd::Tangent { faces } | LoftEnd::Curvature { faces }) => {
+                    if faces.is_empty() {
+                        return Err(invalid("Select the adjacent support faces for this Loft end"));
+                    }
+                    for face in faces {
+                        let (body, slot) = scene.resolve_face(face)?;
+                        supports[i].push((&body.shape, slot));
+                    }
+                    if matches!(end, Some(LoftEnd::Curvature { .. })) { 3 } else { 2 }
+                }
+            };
+        }
+        let (mut shape, connections) = Shape::loft(&profiles, &input.sections, &rails,
+            input.smooth.unwrap_or(false), modes, supports)?;
         let mode = input.mode.unwrap_or(ExtrudeMode::NewBody);
         if mode == ExtrudeMode::NewBody && input.targets.is_some() {
             return Err(invalid("New-body Loft does not accept targets"));

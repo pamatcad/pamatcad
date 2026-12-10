@@ -1,4 +1,6 @@
 .loft-list { display: grid; gap: 3px; margin-bottom: 5px; }
+.loft-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.loft-profile-row select { max-width: 100%; font: inherit; }
 .loft-list button { text-align: left; }
 .loft-list button[aria-pressed="true"], #loft-pick-profile[aria-pressed="true"] { outline: 1px solid var(--accent-border); outline-offset: -1px; }
 .loft-actions { display: flex; align-items: center; gap: 4px; }

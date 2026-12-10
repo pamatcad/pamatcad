@@ -1,4 +1,4 @@
-import type { BodyProxy, ConstructionCurve, ConstructionPath, Feature, Loft, LoftConnection, LoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { BodyProxy, ConstructionCurve, ConstructionPath, Feature, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
@@ -14,6 +14,7 @@ export class LoftTool {
   private targets: SelectionItem[] = [];
   private index = -1;
   private railIndex = -1;
+  private savedWalls = new Map<string, LoftEnd>();
   private slot: "profiles" | "curves" | "bodies" = "profiles";
   private cancelDrag?: () => void;
   private connections: LoftConnection[][] = [];
@@ -35,6 +36,7 @@ export class LoftTool {
     this.button("loft-up").onclick = () => this.move(-1);
     this.button("loft-down").onclick = () => this.move(1);
     this.button("loft-remove-profile").onclick = () => {
+      this.savedWalls.delete(selectionKey(this.profiles[this.index]));
       this.sections.splice(this.index, 1); this.index = Math.min(this.index, this.sections.length-1); this.change();
     };
     this.button("loft-auto").onclick = () => {
@@ -86,6 +88,17 @@ export class LoftTool {
     const {inputs} = feature.operation;
     this.editFeature=feature.id;
     this.sections=structuredClone(inputs.sections);this.rails=structuredClone(inputs.rails??[]);
+    this.savedWalls.clear();
+    this.sections.forEach((section, i) => {
+      if (section.continuity) return;
+      const end = i === 0 ? inputs.start : i === this.sections.length-1 ? inputs.end : undefined;
+      if (end?.type === "tangent" || end?.type === "curvature") {
+        this.savedWalls.set(selectionKey(this.profileItem(section)), end);
+        section.continuity = end.type === "tangent" ? "g1" : "g2";
+      } else if (end?.type === "normal" || (inputs.smooth && i > 0 && i < this.sections.length-1)) {
+        section.continuity = "g1";
+      }
+    });
     this.targets=(inputs.targets??[]).map(b=>({kind:"body",id:b.id}));
     this.selectField("loft-mode").value=inputs.mode??"newBody";
     this.selectField("target-scope").value=inputs.targets?"selected":"all";
@@ -136,7 +149,31 @@ export class LoftTool {
       }
       return (i+1)+". Body "+([...this.bodies.keys()].indexOf(profile.bodyId)+1)+" · Face "+("faceId" in profile?profile.faceId:((this.bodies.get(profile.bodyId)?.faces.findIndex(f=>"faceKey" in profile && f.faceKeys.includes(profile.faceKey))??-1)+1));
     });
-    this.list("loft-profiles",labels,this.index,i=>{this.index=i;this.slot="profiles";this.refresh();});
+    this.field("loft-profiles").replaceChildren(...labels.map((label, i) => {
+      const row=document.createElement("div");
+      row.className="loft-profile-row";
+      const button=document.createElement("button");
+      button.type="button"; button.textContent=label;
+      button.setAttribute("aria-pressed", String(i===this.index));
+      button.onclick=()=>{this.index=i;this.slot="profiles";this.refresh();};
+      const section=this.sections[i], key=selectionKey(this.profileItem(section));
+      const endpoint=i===0 || i===this.sections.length-1;
+      const select=document.createElement("select");
+      select.setAttribute("aria-label", "Continuity for profile "+(i+1));
+      select.title=endpoint ? "Match a straight extension perpendicular to this profile" : "Continuity between the spans meeting at this profile";
+      for(const [text,value] of [["G0 · Position","g0"],["G1 · Tangent","g1"],["G2 · Curvature","g2"]]){
+        select.add(new Option(text,value));
+      }
+      const saved=endpoint && this.savedWalls.get(key);
+      if(saved)select.add(new Option((saved.type==="tangent"?"G1":"G2")+" · Saved wall","saved"));
+      select.value=saved?"saved":section.continuity??"g0";
+      select.onchange=()=>{
+        this.savedWalls.delete(key);
+        section.continuity=select.value as LoftContinuity;
+        this.slot="profiles";this.index=i;this.change();
+      };
+      row.append(button,select);return row;
+    }));
     this.list("loft-rails",this.rails.map((r,i)=>"Rail "+(i+1)+" · "+r.curves.length+" curves"),this.slot==="curves"?this.railIndex:-1,i=>{
       this.railIndex=i;this.slot="curves";this.refresh();
     });
@@ -146,7 +183,7 @@ export class LoftTool {
     const section=this.sections[this.index];
     this.button("loft-auto").disabled=!(section?.points?.length || section?.offset!==undefined);
     this.button("loft-pick-profile").setAttribute("aria-pressed",String(this.slot==="profiles"));
-    this.field("selection-hint").textContent=this.slot==="profiles"?"Pick profiles in order on parallel planes.":this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
+    this.field("selection-hint").textContent=this.slot==="profiles"?"Pick closed planar profiles in order.":this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
   }
   private showConnections() {
     if(this.cancelDrag)return;
@@ -234,7 +271,14 @@ export class LoftTool {
     const targets=mode!=="newBody" && this.selectField("target-scope").value==="selected"
       ?this.targets.filter(i=>i.kind==="body").map(i=>({sceneId:this.scene.id,id:i.id})):undefined;
     if(targets&&!targets.length)throw new Error("Select target bodies.");
-    return {sections:structuredClone(this.sections),rails:structuredClone(this.rails),mode,targets,editFeature:this.editFeature};
+    const sections=structuredClone(this.sections);
+    const conditions: Pick<Loft,"start"|"end">={};
+    for (const end of ["start","end"] as const) {
+      const section=sections[end==="start"?0:sections.length-1];
+      const saved=this.savedWalls.get(selectionKey(this.profileItem(section)));
+      if(saved){conditions[end]=saved;delete section.continuity;}
+    }
+    return {...conditions,sections,rails:structuredClone(this.rails),mode,targets,editFeature:this.editFeature};
   }
   private async preview() {
     if (this.pending || !this.active || this.disposed) return;

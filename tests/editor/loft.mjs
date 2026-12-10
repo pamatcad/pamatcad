@@ -20,7 +20,7 @@ export async function testLoftEditor(browser) {
       const image=document.querySelector("#ui-tooltip .ui-tooltip-illustration");
       return image && !image.hidden && image.complete && image.naturalWidth===512;
     });
-    assert.match(await page.locator("#ui-tooltip .ui-tooltip-description").textContent(),/closed profiles on parallel planes/);
+    assert.match(await page.locator("#ui-tooltip .ui-tooltip-description").textContent(),/closed planar profiles/);
     assert.equal(await page.locator("#loft svg .icon-handle-fill").count(),1);
     await page.evaluate(async()=>{
       const {Viewport}=await import("/src/viewport.ts");
@@ -76,6 +76,10 @@ export async function testLoftEditor(browser) {
     await page.waitForFunction(()=>document.querySelectorAll("#loft-profiles button").length===1);
     await page.locator("#object-list").getByRole("button",{name:"Sketch 2",exact:true}).click();await ready();
     await page.locator("#object-list").getByRole("button",{name:"Sketch 3",exact:true}).click();await ready();
+    const continuity=i=>page.getByRole("combobox",{name:"Continuity for profile "+i,exact:true});
+    assert.equal(await page.locator("#loft-profiles select").count(),3);
+    for(const i of [1,2,3]){await continuity(i).selectOption("g2");await ready();}
+    for(const i of [1,2,3]){await continuity(i).selectOption("g0");await ready();}
     const markers=page.locator(".loft-connection");
     const centers=()=>markers.evaluateAll(items=>items.map(item=>{
       const r=item.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];
@@ -132,6 +136,37 @@ export async function testLoftEditor(browser) {
     assert.equal(await page.locator(".loft-connection:disabled").count(),1);
     await page.locator("#cancel").click();
     await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const xy=scene.construction.builtin.planes.xy;
+      const s=await scene.sketches.create(xy);
+      const rim=await s.primitives.add("circle",{center:[50,0],diameter:20});
+      await s.complete();
+      const profile=await s.regions.only(),base=await core.solid.extrude(profile,{length1:8});
+      const cap=await base.faces.endCap1({profile}).only();
+      const wall=await base.faces.sideFaces1({profile,edge:rim.curves[0]}).only();
+      const plane=await scene.construction.create({type:"offsetPlane",support:xy,offset:24});
+      const top=await scene.sketches.create({sceneId:scene.id,id:plane.id});
+      await top.primitives.add("circle",{center:[50,0],diameter:12});await top.complete();
+      await core.solid.loft({sections:[{profile:cap},{profile:await top.regions.only()}],start:{type:"tangent",faces:[wall]}});
+      return "wall blend ready";
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>document.querySelector("#console-output").lastElementChild?.textContent.includes("wall blend ready") && !document.querySelector("#js").disabled);
+    await page.locator("#toggle-output").click();
+    const editBlend=async()=>{
+      await page.getByRole("button",{name:"Loft 2 timeline feature",exact:true}).click({button:"right"});
+      await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    };
+    await editBlend();
+    assert.equal(await continuity(1).inputValue(),"saved");
+    assert.equal(await page.locator("#pick-start").count(),0);
+    await continuity(1).selectOption("g2");await ready();
+    await page.locator("#apply").click();
+    await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    await editBlend();
+    assert.equal(await continuity(1).inputValue(),"g2");
+    await page.locator("#cancel").click();
     assert.deepEqual(errors,[]);
     console.log("Loft viewport picking, connection handles, validation, apply and timeline editing passed");
   } finally {await page.close();await server.close();}
