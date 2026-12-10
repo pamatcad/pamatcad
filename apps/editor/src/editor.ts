@@ -6,6 +6,8 @@ import faviconUrl from "../../../doc/media/logo.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
+import offsetFaceIcon from "./icons/offset-face.svg?raw";
+import { OffsetFaceTool } from "./tools/offset-face";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import { ChamferTool } from "./tools/chamfer";
 import sweepIcon from "./icons/sweep.svg?raw";
@@ -73,13 +75,13 @@ type EditorDocument = {
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
   selection: SelectionItem[];
-  solidTool?: ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | ConstructionTool;
+  solidTool?: ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | OffsetFaceTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab};
   sketchTool?: SketchTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "pattern" | "construction";
+  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -112,13 +114,13 @@ const transport = editorTransport((method, params) => logCommand(method, method 
   const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId?:string;edge?:{sceneId:string}}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
   if (/^sketch\.(create|cancel|complete|gesture\.(finish|cancel)|settings|recompute|remove|construction|project|transform|primitives\.add|patterns\.(add|update)|texts\.(update|explode)|constraints\.add|dimensions\.(add|update)|curves\.modify|splines\.(join|setHandleMode)|support\.update)$/.test(method)
-      || /^solid\.(extrude|fillet|chamfer|loft|sweep|revolve|pattern)$/.test(method)
+      || /^solid\.(extrude|fillet|chamfer|offsetFace|loft|sweep|revolve|pattern)$/.test(method)
       || /^scene\.(construction\.(create|resizePlane)|parameters\.change|features\.metadata|timeline\.(mutate|branches\.create))$/.test(method)) {
     const changed = documents.get(params.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
     if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
   }
 
-  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.fillet", "solid.chamfer", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["sketch.complete", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.fillet", "solid.chamfer", "solid.offsetFace", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -155,11 +157,12 @@ function controls() {
   button("loft").disabled = button("extrude").disabled;
   button("sweep").disabled = button("extrude").disabled;
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
+  button("offsetFace").disabled = button("fillet").disabled;
   button("chamfer").disabled = button("fillet").disabled;
   for(const command of document.querySelectorAll<HTMLButtonElement>("#construction-ribbon [data-construction]"))command.disabled=button("extrude").disabled;
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["offsetFace", "offsetFace"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
@@ -829,11 +832,11 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "pattern" | "construction") {
+function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction") {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
-  if (name === "extrude" || name === "revolve" || name === "loft" || name === "sweep" || name === "fillet" || name === "chamfer") {
+  if (name === "extrude" || name === "revolve" || name === "loft" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "offsetFace") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
     icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
     icon.removeAttribute("aria-labelledby");
@@ -963,7 +966,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   else await work(open, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "pattern" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: "rectangular"|"circular"|"line") {
+async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "pattern" | "construction", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: "rectangular"|"circular"|"line") {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
@@ -999,7 +1002,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fill
       : kind === "pattern" ? new SolidPatternTool(el("tool-panel"), doc.scene, transport,
         feature?.operation.type==="pattern"?feature.operation.parameters.layout.type:patternKind!,
         doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks)
-      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="chamfer"?ChamferTool:kind==="loft"?LoftTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
+      : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="offsetFace"?OffsetFaceTool:kind==="chamfer"?ChamferTool:kind==="loft"?LoftTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
     button("apply").onclick = () => work(async () => {
       const feature = await tool.apply();
@@ -1020,7 +1023,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fill
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { await refresh(); }
-      status(`${kind === "pattern" ? "Pattern" : kind === "construction" ? "Construction" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "pattern" ? "Pattern" : kind === "construction" ? "Construction" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "offsetFace" ? "Offset Face" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -1112,6 +1115,7 @@ export async function startEditor() {
   document.querySelector("#loft img")!.outerHTML = loftIcon;
   document.querySelector("#sweep img")!.outerHTML = sweepIcon;
   document.querySelector("#fillet img")!.outerHTML = filletIcon;
+  document.querySelector("#offsetFace img")!.outerHTML = offsetFaceIcon;
   document.querySelector("#chamfer img")!.outerHTML = chamferIcon;
   document.querySelector("#new-sketch img")!.outerHTML = sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg")) icon.setAttribute("aria-hidden", "true");
@@ -1139,6 +1143,7 @@ export async function startEditor() {
   button("loft").onclick = () => { void beginSolid("loft"); };
   button("sweep").onclick = () => { void beginSolid("sweep"); };
   button("fillet").onclick = () => { void beginSolid("fillet"); };
+  button("offsetFace").onclick = () => { void beginSolid("offsetFace"); };
   button("chamfer").onclick = () => { void beginSolid("chamfer"); };
   initConstructionRibbon(kind=>{void beginSolid("construction",undefined,kind);});
   viewport.onPlaneResize=async(plane,display)=>{
@@ -1286,6 +1291,7 @@ export async function startEditor() {
       if (doc.entries.find(entry => entry.id === id)?.type === "construction") { void beginSolid("construction", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "pattern") { void beginSolid("pattern", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "fillet") { void beginSolid("fillet", id); return; }
+      if (doc.entries.find(entry => entry.id === id)?.type === "offsetFace") { void beginSolid("offsetFace", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "chamfer") { void beginSolid("chamfer", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "loft") { void beginSolid("loft", id); return; }
       if (doc.entries.find(entry => entry.id === id)?.type === "sweep") { void beginSolid("sweep", id); return; }
@@ -1371,7 +1377,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "loft" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "chamfer" || doc?.tool === "pattern" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "loft" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "chamfer" || doc?.tool === "offsetFace" || doc?.tool === "pattern" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   });
   await newScene();
   if (!activeDocument) throw new Error(el("status").textContent || "Could not create the initial scene");

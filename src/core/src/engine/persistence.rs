@@ -293,7 +293,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -564,7 +564,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 tool_revision: 0,
@@ -864,7 +864,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::Chamfer {id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };

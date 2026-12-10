@@ -379,7 +379,7 @@ export class Viewport {
   }
 
   private highlightPreview(solid: SolidDisplay) {
-    const faces = this.filter === "chamfer" ? this.selection.filter(item => item.kind === "face") : [];
+    const faces = this.filter === "chamfer" || this.filter === "offsetFace" ? this.selection.filter(item => item.kind === "face") : [];
     solid.highlight(faces, this.picksOriginalEdges ? undefined : this.hover);
   }
 
@@ -570,7 +570,9 @@ export class Viewport {
     this.point(e);
     this.handles.group.updateMatrixWorld(true);
     if (this.ray.intersectObjects(this.handles.group.children, true).length) return;
-    const bodies = this.bodies.children.filter((body) => body.visible ||
+    const bodies = this.filter === "offsetFace"
+      ? [...this.bodies.children.filter(body => body.visible), ...this.preview.children.filter(body => body.visible)]
+      : this.bodies.children.filter((body) => body.visible ||
       (!["all", "support"].includes(this.filter) && body instanceof SolidDisplay && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
@@ -645,6 +647,14 @@ export class Viewport {
       if (this.filter === "bodies") return { kind: "body", id: hit.object.proxy.body.id };
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
+      if (range && this.filter === "offsetFace" && hit.object.parent === this.preview) {
+        const id = hit.object.proxy.body.id;
+        const original = this.bodies.children.find(body => body instanceof SolidDisplay && body.proxy.body.id === id);
+        if (!(original instanceof SolidDisplay)) return;
+        const input = original.proxy.faces.find(face => "faceKey" in face.face && range.faceKeys.includes(face.face.faceKey));
+        if (input) return { kind:"face", ref:input.face, revision:original.proxy.revision };
+        return;
+      }
       if (range) return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
     } else {
       const plane = ["all", "support"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible && !this.isTemporarilyRevealed(node.userData.plane)), false)[0] : undefined;

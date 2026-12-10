@@ -52,6 +52,7 @@
             <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
               <button id="fillet" aria-label="Fillet" data-tooltip="Fillet" data-tooltip-command="solid.fillet" disabled><img alt="" /><span class="ribbon-command-label">Fillet</span></button>
               <button id="chamfer" aria-label="Chamfer" data-tooltip="Chamfer" data-tooltip-command="solid.chamfer" disabled><img alt="" /><span class="ribbon-command-label">Chamfer</span></button>
+              <button id="offsetFace" aria-label="Offset Face" data-tooltip="Offset Face" data-tooltip-command="solid.offsetFace" disabled><img alt="" /><span class="ribbon-command-label">Offset Face</span></button>
               <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/sketch-grid-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
               <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/sketch-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
               <button id="pattern-line" data-solid-pattern="line" aria-label="Line Pattern" data-tooltip="Line Pattern" disabled><img src="./src/icons/sketch-along-line-pattern.svg" alt="" /><span class="ribbon-command-label">Line Pattern</span></button>
@@ -262,6 +263,19 @@
         <p id="fillet-error" class="field-error" role="status"></p>
       </div>
       <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
+    </template>
+    <template id="offsetFace-fields">
+      <h2 class="extrude-heading" tabindex="0">Offset Face</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section"><h3>Faces</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-faces" class="extrude-pick" type="button" aria-label="Select faces"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-faces" class="extrude-clear" type="button" aria-label="Clear faces">×</button>
+          </div>
+        </section>
+        <label class="extrude-row formula-field"><span>Distance</span><textarea rows="1" id="offset-distance" aria-label="Offset distance" data-tooltip="Positive adds material. Negative removes material.">1</textarea></label>
+      </div>
+      <div class="actions"><p id="offset-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
     <template id="chamfer-fields">
       <h2 class="extrude-heading" tabindex="0">Chamfer</h2>

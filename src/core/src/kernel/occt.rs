@@ -1,5 +1,6 @@
 mod fillet;
 mod chamfer;
+mod offset_face;
 mod revolve;
 mod sweep;
 mod loft;

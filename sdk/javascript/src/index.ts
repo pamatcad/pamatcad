@@ -1,6 +1,7 @@
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
+export type { OffsetFace, OffsetFaceFeature, OffsetFacePreview, OffsetFaceResult } from "./generated/protocol.js";
 export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";

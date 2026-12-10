@@ -461,6 +461,7 @@ impl Engine {
             )),
             Request::SolidPattern(input) => self.execute_modeling(session,input).map(Response::SolidPattern),
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
+            Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),

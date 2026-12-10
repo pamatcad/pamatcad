@@ -7,6 +7,7 @@ import { Body } from "./solid.js";
 import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
+import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
 import type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
 
@@ -120,7 +121,12 @@ export class Core {
     function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution?: {preview?: boolean; editFeature?: string; edgeScope?: ChamferEdgeScope}) {
       return transport.request("solid.chamfer", {edges, parameters, ...execution});
     }
-    this.solid = { extrude, revolve, fillet, chamfer, sweep, loft, pattern };
+    function offsetFace(command: OffsetFace, execution?: {preview?: false; editFeature?: string}): Promise<OffsetFaceFeature>;
+    function offsetFace(command: OffsetFace, execution: {preview: true; editFeature?: string}): Promise<OffsetFacePreview>;
+    function offsetFace(command: OffsetFace, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.offsetFace", {...command, ...execution});
+    }
+    this.solid = { offsetFace, extrude, revolve, fillet, chamfer, sweep, loft, pattern };
   }
 
   static async connect(url: string): Promise<Core> {

@@ -50,7 +50,7 @@ ExternalProject_Add_StepDependencies(occt_build patch
   "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
   "${CMAKE_CURRENT_SOURCE_DIR}/sweep_validation.hxx")
 
-add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp chamfer.cpp extrusion.cpp revolution.cpp sweep.cpp loft.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
+add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp chamfer.cpp offset_face.cpp extrusion.cpp revolution.cpp sweep.cpp loft.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp)
 target_compile_features(pamatcad_occt PRIVATE cxx_std_17)
 target_include_directories(pamatcad_occt SYSTEM PRIVATE "${occt_install}/include/opencascade")
 add_dependencies(pamatcad_occt occt_build)

@@ -98,6 +98,21 @@ impl ProposedChanges {
                 }
             }
         }
+        if matches!(self.operation, Operation::OffsetFace { .. }) {
+            // Let the user pick the moved face or its re-trimmed neighbors in
+            // the visible preview. Selection still refers to the input body.
+            let descendants: BTreeMap<_,_> = shapes.values()
+                .flat_map(|shape| shape.inherited_faces.iter().map(|(source, output)| (source, output)))
+                .collect();
+            for (key, locations) in &scene.face_topology.bindings {
+                if locations.len() != 1 { continue; }
+                let location = locations.iter().next().unwrap();
+                if let Some(output) = descendants.get(location) {
+                    let keys = face_keys.entry(location.0.clone()).or_default();
+                    for slot in *output { keys.entry(*slot).or_default().push(key.clone()); }
+                }
+            }
+        }
         let result = FeaturePreview {
             operation: self.operation,
             revision: revision.clone(),
@@ -177,7 +192,7 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::OffsetFace {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));

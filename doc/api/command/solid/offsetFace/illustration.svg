@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">A positive face offset adds material</title>
+  <desc id="desc">The top of the left block moves up. The cylindrical wall of the right block moves inward, narrowing its hole. Dashed lines mark the original positions.</desc>
+  <defs>
+    <clipPath id="bore"><ellipse cx="382" cy="106" rx="26" ry="12"/></clipPath>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g stroke="#284c59" stroke-width="2">
+      <path d="m33 106 82-38 97 43-82 38Z" fill="#c5e1cf"/>
+      <path d="m33 106 97 43v49l-97-43Z" fill="#a9cbd2"/>
+      <path d="m130 149 82-38v49l-82 38Z" fill="#699dad"/>
+      <path d="m33 106 97 43v19l-97-43Z" fill="#c0dbc7" stroke="none"/>
+      <path d="m130 149 82-38v19l-82 38Z" fill="#95baa5" stroke="none"/>
+      <path d="m33 106 82-38 97 43-82 38Z" fill="none" stroke="#447460" stroke-width="2.8"/>
+      <path d="m34 125 96 43 81-38" fill="none" stroke="#405c65" stroke-width="1.6" stroke-dasharray="5 4"/>
+      <path d="M33 106v49l97 43 82-38v-49m-82 38v49" fill="none"/>
+      <path d="M116 112V69h-13l18-24 18 24h-13v43l-5 3Z" fill="#eab16d" stroke="#81512c"/>
+      <path d="m288 105 84-39 99 44-84 39Z" fill="#d0e9e6"/>
+      <path d="m288 105 99 44v48l-99-44Z" fill="#a9cbd2"/>
+      <path d="m387 149 84-39v48l-84 39Z" fill="#699dad"/>
+      <ellipse cx="382" cy="106" rx="43" ry="20" fill="#c5e1cf" stroke="none"/>
+      <ellipse cx="382" cy="106" rx="26" ry="12" fill="#477565" stroke="none"/>
+      <g clip-path="url(#bore)" stroke="none">
+        <path d="M382 90h30v34h-30Z" fill="#699781"/>
+      </g>
+      <ellipse cx="382" cy="106" rx="26" ry="12" stroke="#375e50" fill="none"/>
+      <ellipse cx="382" cy="106" rx="43" ry="20" stroke="#4d6f62" stroke-width="1.6" stroke-dasharray="5 4" fill="none"/>
+      <g fill="#eab16d" stroke="#81512c" stroke-width="1.5">
+        <path d="M318 99h25v-5l11 9-11 9v-5h-25Z"/>
+        <path d="M447 114h-25v5l-11-9 11-9v5h25Z"/>
+      </g>
+    </g>
+    <g fill="#eaf1f2">
+      <rect x="57" y="215" width="133" height="28" rx="14"/>
+      <rect x="309" y="215" width="145" height="28" rx="14"/>
+    </g>
+    <g font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#274b56" text-anchor="middle">
+      <text x="123.5" y="234">Raise outer face</text>
+      <text x="381.5" y="234">Narrow the hole</text>
+    </g>
+  </g>
+</svg>

@@ -289,6 +289,22 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::OffsetFace { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let feature = &stored.data;
+                    let Operation::OffsetFace { inputs } = &feature.operation else { unreachable!() };
+                    graph.nodes.push(DependencyNode { id:id.clone(), kind:"offsetFace".into(), label:id.clone(), feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
+                        outputs:feature.affected_solids.clone(), diagnostics:vec![] });
+                    for face in &inputs.faces {
+                        face_input(&mut graph,face,id,"face","inputs.faces",&writers,&scene.face_topology,input_faces);
+                    }
+                    formula_inputs(&mut graph,&inputs.distance,id,"inputs.distance");
+                    for body in &feature.affected_solids {
+                        if let Some(previous)=writers.get(&body.id) { edge(&mut graph,previous,id,"bodyVersion","effects",&body.id); }
+                        writers.insert(body.id.clone(),id.clone());
+                    }
+                }
                 TimelineEntry::Chamfer { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
@@ -387,7 +403,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -686,7 +702,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

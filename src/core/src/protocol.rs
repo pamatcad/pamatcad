@@ -7,6 +7,15 @@ mod fillet;
 pub use fillet::*;
 mod chamfer;
 pub use chamfer::*;
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OffsetFace {
+    pub faces: Vec<FaceRef>,
+    pub distance: Formula<LengthUnit>,
+}
+
 mod sweep;
 pub use sweep::*;
 mod loft;
@@ -645,6 +654,8 @@ pub enum Operation {
         #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
     Fillet { inputs: FilletInputs, parameters: Box<FilletParameters> },
+    #[serde(rename = "offsetFace")]
+    OffsetFace { inputs: Box<OffsetFace> },
     Chamfer { inputs: ChamferInputs, parameters: Box<ChamferParameters> },
     Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
@@ -706,6 +717,7 @@ pub type LoftResult = FeatureResult;
 pub type SweepResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 pub type FilletResult = FeatureResult;
+pub type OffsetFaceResult = FeatureResult;
 pub type ChamferResult = FeatureResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -719,13 +731,15 @@ pub enum TimelineEntry {
     Revolve { id: String },
     Fillet { id: String },
     Chamfer { id: String },
+    #[serde(rename = "offsetFace")]
+    OffsetFace { id: String },
     Branch { id: String },
     Construction { id: String, kind: ConstructionKind },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -734,6 +748,7 @@ impl Feature {
         match self.operation {
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
+            Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Loft { .. } => TimelineEntry::Loft { id: self.id.clone() },
@@ -1152,6 +1167,7 @@ api! {
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
+    SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
@@ -1227,6 +1243,7 @@ pub fn typescript() -> String {
         Primitive::decl(),
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        OffsetFace::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
@@ -1304,6 +1321,9 @@ pub fn typescript() -> String {
         "export type FilletFeature = Feature & { operation: Extract<Operation, { type: \"fillet\" }> };\n",
         "export type FilletPreview = FeaturePreview & { operation: FilletFeature[\"operation\"] };\n",
         "export type FilletResult = FilletFeature | FilletPreview;\n",
+        "export type OffsetFaceFeature = Feature & { operation: Extract<Operation, { type: \"offsetFace\" }> };\n",
+        "export type OffsetFacePreview = FeaturePreview & { operation: OffsetFaceFeature[\"operation\"] };\n",
+        "export type OffsetFaceResult = OffsetFaceFeature | OffsetFacePreview;\n",
         "export type ChamferFeature = Feature & { operation: Extract<Operation, { type: \"chamfer\" }> };\n",
         "export type ChamferPreview = FeaturePreview & { operation: ChamferFeature[\"operation\"] };\n",
         "export type ChamferResult = ChamferFeature | ChamferPreview;\n",

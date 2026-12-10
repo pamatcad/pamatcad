@@ -19,6 +19,7 @@ import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testFilletEditor } from "./fillet.mjs";
+import { testOffsetFaceEditor } from "./offset-face.mjs";
 import { testChamferEditor } from "./chamfer.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
@@ -72,6 +73,8 @@ try {
     await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
     await testSweepEditor(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "offset-face") {
+    await testOffsetFaceEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "chamfer") {
     await testChamferEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "fillet") {
@@ -272,6 +275,7 @@ try {
   await testRevolvePicking(browser);
   await testFilletEditor(browser);
   await testChamferEditor(browser);
+  await testOffsetFaceEditor(browser);
   await testSweepEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);

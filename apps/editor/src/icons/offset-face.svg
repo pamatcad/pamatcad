@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <title>Offset Face</title>
+  <path class="icon-surface-fill" fill="#ced3d5" d="M3 13.5 15 19v11L3 24.5Z"/>
+  <path class="icon-preview-fill" fill="#aebec3" d="m15 19 13-6v11l-13 6Z"/>
+  <path class="icon-selection-fill" fill="#c0d8cc" d="m3 13.5 13-6 12 5.5-13 6Z"/>
+  <path class="icon-solid-edge" stroke="#65727b" stroke-width="1.45" d="m3 13.5 13-6 12 5.5v11l-13 6-12-5.5Zm0 0L15 19l13-6M15 19v11"/>
+  <path class="icon-selection-edge" stroke="#487561" stroke-width="1.25" stroke-dasharray="2 2" d="m4 18.5 11 5 12-5.5"/>
+  <path class="icon-handle-fill" fill="#d78a42" stroke="#784b2d" stroke-width="1" d="M14 13V6.8h-3L16 1l5 5.8h-3V13l-2 1.1Z"/>
+</svg>

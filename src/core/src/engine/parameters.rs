@@ -200,6 +200,10 @@ fn rewrite_operation(
         }
         return;
     }
+    if let Operation::OffsetFace { inputs } = operation {
+        rewrite_formula(&mut inputs.distance,None,old,next);
+        return;
+    }
     if let Operation::Chamfer { parameters, .. } = operation {
         use crate::protocol::ChamferParameters;
         match parameters.as_mut() {
