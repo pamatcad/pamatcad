@@ -21,7 +21,7 @@ export type ToolHandle = {
   unit: FormulaUnit;
   /** World travel per input unit (one half for symmetric total length). */
   factor?: number;
-  style?: "thin" | "move" | "label";
+  style?: "thin" | "move" | "label" | "point";
   value2?: number;
   activate?(): void;
   begin?(): void;
@@ -275,6 +275,15 @@ export class ToolHandles {
   update() {
     const occupied: { x: number; y: number; width: number; height: number }[] = [];
     for (const supplied of this.items) {
+      if (supplied.style === "point") {
+        const origin = new T.Vector3(...supplied.origin), p = this.project(origin);
+        for (const {element} of supplied.inputs ?? []) {
+          element.style.left = p.x+"px";
+          element.style.top = p.y+"px";
+          element.hidden = origin.clone().project(this.camera()).z > 1;
+        }
+        continue;
+      }
       if (supplied.style === "label") {
         const origin = new T.Vector3(...supplied.origin), p = this.project(origin);
         for (const { element, offset } of supplied.inputs ?? []) {

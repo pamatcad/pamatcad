@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="loft-title" stroke-linecap="round" stroke-linejoin="round">
+  <title id="loft-title">Loft</title>
+  <path class="icon-surface-fill" fill="#ced3d5" d="M8 12H24Q24 19 29 24L16 30 3 24Q8 19 8 12Z"/>
+  <path class="icon-preview-fill" fill="#aebec3" d="M16 15Q20 15 24 12Q24 19 29 24L16 30Z"/>
+  <path class="icon-solid-edge" fill="none" stroke="#65727b" stroke-width="1.7" d="M8 12Q8 19 3 24L16 30 29 24Q24 19 24 12M16 15V30"/>
+  <ellipse class="icon-selection-fill icon-selection-edge" fill="#c0d8cc" stroke="#487561" stroke-width="1.7" cx="16" cy="12" rx="8" ry="3"/>
+  <path class="icon-handle-fill icon-handle-edge" fill="#dcb58c" stroke="#815a36" stroke-width="1.5" d="M16 1.5 21 7h-3v5h-4V7h-3Z"/>
+</svg>

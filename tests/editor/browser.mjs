@@ -14,6 +14,7 @@ import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
 import { testSolidPatterns } from "./solid-pattern.mjs";
+import { testLoftEditor } from "./loft.mjs";
 import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
@@ -53,7 +54,9 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if(process.env.PAMATCAD_EDITOR_TEST === "solid-pattern"){
+  if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
+    await testLoftEditor(browser);
+  } else if(process.env.PAMATCAD_EDITOR_TEST === "solid-pattern"){
     await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "history") {
     await testActionHistory(browser, "http://127.0.0.1:" + server.address().port);
@@ -259,6 +262,7 @@ try {
   assert.ok((await page.screenshot({ clip: modelClip })).equals(framed), "Restore orbit center and scale");
   console.log("Camera mode drop-up, perspective sketch, projected rim picks, and round-trip framing passed");
   await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
+  await testLoftEditor(browser);
   await testEditorTheme(browser);
   await testSceneBrowser(browser, "http://127.0.0.1:" + server.address().port);
   await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);

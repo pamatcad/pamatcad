@@ -22,6 +22,22 @@ export async function testSceneBrowser(browser, url) {
     };
     const tab = async (name) => page.locator("#browser-tabs").getByRole("tab", { name, exact: true }).click();
 
+    // Context actions reveal geometry and identify its producing feature.
+    await row("Hide Body 1").click();
+    await row("Body 1").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Find in viewport" }).click();
+    assert.equal(await row("Hide Body 1").getAttribute("aria-pressed"), "true");
+    await row("Body 1").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Highlight in timeline" }).click();
+    await page.waitForFunction(() => /timeline feature.*highlighted/.test(document.querySelector("#status")?.textContent ?? ""));
+    assert.ok(await page.locator(".timeline-related").count() > 0);
+    await tab("Construction");
+    await row("XY plane").click({ button: "right" });
+    assert.equal(await page.getByRole("menuitem", { name: "Highlight in timeline" }).isDisabled(), true);
+    await page.keyboard.press("Escape");
+    await tab("Bodies");
+    await page.locator("#home").click();
+
     // Applying Extrude already hides its source sketch and clears the selection.
     assert.equal(await row("Body 1").getAttribute("aria-pressed"), "false");
     await tab("Sketches");

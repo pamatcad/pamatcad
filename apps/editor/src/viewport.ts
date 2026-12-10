@@ -930,6 +930,30 @@ export class Viewport {
     this.resize();
   }
 
+  frameObject(id: string) {
+    const bounds = new T.Box3();
+    const nodes = [...this.bodies.children, ...this.sketches.children, ...this.sketchCurves.children,
+      ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
+    for (const node of nodes) {
+      const item = node.userData.item as SelectionItem | undefined;
+      if (!(node instanceof SolidDisplay && node.proxy.body.id === id) && node.userData.sketch !== id &&
+          node.userData.region?.id !== id && node.userData.axis?.id !== id && node.userData.plane !== id &&
+          !(item && selectionOwner(item) === id)) continue;
+      if (node instanceof T.Mesh || node instanceof T.Line) {
+        node.geometry.computeBoundingBox();
+        if (node.geometry.boundingBox) { node.updateWorldMatrix(true, false); bounds.union(node.geometry.boundingBox.clone().applyMatrix4(node.matrixWorld)); }
+      } else bounds.expandByObject(node);
+    }
+    if (bounds.isEmpty()) return;
+    const direction = this.camera.position.clone().sub(this.orbit.target);
+    bounds.getCenter(this.orbit.target);
+    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
+    this.span = Math.max(12, bounds.getSize(new T.Vector3()).length() * 1.4 / Math.min(1, aspect));
+    this.updateViewLimits();
+    this.orient(direction, 1);
+    this.resize();
+  }
+
   sketching(enabled: boolean) {
     this.sketchMode = enabled;
     this.orbit.enableRotate = true;
@@ -1244,6 +1268,11 @@ export class Viewport {
     this.render();
   }
 
+  projectToClient(point: [number,number,number]): [number,number,number] {
+    const clip = new T.Vector4(...point,1).applyMatrix4(this.camera.matrixWorldInverse).applyMatrix4(this.camera.projectionMatrix);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [rect.left+(1+clip.x/clip.w)*rect.width/2, rect.top+(1-clip.y/clip.w)*rect.height/2, clip.w];
+  }
   setHandles(handles: ToolHandle[] = []) { this.handles.set(handles); this.render(); }
 
   setBodies(records: Map<string, BodyProxy>) {

@@ -7,6 +7,7 @@ mod extrude_faces;
 
 pub mod revolve;
 pub mod sweep;
+pub mod loft;
 use crate::{
     engine::modeling::{BodyUpdate, ProposedChanges},
     error::{CoreError, ErrorCode, Result},

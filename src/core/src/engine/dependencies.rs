@@ -12,6 +12,10 @@ pub(super) fn fingerprint(value: &Value) -> String {
                 fields
                     .iter()
                     .filter(|(k, _)| {
+                        // Loft handle positions and their display samples are evaluated output.
+                        if k.as_str() == "connections" && fields.get("type").and_then(Value::as_str) == Some("loft") {
+                            return false;
+                        }
                         !matches!(
                             k.as_str(),
                             "name"
@@ -379,12 +383,23 @@ impl Engine {
                     for body in &feature.removed_solids{writers.remove(&body.id);}
                     for body in feature.new_solids.iter().chain(&feature.affected_solids){writers.insert(body.id.clone(),id.clone());}
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
                         Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
+                        Operation::Loft { inputs, .. } => {
+                            for (i, section) in inputs.sections.iter().enumerate() {
+                                let path = format!("inputs.sections.{i}.profile");
+                                match &section.profile {
+                                    ProfileRef::Region(r) => edge(&mut graph, &r.sketch_id, id, "profile", &path, &r.id),
+                                    ProfileRef::Face(f) => face_input(&mut graph, f, id, "profile", &path, &writers, &scene.face_topology, input_faces),
+                                }
+                            }
+                            construction_inputs(&mut graph, &serde_json::to_value(&inputs.rails).unwrap(), id, "inputs.rails", &writers, &scene.face_topology, input_faces);
+                            (Profiles::Multiple(vec![]), &inputs.targets, inputs.mode, false)
+                        },
                         Operation::Sweep {inputs,parameters,..} => {
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.path).unwrap(), id, "inputs.path", &writers, &scene.face_topology, input_faces);
                             construction_inputs(&mut graph, &serde_json::to_value(parameters).unwrap(), id, "parameters", &writers, &scene.face_topology, input_faces);
@@ -424,7 +439,7 @@ impl Engine {
                     };
                     graph.nodes.push(DependencyNode {
                         id: id.clone(),
-                        kind: if matches!(feature.operation,Operation::Sweep{..}) {"sweep"} else if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
+                        kind: if matches!(feature.operation,Operation::Loft{..}) {"loft"} else if matches!(feature.operation,Operation::Sweep{..}) {"sweep"} else if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
                         label: id.clone(),
                         feature: Some(id.clone()),
                         definition_version: fingerprint(
@@ -664,7 +679,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::Chamfer {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

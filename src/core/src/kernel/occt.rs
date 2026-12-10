@@ -2,6 +2,7 @@ mod fillet;
 mod chamfer;
 mod revolve;
 mod sweep;
+mod loft;
 pub(crate) use sweep::SweepOptions;
 mod construction;
 use crate::error::{CoreError, ErrorCode, Result};

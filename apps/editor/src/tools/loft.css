@@ -1,0 +1,20 @@
+.loft-list { display: grid; gap: 3px; margin-bottom: 5px; }
+.loft-list button { text-align: left; }
+.loft-list button[aria-pressed="true"], #loft-pick-profile[aria-pressed="true"] { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+.loft-actions { display: flex; align-items: center; gap: 4px; }
+#tool-panel .loft-actions button, #tool-panel #loft-use-rails {
+  min-height: 28px; padding: 3px 8px; border: 1px solid var(--field-border);
+  border-radius: 3px; background: var(--field-background); color: var(--foreground); font: inherit;
+}
+#tool-panel .loft-actions button:hover:not(:disabled), #tool-panel #loft-use-rails:hover { background: var(--hover-background); }
+#tool-panel .loft-actions button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+#tool-panel .loft-actions button:disabled { color: var(--foreground-muted); opacity: .6; }
+.loft-drag-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.loft-drag-line polyline { fill: none; stroke: var(--handle-edge); stroke-width: 2; stroke-dasharray: 4 3; }
+.loft-connection { cursor: grab; touch-action: none; }
+.loft-connection:active { cursor: grabbing; }
+.loft-connection:disabled { cursor: default; }
+
+.loft-connection { position: absolute; transform: translate(-50%, -50%); z-index: 3; border-radius: 50%; min-width: 20px; height: 20px; padding: 0 3px; border: 1px solid var(--accent-border); background: var(--field-background); color: var(--foreground-strong); font-size: 11px; }
+.loft-connection[aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
+.loft-hint { margin: 8px 0; color: var(--foreground-muted); font-size: 12px; line-height: 18px; }

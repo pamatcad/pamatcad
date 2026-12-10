@@ -45,3 +45,5 @@ export type { SweepFeature } from "./client.js";
 export type { SweepParameters, SweepOrientation, SweepSection, SweepPlacement, SweepStation, SweepAlignment, SweepContact, SweepCorrespondence, SweepTransition, SweepPreview, SweepResult } from "./generated/protocol.js";
 
 export type { SolidPattern, SolidPatternLayout, SolidPatternDirection, SolidPatternSources } from "./generated/protocol.js";
+
+export type { Loft, LoftSection, LoftConnection, LoftFeature, LoftPreview, LoftResult } from "./generated/protocol.js";

@@ -36,6 +36,8 @@ Goal: user should be able to take a save file and product a web app to configure
 - body split
 - warn on close
 - autosave on desktop
+- loft
+- offset face
 
 To move to github:
 - settings

@@ -177,7 +177,7 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));

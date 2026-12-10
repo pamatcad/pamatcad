@@ -131,6 +131,7 @@ fn action(request: &Request) -> Option<Action<'_>> {
     let (scene, label, document_changed) = match request {
         Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
         Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),
+        Request::SolidLoft(input) => return model_action(input, "Loft", "Edit Loft"),
         Request::SolidSweep(input) => return model_action(input, "Sweep", "Edit Sweep"),
         Request::SolidFillet(input) => return model_action(input, "Fillet", "Edit Fillet"),
         Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),

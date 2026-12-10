@@ -1,0 +1,296 @@
+import type { BodyProxy, ConstructionCurve, ConstructionPath, Feature, Loft, LoftConnection, LoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
+import { GeometrySelector } from "../geometry-selector";
+import type { ToolHandle } from "../tool-handles";
+import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag";
+import "./loft.css";
+
+type Request = Parameters<"solid.loft">;
+type Callbacks = { project: ProjectLoftPoint; changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+
+export class LoftTool {
+  private sections: LoftSection[] = [];
+  private rails: ConstructionPath[] = [];
+  private targets: SelectionItem[] = [];
+  private index = -1;
+  private railIndex = -1;
+  private slot: "profiles" | "curves" | "bodies" = "profiles";
+  private cancelDrag?: () => void;
+  private connections: LoftConnection[][] = [];
+  private targetSelector: GeometrySelector;
+  private version = 0;
+  private validVersion = -1;
+  private previewPending = false;
+  private active = true;
+  private disposed = false;
+  private previewTask?: Promise<void>;
+  private request?: Request;
+  private failure: HTMLElement;
+  editFeature?: string;
+
+  constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
+    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
+    this.failure = this.field("loft-error");
+    this.button("loft-pick-profile").onclick = () => { this.slot = "profiles"; this.refresh(); };
+    this.button("loft-up").onclick = () => this.move(-1);
+    this.button("loft-down").onclick = () => this.move(1);
+    this.button("loft-remove-profile").onclick = () => {
+      this.sections.splice(this.index, 1); this.index = Math.min(this.index, this.sections.length-1); this.change();
+    };
+    this.button("loft-auto").onclick = () => {
+      const section=this.sections[this.index];
+      delete section.points; delete section.offset; this.change();
+    };
+    this.button("loft-use-rails").onclick = () => {
+      for (const section of this.sections) { delete section.points; delete section.offset; }
+      this.change();
+    };
+    this.button("loft-add-rail").onclick = () => {
+      this.rails.push({curves:[]}); this.railIndex = this.rails.length-1; this.slot = "curves"; this.change();
+    };
+    this.button("loft-remove-rail").onclick = () => {
+      this.rails.splice(this.railIndex,1); this.railIndex = Math.min(this.railIndex,this.rails.length-1);
+      if (this.railIndex<0) this.slot="profiles";
+      this.change();
+    };
+    this.targetSelector = new GeometrySelector(panel,"targets",()=>{this.slot="bodies";this.refresh();},()=>{
+      this.targets=[];this.slot="bodies";this.change();
+    });
+    this.selectField("loft-mode").onchange = this.selectField("target-scope").onchange = () => this.change();
+    this.updateForm();
+  }
+  private field(id:string) { return this.panel.querySelector<HTMLElement>("#"+id)!; }
+  private button(id:string) { return this.field(id) as HTMLButtonElement; }
+  private selectField(id:string) { return this.field(id) as HTMLSelectElement; }
+  private profileItem({profile}:LoftSection):SelectionItem {
+    return "sketchId" in profile ? {kind:"region",ref:profile} : {kind:"face",ref:profile,revision:this.bodies.get(profile.bodyId)?.revision??""};
+  }
+  private curveItem(curve:ConstructionCurve):SelectionItem {
+    return curve.type==="sketch"?{kind:"sketchCurve",ref:curve.curve}:{kind:"edge",ref:curve.edge};
+  }
+  get profiles() {return this.sections.map(section=>this.profileItem(section));}
+  get selection() {
+    if(this.slot==="bodies")return this.targets;
+    if(this.slot==="curves")return this.rails[this.railIndex]?.curves.map(c=>this.curveItem(c))??[];
+    return this.index<0?[]:[this.profileItem(this.sections[this.index])];
+  }
+  get filter():SelectionFilter {return this.slot;}
+  get pending(){return this.previewPending;}
+  get ready(){return !this.pending && this.validVersion===this.version && !!this.request;}
+  async seed(items:SelectionItem[]) {
+    for(const item of items)await this.select(item,true,true);
+    this.change();
+  }
+  async load(feature:Feature) {
+    if(feature.operation.type!=="loft")throw new Error("Expected a Loft feature");
+    const {inputs} = feature.operation;
+    this.editFeature=feature.id;
+    this.sections=structuredClone(inputs.sections);this.rails=structuredClone(inputs.rails??[]);
+    this.targets=(inputs.targets??[]).map(b=>({kind:"body",id:b.id}));
+    this.selectField("loft-mode").value=inputs.mode??"newBody";
+    this.selectField("target-scope").value=inputs.targets?"selected":"all";
+    this.index=this.sections.length-1;this.railIndex=this.rails.length-1;this.change();
+  }
+  async select(item?:SelectionItem,additive=false,seed=false) {
+    if(this.disposed || !item || !accepts(this.filter,item))return;
+    if(this.slot==="profiles") {
+      const region=item.kind==="sketch"?this.sketches.get(item.id)?.regions:undefined;
+      if(region?.length===1)item={kind:"region",ref:region[0].region};
+      if(item.kind!=="region" && item.kind!=="face")return;
+      const key=selectionKey(item);
+      this.index=this.profiles.findIndex(p=>selectionKey(p)===key);
+      if(this.index<0){this.sections.push({profile:item.ref});this.index=this.sections.length-1;}
+    } else if(this.slot==="curves"){
+      const rail=this.rails[this.railIndex];
+      if(!rail || (item.kind!=="sketchCurve" && item.kind!=="edge"))return;
+      const key=selectionKey(item);
+      const i=rail.curves.findIndex(c=>selectionKey(this.curveItem(c))===key);
+      if(i<0)rail.curves.push(item.kind==="sketchCurve"?{type:"sketch",curve:item.ref}:{type:"edge",edge:item.ref});
+      else if(additive)rail.curves.splice(i,1);
+    } else this.targets=changeSelection(this.targets,item,additive);
+    if(!seed)this.change();
+  }
+  private move(step:number) {
+    const next=this.index+step;
+    const [section]=this.sections.splice(this.index,1);
+    this.sections.splice(next,0,section);this.index=next;this.change();
+  }
+  private refresh(){this.updateForm();this.showConnections();this.callbacks.changed();}
+  private list(id:string,labels:string[],active:number,select:(i:number)=>void) {
+    this.field(id).replaceChildren(...labels.map((text,i)=>{
+      const button=document.createElement("button");button.type="button";button.textContent=text;
+      button.setAttribute("aria-pressed",String(i===active));button.onclick=()=>select(i);return button;
+    }));
+  }
+  private updateForm(){
+    const bodyMode=this.selectField("loft-mode").value!=="newBody";
+    const selectedTargets=bodyMode && this.selectField("target-scope").value==="selected";
+    if(!selectedTargets && this.slot==="bodies")this.slot="profiles";
+    this.field("targets-section").hidden=!bodyMode;this.field("targets-selection").hidden=!selectedTargets;
+    this.targetSelector.update(this.targets,this.slot==="bodies",this.sketches,this.bodies);
+    const labels=this.sections.map(({profile},i)=>{
+      if("sketchId" in profile) {
+        const index=[...this.sketches.keys()].indexOf(profile.sketchId)+1;
+        const region=(this.sketches.get(profile.sketchId)?.regions??[]).findIndex(r=>r.region.id===profile.id)+1;
+        return (i+1)+". Sketch "+index+" · Region "+region;
+      }
+      return (i+1)+". Body "+([...this.bodies.keys()].indexOf(profile.bodyId)+1)+" · Face "+("faceId" in profile?profile.faceId:((this.bodies.get(profile.bodyId)?.faces.findIndex(f=>"faceKey" in profile && f.faceKeys.includes(profile.faceKey))??-1)+1));
+    });
+    this.list("loft-profiles",labels,this.index,i=>{this.index=i;this.slot="profiles";this.refresh();});
+    this.list("loft-rails",this.rails.map((r,i)=>"Rail "+(i+1)+" · "+r.curves.length+" curves"),this.slot==="curves"?this.railIndex:-1,i=>{
+      this.railIndex=i;this.slot="curves";this.refresh();
+    });
+    this.button("loft-up").disabled=this.index<=0;this.button("loft-down").disabled=this.index<0 || this.index===this.sections.length-1;
+    this.button("loft-remove-rail").disabled=this.railIndex<0;
+    this.button("loft-remove-profile").disabled=this.index<0;
+    const section=this.sections[this.index];
+    this.button("loft-auto").disabled=!(section?.points?.length || section?.offset!==undefined);
+    this.button("loft-pick-profile").setAttribute("aria-pressed",String(this.slot==="profiles"));
+    this.field("selection-hint").textContent=this.slot==="profiles"?"Pick profiles in order on parallel planes.":this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
+  }
+  private showConnections() {
+    if(this.cancelDrag)return;
+    const handles:ToolHandle[]=[];
+    const row=this.connections[this.index]??[];
+    const points=row.filter(p=>p.editable);
+    points.forEach((point,i)=>{
+      const button=document.createElement("button");
+      button.type="button";button.className="loft-connection";button.textContent=String(i+1);
+      button.disabled=point.guided;
+      const label=point.guided?"Rail intersection":"Drag connection point "+(i+1)+" on profile "+(this.index+1);
+      button.setAttribute("aria-label",label);button.dataset.tooltip=label;
+      button.onpointerdown=e=>this.startDrag(e,button,row,points,point,handles);
+      handles.push({id:"loft-connection-"+i,kind:"length",style:"point",label,origin:point.position,
+        direction:[1,0,0],tangent:[0,1,0],value:0,unit:"mm",inputs:[{element:button,offset:[0,0]}],change(){}});
+    });
+    this.callbacks.handles(handles);
+  }
+  private startDrag(event:PointerEvent,button:HTMLButtonElement,row:LoftConnection[],points:LoftConnection[],
+    point:LoftConnection,handles:ToolHandle[]) {
+    if(event.button!==0 || this.cancelDrag)return;
+    event.preventDefault();event.stopPropagation();
+    const host=button.parentElement!;
+    const index=this.index, section=this.sections[index], before=structuredClone(section);
+    const track=profileTrack(row,this.callbacks.project);
+    const group=event.shiftKey, pointer=event.pointerId;
+    const line=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    const path=document.createElementNS(line.namespaceURI,"polyline");
+    line.classList.add("loft-drag-line");line.append(path);host.append(line);
+    const adjacent=[this.connections[index-1],this.connections[index+1]].map(r=>r?.find(p=>p.source===point.source)?.position);
+    const origin=this.callbacks.project(point.position);
+    const dx=origin[0]-event.clientX, dy=origin[1]-event.clientY;
+    let last=point.parameter, changed=false;
+    const drawLine=(position:LoftConnection["position"])=>{
+      const rect=host.getBoundingClientRect();
+      path.setAttribute("points",[adjacent[0],position,adjacent[1]].flatMap(p=>{
+        if(!p)return [];
+        const [x,y]=this.callbacks.project(p);
+        return [(x-rect.left)+","+(y-rect.top)];
+      }).join(" "));
+    };
+    const move=(e:PointerEvent)=>{
+      if(e.pointerId!==pointer)return;
+      const parameter=track.nearest(e.clientX+dx,e.clientY+dy);
+      if(Math.abs(parameter-last)<1e-8)return;
+      const pairs=draggedPairing(points,point,parameter,group);
+      if(!pairs)return;
+      last=parameter;changed=true;
+      section.points=pairs;delete section.offset;
+      handles.forEach((h,i)=>{h.origin=track.position(pairs[i][1]);});
+      this.callbacks.handles(handles);drawLine(track.position(parameter));
+      this.change(true);
+    };
+    const escape=(e:KeyboardEvent)=>{
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();finish(true);}
+    };
+    const finish=(cancelled:boolean)=>{
+      this.cancelDrag=undefined;
+      button.onpointermove=button.onpointerup=button.onpointercancel=button.onlostpointercapture=null;
+      window.removeEventListener("keydown",escape,true);
+      if(button.hasPointerCapture(pointer))button.releasePointerCapture(pointer);
+      line.remove();
+      if(cancelled && changed){
+        this.sections[index]=before;
+        this.change();
+      }else this.showConnections();
+    };
+    this.cancelDrag=()=>finish(true);
+    button.onpointermove=move;
+    button.onpointerup=e=>{if(e.pointerId===pointer){move(e);finish(false);}};
+    button.onpointercancel=button.onlostpointercapture=e=>{if(e.pointerId===pointer)finish(true);};
+    window.addEventListener("keydown",escape,true);
+    button.setPointerCapture(pointer);
+    drawLine(point.position);
+  }
+  private change(preserveHandles=false){
+    this.version++;this.validVersion=-1;
+    if(!preserveHandles){this.connections=[];this.callbacks.handles();}
+    this.failure.textContent="";this.field("loft-use-rails").hidden=true;this.updateForm();this.callbacks.changed();if(!this.pending)this.previewTask=this.preview();
+  }
+  private build():Request {
+    if(this.sections.length<2)throw new Error("Select at least two profiles.");
+    if(this.rails.some(r=>!r.curves.length))throw new Error("Select curves for the empty guide rail.");
+    const mode=this.selectField("loft-mode").value as Loft["mode"];
+    const targets=mode!=="newBody" && this.selectField("target-scope").value==="selected"
+      ?this.targets.filter(i=>i.kind==="body").map(i=>({sceneId:this.scene.id,id:i.id})):undefined;
+    if(targets&&!targets.length)throw new Error("Select target bodies.");
+    return {sections:structuredClone(this.sections),rails:structuredClone(this.rails),mode,targets,editFeature:this.editFeature};
+  }
+  private async preview() {
+    if (this.pending || !this.active || this.disposed) return;
+    const version = this.version;
+    const current = () => version === this.version && this.active && !this.disposed;
+    this.previewPending = true;
+    this.callbacks.changed();
+    try {
+      const request = this.build();
+      const result = await this.transport.request("solid.loft", {...request, preview:true});
+      if (!current()) return;
+      if (!("revision" in result) || result.operation.type !== "loft") throw new Error("Expected a Loft preview");
+      const meshes = await Promise.allSettled([...result.newSolids,...result.affectedSolids].map(body =>
+        this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
+      if (!current()) return;
+      const proxies = meshes.map(mesh => {
+        if (mesh.status === "rejected") throw mesh.reason;
+        return mesh.value;
+      });
+      this.connections = result.operation.connections;
+      this.showConnections();
+      this.request = request;
+      this.validVersion = version;
+      this.callbacks.preview(proxies,result.removedSolids.map(b=>b.id));
+      this.callbacks.status("Loft preview");
+    } catch (error) {
+      if (current()) {
+        this.validVersion = -1;
+        this.callbacks.preview();
+        this.failure.textContent = error instanceof Error ? error.message : String(error);
+        this.field("loft-use-rails").hidden = !this.failure.textContent.includes("manual connection");
+        this.callbacks.status(this.failure.textContent);
+        await this.scene.discardPreview();
+      }
+    } finally {
+      this.previewPending = false;
+      this.callbacks.changed();
+      if (version !== this.version && this.active && !this.disposed) this.previewTask = this.preview();
+    }
+  }
+  async apply() {
+    if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
+    return this.transport.request("solid.loft",this.request);
+  }
+  async cancel() {
+    this.close(false);
+    await this.previewTask;
+    await this.scene.discardPreview();
+  }
+  suspend() { this.active=false; this.cancelDrag?.(); this.version++; this.callbacks.handles(); }
+  resume() { this.active=true; this.change(); }
+  close(discard=true) {
+    this.disposed=true;
+    this.cancelDrag?.();
+    this.version++;
+    this.callbacks.handles();
+    if(discard)void Promise.resolve(this.previewTask).then(()=>this.scene.discardPreview()).catch(error=>this.callbacks.status(String(error)));
+  }
+}

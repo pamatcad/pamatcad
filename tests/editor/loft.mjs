@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const require = createRequire(resolve("apps/editor/package.json"));
+const { createServer } = await import(require.resolve("vite"));
+
+export async function testLoftEditor(browser) {
+  const server = await createServer({root:resolve("apps/editor"),configFile:resolve("apps/editor/vite.config.ts"),mode:"web",
+    server:{host:"127.0.0.1",port:0,watch:null,hmr:false},logLevel:"error"});
+  await server.listen();
+  const page = await browser.newPage({viewport:{width:1440,height:1000}});
+  const errors = [];
+  page.on("pageerror",error=>errors.push(String(error)));
+  try {
+    await page.goto("http://127.0.0.1:"+server.httpServer.address().port);
+    await page.waitForFunction(()=>document.querySelector("#loft") && !document.querySelector("#loft").disabled);
+    await page.locator("#loft").hover();
+    await page.waitForFunction(()=>{
+      const image=document.querySelector("#ui-tooltip .ui-tooltip-illustration");
+      return image && !image.hidden && image.complete && image.naturalWidth===512;
+    });
+    assert.match(await page.locator("#ui-tooltip .ui-tooltip-description").textContent(),/closed profiles on parallel planes/);
+    assert.equal(await page.locator("#loft svg .icon-handle-fill").count(),1);
+    await page.evaluate(async()=>{
+      const {Viewport}=await import("/src/viewport.ts");
+      const original=Viewport.prototype.setSketches;
+      Viewport.prototype.setSketches=function(...args){window.loftViewport=this;return original.apply(this,args);};
+    });
+    if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const xy=scene.construction.builtin.planes.xy;
+      for(const z of [0,20,40]){
+        const support=z?{sceneId:scene.id,id:(await scene.construction.create({type:"offsetPlane",support:xy,offset:z})).id}:xy;
+        const s=await scene.sketches.create(support);
+        if(z)await s.primitives.add("rectangle",{from:[-10,-10],to:[10,10]});
+        else await s.primitives.add("circle",{center:[0,0],diameter:20});
+        await s.complete();
+      }
+      const guide=await scene.sketches.create(scene.construction.builtin.planes.xz);
+      await guide.primitives.add("line",{from:[10,0],to:[10,40]});
+      await guide.complete();
+      return "loft fixture ready";
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>!document.querySelector("#js").disabled && document.querySelector("#console-output").lastElementChild?.textContent.includes("loft fixture ready"));
+    await page.locator("#toggle-output").click();
+    await page.locator("#home").click();
+    await page.locator("#loft").click();
+    const hintAligned=await page.evaluate(()=>{
+      const panel=document.querySelector("#tool-panel");
+      const x=panel.querySelector("#loft-profiles").getBoundingClientRect().left;
+      return Math.abs(panel.querySelector("#selection-hint").getBoundingClientRect().left-x)<1;
+    });
+    assert.ok(hintAligned,"Loft selection hint aligns with profile controls");
+    await page.locator("#sketches-tab").click();
+    const ready=()=>page.waitForFunction(()=>document.querySelector("#apply") && !document.querySelector("#apply").disabled);
+    const pick=await page.evaluate(()=>{
+      const view=window.loftViewport, camera=view.camera;
+      camera.updateMatrixWorld();
+      const mesh=view.sketches.children.find(m=>m.visible);
+      const bounds=document.querySelector("#model-canvas").getBoundingClientRect();
+      // Find a visible point in this profile outside the floating tool windows.
+      const positions=mesh.geometry.attributes.position;
+      for(let i=0;i<positions.count;i++){
+        const point=camera.position.clone().fromBufferAttribute(positions,i).multiplyScalar(0.65);
+        const p=mesh.localToWorld(point).project(camera);
+        const x=bounds.x+(p.x+1)*bounds.width/2,y=bounds.y+(1-p.y)*bounds.height/2;
+        if(document.elementFromPoint(x,y)?.id!=="model-canvas")continue;
+        const hit=view.pick(new PointerEvent("pointermove",{clientX:x,clientY:y}));
+        if(hit?.kind==="region" && hit.ref.sketchId===mesh.userData.sketch)return [x,y];
+      }
+      throw new Error("Cannot locate first profile on the canvas");
+    });
+    await page.mouse.click(...pick);
+    await page.waitForFunction(()=>document.querySelectorAll("#loft-profiles button").length===1);
+    await page.locator("#object-list").getByRole("button",{name:"Sketch 2",exact:true}).click();await ready();
+    await page.locator("#object-list").getByRole("button",{name:"Sketch 3",exact:true}).click();await ready();
+    const markers=page.locator(".loft-connection");
+    const centers=()=>markers.evaluateAll(items=>items.map(item=>{
+      const r=item.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];
+    }));
+    const initial=await centers();
+    assert.equal(initial.length,4);
+    const start=initial[3], end=initial[0];
+    const mid=start.map((v,i)=>(v+end[i])/2);
+    const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<2;
+    const drag=async(from,to,group=false)=>{
+      if(group)await page.keyboard.down("Shift");
+      await page.mouse.move(...from);await page.mouse.down();await page.mouse.move(...to,{steps:5});
+    };
+    await drag(start,mid);
+    await ready();
+    assert.equal(await page.locator(".loft-drag-line polyline").count(),1);
+    await page.keyboard.press("Escape");await page.mouse.up();await ready();
+    assert.ok((await centers()).every((p,i)=>near(p,initial[i])));
+    await drag(start,mid);await page.mouse.up();await ready();
+    const moved=await centers();
+    assert.ok(near(moved[3],mid));
+    assert.ok(moved.slice(0,3).every((p,i)=>near(p,initial[i])));
+    await page.locator("#loft-auto").click();await ready();
+    await drag(start,end,true);await page.mouse.up();await page.keyboard.up("Shift");await ready();
+    const shifted=await centers();
+    assert.ok(shifted.every((p,i)=>near(p,initial[(i+1)%4])));
+    await page.locator("#loft-up").click();
+    await page.waitForFunction(()=>document.querySelector("#loft-error").textContent.includes("Order Loft profiles"));
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#loft-down").click();await ready();
+    await page.locator("#loft-add-rail").click();
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#loft-remove-rail").click();await ready();
+    await page.locator("#apply").click();
+    await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    await page.getByRole("button",{name:"Loft 1 timeline feature",exact:true}).click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.ok((await centers()).every((p,i)=>near(p,shifted[i])));
+    await page.locator("#loft-add-rail").click();
+    const railPoint=await page.evaluate(()=>{
+      const view=window.loftViewport,rect=document.querySelector("#model-canvas").getBoundingClientRect();
+      for(let z=2;z<39;z++){
+        const p=view.camera.position.clone().set(10,0,z).project(view.camera);
+        const x=rect.x+(p.x+1)*rect.width/2,y=rect.y+(1-p.y)*rect.height/2;
+        if(document.elementFromPoint(x,y)?.id!=="model-canvas")continue;
+        if(view.pick(new PointerEvent("pointermove",{clientX:x,clientY:y}))?.kind==="sketchCurve")return [x,y];
+      }
+      throw new Error("Cannot locate rail on the canvas");
+    });
+    await page.mouse.click(...railPoint);
+    await page.waitForFunction(()=>!document.querySelector("#loft-use-rails").hidden);
+    await page.locator("#loft-use-rails").click();await ready();
+    assert.ok(await page.locator("#loft-auto").isDisabled());
+    assert.equal(await page.locator(".loft-connection:disabled").count(),1);
+    await page.locator("#cancel").click();
+    await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    assert.deepEqual(errors,[]);
+    console.log("Loft viewport picking, connection handles, validation, apply and timeline editing passed");
+  } finally {await page.close();await server.close();}
+}

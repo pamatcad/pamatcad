@@ -1,0 +1,111 @@
+use super::{apply_boolean, sweep::resolve_profile, targets};
+use crate::{
+    engine::modeling::{ModelingCommand, ProposedChanges},
+    error::{CoreError, ErrorCode, Result},
+    kernel::{CellPartition, Shape},
+    model::Scene,
+    protocol::*,
+};
+
+fn invalid(message: &str) -> CoreError {
+    CoreError::new(ErrorCode::InvalidParameter, message)
+}
+
+impl ModelingCommand for Loft {
+    const REUSE_PREVIEW: bool = true;
+
+    fn scene_id(&self) -> Result<&str> {
+        self.sections
+            .first()
+            .map(|s| s.profile.scene_id())
+            .ok_or_else(|| invalid("Select at least two Loft profiles"))
+    }
+
+    fn operation(self) -> Operation {
+        Operation::Loft {
+            inputs: Box::new(self),
+            connections: vec![],
+            resolved_mode: None,
+        }
+    }
+
+    fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
+        let mut input = scene.bind_faces(self)?;
+        if input.sections.len() < 2 {
+            return Err(invalid("Select at least two Loft profiles"));
+        }
+        let profiles = input
+            .sections
+            .iter()
+            .map(|s| resolve_profile(scene, &s.profile))
+            .collect::<Result<Vec<_>>>()?;
+        let rails = input
+            .rails
+            .iter_mut()
+            .map(|path| {
+                if path.curves.is_empty() {
+                    return Err(invalid("Select connected curves for each Loft rail"));
+                }
+                path.curves
+                    .iter_mut()
+                    .map(|c| scene.construction_curve(c))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (mut shape, connections) = Shape::loft(&profiles, &input.sections, &rails)?;
+        let mode = input.mode.unwrap_or(ExtrudeMode::NewBody);
+        if mode == ExtrudeMode::NewBody && input.targets.is_some() {
+            return Err(invalid("New-body Loft does not accept targets"));
+        }
+        let bodies = if mode == ExtrudeMode::NewBody {
+            vec![]
+        } else {
+            targets(scene, input.targets.as_deref())?
+        };
+        let source = input.sections.iter().find_map(|s| match &s.profile {
+            ProfileRef::Face(f) => scene
+                .resolve_face(f)
+                .ok()
+                .and_then(|(body, _)| bodies.iter().position(|t| t.reference == body.reference)),
+            _ => None,
+        });
+        let body_shapes = bodies.iter().map(|b| &b.shape).collect::<Vec<_>>();
+        let tools = [shape.clone()];
+        let mut partition = if bodies.is_empty() {
+            None
+        } else {
+            Some(CellPartition::new(&body_shapes, &tools, mode)?)
+        };
+        let resolved = if mode == ExtrudeMode::Auto {
+            partition.as_ref().map_or(ExtrudeMode::NewBody, |p| p.mode)
+        } else {
+            mode
+        };
+        let mut changes = ProposedChanges {
+            pattern_tools: tools.to_vec(),
+            created: vec![],
+            updated: vec![],
+            removed: vec![],
+            operation: Operation::Loft {
+                inputs: Box::new(input),
+                connections,
+                resolved_mode: (mode == ExtrudeMode::Auto).then_some(resolved),
+            },
+        };
+        if resolved == ExtrudeMode::NewBody {
+            shape.record_profile(0);
+            changes.created.push(shape);
+        } else {
+            apply_boolean(
+                &bodies,
+                &tools,
+                &[source],
+                partition
+                    .as_mut()
+                    .ok_or_else(|| invalid("Loft requires a target body"))?,
+                &mut changes,
+            )?;
+        }
+        Ok(changes)
+    }
+}

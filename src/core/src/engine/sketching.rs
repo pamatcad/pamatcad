@@ -318,6 +318,7 @@ impl Engine {
         self.validate_dimension_dependencies(&sketch)?;
         for operation in self.timelines[&input.sketch.scene_id].operations.values() {
             match operation {
+                Operation::Loft { inputs, .. } => for section in &inputs.sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } },
                 Operation::Sweep { inputs, parameters, .. } => {
                     for region in inputs.profile.regions() { sketch.retain_profile(region); }
                     if let SweepSection::Sections { sections } = &parameters.section { for section in sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } } }
@@ -996,7 +997,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1059,6 +1060,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Chamfer { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing chamfer edges")),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
+            Operation::Loft { inputs, .. } => inputs.scene_id(),
             Operation::Sweep { inputs, .. } => inputs.scene_id(),
             Operation::Revolve { inputs, .. } => inputs.profile.scene_id().ok_or_else(|| invalid("Missing revolve profile")),
             Operation::Extrude { inputs, .. } => match &inputs.profile {
@@ -1082,6 +1084,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
+            Operation::Loft { inputs, .. } => inputs.evaluate(scene),
             Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {

@@ -95,11 +95,11 @@ Use approximately 1.5px strokes for small icons and 1.75–2px for larger modeli
 
 Use a 4px spacing scale: 4, 8, 12, 16 and 24px.
 
-- Standard buttons and inputs: 32px high; tree and menu rows: 28px high.
+- Standard buttons and inputs: 32px high; tool-window and Settings controls: 28px minimum. Tree and menu rows start at 28px.
 - Panel padding: 12–16px; related controls: 8px apart; sections: 16–24px apart.
 - Icon-to-label spacing: 6–8px.
 - Borders: 1px; control radius: 3px; floating panels and dialogs: 4px.
-- Align panels and controls. Use subtle shadows only for floating menus, dialogs and detached panels. Scale text and controls with UI scale.
+- Align panels and controls. Floating surfaces that use a shadow share the Navigator shadow: `0 5px 17px` at 3% foreground color. Preserve focus and selection indicators. Scale text and controls with UI scale.
 
 ## Viewport and user colors
 
@@ -109,7 +109,7 @@ Sketch geometry uses shared theme roles: unconstrained blue `#1565C0`, partially
 
 Sketch category highlighting uses the shared `geometryHighlight` role, bright green `#16A34A`; see [Highlight controls](sketches.md#tool-window).
 
-Sketch dimension numbers use strong foreground `#111111` on the viewport background, at medium weight; extension lines and arrows use `sketchAnnotation` (`#819099`). Selecting or hovering a dimension colors its lines, arrows and number orange. Display and numeric edit fields use up to four decimal places, trimming trailing zeros; formulas and unchanged stored values retain full precision. Single-row dimension edit fields are 24px high. All formula fields use the adaptive width and multiline rules in [Parameters](../api/command/scene/parameters/spec.md#preview-results-and-effects); suggestions share the compact sketch-field typography without a shadow.
+Sketch dimension numbers use strong foreground `#111111` on the viewport background, at medium weight; extension lines and arrows use `sketchAnnotation` (`#819099`). Selecting or hovering a dimension colors its lines, arrows and number orange. Display and numeric edit fields use up to four decimal places, trimming trailing zeros; formulas and unchanged stored values retain full precision. Single-row dimension edit fields are 22px high. All formula fields use the adaptive width and multiline rules in [Parameters](../api/command/scene/parameters/spec.md#preview-results-and-effects); suggestions share the compact sketch-field typography without a shadow.
 
 Default user colors are steel `#BAC5CD`, sage `#BDD1C3`, sand `#DEC8A5`, blue `#B5D0E6`, rose `#D8B9BB` and copper `#D7B391`. Allow arbitrary user colors. Preserve them during interaction; use temporary overlays, boundaries and contrasting halos for selection.
 
@@ -125,7 +125,7 @@ These guidelines define appearance for supported states; they do not introduce n
 - Use actual pointer hover and selection to verify region/axis contrast, selection priority, clearing, visibility and filter changes. Check constant stroke widths and legible axis names at multiple zoom levels; inspect a rendered comparison of normal, hovered and selected regions.
 - Inspect New Sketch and Construction at their actual toolbar and tree sizes.
 - Verify text and controls fit at supported desktop sizes, with no clipped fields or overlapping controls.
-- Verify projected and related sketch geometry against white, construction dot spacing at multiple zoom levels and pixel ratios, dimension selection colors, and 12px/24px live and dimension-edit fields.
+- Verify projected and related sketch geometry against white, construction dot spacing at multiple zoom levels and pixel ratios, dimension selection colors, and 12px text in 24px live and 22px dimension-edit fields.
 - Preserve sketching, extrusion, selection, camera controls, document tabs, panel dragging and console docking.
 - Target [4.5:1 text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [3:1 for essential control and state indicators](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html). Verify actual rendering, including transparency and shading.
 

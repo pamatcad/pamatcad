@@ -1,3 +1,4 @@
+import type { Loft, LoftFeature, LoftPreview } from "./generated/protocol.js";
 import type { SweepParameters, SweepFeature as WireSweepFeature, SweepPreview, ConstructionPath } from "./generated/protocol.js";
 import type { RevolveAxis, RevolveParameters, RevolveProfiles, RevolveFeature as WireRevolveFeature, RevolvePreview } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
@@ -89,6 +90,11 @@ export class Core {
         return Object.defineProperty({...result},"faces",{value:extrudeFaces(transport,result.id,two,"revolve")}) as RevolveFeature;
       });
     }
+    function loft(command: Loft, execution?: {preview?: false; editFeature?: string}): Promise<LoftFeature>;
+    function loft(command: Loft, execution: {preview: true; editFeature?: string}): Promise<LoftPreview>;
+    function loft(command: Loft, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.loft", {...command, ...execution});
+    }
     function sweep(profile: Profiles, path: ConstructionPath, options?: SweepOptions, execution?: {preview?:false;editFeature?:string}): Promise<SweepFeature>;
     function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions, execution: {preview:true;editFeature?:string}): Promise<SweepPreview>;
     function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions = {}, execution?: {preview?:boolean;editFeature?:string}) {
@@ -114,7 +120,7 @@ export class Core {
     function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution?: {preview?: boolean; editFeature?: string; edgeScope?: ChamferEdgeScope}) {
       return transport.request("solid.chamfer", {edges, parameters, ...execution});
     }
-    this.solid = { extrude, revolve, fillet, chamfer, sweep, pattern };
+    this.solid = { extrude, revolve, fillet, chamfer, sweep, loft, pattern };
   }
 
   static async connect(url: string): Promise<Core> {

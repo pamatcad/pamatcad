@@ -23,6 +23,9 @@ type Callbacks = {
   onSelect(id: string, additive: boolean): void;
   onActivate?(id: string): void;
   onVisibility(id: string, visible: boolean): void;
+  onFind(id: string): void;
+  onHighlightTimeline(id: string): void;
+  canHighlightTimeline(id: string): boolean;
 };
 const tabNames: BrowserTab[] = ["Components", "Construction", "Bodies", "Sketches"];
 const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon, point:pointIcon };
@@ -57,6 +60,40 @@ export function initSceneBrowser(callbacks: Callbacks) {
   const scrollByDocument = new Map<string, number>();
   const buttons = new Map<string, HTMLButtonElement>();
   const branches = new Map<string, { parent?: string; children: string[]; key: string; item: HTMLLIElement }>();
+
+  let menu: HTMLElement | undefined;
+  const closeMenu = () => { menu?.remove(); menu = undefined; };
+  document.addEventListener("pointerdown", event => { if (menu && !menu.contains(event.target as Node)) closeMenu(); });
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && menu) { closeMenu(); } });
+  browser.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    closeMenu();
+    if (disabled) return;
+    const item = (event.target as HTMLElement).closest<HTMLLIElement>(".scene-tree-item");
+    const id = item?.dataset.nodeId;
+    const findNode = (items: TreeNode[]): TreeNode | undefined => {
+      for (const node of items) { if (node.id === id) return node; const found = findNode(node.children ?? []); if (found) return found; }
+    };
+    const node = findNode(nodes);
+    if (!node || !["body", "sketch", "region", "plane", "axis", "point"].includes(node.kind)) return;
+    menu = document.createElement("div");
+    menu.className = "timeline-menu";
+    menu.setAttribute("role", "menu");
+    for (const [label, action, enabled] of [
+      ["Find in viewport", () => callbacks.onFind(node.id), true],
+      ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
+    ] as const) {
+      const button = document.createElement("button"); button.type = "button"; button.textContent = label;
+      button.setAttribute("role", "menuitem"); button.disabled = !enabled;
+      button.onclick = () => { closeMenu(); action(); };
+      menu.append(button);
+    }
+    document.body.append(menu);
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(event.clientX, window.innerWidth - rect.width)) + "px";
+    menu.style.top = Math.max(0, Math.min(event.clientY, window.innerHeight - rect.height)) + "px";
+    menu.querySelector<HTMLButtonElement>("button")?.focus();
+  });
 
   const setCollapsed = (collapsed: boolean) => {
     const key = documentKey + "/" + activeTab;
@@ -295,6 +332,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
 
   function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default", nextSelectionDisabled = false) {
     if (!content.hidden) scrollByDocument.set(documentKey + "/" + activeTab, content.scrollTop);
+    if (activeTab !== tab || documentKey !== nextDocumentKey) closeMenu();
     activeTab = tab;
     nodes = nextNodes;
     disabled = nextDisabled;

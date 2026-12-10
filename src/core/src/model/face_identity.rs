@@ -30,6 +30,7 @@ pub(crate) enum GeneratedFaceRole {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
+    Loft { feature: String, first: FaceProfile, last: FaceProfile, panel: Option<usize>, panels: usize },
     Pattern { feature: String, origin: String },
     Fillet { feature: String, corner: bool, supports: Vec<String> },
     Chamfer { feature: String, corner: bool, supports: Vec<String> },
@@ -52,7 +53,7 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
+            Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
             | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
@@ -122,7 +123,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. })
+                    Some(FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. })
                 )
             })
             .collect()
@@ -219,6 +220,32 @@ impl FaceTopology {
         for body in bodies {
             let parts = body.shape.face_parts();
             for (index, slots) in &body.shape.profile_slots {
+                if let Operation::Loft { inputs, connections, .. } = &feature.operation {
+                    let panels = connections.first().map_or(0, Vec::len);
+                    if inputs.sections.len() < 2 || panels == 0 || connections.len() != inputs.sections.len()
+                        || slots.len() != 2 + panels * (inputs.sections.len()-1) {
+                        return Err(invalid("Loft face origins do not match its sections"));
+                    }
+                    let profiles = inputs.sections.iter().map(|s| scene.face_profile(&s.profile)).collect::<Result<Vec<_>>>()?;
+                    for (offset, slot) in slots.clone().enumerate() {
+                        let (a, b, panel) = match offset {
+                            0 => (profiles.len()-1, profiles.len()-1, None),
+                            1 => (0, 0, None),
+                            side => {
+                                let band = (side-2)/panels;
+                                (band, band+1, Some((side-2)%panels))
+                            }
+                        };
+                        let definition = FaceDefinition::Loft {
+                            feature: feature.id.clone(), first: profiles[a].clone(), last: profiles[b].clone(),
+                            panel, panels: if panel.is_some() { panels } else { 0 },
+                        };
+                        let locations = body.shape.face_ids(Some(slot..slot+1))?.into_iter()
+                            .map(|s| (body.reference.id.clone(), s)).collect();
+                        next.insert(definition, locations)?;
+                    }
+                    continue;
+                }
                 if let Operation::Pattern { face_origins, .. } = &feature.operation {
                     let origin=face_origins.get(*index).ok_or_else(||invalid("Missing pattern face origin"))?;
                     let locations=body.shape.face_ids(Some(slots.clone()))?.into_iter().map(|s|(body.reference.id.clone(),s)).collect();
@@ -460,7 +487,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Chamfer {..} => (vec![], false),
+            Operation::Loft {..} | Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Chamfer {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

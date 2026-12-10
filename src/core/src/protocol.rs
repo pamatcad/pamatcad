@@ -9,6 +9,8 @@ mod chamfer;
 pub use chamfer::*;
 mod sweep;
 pub use sweep::*;
+mod loft;
+pub use loft::*;
 mod revolve;
 pub use revolve::*;
 mod parameters;
@@ -636,6 +638,9 @@ pub enum Operation {
     Pattern { parameters: Box<SolidPattern>,
         #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
         #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String> },
+    Loft { inputs: Box<Loft>, connections: Vec<Vec<LoftConnection>>,
+        #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
     Sweep { inputs: SweepInputs, parameters: Box<SweepParameters>,
         #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
@@ -697,6 +702,7 @@ pub enum FeatureResult {
 pub type ExtrudeFeature = Feature;
 pub type ExtrudePreview = FeaturePreview;
 pub type ExtrudeResult = FeatureResult;
+pub type LoftResult = FeatureResult;
 pub type SweepResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 pub type FilletResult = FeatureResult;
@@ -708,6 +714,7 @@ pub enum TimelineEntry {
     Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
+    Loft { id: String },
     Sweep { id: String },
     Revolve { id: String },
     Fillet { id: String },
@@ -718,7 +725,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -729,6 +736,7 @@ impl Feature {
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
+            Operation::Loft { .. } => TimelineEntry::Loft { id: self.id.clone() },
             Operation::Sweep { .. } => TimelineEntry::Sweep { id: self.id.clone() },
             Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
             Operation::Extrude { .. } => TimelineEntry::Extrude {
@@ -1145,6 +1153,7 @@ api! {
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
+    SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
     SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
     SweepFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.sweep.faces.only",
@@ -1220,6 +1229,7 @@ pub fn typescript() -> String {
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
+        Loft::decl(), LoftSection::decl(), LoftConnection::decl(),
         sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),
         ExtrudeMode::decl(),
@@ -1297,6 +1307,9 @@ pub fn typescript() -> String {
         "export type ChamferFeature = Feature & { operation: Extract<Operation, { type: \"chamfer\" }> };\n",
         "export type ChamferPreview = FeaturePreview & { operation: ChamferFeature[\"operation\"] };\n",
         "export type ChamferResult = ChamferFeature | ChamferPreview;\n",
+        "export type LoftFeature = Feature & { operation: Extract<Operation, { type: \"loft\" }> };\n",
+        "export type LoftPreview = FeaturePreview & { operation: LoftFeature[\"operation\"] };\n",
+        "export type LoftResult = LoftFeature | LoftPreview;\n",
         "export type SweepFeature = Feature & { operation: Extract<Operation, { type: \"sweep\" }> };\n",
         "export type SweepPreview = FeaturePreview & { operation: SweepFeature[\"operation\"] };\n",
         "export type SweepResult = SweepFeature | SweepPreview;\n",

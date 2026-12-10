@@ -243,6 +243,7 @@ impl Operation {
                 resolved_mode,
                 ..
             } => (resolved_mode.or(parameters.mode), &inputs.targets),
+            Self::Loft { inputs, resolved_mode, .. } => (resolved_mode.or(inputs.mode), &inputs.targets),
             Self::Sweep {
                 inputs,
                 parameters,

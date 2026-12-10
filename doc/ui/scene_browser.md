@@ -12,7 +12,11 @@ Tab state, including the state of the tree, is persisted between sessions, but c
 
 Construction → Origin contains the three planes and the X/Y/Z axes. Axes are named scene objects with stable references, individual show/hide controls, and matching tree/viewport selection and hover. The initial axes retain their XYZ colors and start visible. Additional axes use the same scene collection and selection path. The view-cube triad remains a navigation control.
 
+Right-clicking a geometry row opens Find in viewport and Highlight in timeline. Find reveals hidden geometry and frames it without changing view direction; a region reveals its sketch. Timeline highlighting shows all features that created or affected a body, or the owning feature for other geometry, and scrolls to the first match. Origin planes and axes have no owning feature.
+
 ## Verification
+
+- Context actions reveal and frame hidden objects, highlight their timeline features, and disable timeline highlighting for origin geometry.
 
 - Select each origin axis in the tree and viewport, hide/show it individually and through Origin, and verify it is accepted by Revolve's Axis picker. Editing/replay and document switching preserve the axis reference and eye state.
 - Selection, visibility, keyboard navigation, resizing, persisted expansion and Reset UI preserve model geometry.

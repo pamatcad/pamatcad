@@ -2,6 +2,7 @@
   font: 13px/20px var(--font-family);
   color: var(--foreground);
   background: var(--background);
+  --floating-shadow: 0 5px 17px color-mix(in srgb, var(--foreground) 3%, transparent);
 }
 * {
   box-sizing: border-box;
@@ -145,7 +146,7 @@ button:active:not(:disabled) {
   background: var(--panel-background);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow) 5%, transparent);
+  box-shadow: var(--floating-shadow);
   padding: 8px 10px;
   gap: 12px;
 }
@@ -214,7 +215,7 @@ button:active:not(:disabled) {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel-background);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 14%, transparent);
+  box-shadow: var(--floating-shadow);
 }
 .ribbon-popup {
   display: block;
@@ -383,7 +384,7 @@ main.browser-collapsed {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel-background);
-  box-shadow: 0 5px 17px color-mix(in srgb, var(--foreground) 3%, transparent);
+  box-shadow: var(--floating-shadow);
 }
 h2 {
   font-size: 14px;
@@ -612,7 +613,7 @@ h2 {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--panel-background);
-  box-shadow: 0 3px 12px color-mix(in srgb, var(--shadow) calc(var(--shadow-opacity) * 100%), transparent);
+  box-shadow: var(--floating-shadow);
 }
 #camera-modes h2 {
   margin: 3px 5px;
@@ -650,7 +651,7 @@ h2 {
   background: var(--panel-background);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 5px 20px color-mix(in srgb, var(--shadow) 5%, transparent);
+  box-shadow: var(--floating-shadow);
   overflow: clip;
   padding: 0;
 }
@@ -660,8 +661,8 @@ h2 {
   align-items: center;
   flex-shrink: 0;
   gap: 8px;
-  min-height: 48px;
-  padding: 10px 14px;
+  min-height: 42px;
+  padding: 8px 12px;
   background: var(--panel-background);
   cursor: move;
   touch-action: none;
@@ -707,14 +708,14 @@ h2 {
 .extrude-heading .icon-selection-edge { stroke: var(--highlight); }
 .extrude-heading .icon-handle-fill { fill: var(--handle); }
 .extrude-heading .icon-handle-edge { stroke: var(--handle-edge); }
-#tool-panel .extrude-fields { padding: 0 12px; }
-.extrude-section { padding: 12px 0; border-bottom: 1px solid var(--border); }
+#tool-panel .extrude-fields { padding: 0 10px; }
+.extrude-section { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .extrude-section:last-child { border-bottom: 0; }
-#tool-panel .extrude-section h3 { margin: 0 0 8px; color: var(--foreground-muted); font-size: 12px; line-height: 18px; font-weight: 600; }
+#tool-panel .extrude-section h3 { margin: 0 0 6px; color: var(--foreground-muted); font-size: 12px; line-height: 18px; font-weight: 600; }
 #tool-panel .extrude-section h4 { margin: 10px 0 4px; color: var(--foreground-muted); font-size: 12px; line-height: 18px; font-weight: 600; }
-#tool-panel .extrude-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 8px; margin: 6px 0 0; font-size: 12px; line-height: 18px; }
+#tool-panel .extrude-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 7px; margin: 4px 0 0; font-size: 12px; line-height: 18px; }
 #tool-panel .extrude-row > span, .extrude-label { color: var(--foreground-muted); }
-#tool-panel .extrude-row :is(input, select, textarea) { width: 100%; max-width: none; min-width: 0; min-height: 32px; font: 400 13px/20px var(--font-family); font-variant-numeric: tabular-nums; }
+#tool-panel .extrude-row :is(input, select, textarea) { width: 100%; max-width: none; min-width: 0; min-height: 28px; padding-block: 3px; font: 400 13px/20px var(--font-family); font-variant-numeric: tabular-nums; }
 #tool-panel .extrude-row textarea { max-width: 100%; }
 #tool-panel .extrude-row select { padding-right: 4px; }
 #fillet-profile-track { position: relative; height: 72px; margin: 14px 8px 8px; border-bottom: 2px solid var(--field-border); touch-action: none; }
@@ -737,11 +738,11 @@ h2 {
 .tool-pick-row .extrude-pick-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tool-panel .tool-pick-row .extrude-pick { flex-basis: max-content; min-width: 0; }
 .tool-pick-row > .sketch-icon-options { margin: 0; }
-#tool-panel .tool-pick-row > .sketch-icon-options button { flex-basis: 32px; width: 32px; height: 32px; }
-#tool-panel .tool-pick-row > #construction-reverse { flex: 0 0 32px; width: 32px; height: 32px; padding: 6px; }
+#tool-panel .tool-pick-row > .sketch-icon-options button { flex-basis: 28px; width: 28px; height: 28px; }
+#tool-panel .tool-pick-row > #construction-reverse { flex: 0 0 28px; width: 28px; height: 28px; padding: 4px; }
 #tool-panel .tool-pick-row > #construction-reverse[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); }
-.extrude-pick-group button { min-height: 32px; border: 1px solid var(--field-border); background: var(--field-background); font-size: 13px; line-height: 18px; }
-.extrude-pick { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 6px 8px; text-align: left; border-radius: 3px 0 0 3px; font-weight: 400; }
+.extrude-pick-group button { min-height: 28px; border: 1px solid var(--field-border); background: var(--field-background); font-size: 13px; line-height: 18px; }
+.extrude-pick { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 4px 7px; text-align: left; border-radius: 3px 0 0 3px; font-weight: 400; }
 .extrude-pick-label { flex: 1; overflow-wrap: anywhere; }
 .extrude-pick-change { flex-shrink: 0; }
 .extrude-pick-icon { flex-shrink: 0; width: 16px; height: 16px; background: currentColor; mask: url("./icons/sketch-select.svg") center / contain no-repeat; }
@@ -749,7 +750,7 @@ h2 {
 .extrude-pick:is([aria-pressed="true"], :focus-visible) { outline: none; border-color: var(--accent-border); }
 .extrude-pick-group .extrude-clear { width: 30px; flex-shrink: 0; padding: 4px; border-left: 0; border-radius: 0 3px 3px 0; font-size: 18px; font-weight: 400; }
 .extrude-sides { display: flex; gap: 4px; min-width: 0; }
-.extrude-sides button { flex: 1 1 max-content; min-width: 0; min-height: 32px; padding: 3px 4px; overflow: hidden; text-overflow: ellipsis; border-color: var(--field-border); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+.extrude-sides button { flex: 1 1 max-content; min-width: 0; min-height: 28px; padding: 3px 4px; overflow: hidden; text-overflow: ellipsis; border-color: var(--field-border); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
 .extrude-sides button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); font-weight: 500; }
 #tool-panel #side2 { margin-top: 12px; border-top: 1px solid var(--border); }
 #tool-panel .extrude-reverse { justify-content: flex-start; margin: 12px 0 0; font-size: 12px; }
@@ -816,9 +817,9 @@ dialog button:disabled {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   margin: 0;
-  padding: 9px 14px;
+  padding: 7px 12px;
   border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel-background) 80%, var(--hover-background));
 }
@@ -827,8 +828,8 @@ dialog button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 35px;
-  padding: 6px 12px;
+  min-height: 31px;
+  padding: 4px 10px;
   border-color: transparent;
   border-radius: 5px;
 }
@@ -1125,7 +1126,8 @@ dialog::backdrop {
 #tool-panel .sketch-fields output { display: block; font-size: 12px; margin: 6px 0; overflow-wrap: anywhere; }
 .sketch-reference { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 8px; }
 .sketch-reference span { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
-.sketch-popup { position: fixed; z-index: 50; display: grid; gap: 4px; max-width: 280px; max-height: 60vh; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-background); color: var(--foreground); box-shadow: 0 3px 12px var(--shadow); }
+.sketch-popup { position: fixed; z-index: 50; display: grid; gap: 3px; max-width: 280px; max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-background); color: var(--foreground); box-shadow: var(--floating-shadow); }
+.sketch-popup button { min-height: 22px; padding: 1px 5px; }
 .sketch-popup form { display: grid; gap: 6px; }
 .sketch-popup input, .sketch-popup select { min-width: 0; padding: 4px 6px; }
 .sketch-live-dimensions { position: absolute; inset: 0; pointer-events: none; }
@@ -1136,6 +1138,7 @@ dialog::backdrop {
 .tool-move-access:hover:not(:disabled), .tool-move-access:active:not(:disabled) { background: transparent; }
 .sketch-cursor-symbol { position: fixed; z-index: 60; width: 16px; height: 16px; pointer-events: none; user-select: none; }
 :is(.sketch-live-dimensions > textarea[id], .sketch-dimension-input, .tool-handle-input) { position: absolute; z-index: 2; transform: translate(-50%, -50%); pointer-events: auto; width: 12ch; min-width: 0; min-height: 24px; height: 24px; padding: 2px 4px; border: 1px solid var(--field-border); border-radius: 2px; background: var(--field-background); color: var(--foreground-strong); font: 500 12px/18px var(--font-family); font-variant-numeric: tabular-nums; max-width: calc(100% - 8px); }
+textarea.sketch-dimension-input[id] { min-height: 22px; height: 22px; line-height: 16px; }
 
 .sketch-geometry-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .sketch-geometry-mode > div > span { font-size: 12px; color: var(--foreground-muted); }
@@ -1160,8 +1163,8 @@ dialog::backdrop {
 #sketch-dof { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--foreground-muted); }
 #tool-panel #sketch-error { margin: 0; padding: 0; }
 
-.sketch-text-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
-.sketch-text-controls textarea:not(.formula-editor) { appearance: none; resize: vertical; height: 56px; min-height: 56px; width: 100%; box-sizing: border-box; font: 13px/20px var(--font-family); color: var(--foreground); background: var(--field-background); border: 1px solid var(--field-border); border-radius: 4px; padding: 5px 8px; }
+.sketch-text-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
+.sketch-text-controls textarea:not(.formula-editor) { appearance: none; resize: vertical; height: 50px; min-height: 50px; width: 100%; box-sizing: border-box; font: 13px/20px var(--font-family); color: var(--foreground); background: var(--field-background); border: 1px solid var(--field-border); border-radius: 4px; padding: 5px 8px; }
 .sketch-text-font { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 6px 8px; min-width: 0; }
 .sketch-font-heading, .sketch-font-style { display: flex; gap: 6px; align-items: center; }
 .sketch-font-heading { justify-content: space-between; }
@@ -1171,7 +1174,7 @@ dialog::backdrop {
 #tool-panel #sketch-font-family { flex: 1; width: 0; min-width: 0; max-width: none; }
 #tool-panel .sketch-font-style > select { flex: 1; min-width: 0; width: 0; max-width: none; }
 .sketch-font-style .sketch-icon-options { flex-shrink: 0; margin: 0; }
-.sketch-text-align { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.sketch-text-align { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 10px; padding-top: 9px; border-top: 1px solid var(--border); }
 .sketch-text-align > div > span { font-size: 12px; color: var(--foreground-muted); }
 .sketch-text-controls .sketch-icon-options svg { width: 16px; height: 16px; display: block; }
 .sketch-text-controls .sketch-icon-options button:not([aria-pressed="true"]) { border-color: var(--field-border); color: var(--foreground); }
@@ -1191,31 +1194,31 @@ dialog::backdrop {
 #tool-panel .sketch-state .check { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; }
 #sketch-auto { margin: 0; }
 #sketch-recompute { width: 100%; min-height: 32px; margin-top: 8px; padding: 5px 12px; border: 1px solid var(--field-border); border-radius: 5px; font-size: 12px; line-height: 20px; }
-#sketch-config { padding: 14px 12px; }
+#sketch-config { padding: 11px 10px; }
 #sketch-support { padding: 12px; }
 .sketch-tool-heading { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; line-height: 24px; font-weight: 600; }
 #sketch-tool-icon { display: flex; }
 #sketch-tool-icon svg { width: 24px; height: 24px; }
 #sketch-tool-empty { margin: 0; }
 .sketch-option-section .sketch-icon-options { margin: 4px 0 0 20px; }
-.sketch-text-typography { display: grid; gap: 12px; }
+.sketch-text-typography { display: grid; gap: 9px; }
 .sketch-text-weight, #tool-panel .sketch-text-size { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 8px; }
 .sketch-text-controls label { font-size: 12px; color: var(--foreground-muted); }
 .sketch-text-controls input, .sketch-text-controls textarea, .sketch-text-controls select { color: var(--foreground); font-size: 13px; line-height: 20px; }
-#tool-panel .sketch-text-size textarea { justify-self: end; width: min(112px, 100%); max-width: min(112px, 100%); min-width: 0; min-height: 32px; text-align: right; font: 13px/20px var(--font-family); }
-#tool-panel .sketch-text-controls select { min-height: 32px; }
+#tool-panel .sketch-text-size textarea { justify-self: end; width: min(112px, 100%); max-width: min(112px, 100%); min-width: 0; min-height: 28px; padding-block: 3px; text-align: right; font: 13px/20px var(--font-family); }
+#tool-panel .sketch-text-controls select { min-height: 28px; padding-block: 3px; }
 #sketch-text-edit-actions { display: grid; grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 #tool-panel > .actions:has(> #sketch-text-edit-actions:not([hidden])) > button { display: none; }
 
-.timeline-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-background); box-shadow: 0 3px 14px color-mix(in srgb, var(--shadow) 18%, transparent); }
-.timeline-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 12px; }
+.timeline-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-background); box-shadow: var(--floating-shadow); }
+.timeline-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px 10px; }
 .timeline-menu button:hover, .timeline-menu button:focus-visible { background: var(--hover-background); }
 
 [data-state="stale"], [data-state="needsRepair"] { color: #79541c; background: #fff1d5; }
 [data-state="failed"] { color: var(--error); background: #fbe9e6; }
 [data-state="recalculating"] { color: var(--on-accent); background: var(--accent); }
 
-.branch-notice { position: absolute; grid-area: 1 / 2 / 2 / 3; top: calc(var(--ribbon-height) + 24px); left: 0; right: 100px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 4px; box-shadow: 0 2px 8px #0002; font-size: 12px; }
+.branch-notice { position: absolute; grid-area: 1 / 2 / 2 / 3; top: calc(var(--ribbon-height) + 24px); left: 0; right: 100px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 4px; box-shadow: var(--floating-shadow); font-size: 12px; }
 .branch-notice strong { flex-basis: 100%; font-size: 13px; }
 .branch-notice span { flex: 1 1 260px; }
 .branch-notice[data-state="stale"], .branch-notice[data-state="needsRepair"] { color: #79541c; background: color-mix(in srgb, #ba8c39 15%, var(--panel-background)); }
@@ -1244,7 +1247,7 @@ main { position: relative; }
 #tool-panel #sketch-pattern-controls :is(label:not(.pattern-reverse), .pattern-choice) { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; margin: 6px 0; color: var(--foreground-muted); font-size: 12px; }
 #tool-panel #sketch-pattern-controls .pattern-choice { position: relative; }
 #tool-panel #sketch-pattern-controls .pattern-choice select { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
-#tool-panel #sketch-pattern-controls .pattern-reverse { display: grid; place-items: center; position: relative; flex: 0 0 32px; height: 32px; margin: 0; border: 1px solid var(--field-border); border-radius: 4px; color: var(--foreground-muted); cursor: pointer; }
+#tool-panel #sketch-pattern-controls .pattern-reverse { display: grid; place-items: center; position: relative; flex: 0 0 28px; height: 28px; margin: 0; border: 1px solid var(--field-border); border-radius: 4px; color: var(--foreground-muted); cursor: pointer; }
 #tool-panel .pattern-reverse input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .pattern-reverse span { width: 16px; height: 16px; background: currentColor; mask: url("./icons/reverse-direction.svg") center / contain no-repeat; pointer-events: none; }
 #tool-panel .pattern-reverse:has(input:checked) { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); }
@@ -1253,7 +1256,7 @@ main { position: relative; }
 #sketch-pattern-controls .pattern-side { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 #sketch-pattern-controls .pattern-side > span { font-size: 12px; color: var(--foreground-muted); }
 #sketch-pattern-controls .pattern-side:has(> span[hidden]) { margin-top: 0; padding-top: 0; border: 0; }
-#tool-panel #sketch-pattern-controls :is(textarea, select:not([data-pattern-choice])) { min-width: 0; min-height: 32px; max-width: 100%; box-sizing: border-box; color: var(--foreground); font-size: 13px; }
+#tool-panel #sketch-pattern-controls :is(textarea, select:not([data-pattern-choice])) { min-width: 0; min-height: 28px; padding-block: 3px; max-width: 100%; box-sizing: border-box; color: var(--foreground); font-size: 13px; }
 #tool-panel #sketch-pattern-controls select { width: 100%; min-width: 0; max-width: none; }
 #pattern-selection-hint { margin: 0; }
 #pattern-result { display: block; font-size: 12px; }

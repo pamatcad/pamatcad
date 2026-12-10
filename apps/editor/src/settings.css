@@ -8,17 +8,17 @@
 }
 .settings-dialog h2 {
   margin: 0;
-  padding: 14px 20px;
+  padding: 11px 16px;
 }
 .settings-search {
-  padding: 0 20px 12px;
+  padding: 0 16px 9px;
   border-bottom: 1px solid var(--border);
 }
 .settings-search input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 10px;
+  min-height: 30px;
+  padding: 3px 8px;
   color: var(--foreground);
   background: var(--field-background);
   border: 1px solid var(--field-border);
@@ -31,11 +31,11 @@
   min-height: 240px;
 }
 .settings-layout nav {
-  padding: 12px 8px;
+  padding: 9px 7px;
   border-right: 1px solid var(--border);
   background: var(--background);
 }
-.settings-layout summary { padding: 6px 8px; cursor: pointer; }
+.settings-layout summary { padding: 5px 7px; cursor: pointer; }
 .settings-layout .settings-page {
   display: block;
   width: calc(100% - 16px);
@@ -52,15 +52,15 @@
   border-color: var(--accent-border);
   color: var(--on-accent);
 }
-.settings-layout section { padding: 16px clamp(12px, 3vw, 24px) 20px; }
-.settings-layout h3 { margin: 0 0 16px; font-size: 15px; }
+.settings-layout section { padding: 12px clamp(10px, 2.5vw, 18px) 16px; }
+.settings-layout h3 { margin: 0 0 12px; font-size: 15px; }
 .settings-section {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
 .settings-section + .settings-section { margin-top: 12px; }
 .settings-section > summary {
-  padding: 8px 10px;
+  padding: 6px 8px;
   color: var(--foreground-muted);
 }
 .settings-section[data-search-match] { border-color: var(--accent-border); }
@@ -72,10 +72,10 @@
 }
 .settings-layout fieldset {
   display: grid;
-  gap: 10px;
+  gap: 7px;
   min-width: 0;
   margin: 0;
-  padding: 10px;
+  padding: 8px;
   border: 0;
   border-top: 1px solid var(--border);
 }
@@ -92,8 +92,8 @@
 .settings-no-matches { margin: 16px 24px; color: var(--foreground-muted); }
 .settings-layout :is(select, input:not([type="checkbox"])) {
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 8px;
+  min-height: 28px;
+  padding: 3px 7px;
   color: var(--foreground);
   background: var(--field-background);
   border: 1px solid var(--field-border);
@@ -104,11 +104,11 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
-  padding: 12px 20px;
+  gap: 6px;
+  padding: 9px 16px;
   border-top: 1px solid var(--border);
 }
-.settings-dialog footer button { min-width: 72px; min-height: 32px; }
+.settings-dialog footer button { min-width: 72px; min-height: 28px; }
 .settings-dialog .settings-reset {
   margin-inline-end: auto;
   border: 1px solid var(--field-border);

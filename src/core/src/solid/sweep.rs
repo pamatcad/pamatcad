@@ -16,8 +16,8 @@ fn profiles(input: &Profiles) -> Vec<ProfileRef> {
     match input { Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
         p => p.regions().iter().cloned().map(ProfileRef::Region).collect() }
 }
-fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Shape, Option<usize>, Frame)> {
-    if profile.scene_id() != scene.data.id { return Err(invalid("Sweep profile belongs to another scene")); }
+pub(super) fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Shape, Option<usize>, Frame)> {
+    if profile.scene_id() != scene.data.id { return Err(invalid("Profile belongs to another scene")); }
     match profile {
         ProfileRef::Face(f) => { let (body,slot) = scene.resolve_face(f)?; Ok((body.shape.clone(), Some(slot), body.shape.face_frame(slot)?)) },
         ProfileRef::Region(r) => {

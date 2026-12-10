@@ -44,6 +44,7 @@
               </button>
               <button id="revolve" aria-label="Revolve" data-tooltip="Revolve" data-tooltip-command="solid.revolve" disabled><img alt="" /><span class="ribbon-command-label">Revolve</span></button>
               <button id="sweep" aria-label="Sweep" data-tooltip="Sweep" data-tooltip-command="solid.sweep" disabled><img alt="" /><span class="ribbon-command-label">Sweep</span></button>
+              <button id="loft" aria-label="Loft" data-tooltip="Loft" data-tooltip-command="solid.loft" disabled><img alt="" /><span class="ribbon-command-label">Loft</span></button>
             </div>
             <span>Create</span>
           </div>
@@ -181,6 +182,23 @@
 <h2 class="extrude-heading" tabindex="0">Solid Pattern</h2>
 <div class="tool-fields extrude-fields"></div>
 <div class="actions"><p id="pattern-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+</template>
+<template id="loft-fields">
+<h2 class="extrude-heading" tabindex="0">Loft</h2>
+<div class="tool-fields extrude-fields">
+<section class="extrude-section"><h3>Profiles</h3>
+<div id="loft-profiles" class="loft-list" aria-label="Ordered profiles"></div>
+<div class="loft-actions"><button type="button" id="loft-pick-profile">Add profile</button><button type="button" id="loft-up" aria-label="Move profile earlier">↑</button><button type="button" id="loft-down" aria-label="Move profile later">↓</button><button type="button" id="loft-remove-profile">Remove</button></div></section>
+<section class="extrude-section"><h3>Connection points</h3>
+<p class="loft-hint">Drag a point along the selected profile. Shift-drag to move all free points together.</p>
+<div class="loft-actions"><button type="button" id="loft-auto">Auto</button></div></section>
+<section class="extrude-section"><h3>Guide rails</h3>
+<div id="loft-rails" class="loft-list" aria-label="Guide rails"></div>
+<div class="loft-actions"><button type="button" id="loft-add-rail">Add rail</button><button type="button" id="loft-remove-rail">Remove</button></div>
+<button type="button" id="loft-use-rails" hidden>Use rail intersections</button></section>
+<section class="extrude-section"><h3>Result</h3><label class="extrude-row"><span>Operation</span><select id="loft-mode" aria-label="Operation" data-tooltip="Operation"><option value="auto">Auto</option><option value="newBody">New body</option><option value="join">Join</option><option value="cut">Cut</option><option value="intersect">Intersect</option></select></label><div id="targets-section"><label class="extrude-row"><span>Targets</span><select id="target-scope" aria-label="Targets" data-tooltip="Targets"><option value="all">All bodies</option><option value="selected">Selected bodies</option></select></label><div id="targets-selection" class="extrude-selection" hidden><div class="extrude-pick-group"><button id="pick-targets" class="extrude-pick" type="button" data-tooltip="Select target bodies" aria-label="Select target bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select target bodies…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-targets" class="extrude-clear" type="button" data-tooltip="Clear target bodies" aria-label="Clear target bodies">×</button></div></div></div></section>
+<p id="selection-hint" class="loft-hint"></p></div>
+<div class="actions"><p id="loft-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
 </template>
 <template id="sweep-fields">
 <h2 class="extrude-heading" tabindex="0">Sweep</h2>

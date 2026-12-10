@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title description" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Loft through three profiles</title>
+  <desc id="description">Two square profiles and a circular profile lie on parallel planes. The copper line joins matching points. The resulting solid follows all three profiles.</desc>
+  <!-- Selected sections, shown at their actual relative heights. -->
+  <g stroke="#487561" stroke-width="2.4" fill="#c0d8cc">
+    <path d="m31 183 83-35 84 35-84 39Z"/>
+    <path d="m61 118 53-23 54 23-54 25Z"/>
+    <ellipse cx="114" cy="60" rx="37" ry="14"/>
+  </g>
+  <path d="m114 222 0-79V74" fill="none" stroke="#815a36" stroke-width="2.4" stroke-dasharray="5 5"/>
+  <g fill="#dcb58c" stroke="#815a36" stroke-width="1.8">
+    <circle cx="114" cy="222" r="4.3"/><circle cx="114" cy="143" r="4.3"/><circle cx="114" cy="74" r="4.3"/>
+  </g>
+  <path d="M226 130h45m-9-8 9 8-9 8" stroke="#65727b" stroke-width="2.6" fill="none"/>
+  <!-- The lit and shaded panels share their front edge. The rear edges are occluded. -->
+  <path d="M349 60H423L440 118 470 183 386 222 303 183 333 118Z" fill="#ced3d5"/>
+  <path d="M386 74Q406 74 423 60L440 118 470 183 386 222Z" fill="#aebec3"/>
+  <path d="m349 60-16 58-30 65 83 39 84-39-30-65-17-58m-90 58 53 25 54-25m-54-44v148" fill="none" stroke="#65727b" stroke-width="2.4"/>
+  <ellipse cx="386" cy="60" rx="37" ry="14" fill="#c0d8cc" stroke="#487561" stroke-width="2.4"/>
+</svg>
