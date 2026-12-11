@@ -136,7 +136,7 @@ impl Engine {
             Request::SceneOpen(input) => self.open_archive(input).map(Response::SceneOpen),
             Request::SceneExport(input) => Ok(Response::SceneExport(
                 self.scene(&input.scene_id)?
-                    .export_step(input.bodies.as_deref())?,
+                    .export(&input)?,
             )),
             Request::SceneCapture(input) => Ok(Response::SceneCapture(
                 self.scene(&input.scene_id)?.capture(&input)?,

@@ -9,6 +9,7 @@ export type { SplitBody, SplitBodyTool } from "./generated/protocol.js";
 export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";
 export type { BodyProxy, CaptureOptions, ExportOptions, SceneFile } from "./scene.js";
+export type { ExportEncoding, ExportMeshQuality, ExportScope, ExportTarget, ShapeFormat, StepSchema } from "./generated/protocol.js";
 export { Scene } from "./scene.js";
 export { Sketch } from "./sketch.js";
 export { Body } from "./solid.js";

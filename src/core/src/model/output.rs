@@ -1,12 +1,72 @@
+mod mesh;
+
+use super::placement::{compose, IDENTITY};
 use super::Scene;
 use crate::{
     capture,
     error::{CoreError, ErrorCode, Result},
     kernel::Shape,
-    protocol::{BodyRef, CaptureScene, EncodedFile},
+    protocol::{
+        BodyRef, CaptureScene, EncodedFile, ExportEncoding, ExportScene, ExportScope, ExportTarget,
+        Parts, PlacementMatrix, ShapeFormat, StepSchema,
+    },
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::collections::BTreeSet;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
+
+struct ExportBody<'a> {
+    name: String,
+    occurrence: Option<String>,
+    shape: Cow<'a, Shape>,
+}
+
+struct Occurrence<'a> {
+    part: &'a str,
+    name: &'a str,
+    world: PlacementMatrix,
+}
+
+fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
+    fn visit<'a>(
+        parent: Option<&'a str>,
+        path: &str,
+        world: PlacementMatrix,
+        children: &BTreeMap<Option<&'a str>, Vec<(&'a str, &'a crate::protocol::PartInstance)>>,
+        names: &'a BTreeMap<String, String>,
+        out: &mut BTreeMap<String, Occurrence<'a>>,
+    ) {
+        if let Some(instances) = children.get(&parent) {
+            for &(id, instance) in instances {
+                let path = format!("{path}|{id}");
+                let part = instance.part.as_str();
+                let world = compose(world, instance.placement);
+                let name = names.get(part).map_or(part, String::as_str);
+                out.insert(path.clone(), Occurrence { part, name, world });
+                visit(Some(part), &path, world, children, names, out);
+            }
+        }
+    }
+    let mut children = BTreeMap::<_, Vec<_>>::new();
+    for (id, instance) in &parts.instances {
+        children
+            .entry(instance.parent.as_deref())
+            .or_default()
+            .push((id.as_str(), instance));
+    }
+    let mut out = BTreeMap::new();
+    visit(None, "", IDENTITY, &children, &parts.definitions, &mut out);
+    out
+}
+
+fn within(path: &str, parent: &str) -> bool {
+    path == parent
+        || path
+            .strip_prefix(parent)
+            .is_some_and(|tail| tail.starts_with('|'))
+}
 
 impl Scene {
     fn selected_shapes(&self, selection: Option<&[BodyRef]>) -> Result<Vec<&Shape>> {
@@ -39,10 +99,185 @@ impl Scene {
         Ok(shapes)
     }
 
-    pub fn export_step(&self, selection: Option<&[BodyRef]>) -> Result<EncodedFile> {
-        let bytes = Shape::write_step(&self.selected_shapes(selection)?)?;
+    pub fn export(&self, request: &ExportScene) -> Result<EncodedFile> {
+        let invalid = |message| CoreError::new(ErrorCode::InvalidParameter, message);
+        if request.scope.is_some() && request.bodies.is_some() {
+            return Err(invalid("Specify an export scope or a body list"));
+        }
+        let is_mesh = matches!(
+            request.format,
+            ShapeFormat::Stl | ShapeFormat::Obj | ShapeFormat::ThreeMf
+        );
+        if !is_mesh && request.mesh.is_some()
+            || request.step_schema.is_some() && !matches!(request.format, ShapeFormat::Step)
+            || request.encoding.is_some()
+                && !matches!(request.format, ShapeFormat::Stl | ShapeFormat::Brep)
+        {
+            return Err(invalid("Export options do not apply to this format"));
+        }
+        if matches!(request.format, ShapeFormat::Step)
+            && request.scope.is_none()
+            && request.step_schema.is_none()
+        {
+            let bytes = Shape::write_step(&self.selected_shapes(request.bodies.as_deref())?)?;
+            return Ok(EncodedFile {
+                media_type: "model/step".into(),
+                base64: STANDARD.encode(bytes),
+            });
+        }
+
+        let parts = self.parts();
+        let occurrences = occurrences(&parts);
+        let mut bodies = Vec::new();
+        if let Some(refs) = &request.bodies {
+            bodies = self
+                .selected_shapes(Some(refs))?
+                .into_iter()
+                .zip(refs)
+                .map(|(shape, body)| ExportBody {
+                    name: body.id.clone(),
+                    occurrence: None,
+                    shape: Cow::Borrowed(shape),
+                })
+                .collect();
+        } else {
+            let scope = request.scope.as_ref().unwrap_or(&ExportScope::All);
+            let hidden = match scope {
+                ExportScope::Visible { hidden } => hidden.iter().map(String::as_str).collect(),
+                _ => BTreeSet::new(),
+            };
+            if let ExportScope::Selected { targets } = scope {
+                let absent =
+                    || CoreError::new(ErrorCode::NotFound, "An export selection no longer exists");
+                for target in targets {
+                    match target {
+                        ExportTarget::Body { id, occurrence } => {
+                            if !self.bodies.contains_key(id) {
+                                return Err(absent());
+                            }
+                            if let Some(path) = occurrence {
+                                let occurrence = occurrences.get(path).ok_or_else(absent)?;
+                                if parts.owners.get(id).map(String::as_str) != Some(occurrence.part)
+                                {
+                                    return Err(absent());
+                                }
+                            }
+                        }
+                        ExportTarget::Part { occurrence }
+                            if !occurrences.contains_key(occurrence) =>
+                        {
+                            return Err(absent())
+                        }
+                        ExportTarget::Part { .. } => {}
+                    }
+                }
+            }
+            let mut placed = BTreeMap::<&str, Vec<(&str, &Occurrence)>>::new();
+            for (path, occurrence) in &occurrences {
+                placed
+                    .entry(occurrence.part)
+                    .or_default()
+                    .push((path, occurrence));
+            }
+            for (index, (id, body)) in self.bodies.iter().enumerate() {
+                let matching = |path: Option<&str>| match scope {
+                    ExportScope::All => true,
+                    ExportScope::Visible { .. } => {
+                        !hidden.contains(id.as_str())
+                            && path.is_none_or(|path| {
+                                !hidden.iter().any(|parent| within(path, parent))
+                                    && !hidden.contains(format!("{path}#{id}").as_str())
+                            })
+                    }
+                    ExportScope::Selected { targets } => {
+                        targets.iter().any(|target| match target {
+                            ExportTarget::Body {
+                                id: target,
+                                occurrence,
+                            } => {
+                                target == id
+                                    && occurrence
+                                        .as_deref()
+                                        .is_none_or(|selected| Some(selected) == path)
+                            }
+                            ExportTarget::Part { occurrence } => {
+                                path.is_some_and(|path| within(path, occurrence))
+                            }
+                        })
+                    }
+                };
+                let name = format!("Body {}", index + 1);
+                if let Some(owner) = parts.owners.get(id) {
+                    for &(path, occurrence) in placed.get(owner.as_str()).into_iter().flatten() {
+                        if matching(Some(path)) {
+                            bodies.push(ExportBody {
+                                name: name.clone(),
+                                occurrence: Some(path.to_owned()),
+                                shape: Cow::Owned(body.shape.transformed(&occurrence.world)?),
+                            });
+                        }
+                    }
+                } else if matching(None) {
+                    bodies.push(ExportBody {
+                        name,
+                        occurrence: None,
+                        shape: Cow::Borrowed(&body.shape),
+                    });
+                }
+            }
+        }
+        if bodies.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidState,
+                "No committed bodies match the export scope",
+            ));
+        }
+
+        let (bytes, media_type) = match request.format {
+            ShapeFormat::Step => {
+                let mut entries = Vec::new();
+                let mut labels = BTreeMap::new();
+                for body in &bodies {
+                    let mut parent = -1;
+                    if let Some(path) = &body.occurrence {
+                        for end in path
+                            .match_indices('|')
+                            .map(|(n, _)| n)
+                            .skip(1)
+                            .chain([path.len()])
+                        {
+                            let ancestor = &path[..end];
+                            parent = *labels.entry(ancestor).or_insert_with(|| {
+                                let index = entries.len() as i32;
+                                entries.push((occurrences[ancestor].name, None, parent));
+                                index
+                            });
+                        }
+                    }
+                    entries.push((&body.name, Some(body.shape.as_ref()), parent));
+                }
+                (
+                    Shape::write_step_assembly(
+                        &entries,
+                        !matches!(request.step_schema, Some(StepSchema::Ap214)),
+                    )?,
+                    "model/step",
+                )
+            }
+            ShapeFormat::Brep => {
+                let shapes: Vec<_> = bodies.iter().map(|body| body.shape.as_ref()).collect();
+                (
+                    Shape::write_brep(
+                        &shapes,
+                        matches!(request.encoding, Some(ExportEncoding::Binary)),
+                    )?,
+                    "application/octet-stream",
+                )
+            }
+            _ => mesh::export(request, &bodies)?,
+        };
         Ok(EncodedFile {
-            media_type: "model/step".into(),
+            media_type: media_type.into(),
             base64: STANDARD.encode(bytes),
         })
     }

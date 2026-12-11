@@ -1,4 +1,4 @@
-use super::{handle, next_session, tools, Change, Host, Lifecycle};
+use super::{handle, next_session, tools, wait_for_editor_call, Change, Host, Lifecycle};
 use std::{
     env,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
@@ -127,15 +127,22 @@ pub fn bridge(launch: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
 }
 
 pub fn bridge_owned(launch: impl FnOnce(&Path) -> io::Result<Option<(Child, PathBuf)>>) -> io::Result<()> {
+    let mut client_input = io::BufReader::new(io::stdin());
+    let mut client_output = io::stdout().lock();
+    let Some(startup) = wait_for_editor_call(&mut client_input, &mut client_output)? else {
+        return Ok(());
+    };
     let directory = directory()?;
     let path = directory.join("mcp.sock");
     let stream = connect_or_launch(&directory, &path, launch, Duration::from_secs(8))?;
     let mut input = stream.try_clone()?;
+    let mut output = io::BufReader::new(stream);
+    startup.forward(&mut input, &mut output)?;
     std::thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut input);
+        let _ = io::copy(&mut client_input, &mut input);
         let _ = input.shutdown(Shutdown::Write);
     });
-    io::copy(&mut &stream, &mut io::stdout().lock())?;
+    io::copy(&mut output, &mut client_output)?;
     Ok(())
 }
 

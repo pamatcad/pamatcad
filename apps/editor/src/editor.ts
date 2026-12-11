@@ -12,6 +12,7 @@ import { FilletTool } from "./tools/fillet";
 import offsetFaceIcon from "./icons/offset-face.svg?raw";
 import { OffsetFaceTool } from "./tools/offset-face";
 import { SplitBodyTool } from "./tools/split-body";
+import { ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
 import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import { ChamferTool } from "./tools/chamfer";
@@ -22,7 +23,7 @@ import loftIcon from "./icons/loft.svg?raw";
 import { SweepTool } from "./tools/sweep";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
-import { Core, Sketch, Scene, type BodyProxy, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
+import { Core, Sketch, Scene, type BodyProxy, type ExportTarget, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
 import { editorTransport } from "./runtime/transport";
 import { appendOutput, appendTimelineLog, initOutputDock, logCommand, setConsoleEnabled, updateSceneTree, captureOutput, restoreOutput, type OutputState } from "./dock";
 import { Viewport, type Point, type Rectangle, type ViewState } from "./viewport";
@@ -80,6 +81,7 @@ type EditorDocument = {
   occurrences?: PartOccurrence[];
   activePartPath?: string;
   selectedPartPath?: string;
+  navigatorSelection?: string[];
   placementContext?: { previous?: string };
   timelineRelated?: string[];
   partFilter?:Set<string>;
@@ -90,10 +92,11 @@ type EditorDocument = {
   solidTool?: NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | OffsetFaceTool | SplitBodyTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab; activePartPath?:string};
   sketchTool?: SketchTool;
+  exportTool?: ExportTool;
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction" | "part";
+  tool?: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction" | "part" | "export";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -193,16 +196,16 @@ function controls() {
   el("progress").hidden = !busy && !pendingPreview;
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
-  const available = !!doc && !busy && !pendingPreview && !doc.solidTool && !doc.sketchTool?.historyBusy;
+  const available = !!doc && !busy && !pendingPreview && !doc.solidTool && !doc.exportTool && !doc.sketchTool?.historyBusy;
   const undo = available ? doc.actionHistory?.undo : null;
   const redo = available ? doc.actionHistory?.redo : null;
-  menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo);
+  menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo, !!doc && !doc.tool);
   timeline?.setHistory(undo, redo);
   documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: `${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}`, color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
   document.title = doc ? `PamatCAD · ${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}` : "PamatCAD";
   if (doc?.tool) {
     button("cancel").disabled = busy;
-    button("apply").disabled = busy || (doc.tool === "sketch" ? !doc.sketchTool?.ready : !doc.solidTool?.ready);
+    button("apply").disabled = busy || !(doc.sketchTool?.ready ?? doc.solidTool?.ready ?? doc.exportTool?.ready);
   }
   if (desktop && doc && !busy && !pendingPreview && !doc.tool && mcpRefresh.delete(doc.scene.id)) {
     void work(() => refresh(true));
@@ -263,7 +266,9 @@ function drawViewportSelection() {
   const visibleHighlight = doc && !doc.tool && highlight && highlight.id === doc.timelineSelected
     ? highlight.items : [];
   viewport.selectedPartPaths = doc?.solidTool instanceof SolidPatternTool ? doc.solidTool.pickedPartPaths :
-    doc && !doc.tool && !doc.timelineSelected && doc.objectTab === "Parts" && doc.selectedPartPath ? [doc.selectedPartPath] : [];
+    doc && (!doc.tool || doc.tool === "export") && !doc.timelineSelected && doc.objectTab === "Parts"
+      ? doc.navigatorSelection?.filter(key => key.startsWith("|") && !key.includes("#"))
+        ?? (doc.selectedPartPath ? [doc.selectedPartPath] : []) : [];
   viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? "all", visibleHighlight);
 }
 
@@ -278,6 +283,7 @@ function select(item?: SelectionItem, additive = false) {
   if (!doc || busy) return;
   if (doc.sketchTool) { doc.sketchTool.click({ item, point: null, additive, picks: [], client: [0, 0] }); return; }
   if (doc.solidTool) { void doc.solidTool.select(item, additive); return; }
+  doc.navigatorSelection = undefined;
   doc.selectedPartPath=undefined;
   doc.selection = changeSelection(doc.selection, item, additive);
   if (item && doc.parts?.owners[selectionOwner(item)]) doc.objectTab = "Parts";
@@ -366,6 +372,7 @@ async function partCommand(command:string,source?:string,fromPath?:string) {
         viewport.reframePartCamera(active, next);
         doc.activePartPath = next?.path;
         doc.selectedPartPath = next?.path;
+        doc.navigatorSelection = undefined;
         doc.objectTab = "Parts";
         doc.selection = [];
         await refresh();
@@ -423,7 +430,7 @@ function treeNodes(): TreeNode[] {
     const nodes = new Map<string,TreeNode>();
     for (const item of doc.occurrences ?? []) {
       const node:TreeNode = {id:item.path, kind:"part", grounded:item.grounded, label:item.label+(doc.activePartPath===item.path?" (active)":"")+(item.grounded?" (grounded)":""),
-        selected:doc.selectedPartPath===item.path, visible:!doc.hiddenObjects.has(item.path),children:[]};
+        selected:doc.navigatorSelection?.includes(item.path) ?? doc.selectedPartPath===item.path, visible:!doc.hiddenObjects.has(item.path),children:[]};
       nodes.set(item.path,node);
       const parent=item.parentPath && nodes.get(item.parentPath);
       (parent ? parent.children! : children).push(node);
@@ -434,11 +441,16 @@ function treeNodes(): TreeNode[] {
         const kind=body>=0?"body":sketch>=0?"sketch":construction?("frame" in construction?"plane":"geometry" in construction?"axis":"point"):undefined;
         if(!kind) continue;
         const child=leaf(object,doc.timelineStatus?.metadata[object]?.name??construction?.name??(body>=0?"Body "+(body+1):"Sketch "+(sketch+1)),kind);
-        node.children!.push({...child,id:item.path+"#"+object});
+        const key = item.path + "#" + object;
+        node.children!.push({...child, id: key,
+          selected: kind === "body" ? doc.navigatorSelection?.includes(key) ?? child.selected : child.selected});
       }
     }
   }
-  if (doc.objectTab === "Bodies") children = [...doc.proxies.keys()].map((id, i) => leaf(id, "Body " + (i + 1), "body"));
+  if (doc.objectTab === "Bodies") children = [...doc.proxies.keys()].map((id, i) => ({
+    ...leaf(id, "Body " + (i + 1), "body"),
+    selected: doc.navigatorSelection?.includes(id) ?? currentSelection().some(item => selectionOwner(item) === id),
+  }));
   if (doc.objectTab === "Sketches") children = [...doc.sketches.keys()].map(id=>({id})).map((entry, i) => ({
     ...leaf(entry.id, "Sketch " + (i + 1), "sketch"),
     children: (doc.sketches.get(entry.id)?.regions ?? []).map(({ region }, index) => ({
@@ -568,7 +580,7 @@ async function refreshActionHistory(doc: EditorDocument) {
 
 async function changeHistory(redo: boolean) {
   const doc = activeDocument;
-  if (!doc || busy || pendingPreview || doc.solidTool || doc.sketchTool?.historyBusy || !doc.actionHistory?.[redo ? "redo" : "undo"]) return;
+  if (!doc || busy || pendingPreview || doc.solidTool || doc.exportTool || doc.sketchTool?.historyBusy || !doc.actionHistory?.[redo ? "redo" : "undo"]) return;
   await work(async () => {
     const result = await (redo ? doc.scene.history.redo() : doc.scene.history.undo());
     doc.actionHistoryRequest = (doc.actionHistoryRequest ?? 0) + 1;
@@ -669,6 +681,7 @@ async function refresh(showExternalDraft = false) {
     if (item.kind === "edge") return doc.proxies.get(item.ref.bodyId)?.revision === item.ref.revision;
     return true;
   });
+  doc.navigatorSelection = doc.navigatorSelection?.filter(key => exportTarget(doc, key) !== undefined);
   await updateTimelineHighlight(doc);
   displayObjects(doc);
   drawSelection();
@@ -682,6 +695,7 @@ function closeTool(discard = true) {
   if(doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
   doc.solidTool?.close(discard);
   doc.solidTool = undefined;
+  doc.exportTool = undefined;
   const sketchTool = doc.sketchTool;
   doc.sketchTool = undefined;
   sketchTool?.close();
@@ -1075,7 +1089,7 @@ function changeVisibility(id: string, visible: boolean) {
   drawSelection();
 }
 
-function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "fillet" | "chamfer" | "offsetFace" | "splitBody" | "pattern" | "construction" | "part") {
+function openPanel(name: NonNullable<EditorDocument["tool"]>) {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
@@ -1091,6 +1105,58 @@ function openPanel(name: "sketch" | "extrude" | "revolve" | "loft" | "sweep" | "
   controls();
   drawLists();
 }
+
+function exportTarget(doc: EditorDocument, key: string): ExportTarget | undefined {
+  const [path, member] = key.split("#");
+  if (member && doc.proxies.has(member) && doc.occurrences?.some(item => item.path === path && item.part === doc.parts?.owners[member])) {
+    return { type: "body", id: member, occurrence: path };
+  }
+  if (doc.occurrences?.some(item => item.path === key)) return { type: "part", occurrence: key };
+  if (doc.proxies.has(key)) return { type: "body", id: key };
+}
+
+function selectedExportKeys(doc: EditorDocument): string[] {
+  return doc.navigatorSelection ?? [
+    ...(doc.selectedPartPath ? [doc.selectedPartPath] : []),
+    ...doc.selection.flatMap(item => item.kind === "body" ? [item.id] : []),
+  ];
+}
+
+function beginExport(kind: ExportKind, contextKey?: string) {
+  const doc = activeDocument;
+  if (!doc || busy || pendingPreview || doc.tool) return;
+  const targets = (keys: string[]) => keys.flatMap(key => {
+    const target = exportTarget(doc, key);
+    return target ? [target] : [];
+  });
+  const selected = () => targets(selectedExportKeys(doc));
+  const contextTargets = contextKey === undefined ? undefined
+    : selectedExportKeys(doc).includes(contextKey) ? selected() : targets([contextKey]);
+  doc.tool = "export";
+  openPanel("export");
+  const tool = new ExportTool(el("tool-panel"), kind, contextTargets, selected, () => [...doc.hiddenObjects], controls);
+  doc.exportTool = tool;
+  button("apply").onclick = () => {
+    if (!tool.ready || busy || activeDocument !== doc) return;
+    void work(async () => {
+      try {
+        const options = tool.options;
+        const name = doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled";
+        if (await saveExport(doc.scene, name, options)) {
+          rememberExportFormat(kind, options.format);
+          closeTool(false);
+          status(`Exported ${options.format.toUpperCase()}`);
+        }
+      } catch (error) {
+        tool.fail(message(error));
+        status(message(error));
+      }
+    });
+  };
+  controls();
+  el("export-format").focus();
+}
+
 async function cancelTool() {
   const doc = activeDocument;
   if (!doc || busy) return;
@@ -1292,7 +1358,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "sweep" | "fill
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { if(saved) doc.activePartPath=saved.activePartPath; await refresh(); }
-      if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
+      if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.navigatorSelection = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
       status(`${kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
@@ -1413,7 +1479,7 @@ export async function startEditor() {
     const doc=activeDocument;
     const occurrence=doc?.occurrences?.find(item=>item.path===path || path.startsWith(item.path+"|") && item.parentPath===doc.activePartPath);
     if(occurrence && doc?.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
-    else if(doc && !doc.tool) {doc.selectedPartPath=path;doc.selection=[];doc.objectTab="Parts";drawSelection();}
+    else if(doc && !doc.tool) {doc.navigatorSelection=undefined;doc.selectedPartPath=path;doc.selection=[];doc.objectTab="Parts";drawSelection();}
   };
   toolWindow = initToolWindow(el("tool-panel"), (state) => { if (activeDocument) activeDocument.toolWindow = state; });
   editorTheme.subscribe((theme) => viewport.setTheme(theme));
@@ -1485,6 +1551,14 @@ export async function startEditor() {
   document.addEventListener("focusin", closeCameraMenuOutside);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-part-command]")) b.onclick=()=>void partCommand(b.dataset.partCommand!);
   browser = initSceneBrowser({
+    exportActions(key) {
+      const doc = activeDocument;
+      if (!doc || busy || pendingPreview || doc.tool || !exportTarget(doc, key)) return [];
+      return [
+        { label: "Export Solid…", run: () => beginExport("solid", key) },
+        { label: "Export Mesh…", run: () => beginExport("mesh", key) },
+      ];
+    },
     partActions(key) {
       const [path,member]=key.split("#");const id=member??path;
       const doc=activeDocument;
@@ -1505,6 +1579,19 @@ export async function startEditor() {
       const [path,member]=key.split("#");const id=member??path;
       const doc = activeDocument;
       if (!doc) return;
+      if ((!doc.tool || doc.tool === "export") && exportTarget(doc, key)) {
+        const previous = selectedExportKeys(doc);
+        const keys = !additive ? [key] : previous.includes(key) ? previous.filter(id => id !== key) : [...previous, key];
+        doc.navigatorSelection = keys;
+        doc.selectedPartPath = keys.findLast(id => exportTarget(doc, id)?.type === "part");
+        const bodies = keys.flatMap(id => {
+          const target = exportTarget(doc, id);
+          return target?.type === "body" ? [target.id] : [];
+        });
+        doc.selection = [...new Set(bodies)].map(id => ({ kind: "body", id }));
+        drawSelection();
+        return;
+      }
       const occurrence=doc.occurrences?.find(i=>i.path===id);
       if (occurrence) {
         doc.selectedPartPath=id;
@@ -1587,7 +1674,7 @@ export async function startEditor() {
     activate: branch => timelineOperation(async () => {
       const doc = activeDocument!;
       await doc.scene.timeline.branches.activate(branch);
-      doc.selection = []; doc.timelineRelated = [];
+      doc.selection = []; doc.navigatorSelection = undefined; doc.timelineRelated = [];
     }),
     create: (after, name) => timelineOperation(() => activeDocument!.scene.timeline.branches.create({after,name})),
     recompute: branches => timelineOperation(() => activeDocument!.scene.timeline.recompute(branches ? {scope:"selected",branches} : {scope:"all"})),
@@ -1646,6 +1733,7 @@ export async function startEditor() {
       return result.computed.value * unitScale[result.computed.unit];
     } finally { await scene.close(); }
   }, applyViewport: settings => viewport.setViewportSettings(settings),
+    exportSolid: () => beginExport("solid"), exportMesh: () => beginExport("mesh"),
     undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, importSolid: () => {void importSolid();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {
       await saveScreenshot(await captureScreenshot(viewport, mode), mode);

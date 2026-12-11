@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -62,6 +62,9 @@ async function connect(t, headless, desktopEnv = {}) {
       assert.equal(await closed, 0, diagnostics);
       return diagnostics;
     },
+    async expectFailure() {
+      assert.equal(await closed, 1, diagnostics);
+    },
     async disconnect() {
       child.stdin.end();
       await this.expectExit();
@@ -112,6 +115,25 @@ test("headless MCP creates geometry, preserves history, and round-trips a docume
   await client.disconnect();
 });
 
+test("desktop MCP discovery and invalid calls do not start the editor", { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "pamatcad-mcp-lazy-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const client = await connect(t, false, {
+    PAMATCAD_MCP_DIR: directory,
+    PAMATCAD_EDITOR_BIN: join(directory, "missing-editor"),
+  });
+  await assert.rejects(client.invoke("unknown_tool", {}), /Unknown tool/);
+  const invalidAlias = await client.invoke("extrude", {});
+  assert.equal(invalidAlias.isError, true);
+  assert.match(invalidAlias.structuredContent.message, /Missing argument/);
+  const invalidCommand = await client.invoke("solid.extrude", {});
+  assert.equal(invalidCommand.isError, true);
+  assert.match(invalidCommand.structuredContent.message, /missing field/);
+  assert.deepEqual(await readdir(directory), []);
+  await assert.rejects(client.invoke("list_scenes", {}), /Server closed during tools\/call/);
+  await client.expectFailure();
+});
+
 test("desktop MCP drives the editor's shared document and timeline", {
   timeout: 40000,
   skip: process.env.PAMATCAD_TEST_MCP_EDITOR !== "1",
@@ -123,6 +145,7 @@ test("desktop MCP drives the editor's shared document and timeline", {
     PAMATCAD_MCP_DIR: directory,
     PAMATCAD_EDITOR_TEST_REPORT: report,
   });
+  assert.deepEqual(await readdir(directory), []);
   assert.ok((await client.tool("list_scenes")).items.some(scene => scene.name === "Untitled 1"));
   await extrudeBox(client);
   await client.expectExit();

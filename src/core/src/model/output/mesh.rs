@@ -1,0 +1,287 @@
+use super::ExportBody;
+use crate::{
+    error::{CoreError, ErrorCode, Result},
+    protocol::{ExportEncoding, ExportScene, ShapeFormat},
+};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    io::{Cursor, Write as _},
+};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+type Point = [f64; 3];
+type Triangle = [Point; 3];
+
+#[derive(Default)]
+struct IndexedMesh {
+    points: Vec<Point>,
+    faces: Vec<[usize; 3]>,
+}
+
+fn kernel_error(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::KernelFailure, message)
+}
+
+impl IndexedMesh {
+    fn weld(triangles: &[Triangle]) -> Result<Self> {
+        let tolerance = 1e-7;
+        let mut mesh = Self::default();
+        let mut cells = HashMap::<[i64; 3], Vec<usize>>::new();
+        for triangle in triangles {
+            let mut face = [0; 3];
+            for (index, &point) in triangle.iter().enumerate() {
+                let cell = point.map(|x| (x / tolerance).floor() as i64);
+                let mut existing = None;
+                'search: for dx in [-1, 0, 1] {
+                    for dy in [-1, 0, 1] {
+                        for dz in [-1, 0, 1] {
+                            let neighbor = [
+                                cell[0].saturating_add(dx),
+                                cell[1].saturating_add(dy),
+                                cell[2].saturating_add(dz),
+                            ];
+                            for &candidate in cells.get(&neighbor).into_iter().flatten() {
+                                let distance: f64 = mesh.points[candidate]
+                                    .iter()
+                                    .zip(point)
+                                    .map(|(a, b)| (a - b).powi(2))
+                                    .sum();
+                                if distance <= tolerance * tolerance {
+                                    existing = Some(candidate);
+                                    break 'search;
+                                }
+                            }
+                        }
+                    }
+                }
+                face[index] = existing.unwrap_or_else(|| {
+                    let id = mesh.points.len();
+                    mesh.points.push(point);
+                    cells.entry(cell).or_default().push(id);
+                    id
+                });
+            }
+            if face[0] != face[1] && face[1] != face[2] && face[2] != face[0] {
+                mesh.faces.push(face);
+            }
+        }
+        if mesh.faces.is_empty() {
+            return Err(kernel_error("Mesh contains no valid triangles"));
+        }
+        Ok(mesh)
+    }
+
+    fn check_closed(&self, name: &str) -> Result<()> {
+        let mut edges = HashMap::<_, (usize, i32)>::new();
+        for &[a, b, c] in &self.faces {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let (count, direction) = edges.entry((from.min(to), from.max(to))).or_default();
+                *count += 1;
+                *direction += if from < to { 1 } else { -1 };
+            }
+        }
+        if edges
+            .values()
+            .any(|&(count, direction)| count != 2 || direction != 0)
+        {
+            return Err(kernel_error(format!(
+                "{name} did not tessellate into a closed, consistently oriented 3MF mesh"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn normal([a, b, c]: Triangle) -> Point {
+    let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+    let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
+    let n: Point = [y * w - z * v, z * u - x * w, x * v - y * u];
+    let length = n.into_iter().map(|value| value * value).sum::<f64>().sqrt();
+    if length > 0. && length.is_finite() {
+        n.map(|value| value / length)
+    } else {
+        [0.; 3]
+    }
+}
+
+fn stl(meshes: &[Vec<Triangle>], text: bool) -> Result<Vec<u8>> {
+    let triangles = meshes.iter().flatten();
+    if text {
+        let mut output = String::from("solid PamatCAD\n");
+        for &triangle in triangles {
+            let [x, y, z] = normal(triangle);
+            writeln!(output, "  facet normal {x:e} {y:e} {z:e}\n    outer loop").unwrap();
+            for [x, y, z] in triangle {
+                writeln!(output, "      vertex {x:e} {y:e} {z:e}").unwrap();
+            }
+            output.push_str("    endloop\n  endfacet\n");
+        }
+        output.push_str("endsolid PamatCAD\n");
+        return Ok(output.into_bytes());
+    }
+    let count = u32::try_from(meshes.iter().map(Vec::len).sum::<usize>())
+        .map_err(|_| kernel_error("The mesh exceeds STL's triangle count limit"))?;
+    let mut output = vec![0; 80];
+    output[..8].copy_from_slice(b"PamatCAD");
+    output.extend_from_slice(&count.to_le_bytes());
+    for &triangle in triangles {
+        for value in normal(triangle)
+            .into_iter()
+            .chain(triangle.into_iter().flatten())
+        {
+            let coordinate = value as f32;
+            if !coordinate.is_finite() {
+                return Err(kernel_error(
+                    "A coordinate exceeds binary STL's numeric range",
+                ));
+            }
+            output.extend_from_slice(&coordinate.to_le_bytes());
+        }
+        output.extend_from_slice(&[0; 2]);
+    }
+    Ok(output)
+}
+
+fn obj(meshes: &[(String, IndexedMesh)]) -> Vec<u8> {
+    let mut output = String::from("# PamatCAD; coordinates in millimeters\n");
+    let mut offset = 1;
+    for (name, mesh) in meshes {
+        writeln!(output, "o {}", name.replace(['\n', '\r', '#'], "_")).unwrap();
+        for [x, y, z] in &mesh.points {
+            writeln!(output, "v {x} {y} {z}").unwrap();
+        }
+        for [a, b, c] in &mesh.faces {
+            writeln!(output, "f {} {} {}", a + offset, b + offset, c + offset).unwrap();
+        }
+        offset += mesh.points.len();
+    }
+    output.into_bytes()
+}
+
+fn three_mf(meshes: &[(String, IndexedMesh)]) -> Result<Vec<u8>> {
+    let mut model = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>"#,
+    ));
+    for (index, (name, mesh)) in meshes.iter().enumerate() {
+        mesh.check_closed(name)?;
+        let name = name
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        write!(
+            model,
+            r#"<object id="{}" type="model" name="{name}"><mesh><vertices>"#,
+            index + 1
+        )
+        .unwrap();
+        for [x, y, z] in &mesh.points {
+            write!(model, r#"<vertex x="{x}" y="{y}" z="{z}"/>"#).unwrap();
+        }
+        model.push_str("</vertices><triangles>");
+        for [a, b, c] in &mesh.faces {
+            write!(model, r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#).unwrap();
+        }
+        model.push_str("</triangles></mesh></object>");
+    }
+    model.push_str("</resources><build>");
+    for index in 1..=meshes.len() {
+        write!(model, r#"<item objectid="{index}"/>"#).unwrap();
+    }
+    model.push_str("</build></model>");
+    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (path, data) in [
+        (
+            "[Content_Types].xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>"#,
+        ),
+        ("3D/3dmodel.model", &model),
+    ] {
+        archive
+            .start_file(path, options)
+            .map_err(|error| kernel_error(error.to_string()))?;
+        archive
+            .write_all(data.as_bytes())
+            .map_err(|error| kernel_error(error.to_string()))?;
+    }
+    Ok(archive
+        .finish()
+        .map_err(|error| kernel_error(error.to_string()))?
+        .into_inner())
+}
+
+pub(super) fn export(
+    request: &ExportScene,
+    bodies: &[ExportBody<'_>],
+) -> Result<(Vec<u8>, &'static str)> {
+    let (linear, angular) = request.mesh.as_ref().map_or((0.1, 12.), |quality| {
+        (
+            quality.surface_deviation_mm,
+            quality.angular_deviation_degrees,
+        )
+    });
+    if !linear.is_finite()
+        || linear <= 0.
+        || !angular.is_finite()
+        || angular <= 0.
+        || angular > 180.
+    {
+        return Err(CoreError::new(ErrorCode::InvalidParameter,
+            "Surface deviation must be positive and angular deviation must be between 0 and 180 degrees"));
+    }
+    let mut meshes = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        let mut triangles = Vec::new();
+        body.shape
+            .collect_triangles(&mut triangles, Some((linear, angular.to_radians())))?;
+        if triangles.iter().flatten().flatten().any(|x| !x.is_finite()) {
+            return Err(kernel_error(
+                "Tessellation produced a non-finite coordinate",
+            ));
+        }
+        triangles.retain(|triangle| normal(*triangle) != [0.; 3]);
+        if triangles.is_empty() {
+            return Err(kernel_error(format!(
+                "{} did not tessellate into any triangles",
+                body.name
+            )));
+        }
+        meshes.push(triangles);
+    }
+    if matches!(request.format, ShapeFormat::Stl) {
+        return Ok((
+            stl(
+                &meshes,
+                matches!(request.encoding, Some(ExportEncoding::Text)),
+            )?,
+            "model/stl",
+        ));
+    }
+    let mut used_names = HashMap::new();
+    let indexed = bodies
+        .iter()
+        .zip(meshes)
+        .map(|(body, triangles)| {
+            let count = used_names.entry(body.name.as_str()).or_insert(0);
+            *count += 1;
+            let name = if *count > 1 {
+                format!("{} ({count})", body.name)
+            } else {
+                body.name.clone()
+            };
+            Ok((name, IndexedMesh::weld(&triangles)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    match request.format {
+        ShapeFormat::Obj => Ok((obj(&indexed), "model/obj")),
+        ShapeFormat::ThreeMf => Ok((three_mf(&indexed)?, "model/3mf")),
+        _ => unreachable!("mesh export called for a solid format"),
+    }
+}

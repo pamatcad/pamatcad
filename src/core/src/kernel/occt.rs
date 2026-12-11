@@ -8,6 +8,7 @@ mod sweep;
 mod loft;
 pub(crate) use sweep::SweepOptions;
 mod construction;
+mod output;
 use crate::error::{CoreError, ErrorCode, Result};
 use crate::{
     protocol::{
@@ -704,19 +705,28 @@ impl Shape {
     }
 
     pub fn mesh(&self, triangles: &mut Vec<[[f64; 3]; 3]>) -> Result<()> {
+        self.collect_triangles(triangles, None)
+    }
+
+    pub(crate) fn collect_triangles(&self, triangles: &mut Vec<[[f64; 3]; 3]>, quality: Option<(f64, f64)>) -> Result<()> {
+        extern "C" {
+            fn pamat_mesh_for_export(
+                shape: *const c_void, linear: f64, angular: f64,
+                sink: extern "C" fn(*mut c_void, *const f64), context: *mut c_void,
+                error: *mut c_char, error_size: usize,
+            ) -> i32;
+        }
         extern "C" fn append(context: *mut c_void, xyz: *const f64) {
             // The mesher supplies nine consecutive world-space coordinates per triangle.
             unsafe { (*context.cast::<Vec<[[f64; 3]; 3]>>()).push(*xyz.cast::<[[f64; 3]; 3]>()) }
         }
         let mut error = [0; 1024];
         let status = unsafe {
-            pamat_mesh(
-                self.raw.as_ptr(),
-                append,
-                (triangles as *mut Vec<[[f64; 3]; 3]>).cast(),
-                error.as_mut_ptr(),
-                error.len(),
-            )
+            let context = (triangles as *mut Vec<[[f64; 3]; 3]>).cast();
+            match quality {
+                Some((linear, angular)) => pamat_mesh_for_export(self.raw.as_ptr(), linear, angular, append, context, error.as_mut_ptr(), error.len()),
+                None => pamat_mesh(self.raw.as_ptr(), append, context, error.as_mut_ptr(), error.len()),
+            }
         };
         if status != 0 {
             return Err(failure(&error));

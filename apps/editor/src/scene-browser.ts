@@ -22,6 +22,7 @@ export type TreeNode = {
 };
 type Callbacks = {
   partActions?(id:string):{label:string;run:()=>void}[];
+  exportActions?(id:string):{label:string;run:()=>void}[];
   onTab(tab: BrowserTab): void;
   onSelect(id: string, additive: boolean): void;
   onActivate?(id: string): void;
@@ -86,7 +87,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
       ["Find in viewport", () => callbacks.onFind(node.id), true],
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
     ] as const;
-    for (const [label,action,enabled] of [...(callbacks.partActions?.(node.id)??[]).map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]) {
+    const actions = [...callbacks.partActions?.(node.id) ?? [], ...callbacks.exportActions?.(node.id) ?? []];
+    for (const [label,action,enabled] of [...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = label;
       button.setAttribute("role", "menuitem"); button.disabled = !enabled;
       button.onclick = () => { closeMenu(); action(); };

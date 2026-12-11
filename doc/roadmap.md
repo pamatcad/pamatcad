@@ -26,15 +26,14 @@ Goal: user should be able to take a save file and product a web app to configure
   - cad tool: gear generator
 
 - spline to cut surface
+- joints
 
+- mesh
 - object properties
 - boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
 - good positioning for size + angle handles
-- stl / 3mf export
-- components
-- step export
 
 To move to github:
 - settings

@@ -10,7 +10,7 @@ Let a local MCP client inspect and edit CAD documents through named tools with t
 
 ## Inputs
 
-Use `pamatcad mcp` as an MCP stdio server. On macOS and Linux it connects to the running editor or launches one independently. Closing the connection leaves the editor and its open documents available for a later connection. An unbundled editor launched by the bridge remains hidden until connected; if startup times out, the bridge stops and reaps only a process it launched that acknowledged hidden startup. Older builds without this acknowledgement are never forcibly stopped. Use `pamatcad mcp --headless` for a standalone modeling session that exits when the connection closes.
+Use `pamatcad mcp` as an MCP stdio server. Before connecting to the editor, the CLI handles initialization, ping, tool discovery, and invalid tool requests. The first valid tool call connects to the running editor or launches one on macOS and Linux, and launches the editor on Windows. Closing the connection leaves the editor and its open documents available for a later connection. An unbundled editor launched by the bridge remains hidden until connected; if startup times out, the bridge stops and reaps only a process it launched that acknowledged hidden startup. Older builds without this acknowledgement are never forcibly stopped. Use `pamatcad mcp --headless` for a standalone modeling session that exits when the connection closes.
 
 ## Parameters
 
@@ -32,6 +32,7 @@ Invalid tool arguments or failed model operations return an MCP tool error, incl
 
 - Negotiate MCP stdio, list the tools, create a scene and a rectangular sketch, finish the sketch, extrude it, check the volume, undo and redo the extrusion, then save and reopen the model.
 - Reject invalid tool arguments and an existing save path. Preserve the existing file.
+- Complete desktop MCP discovery and reject unknown tools and malformed arguments with an unavailable editor. Verify that only a valid call reaches the editor launcher.
 - Launch the editor through the bridge, create and extrude a sketch over MCP, and verify that the editor can see the same scene and geometry.
 - Concurrent bridge connections launch at most one editor. A startup timeout stops and reaps the launched child; successful startup and connections to existing editors leave them running.
 

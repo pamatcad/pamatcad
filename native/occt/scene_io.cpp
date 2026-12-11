@@ -14,6 +14,13 @@
 #include <memory>
 #include <Bnd_Box.hxx>
 #include <STEPControl_Writer.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <DESTEP_Parameters.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <algorithm>
@@ -102,6 +109,64 @@ extern "C" int pamat_write_step(const PamatShape* const* shapes, size_t count, P
     }, error, error_size);
 }
 
+extern "C" int pamat_write_step_assembly(const PamatShape* const* shapes, const char* const* names,
+                                         const int* parents, size_t count, int ap242, PamatBytes sink,
+                                         void* context, char* error, size_t error_size) {
+    return checked([&] {
+        occ::handle<TDocStd_Document> document = new TDocStd_Document("BinXCAF");
+        const auto tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+        std::vector<TDF_Label> labels;
+        labels.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto label = tool->NewShape();
+            if (shapes[i]) tool->SetShape(label, shapes[i]->value);
+            TDataStd_Name::Set(label, TCollection_ExtendedString(names[i], true));
+            if (parents[i] >= 0) {
+                const auto component = tool->AddComponent(labels.at(parents[i]), label, TopLoc_Location());
+                TDataStd_Name::Set(component, TCollection_ExtendedString(names[i], true));
+            }
+            labels.push_back(label);
+        }
+        tool->UpdateAssemblies();
+        DESTEP_Parameters settings;
+        settings.WriteSchema = ap242 ? DESTEP_Parameters::WriteMode_StepSchema_AP242DIS
+                                     : DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
+        STEPCAFControl_Writer writer;
+        if (!writer.Transfer(document, settings))
+            throw std::runtime_error("Could not transfer assembly to STEP");
+        std::ostringstream stream;
+        if (writer.WriteStream(stream) != IFSelect_RetDone || !stream.good())
+            throw std::runtime_error("Could not write STEP file");
+        const auto bytes = stream.str();
+        sink(context, reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+    }, error, error_size);
+}
+
+extern "C" int pamat_write_brep(const PamatShape* const* shapes, size_t count, int binary, PamatBytes sink,
+                                void* context, char* error, size_t error_size) {
+    return checked([&] {
+        TopoDS_Shape shape;
+        if (count == 1) {
+            shape = shapes[0]->value;
+        } else {
+            BRep_Builder builder;
+            TopoDS_Compound compound;
+            builder.MakeCompound(compound);
+            for (size_t i = 0; i < count; ++i) builder.Add(compound, shapes[i]->value);
+            shape = compound;
+        }
+        std::ostringstream stream(std::ios::out | std::ios::binary);
+        if (binary) {
+            BinTools::Write(shape, stream, false, false, BinTools_FormatVersion_CURRENT);
+        } else {
+            BRepTools::Write(shape, stream, false, false, TopTools_FormatVersion_CURRENT);
+        }
+        if (!stream.good()) throw std::runtime_error("Could not write BREP file");
+        const auto bytes = stream.str();
+        sink(context, reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+    }, error, error_size);
+}
+
 double mesh_for_display(const TopoDS_Shape& copy) {
     Bnd_Box bounds;
     BRepBndLib::Add(copy, bounds, false);
@@ -111,12 +176,17 @@ double mesh_for_display(const TopoDS_Shape& copy) {
     return deflection;
 }
 
-extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* context,
-                          char* error, size_t error_size) {
+static int mesh_triangles(const PamatShape* shape, double linear, double angular,
+                          PamatTriangle sink, void* context, char* error, size_t error_size) {
     return checked([&] {
         // Tessellation attaches data to faces. Mesh a topology copy to keep the scene read-only.
         const TopoDS_Shape copy = BRepBuilderAPI_Copy(shape->value, false, false).Shape();
-        mesh_for_display(copy);
+        if (linear > 0) {
+            BRepMesh_IncrementalMesh mesher(copy, linear, false, angular);
+            if (!mesher.IsDone()) throw std::runtime_error("Could not tessellate body for export");
+        } else {
+            mesh_for_display(copy);
+        }
         for (TopExp_Explorer faces(copy, TopAbs_FACE); faces.More(); faces.Next()) {
             const auto& face = TopoDS::Face(faces.Current());
             TopLoc_Location location;
@@ -137,6 +207,16 @@ extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* con
             }
         }
     }, error, error_size);
+}
+
+extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* context,
+                          char* error, size_t error_size) {
+    return mesh_triangles(shape, 0, 0, sink, context, error, error_size);
+}
+
+extern "C" int pamat_mesh_for_export(const PamatShape* shape, double linear, double angular,
+                                    PamatTriangle sink, void* context, char* error, size_t error_size) {
+    return mesh_triangles(shape, linear, angular, sink, context, error, error_size);
 }
 
 static unsigned int cached_hex_digit(char ch) {

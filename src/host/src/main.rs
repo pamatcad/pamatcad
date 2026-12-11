@@ -24,7 +24,7 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:8787")]
         listen: SocketAddr,
     },
-    /// Serve PamatCAD tools over MCP stdio and open the desktop editor.
+    /// Serve PamatCAD tools over MCP stdio and open the desktop editor on demand.
     Mcp {
         /// Run the modeling engine without opening the desktop editor.
         #[arg(long)]
@@ -156,22 +156,27 @@ fn bridge_editor() -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn bridge_editor() -> io::Result<()> {
+    let mut client_input = io::BufReader::new(io::stdin());
+    let mut stdout = io::stdout().lock();
+    let Some(startup) = pamatcad_host::mcp::wait_for_editor_call(&mut client_input, &mut stdout)? else {
+        return Ok(());
+    };
     let mut child = Process::new(editor_binary()?)
         .env("PAMATCAD_MCP_STDIO", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     let mut input = child.stdin.take().expect("piped editor input");
-    let output = child.stdout.take().expect("piped editor output");
+    let mut output = io::BufReader::new(child.stdout.take().expect("piped editor output"));
+    startup.forward(&mut input, &mut output)?;
     std::thread::spawn(move || {
-        if let Err(error) = io::copy(&mut io::stdin().lock(), &mut input) {
+        if let Err(error) = io::copy(&mut client_input, &mut input) {
             if error.kind() != io::ErrorKind::BrokenPipe {
                 eprintln!("Could not forward MCP input to PamatCAD: {error}");
             }
         }
     });
-    let mut stdout = io::stdout().lock();
-    for line in io::BufReader::new(output).lines() {
+    for line in output.lines() {
         let line = line?;
         if line == pamatcad_host::mcp::EDITOR_STDIO_END {
             // All queued replies were forwarded. The editor can remain open.

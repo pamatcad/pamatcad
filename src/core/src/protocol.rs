@@ -1055,6 +1055,53 @@ pub enum FaceQuery {
 #[serde(rename_all = "lowercase")]
 pub enum ShapeFormat {
     Step,
+    Brep,
+    Stl,
+    Obj,
+    #[serde(rename = "3mf")]
+    #[ts(rename = "3mf")]
+    ThreeMf,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportEncoding {
+    Text,
+    Binary,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum StepSchema {
+    Ap214,
+    Ap242,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ExportTarget {
+    Body { id: String, #[ts(optional)] occurrence: Option<String> },
+    Part { occurrence: String },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ExportScope {
+    All,
+    Selected { targets: Vec<ExportTarget> },
+    Visible { hidden: Vec<String> },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportMeshQuality {
+    pub surface_deviation_mm: f64,
+    pub angular_deviation_degrees: f64,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -1104,6 +1151,14 @@ pub struct ExportScene {
     pub format: ShapeFormat,
     #[ts(optional)]
     pub bodies: Option<Vec<BodyRef>>,
+    #[ts(optional)]
+    pub scope: Option<ExportScope>,
+    #[ts(optional)]
+    pub step_schema: Option<StepSchema>,
+    #[ts(optional)]
+    pub encoding: Option<ExportEncoding>,
+    #[ts(optional)]
+    pub mesh: Option<ExportMeshQuality>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -1356,6 +1411,11 @@ pub fn typescript() -> String {
         SurfaceType::decl(),
         FaceProperties::decl(),
         ShapeFormat::decl(),
+        ExportEncoding::decl(),
+        StepSchema::decl(),
+        ExportTarget::decl(),
+        ExportScope::decl(),
+        ExportMeshQuality::decl(),
         ImageFormat::decl(),
         Projection::decl(),
         CameraFit::decl(),

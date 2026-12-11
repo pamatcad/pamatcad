@@ -292,6 +292,20 @@
       </div>
       <div class="actions"><p id="offset-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
+    <template id="export-fields">
+      <h2 class="extrude-heading" tabindex="0" id="export-heading"></h2>
+      <div class="tool-fields extrude-fields">
+        <label id="export-scope-row" class="extrude-row"><span>Objects</span><select id="export-scope"><option value="all">All</option><option value="selected">Selected</option><option value="visible">Visible</option></select></label>
+        <label class="extrude-row"><span>Format</span><select id="export-format"></select></label>
+        <label id="export-step-row" class="extrude-row"><span>STEP schema</span><select id="export-step"><option value="ap242">AP242</option><option value="ap214">AP214</option></select></label>
+        <label id="export-encoding-row" class="extrude-row"><span>Encoding</span><select id="export-encoding"><option value="text">Text</option><option value="binary">Binary</option></select></label>
+        <label id="export-preset-row" class="extrude-row"><span>Precision</span><select id="export-preset"><option value="low">Low poly</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="custom">Custom</option></select></label>
+        <label id="export-linear-row" class="extrude-row"><span>Surface deviation (mm)</span><input id="export-linear" type="number" step="any" min="0"></label>
+        <label id="export-angular-row" class="extrude-row"><span>Angular deviation (°)</span><input id="export-angular" type="number" step="any" min="0" max="180"></label>
+        <p id="export-error" class="field-error" role="status" hidden></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Export</button></div>
+    </template>
     <template id="splitBody-fields">
       <h2 class="extrude-heading" tabindex="0">Split Body</h2>
       <div class="tool-fields extrude-fields">

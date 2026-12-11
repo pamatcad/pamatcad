@@ -258,6 +258,10 @@ fn input(tool: &Tool, a: &Value) -> Value {
     }
 }
 
+fn parse_tool_request(tool: &Tool, arguments: &Value) -> serde_json::Result<Request> {
+    serde_json::from_value(json!({"method":tool.method,"params":input(tool,arguments)}))
+}
+
 async fn call(
     host: &Host,
     session: u64,
@@ -265,10 +269,6 @@ async fn call(
     arguments: Value,
     changed: &impl Fn(Change),
 ) -> Result<Value, Value> {
-    if tool.name != tool.method {
-        tool.validate(&arguments)
-            .map_err(|message| json!({"message":message}))?;
-    }
     if tool.name == "list_scenes" {
         let scenes = host
             .list_scenes()
@@ -288,7 +288,7 @@ async fn call(
             scene_id: arguments["sceneId"].as_str().unwrap().into(),
             presentation: None,
         }),
-        _ => serde_json::from_value(json!({"method":tool.method,"params":input(tool,&arguments)}))
+        _ => parse_tool_request(tool, &arguments)
             .map_err(|error| json!({"message":error.to_string()}))?,
     };
     let editor_change = request
@@ -367,16 +367,19 @@ enum Lifecycle {
     Ready,
 }
 
-async fn handle(
+enum Message<'a> {
+    Ignore,
+    Reply(Value),
+    Call { id: Value, tool: &'a Tool, arguments: Value },
+}
+
+fn dispatch<'a>(
     line: &str,
-    host: &Host,
-    session: u64,
-    tools: &[Tool],
+    tools: &'a [Tool],
     state: &mut Lifecycle,
-    changed: &impl Fn(Change),
-) -> Option<Value> {
+) -> Message<'a> {
     let Ok(request) = serde_json::from_str::<Value>(line) else {
-        return Some(error(&Value::Null, -32700, "Invalid JSON"));
+        return Message::Reply(error(&Value::Null, -32700, "Invalid JSON"));
     };
     let id = &request["id"];
     let method = request["method"].as_str();
@@ -386,20 +389,20 @@ async fn handle(
             .get("id")
             .is_some_and(|id| !id.is_string() && !id.is_number())
     {
-        return Some(error(&Value::Null, -32600, "Invalid MCP request"));
+        return Message::Reply(error(&Value::Null, -32600, "Invalid MCP request"));
     }
     let method = method.unwrap();
     if request.get("id").is_none() {
         if method == "notifications/initialized" && *state == Lifecycle::Initialized {
             *state = Lifecycle::Ready;
         }
-        return None;
+        return Message::Ignore;
     }
     let params = &request["params"];
-    Some(match method {
+    Message::Reply(match method {
         "initialize" if *state == Lifecycle::New => {
             let Some(version) = params["protocolVersion"].as_str() else {
-                return Some(error(id, -32602, "Missing protocolVersion"));
+                return Message::Reply(error(id, -32602, "Missing protocolVersion"));
             };
             let version = match version {
                 "2025-06-18" | PROTOCOL_VERSION => version,
@@ -419,28 +422,108 @@ async fn handle(
         ),
         "tools/call" => {
             let Some(name) = params["name"].as_str() else {
-                return Some(error(id, -32602, "Missing tool name"));
+                return Message::Reply(error(id, -32602, "Missing tool name"));
             };
             let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
-                return Some(error(id, -32602, format!("Unknown tool {name}")));
+                return Message::Reply(error(id, -32602, format!("Unknown tool {name}")));
             };
             let arguments = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call(host, session, tool, arguments, changed).await {
-                Ok(data) => reply(
-                    id,
-                    json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data}),
-                ),
-                Err(data) => reply(
-                    id,
-                    json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data,"isError":true}),
-                ),
+            if tool.name != tool.method {
+                if let Err(message) = tool.validate(&arguments) {
+                    return Message::Reply(tool_result(id, Err(json!({"message":message}))));
+                }
             }
+            return Message::Call { id: id.clone(), tool, arguments };
         }
         _ => error(id, -32601, format!("Unknown MCP method {method}")),
     })
+}
+
+fn tool_result(id: &Value, result: Result<Value, Value>) -> Value {
+    let (data, failed) = match result {
+        Ok(data) => (data, false),
+        Err(data) => (data, true),
+    };
+    let mut result = json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data});
+    if failed {
+        result["isError"] = json!(true);
+    }
+    reply(id, result)
+}
+
+async fn handle(
+    line: &str,
+    host: &Host,
+    session: u64,
+    tools: &[Tool],
+    state: &mut Lifecycle,
+    changed: &impl Fn(Change),
+) -> Option<Value> {
+    match dispatch(line, tools, state) {
+        Message::Ignore => None,
+        Message::Reply(response) => Some(response),
+        Message::Call { id, tool, arguments } => {
+            Some(tool_result(&id, call(host, session, tool, arguments, changed).await))
+        }
+    }
+}
+
+pub struct EditorStartup {
+    initialize: String,
+    first_call: String,
+}
+
+impl EditorStartup {
+    pub fn forward(self, editor_input: &mut impl Write, editor_output: &mut impl BufRead) -> io::Result<()> {
+        writeln!(editor_input, "{}", self.initialize)?;
+        editor_input.flush()?;
+        let mut line = String::new();
+        editor_output.read_line(&mut line)?;
+        let response: Value = serde_json::from_str(&line)?;
+        if response["result"]["protocolVersion"].as_str().is_none() {
+            return Err(io::Error::other("Could not initialize the PamatCAD editor connection"));
+        }
+        writeln!(editor_input, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        writeln!(editor_input, "{}", self.first_call)?;
+        editor_input.flush()
+    }
+}
+
+pub fn wait_for_editor_call(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> io::Result<Option<EditorStartup>> {
+    let tools = tools();
+    let mut state = Lifecycle::New;
+    let mut initialize = String::new();
+    for line in input.lines() {
+        let line = line?;
+        let response = match dispatch(&line, &tools, &mut state) {
+            Message::Ignore => continue,
+            Message::Reply(response) => {
+                if initialize.is_empty() && state == Lifecycle::Initialized {
+                    initialize = line;
+                }
+                response
+            }
+            Message::Call { id, tool, arguments } => {
+                if matches!(tool.name, "list_scenes" | "open_document" | "save_document") {
+                    return Ok(Some(EditorStartup { initialize, first_call: line }));
+                }
+                match parse_tool_request(tool, &arguments) {
+                    Ok(_) => return Ok(Some(EditorStartup { initialize, first_call: line })),
+                    Err(error) => tool_result(&id, Err(json!({"message":error.to_string()}))),
+                }
+            }
+        };
+        serde_json::to_writer(&mut *output, &response)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+    }
+    Ok(None)
 }
 
 pub async fn serve_stdio(host: Host, changed: impl Fn(Change) + Send + 'static) -> io::Result<()> {

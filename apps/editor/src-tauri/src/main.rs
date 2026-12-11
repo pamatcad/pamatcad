@@ -8,7 +8,7 @@ mod memory;
 
 use pamatcad_core::{
     error::{CoreError, ErrorCode},
-    protocol::{Request, Response},
+    protocol::{ExportScene, Request, Response, ShapeFormat},
 };
 use pamatcad_host::Host;
 use tauri::{
@@ -111,6 +111,35 @@ async fn execute(host: State<'_, Host>, request: Request) -> Result<Response, Co
     host.execute(request)
         .await
         .map_err(|message| CoreError::new(ErrorCode::InvalidState, message))?
+}
+
+#[tauri::command]
+async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, stem: String, request: ExportScene) -> Result<bool, String> {
+    let (label, extension) = match request.format {
+        ShapeFormat::Step => ("STEP", "step"),
+        ShapeFormat::Brep => ("BREP", "brep"),
+        ShapeFormat::Stl => ("STL", "stl"),
+        ShapeFormat::Obj => ("OBJ", "obj"),
+        ShapeFormat::ThreeMf => ("3MF", "3mf"),
+    };
+    let stem = stem.replace(|c: char| c.is_control() || "<>:\"/\\|?*".contains(c), "_");
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        window.dialog().file().set_parent(&window)
+            .set_file_name(format!("{stem}.{extension}"))
+            .add_filter(label, &[extension]).blocking_save_file()
+    }).await.map_err(|error| error.to_string())?;
+    let Some(path) = path else { return Ok(false); };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    let Response::SceneExport(file) = execute(host, Request::SceneExport(request)).await.map_err(|error| error.to_string())? else {
+        return Err("Unexpected export response".into());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let bytes = STANDARD.decode(file.base64).map_err(|error| error.to_string())?;
+        documents::atomic_write(&path, &bytes)?;
+        Ok(true)
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -237,7 +266,7 @@ fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
 }
 
 #[tauri::command]
-fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
+fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, can_export: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
     let menu = app.menu().ok_or("Application menu is unavailable")?;
     let edit = menu.get("edit").ok_or("Edit menu is unavailable")?;
     let edit = edit.as_submenu().ok_or("Edit menu is not a submenu")?;
@@ -249,12 +278,14 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     let item = menu.get("file").ok_or("File menu is unavailable")?;
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
     for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
-    let mut entries = vec![("new", "New"), ("open", "Open"), ("importSolid", "Import Solid…"), ("save", if saved { "Save" } else { "Save..." })];
+    let mut entries = vec![("new", "New"), ("open", "Open"), ("importSolid", "Import Solid…"),
+        ("exportSolid", "Export Solid…"), ("exportMesh", "Export Mesh…"), ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
     entries.push(("settings", "Settings"));
     for (id, text) in entries {
-        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"));
+        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"))
+            && (!matches!(id, "exportSolid" | "exportMesh") || can_export);
         let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
         file.append(&item).map_err(|e|e.to_string())?;
     }
@@ -272,7 +303,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, export_geometry, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -319,6 +350,7 @@ fn main() {
         list_fonts,
         load_font,
         execute,
+        export_geometry,
         start_editor_mcp,
         close_output,
         memory_footprint,
@@ -398,6 +430,8 @@ fn main() {
                 .text("new", "New")
                 .text("open", "Open…")
                 .text("importSolid", "Import Solid…")
+                .text("exportSolid", "Export Solid…")
+                .text("exportMesh", "Export Mesh…")
                 .text("save", "Save…")
                 .text("settings", "Settings")
                 .build()?;
@@ -439,7 +473,7 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "exportSolid" | "exportMesh" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }
