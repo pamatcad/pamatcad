@@ -347,7 +347,12 @@ fn main() {
                 .iter()
                 .find(|w| w.label == "main")
                 .ok_or("Missing main editor window configuration")?;
-            WebviewWindowBuilder::from_config(app, config)?
+            let main = WebviewWindowBuilder::from_config(app, config)?;
+            #[cfg(feature = "editor-smoke")]
+            let main = main
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+                .initialization_script(include_str!("../../../../tests/editor/desktop-frames.js"));
+            main
                 .visible(false)
                 .on_new_window(move |url, features| {
                     if url.as_str() != "about:blank" {

@@ -67,7 +67,7 @@ export function initTooltips(roots: HTMLElement[]) {
     const image = pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
     name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
     description.hidden = !expanded || !help?.shortDescription;
-    description.textContent = description.hidden ? "" : help!.shortDescription;
+    description.textContent = description.hidden ? "" : active!.dataset.tooltipDescription ?? help!.shortDescription;
     illustration.hidden = !expanded || !image;
     if (!illustration.hidden) {
       illustration.alt = name.textContent + " illustration";

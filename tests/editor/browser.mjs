@@ -13,6 +13,7 @@ import { testEditorTheme } from "./theme.mjs";
 import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
+import {testParts} from "./parts.mjs";
 import { testSolidPatterns } from "./solid-pattern.mjs";
 import { testLoftEditor } from "./loft.mjs";
 import { testSweepEditor } from "./sweep.mjs";
@@ -57,7 +58,9 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
+  if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
+    await testParts(browser);
+  } else if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
     await testLoftEditor(browser);
   } else if(process.env.PAMATCAD_EDITOR_TEST === "solid-pattern"){
     await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
@@ -273,6 +276,7 @@ try {
   await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
   await testLoftEditor(browser);
   await testEditorTheme(browser);
+  await testParts(browser);
   await testSceneBrowser(browser, "http://127.0.0.1:" + server.address().port);
   await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);
   await testDocumentTabs(browser, "http://127.0.0.1:" + server.address().port);

@@ -401,9 +401,8 @@ impl Engine {
             }
         }
         let mut sketches = BTreeMap::new();
-        for entry in &scene.timeline {
-            if let TimelineEntry::Sketch { id } = entry {
-                let Some(current) = scene.sketches.get(id) else { continue };
+        for (id,current) in &scene.sketches {
+            if current.data.completed || current.saved.is_some() {
                 let sketch = current.saved.as_deref().unwrap_or(current);
                 let shared = previous.sketches.get(id).filter(|old| {
                     old.revision == sketch.revision && old.data.name == sketch.data.name
@@ -458,8 +457,22 @@ impl Engine {
             branch: self.timelines.get(id).map_or_else(|| "main".into(), |d| d.active.clone()),
             branches: self.timelines.get(id).map_or_else(Vec::new, |d| d.branches.values().map(|b| b.info.clone()).collect()),
             pattern_kinds: self.timelines.get(id).into_iter().flat_map(|d| &d.operations).filter_map(|(id, operation)| {
+                if let Operation::Part {inputs}=operation {
+                    let kind=match &inputs.action {
+                        PartAction::Place {transform:SpatialTransform::Mirror {..},..}=>"mirror",
+                        PartAction::MoveSketches {..}|PartAction::Place {..}=>"move",
+                        PartAction::Ground {..}=>"ground",
+                        PartAction::Instance {..}=>"instance",
+                        PartAction::Create {..}=>"create",
+                        PartAction::Rename {..}=>"edit",
+                        PartAction::Transfer {..}=>"transfer",
+                    };
+                    return Some((id.clone(),kind.into()));
+                }
                 let Operation::Pattern { parameters, .. } = operation else { return None };
                 let kind = match &parameters.layout {
+                    SolidPatternLayout::Transform {transform:SpatialTransform::Move {..},..} => "move",
+                    SolidPatternLayout::Transform {transform:SpatialTransform::Mirror {..},..} => "mirror",
                     SolidPatternLayout::Rectangular { .. } => "rectangular",
                     SolidPatternLayout::Circular { .. } => "circular",
                     SolidPatternLayout::Line { .. } => "line",
@@ -856,7 +869,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => { target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => { target.install_part_geometry(&after.features[id].data)?; target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());

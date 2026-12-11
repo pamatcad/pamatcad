@@ -74,7 +74,7 @@ impl Engine {
             .get(id)
             .map_or(scene.timeline.len(), |view| view.timeline.len());
         for (id, sketch) in &scene.sketches {
-            if sketch.data.completed {
+            if sketch.data.completed && !doc.sketches.contains_key(id) && scene.timeline.iter().any(|entry|matches!(entry,TimelineEntry::Sketch {id:source} if source==id)) {
                 doc.sketches
                     .entry(id.clone())
                     .or_insert_with(|| sketch.clone());
@@ -147,7 +147,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();
@@ -490,7 +490,8 @@ impl Engine {
         self.next_revision = rebuilt.next_revision;
         let mut evaluated = rebuilt.scenes.remove(id).unwrap();
         let through = evaluated.timeline.len();
-        evaluated.sketches.retain(|key, _| evaluated.timeline.iter().any(|e| e.id() == key));
+        let linked_sketches = evaluated.parts().linked_sketches;
+        evaluated.sketches.retain(|key, _| linked_sketches.contains_key(key) || evaluated.timeline.iter().any(|e| e.id() == key));
         let mut history = rebuilt.histories.remove(id).unwrap_or_default();
         let stored = &self.timelines[id];
         history.retain_suffix(&stored.branches[branch].history, definitions, report.success && report.evaluated.is_empty());

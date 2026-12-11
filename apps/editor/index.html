@@ -54,12 +54,18 @@
               <button id="chamfer" aria-label="Chamfer" data-tooltip="Chamfer" data-tooltip-command="solid.chamfer" disabled><img alt="" /><span class="ribbon-command-label">Chamfer</span></button>
               <button id="offsetFace" aria-label="Offset Face" data-tooltip="Offset Face" data-tooltip-command="solid.offsetFace" disabled><img alt="" /><span class="ribbon-command-label">Offset Face</span></button>
               <button id="splitBody" aria-label="Split Body" data-tooltip="Split Body" data-tooltip-command="solid.splitBody" disabled><img alt="" /><span class="ribbon-command-label">Split Body</span></button>
+              <button id="pattern-move" data-solid-pattern="move" data-tooltip-command="solid.move" aria-label="Move" data-tooltip="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
+              <button id="pattern-mirror" data-solid-pattern="mirror" data-tooltip-command="solid.mirror" aria-label="Mirror" data-tooltip="Mirror" disabled><img src="./src/icons/solid-mirror.svg" alt="" /><span class="ribbon-command-label">Mirror</span></button>
               <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/solid-rectangular-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
               <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/solid-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
               <button id="pattern-line" data-solid-pattern="line" aria-label="Line Pattern" data-tooltip="Line Pattern" disabled><img src="./src/icons/solid-line-pattern.svg" alt="" /><span class="ribbon-command-label">Line Pattern</span></button>
             </div>
             <span>Edit</span>
           </div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Part">
+            <button data-part-command="create" data-tooltip-name="New Part" data-tooltip-description="Group selected bodies, sketches and construction geometry into a Part." data-tooltip-command="scene.parts" aria-label="New Part" data-tooltip="New Part" disabled><img src="./src/icons/part-create.svg" alt="" /><span class="ribbon-command-label">New Part</span></button>
+            <button data-part-command="ground" data-tooltip-name="Ground / Unground" data-tooltip-description="Lock or release the selected instance’s placement relative to its parent." data-tooltip-command="scene.parts" aria-label="Ground / Unground" data-tooltip="Ground / Unground" disabled><img src="./src/icons/part-ground.svg" alt="" /><span class="ribbon-command-label">Ground / Unground</span></button>
+          </div><span>Part</span></div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
@@ -84,9 +90,9 @@
           </button>
         </div>
         <div class="tabs" id="browser-tabs" role="tablist" aria-label="Scene objects">
-          <button id="components-tab" role="tab" aria-label="Components" title="Components"
+          <button id="parts-tab" role="tab" aria-label="Parts" title="Parts"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
-            <img src="./src/icons/components.svg" alt="" /><span>Components</span>
+            <img src="./src/icons/components.svg" alt="" /><span>Parts</span>
           </button>
           <button id="construction-tab" role="tab" aria-label="Construction" title="Construction"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
@@ -180,6 +186,14 @@
       </div>
     </footer>
 
+<template id="part-fields">
+<h2 class="extrude-heading" tabindex="0"><img src="./src/icons/part-create.svg" width="24" height="24" alt="" />New Part</h2>
+<div class="tool-fields extrude-fields">
+<label class="extrude-row"><span>Name</span><input id="part-name" type="text" /></label>
+<section class="extrude-section"><h3>Objects</h3><div id="part-members"></div><p id="part-hint">Select bodies, sketches or construction geometry.</p></section>
+</div>
+<div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">OK</button></div>
+</template>
 <template id="pattern-fields">
 <h2 class="extrude-heading" tabindex="0">Solid Pattern</h2>
 <div class="tool-fields extrude-fields"></div>

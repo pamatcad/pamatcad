@@ -5,6 +5,7 @@
 #include <TopoDS.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <gp_Pln.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
@@ -284,6 +285,26 @@ extern "C" int pamat_pattern_copy(const PamatShape* source, const double* pose,
         for (const auto& slot : source->named_faces) {
             auto& moved = copy->named_faces.emplace_back();
             for (const auto& face : slot) moved.Add(face.Moved(location));
+        }
+        copy->index_faces();
+        *output = copy.release();
+    }, error, error_size);
+}
+
+extern "C" int pamat_transform_solid(const PamatShape* source, const double* m,
+    PamatShape** output, char* error, size_t error_size) {
+    return checked([&] {
+        gp_Trsf transform;
+        transform.SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
+        BRepBuilderAPI_Transform builder(source->value, transform, false);
+        if (!builder.IsDone()) throw std::runtime_error("Solid transformation failed");
+        auto copy = std::make_unique<PamatShape>();
+        copy->value = builder.Shape();
+        copy->generated_parts = source->generated_parts;
+        copy->historical_slots = source->historical_slots;
+        for (const auto& source_slot : source->named_faces) {
+            auto& target_slot = copy->named_faces.emplace_back();
+            for (const auto& face : source_slot) target_slot.Add(builder.ModifiedShape(face));
         }
         copy->index_faces();
         *output = copy.release();

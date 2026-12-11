@@ -12,13 +12,22 @@ fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
 }
 const COPY_LIMIT: usize = 10_000;
-type Placement = (String, [f64; 10]);
+enum CopyTransform {
+    Pose([f64;10]),
+    Matrix(PlacementMatrix),
+}
+impl CopyTransform {
+    fn apply(&self, shape:&Shape)->Result<Shape> {
+        match self {Self::Pose(pose)=>shape.pattern_copy(pose),Self::Matrix(matrix)=>shape.transformed(matrix)}
+    }
+}
+type Placement = (String, CopyTransform);
 type SourceBatch<'a> = (String, Vec<Shape>, ExtrudeMode, Option<&'a [BodyRef]>);
-fn pose(origin: [f64; 3], axis: [f64; 3], angle: f64, shift: [f64; 3]) -> [f64; 10] {
-    [
+fn pose(origin: [f64; 3], axis: [f64; 3], angle: f64, shift: [f64; 3]) -> CopyTransform {
+    CopyTransform::Pose([
         origin[0], origin[1], origin[2], axis[0], axis[1], axis[2], angle, shift[0], shift[1],
         shift[2],
-    ]
+    ])
 }
 fn count(value: f64, minimum: usize) -> Result<usize> {
     if value.fract() != 0. || !(minimum as f64..=COPY_LIMIT as f64).contains(&value) {
@@ -53,6 +62,7 @@ impl SolidPatternLayout {
         let units = scene.data.units;
         let z = [0., 0., 1.];
         match self {
+            Self::Transform { transform,.. } => Ok(vec![("transform".into(),CopyTransform::Matrix(transform.resolve(scene)?))]),
             Self::Rectangular { directions, mode } => {
                 if !(1..=2).contains(&directions.len()) {
                     return Err(invalid("Choose one or two directions"));
@@ -319,7 +329,7 @@ fn joined_pattern(
 
     let copies = placements
         .iter()
-        .map(|(_, pose)| seed.pattern_copy(pose))
+        .map(|(_, pose)| pose.apply(&seed))
         .collect::<Result<Vec<_>>>()?;
     let mut partition = CellPartition::pattern_join(&target.shape, &copies)?;
     if partition.group_count != 1
@@ -378,7 +388,25 @@ impl ModelingCommand for SolidPattern {
         }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        if matches!((&self.layout,&self.source),(SolidPatternLayout::Transform {transform:SpatialTransform::Move {..},..}, SolidPatternSources::Features {..})) {
+            return Err(invalid("Select bodies to move"));
+        }
         let placements = self.layout.placements(scene)?;
+        if let SolidPatternLayout::Transform {copy:false,transform}=&self.layout {
+            if matches!(transform,SpatialTransform::Mirror {..}) {return Err(invalid("Mirror keeps its source"));}
+            let SolidPatternSources::Bodies {bodies}=&self.source else {return Err(invalid("Move requires bodies"));};
+            if bodies.is_empty() {return Err(invalid("Select bodies to move"));}
+            let mut updated=vec![];
+            for source in targets(scene,Some(bodies))? {
+                let mut body=source.clone();
+                body.shape=placements[0].1.apply(&source.shape)?;
+                for slot in 0..source.shape.slot_count() {
+                    body.shape.inherited_faces.push(((source.reference.id.clone(),slot),body.shape.face_ids(Some(slot..slot+1))?));
+                }
+                updated.push(BodyUpdate {body,material_changed:true});
+            }
+            return Ok(ProposedChanges {operation:self.operation(),updated,created:vec![],removed:vec![],pattern_tools:vec![]});
+        }
         let mut created = Vec::new();
         let mut touched = BTreeSet::new();
         let mut material_changed = BTreeSet::new();
@@ -456,7 +484,7 @@ impl ModelingCommand for SolidPattern {
             for (index, shape) in shapes.iter().enumerate() {
                 for (key, transform) in &placements {
                     let copy_key = format!("{source}/{index}/{key}");
-                    let mut copy = shape.pattern_copy(transform)?;
+                    let mut copy = transform.apply(shape)?;
                     for slot in copy.face_ids(None)? {
                         let label = if matches!(self.source, SolidPatternSources::Bodies { .. }) {
                             match scene.named_face(&source, slot)? {

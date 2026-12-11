@@ -12,7 +12,7 @@ export type SelectionItem =
   | { kind: "body"; id: string }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string };
-export type SelectionFilter = "all" | "profiles" | "faces" | "bodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "none";
+export type SelectionFilter = "parts" | "all" | "profiles" | "faces" | "bodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "none";
 
 export function selectionKey(item: SelectionItem): string {
   if ("id" in item) return item.kind + ":" + item.id;

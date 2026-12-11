@@ -1,3 +1,7 @@
+import type {PartOccurrence} from "../parts";
+import type {ToolHandle} from "../tool-handles";
+import type {PartAction} from "@pamatcad/sdk";
+type Place = Extract<PartAction,{type:"place"|"moveSketches"}>;
 import {
   commandCapabilities,
   type BodyProxy,
@@ -17,30 +21,35 @@ import {
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import { accepts, type SelectionFilter, type SelectionItem } from "../selection";
 import { FormulaInput } from "../formula-input";
-type Kind = SolidPatternLayout["type"];
+export type PlacementToolKind = Exclude<SolidPatternLayout["type"],"transform"> | "move" | "mirror";
+type Kind = PlacementToolKind;
 type Callbacks = {
   changed(): void;
+  handles(items?:ToolHandle[]): void;
+  previewInstances(action?: Place): void;
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   status(message: string): void;
 };
 export const patternSources: ReadonlySet<string> = new Set(
   Object.values(commandCapabilities).flatMap((c) => (c.supportsPatterns ? [c.operation] : [])),
 );
-const labels = { rectangular: "Rectangular Pattern", circular: "Circular Pattern", line: "Line Pattern" };
+const labels = { move:"Move", mirror:"Mirror", rectangular: "Rectangular Pattern", circular: "Circular Pattern", line: "Line Pattern" };
 export class SolidPatternTool {
   readonly eligible: Map<string, string>;
   private readonly fields = new Map<string, FormulaInput>();
   private picks = new Map<string, GeometrySelector>();
-  private items: Record<string, SelectionItem[]> = { source: [], axis: [], second: [], path: [] };
+  private items: Record<string, SelectionItem[]> = { source: [], axis: [], second: [], path: [], plane: [], pivot: [] };
   private featureIds: string[] = [];
   private savedAxes = new Map<string, RevolveAxis>();
+  private savedPivot?: Extract<Place["transform"], {type: "move"}>["pivot"];
   private savedPath?: ConstructionCurve[];
   private slot = "source";
   private version = 0;
   private active = true;
   private closed = false;
   private task?: Promise<void>;
-  private command?: SolidPattern;
+  private command?: SolidPattern | Place;
+  private selectedParts: string[] = [];
   pending = false;
   editFeature?: string;
   constructor(
@@ -59,18 +68,37 @@ export class SolidPatternTool {
     private sketches: Map<string, SketchProxy>,
     private bodies: Map<string, BodyProxy>,
     private callbacks: Callbacks,
+    private occurrences: PartOccurrence[],
   ) {
     this.eligible = new Map(
       entries
         .filter((e) => patternSources.has(e.type))
         .map((e) => [e.id, names[e.id]?.name ?? `${e.type} · ${e.id}`]),
     );
-    panel.querySelector("h2")!.textContent = labels[kind];
-    this.choose("copy", "Copy", [
-      ["bodies", "Bodies"],
-      ["features", "Timeline features"],
-    ]);
+    const title=panel.querySelector("h2")!;
+    title.textContent=labels[kind];
+    const icon=document.querySelector<HTMLImageElement>("#pattern-"+kind+" img");
+    if(icon) {const copy=icon.cloneNode() as HTMLImageElement;copy.width=24;copy.height=24;title.prepend(copy);}
+    const spatial = kind === "move" || kind === "mirror";
+    const choices = [["bodies","Bodies"]];
+    if (kind !== "move") choices.push(["features","Timeline features"]);
+    if (kind==="move") choices.push(["sketches","Sketches"]);
+    if (spatial) choices.push(["instances","Parts"]);
+    this.choose("copy", spatial ? "Objects" : "Copy", choices);
     this.pick("source", "Sources");
+    if (kind === "mirror") {
+      this.pick("plane", "Mirror plane or planar face");
+      this.update();
+      return;
+    }
+    if (kind === "move") {
+      this.pick("pivot","Pivot (default origin)");
+      this.toggle("duplicate","Create copy");
+      for (const axis of ["X","Y","Z"]) this.number("translate"+axis,"Translate "+axis,"length",0);
+      for (const axis of ["X","Y","Z"]) this.number("rotate"+axis,"Rotate "+axis,"angle",0);
+      this.update();
+      return;
+    }
     if (kind === "line") {
       this.pick("path", "Path");
       this.toggle("reverse", "Reverse path");
@@ -131,7 +159,7 @@ export class SolidPatternTool {
     for (const [value, name] of options) select.add(new Option(name, value));
     this.row(id, label).append(select);
     select.onchange = () => {
-      if (id === "copy") this.slot = "source";
+      if (id === "copy") {this.slot = "source";this.items.source=[];this.selectedParts=[];}
       this.change();
     };
   }
@@ -183,7 +211,8 @@ export class SolidPatternTool {
           this.items[slot] = [];
           this.savedAxes.delete(slot);
           if (slot === "path") this.savedPath = undefined;
-          if (slot === "source") this.featureIds = [];
+          if (slot === "pivot") this.savedPivot = undefined;
+          if (slot === "source") { this.featureIds = []; this.selectedParts = []; }
           this.slot = slot;
           this.change();
         },
@@ -197,10 +226,13 @@ export class SolidPatternTool {
     return this.fields.get(id)!.expression as Formula<U>;
   }
   private get features() {
-    return this.input("copy").value === "features";
+    return this.kind !== "move" && this.input("copy").value === "features";
   }
   get pickingFeatures() {
     return this.active && this.features && this.slot === "source";
+  }
+  get pickedPartPaths() {
+    return this.occurrences.filter(part => this.input("copy").value === "instances" && this.selectedParts.includes(part.instance)).map(part => part.path);
   }
   get pickedFeatures() {
     return this.featureIds;
@@ -212,6 +244,10 @@ export class SolidPatternTool {
     return this.items.source;
   }
   get filter(): SelectionFilter {
+    if (this.slot === "source" && this.input("copy").value==="sketches") return "regions";
+    if (this.slot === "source" && this.input("copy").value === "instances") return "parts";
+    if (this.slot === "plane") return "splitCutters";
+    if (this.slot === "pivot") return "points";
     return this.slot === "source"
       ? this.features
         ? "none"
@@ -230,12 +266,24 @@ export class SolidPatternTool {
       : [...this.featureIds, id];
     this.change();
   }
+  pickInstance(id:string, additive=false) {
+    if ((this.kind !== "move" && this.kind !== "mirror") || this.slot !== "source" ||
+      !this.occurrences.some(part => part.instance === id)) return;
+    this.input("copy").value = "instances";
+    this.selectedParts = additive ? (this.selectedParts.includes(id) ? this.selectedParts.filter(part => part !== id) :
+      [...this.selectedParts, id]) : [id];
+    this.change();
+  }
   async seed(items: SelectionItem[]) {
-    this.items.source = items.filter((i) => i.kind === "body");
+    const sketches=this.kind==="move" && !!items.length && items.every(i=>i.kind==="sketch" || i.kind==="region");
+    if(sketches) this.input("copy").value="sketches";
+    this.items.source = sketches ? items.map(i=>i.kind==="region"?{kind:"sketch",id:i.ref.sketchId}:i) : items.filter((i) => i.kind === "body");
     this.change();
   }
   async select(item?: SelectionItem, additive = false) {
     if (this.pickingFeatures || !item || !accepts(this.filter, item)) return;
+    if(this.slot==="source" && this.input("copy").value==="sketches" && item.kind==="region")
+      item={kind:"sketch",id:item.ref.sketchId};
     this.items[this.slot] = selectGeometry(
       this.selection,
       [item],
@@ -244,12 +292,16 @@ export class SolidPatternTool {
     );
     this.savedAxes.delete(this.slot);
     if (this.slot === "path") this.savedPath = undefined;
-    if (this.filter === "axis") this.slot = "source";
+    if (this.slot === "pivot") this.savedPivot = undefined;
+    if (["axis","pivot","plane"].includes(this.slot)) this.slot = "source";
     this.change();
   }
   private update() {
     for (const [id, picker] of this.picks) {
-      if (id === "source" && this.features)
+      if (id === "source" && this.input("copy").value === "instances") {
+        picker.show(this.selectedParts.map(id => this.occurrences.find(p => p.instance === id)?.qualifiedName ?? id), id === this.slot, this.selectedParts.length ? undefined : "Select Parts…");
+      } else if(id==="source" && this.input("copy").value==="sketches") picker.show(this.items.source.map(item=>item.kind==="sketch"?"Sketch "+([...this.sketches.keys()].indexOf(item.id)+1):""),id===this.slot,"Select sketches…");
+      else if (id === "source" && this.features)
         picker.show(
           this.featureIds.map((f) => this.eligible.get(f) ?? f),
           id === this.slot,
@@ -259,8 +311,7 @@ export class SolidPatternTool {
     }
     for (const row of this.panel.querySelectorAll<HTMLElement>("[data-field]")) {
       const id = row.dataset.field!;
-      row.hidden =
-        (id.startsWith("second") && !this.input("two").checked) ||
+      row.hidden = (id.startsWith("second") && !this.input("two").checked) ||
         ((id === "start" || id === "end") && this.input("mode").value !== "partial") ||
         (id.includes("Back") && !this.input(id.split("Back")[0] + "Sides").checked);
     }
@@ -285,7 +336,10 @@ export class SolidPatternTool {
     if (item?.kind === "edge") return { type: "edge", edge: item.ref };
     throw Error("Select an axis, straight sketch line or straight edge.");
   }
-  private build(): SolidPattern {
+  private build(): SolidPattern | Place {
+    const parts=this.input("copy").value==="instances";
+    const instances=[...this.selectedParts];
+    if(parts && !instances.length) throw Error("Select Parts in the viewport or navigator.");
     const source = this.features
       ? { kind: "features" as const, features: [...this.featureIds] }
       : {
@@ -294,8 +348,28 @@ export class SolidPatternTool {
             i.kind === "body" ? [{ sceneId: this.scene.id, id: i.id }] : [],
           ),
         };
-    if (this.features ? !this.featureIds.length : !this.items.source.length)
+    if (!parts && (this.features ? !this.featureIds.length : !this.items.source.length))
       throw Error(this.features ? "Select timeline features." : "Select bodies.");
+    if (this.kind === "move") {
+      const item = this.items.pivot[0];
+      const pivot = item?.kind === "point" ? {type:"construction" as const,point:item.ref} :
+        item?.kind === "sketchPoint" ? {type:"sketch" as const,point:item.ref} :
+        item?.kind === "vertex" ? {type:"vertex" as const,vertex:item.ref} : undefined;
+      const copy=this.input("duplicate").checked;
+      const transform:Place["transform"]={type:"move",pivot: this.savedPivot ?? pivot,
+        translation:[this.expr("translateX"),this.expr("translateY"),this.expr("translateZ")],
+        rotation:[this.expr("rotateX"),this.expr("rotateY"),this.expr("rotateZ")]};
+      if(parts) return {type:"place",instances,transform,copy};
+      if(this.input("copy").value==="sketches") return {type:"moveSketches",sketches:this.items.source.flatMap(i=>i.kind==="sketch"?[i.id]:[]),transform,copy};
+      return {sceneId:this.scene.id,source,layout:{type:"transform",copy,transform}};
+    }
+    if (this.kind === "mirror") {
+      const item = this.items.plane[0];
+      if (item?.kind !== "plane" && item?.kind !== "face") throw Error("Select a mirror plane or planar face.");
+      const transform:Place["transform"]={type:"mirror",plane:item.kind === "face" ? item.ref : {sceneId:this.scene.id,id:item.id}};
+      if(parts) return {type:"place",instances,transform,copy:true};
+      return {sceneId:this.scene.id,source,layout:{type:"transform",copy:true,transform}};
+    }
     let layout: SolidPatternLayout;
     const mode = this.input("mode").value as "spacing" | "total";
     if (this.kind === "rectangular") {
@@ -342,12 +416,25 @@ export class SolidPatternTool {
     return { sceneId: this.scene.id, source, layout };
   }
   async load(feature: Feature) {
-    if (feature.operation.type !== "pattern") throw Error("Expected a pattern");
     this.editFeature = feature.id;
-    const { source, layout } = feature.operation.parameters;
-    this.input("copy").value = source.kind;
-    if (source.kind === "features") this.featureIds = [...source.features];
-    else this.items.source = source.bodies.map((b) => ({ kind: "body", id: b.id }));
+    let layout:SolidPatternLayout;
+    if(feature.operation.type==="part" && (feature.operation.inputs.action.type==="place" || feature.operation.inputs.action.type==="moveSketches")) {
+      const action=feature.operation.inputs.action;
+      if(action.type==="place") {
+        this.input("copy").value="instances";
+        this.selectedParts = [...action.instances];
+      } else {
+        this.input("copy").value="sketches";
+        this.items.source=action.sketches.map(id=>({kind:"sketch",id}));
+      }
+      layout={type:"transform",copy:action.copy,transform:action.transform};
+    } else if (feature.operation.type==="pattern") {
+      const source=feature.operation.parameters.source;
+      layout=feature.operation.parameters.layout;
+      this.input("copy").value = source.kind;
+      if (source.kind === "features") this.featureIds = [...source.features];
+      else this.items.source = source.bodies.map((b) => ({ kind: "body", id: b.id }));
+    } else throw Error("Expected a placement or pattern");
     const loadAxis = (slot: string, axis: RevolveAxis) => {
       this.savedAxes.set(slot, axis);
       if (this.axisMissing(axis)) {
@@ -366,6 +453,24 @@ export class SolidPatternTool {
               },
       ];
     };
+    if (layout.type === "transform") {
+      const transform = layout.transform;
+      if (transform.type === "mirror") {
+        this.items.plane = ["id" in transform.plane ? {kind:"plane",id:transform.plane.id} : {kind:"face",ref:transform.plane,revision:""}];
+      } else {
+        this.input("duplicate").checked = layout.copy;
+        const pivot = transform.pivot;
+        this.savedPivot = pivot;
+        this.items.pivot = !pivot ? [] : [pivot.type === "vertex" ? {kind:"vertex",ref:pivot.vertex} :
+          pivot.type === "construction" ? {kind:"point",ref:pivot.point} : {kind:"sketchPoint",ref:pivot.point}];
+        ["X","Y","Z"].forEach((axis,i)=>{
+          this.fields.get("translate"+axis)!.load(transform.translation[i]);
+          this.fields.get("rotate"+axis)!.load(transform.rotation[i]);
+        });
+      }
+      this.change();
+      return;
+    }
     this.input("mode").value = layout.mode;
     if (layout.type === "rectangular") {
       this.input("two").checked = layout.directions.length === 2;
@@ -412,12 +517,12 @@ export class SolidPatternTool {
     this.pending = true;
     const failure = this.panel.querySelector<HTMLElement>("#pattern-error")!;
     try {
+      if(this.kind==="move") await Promise.all([...this.fields.values()].map(field=>field.evaluate()));
       const command = this.build();
-      const result = await this.transport.request("solid.pattern", {
-        ...command,
-        editFeature: this.editFeature,
-        preview: true,
-      });
+      const options = {editFeature:this.editFeature,preview:true};
+      const result = "type" in command
+        ? await this.transport.request("scene.parts.apply",{sceneId:this.scene.id, action:command,...options})
+        : await this.transport.request("solid.pattern",{...command,...options});
       if (!("revision" in result)) throw Error("Expected a pattern preview.");
       const proxies = await Promise.all(
         [...result.newSolids, ...result.affectedSolids].map((b) =>
@@ -426,6 +531,9 @@ export class SolidPatternTool {
       );
       if (this.version === version) {
         this.command = command;
+        const op=result.operation;
+        this.callbacks.previewInstances(op.type==="part" && (op.inputs.action.type==="place" || op.inputs.action.type==="moveSketches") ? op.inputs.action : undefined);
+        if(this.kind==="move") this.showHandles();
         failure.textContent = "";
         this.callbacks.preview(
           proxies,
@@ -434,6 +542,8 @@ export class SolidPatternTool {
       }
     } catch (error) {
       if (this.version === version) {
+        this.callbacks.handles();
+        this.callbacks.previewInstances();
         this.callbacks.preview();
         failure.textContent = error instanceof Error ? error.message : String(error);
         await this.scene.discardPreview();
@@ -444,9 +554,28 @@ export class SolidPatternTool {
       if (this.version !== version) this.task = this.preview();
     }
   }
+  private showHandles() {
+    const p = this.items.pivot[0];
+    let origin: [number,number,number] = this.input("copy").value === "instances"
+      ? this.occurrences.find(part => part.instance === this.selectedParts[0])?.origin ?? [0,0,0] : [0,0,0];
+    if(p?.kind==="point") origin=this.scene.construction.points.find(item=>item.reference.id===p.ref.id)?.position ?? origin;
+    if(p?.kind==="sketchPoint") origin=this.sketches.get(p.ref.sketchId)?.points.find(item=>item.entity.id===p.ref.id)?.position ?? origin;
+    if(p?.kind==="vertex") origin=this.bodies.get(p.ref.bodyId)?.vertices.find(item=>item.vertex.vertexId===p.ref.vertexId)?.position ?? origin;
+    origin=["X","Y","Z"].map((axis,i)=>origin[i]+this.fields.get("translate"+axis)!.value) as [number,number,number];
+    const directions:[number,number,number][]=[[1,0,0],[0,1,0],[0,0,1]];
+    const handles:ToolHandle[]=[];
+    for(const [i,axis] of ["X","Y","Z"].entries()) for(const prefix of ["translate","rotate"]) {
+      const field=this.fields.get(prefix+axis)!;
+      handles.push({id:prefix+axis,label:prefix+" "+axis,kind:prefix==="translate"?"length":"angle",style:"move",
+        origin,direction:directions[prefix==="rotate"?(i+1)%3:i],tangent:directions[prefix==="rotate"?(i+2)%3:(i+1)%3],value:field.value,unit:field.unit,
+        activate:()=>{field.input.focus({preventScroll:true});field.input.select();},
+        change:value=>field.setFromHandle(value)});
+    }
+    this.callbacks.handles(handles);
+  }
   async apply() {
     if (!this.command || !this.ready) throw Error("Wait for a valid pattern preview.");
-    return this.transport.request("solid.pattern", { ...this.command, editFeature: this.editFeature });
+    return "type" in this.command ? this.transport.request("scene.parts.apply",{sceneId:this.scene.id,action:this.command,editFeature:this.editFeature}) : this.transport.request("solid.pattern", { ...this.command, editFeature: this.editFeature });
   }
   async cancel() {
     this.close(false);

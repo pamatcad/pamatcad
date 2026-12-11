@@ -997,7 +997,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1006,13 +1006,14 @@ impl Engine {
                                 preview.take().unwrap().1
                             }
                             _ => {
-                                let changes = previous.operation.clone().evaluate(rebuilt.scene(scene_id)?)?;
+                                let base = rebuilt.scene(scene_id)?;
+                                let changes = if matches!(previous.operation,Operation::Part {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
                                 rebuilt.modeling_evaluations += 1;
                                 changes
                             }
                         };
                         rebuilt.next_revision += 1;
-                        rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous))?;
+                        rebuilt.commit_recomputed(scene_id.to_owned(), changes, Some(previous),previous.owner_part.clone())?;
                     }
                     TimelineEntry::Branch {..} => rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone()),
                 }
@@ -1056,6 +1057,7 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Part { inputs } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
             Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
@@ -1083,6 +1085,7 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Part { inputs } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
             Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),

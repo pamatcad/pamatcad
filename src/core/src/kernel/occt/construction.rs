@@ -143,6 +143,14 @@ impl Shape {
 }
 
 impl Shape {
+    pub(crate) fn transformed(&self, matrix:&crate::protocol::PlacementMatrix) -> Result<Shape> {
+        extern "C" {fn pamat_transform_solid(source:*const c_void,matrix:*const f64,out:*mut *mut c_void,error:*mut c_char,size:usize)->i32;}
+        let mut out=std::ptr::null_mut();
+        let mut error=[0;1024];
+        let status=unsafe {pamat_transform_solid(self.raw.as_ptr(),matrix.as_ptr().cast(),&mut out,error.as_mut_ptr(),error.len())};
+        if status!=0 {return Err(extrusion_failure(status,&error));}
+        Ok(Self::from_raw(NonNull::new(out).expect("transformed solid")))
+    }
     pub(crate) fn pattern_copy(&self, pose: &[f64;10]) -> Result<Shape> {
         extern "C" {
             fn pamat_pattern_copy(shape: *const c_void, pose: *const f64, output: *mut *mut c_void,

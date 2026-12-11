@@ -25,6 +25,7 @@ struct ReusablePreview {
 }
 
 pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
+    const PART_SCOPED: bool = true;
     const REUSE_PREVIEW: bool = false;
     fn scene_id(&self) -> Result<&str>;
     fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
@@ -192,7 +193,7 @@ impl Engine {
             if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::OffsetFace {id: feature} | crate::protocol::TimelineEntry::SplitBody {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::OffsetFace {id: feature} | crate::protocol::TimelineEntry::Part {id: feature} | crate::protocol::TimelineEntry::SplitBody {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
@@ -202,7 +203,15 @@ impl Engine {
             self.require_creation(&scene_id)?;
             None
         };
-        let command = request.command.bind_references(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
+        let editing = request.edit_feature.as_ref().and_then(|id| self.scenes[&scene_id].features.get(id));
+        let owner = if let Some(feature) = editing {feature.data.owner_part.clone()} else {self.active_parts.get(&(session,scene_id.clone())).cloned()};
+        let base = input.as_ref().unwrap_or(self.scene(&scene_id)?);
+        let scope = if !C::PART_SCOPED {std::borrow::Cow::Borrowed(base)} else {base.in_part(owner.as_deref())?};
+        let command = request.command.bind_references(&scope)?;
+        let scoped = match scope {
+            std::borrow::Cow::Owned(scene) => Some(scene),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
         let preview = request.preview.unwrap_or(false);
         if preview {
             self.previews.remove(&(session, scene_id.clone()));
@@ -234,7 +243,8 @@ impl Engine {
         let changes = if let Some(cached) = reusable {
             cached.changes
         } else {
-            let changes = command.evaluate(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
+            let base = input.as_ref().unwrap_or(self.scene(&scene_id)?);
+            let changes = command.evaluate(scoped.as_ref().unwrap_or(base))?;
             self.modeling_evaluations += 1;
             changes
         };
@@ -252,13 +262,13 @@ impl Engine {
         self.invalidate_previews(&scene_id);
         let feature = if self.timeline_views.contains_key(&scene_id) {
             let mut staged = self.insertion_stage(&scene_id)?;
-            let feature = staged.commit_changes(scene_id.clone(), changes)?;
+            let feature = staged.commit_changes(scene_id.clone(), changes, owner)?;
             staged.checkpoint(&scene_id)?;
             self.publish_insertion(&scene_id, staged)?;
             feature
         } else {
             let previous = self.scenes[&scene_id].clone();
-            let feature = self.commit_changes(scene_id.clone(), changes)?;
+            let feature = self.commit_changes(scene_id.clone(), changes, owner)?;
             if let Err(error) = self.checkpoint(&scene_id) {
                 self.scenes.insert(scene_id, previous);
                 self.trim_cache();
@@ -284,8 +294,8 @@ impl Engine {
     }
 
     // Evaluation has validated every proposed body before IDs are assigned or the scene is updated.
-    fn commit_changes(&mut self, scene_id: String, changes: ProposedChanges) -> Result<Feature> {
-        self.commit_recomputed(scene_id, changes, None)
+    fn commit_changes(&mut self, scene_id: String, changes: ProposedChanges, owner: Option<String>) -> Result<Feature> {
+        self.commit_recomputed(scene_id, changes, None, owner)
     }
 
     pub(super) fn commit_recomputed(
@@ -293,6 +303,7 @@ impl Engine {
         scene_id: String,
         changes: ProposedChanges,
         previous: Option<&Feature>,
+        owner: Option<String>,
     ) -> Result<Feature> {
         let affected_solids = changes.affected_solids();
         let mut bodies = Vec::new();
@@ -323,6 +334,7 @@ impl Engine {
             });
         }
         let feature = Feature {
+            owner_part: owner,
             id: previous
                 .map(|f| f.id.clone())
                 .unwrap_or_else(|| self.id("feature")),
@@ -349,6 +361,7 @@ impl Engine {
             }
         }
         let next_topology = scene.face_topology.updated(scene, &feature, &bodies, &remapped)?;
+        scene.install_part_geometry(&feature)?;
         // Keep the history flattened: split/rejoin chains must not form cycles when
         // a surviving body ID is reused. Each entry points directly at current faces.
         for descendants in scene.face_successors.values_mut() {

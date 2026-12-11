@@ -129,6 +129,7 @@ fn sketch_action<'a>(
 
 fn action(request: &Request) -> Option<Action<'_>> {
     let (scene, label, document_changed) = match request {
+        Request::PartApply(input) => return model_action(input,"Part","Edit Part"),
         Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
         Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),
         Request::SolidLoft(input) => return model_action(input, "Loft", "Edit Loft"),

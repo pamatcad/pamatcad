@@ -1,3 +1,10 @@
+import createPartIcon from "./icons/part-create.svg?raw";
+import insertPartIcon from "./icons/part-instance.svg?raw";
+import groundPartIcon from "./icons/part-ground.svg?raw";
+import editPartIcon from "./icons/part-edit.svg?raw";
+import partIcon from "./icons/components.svg?raw";
+import moveIcon from "./icons/solid-move.svg?raw";
+import mirrorIcon from "./icons/solid-mirror.svg?raw";
 import type { TimelineEntry, TimelineStatus, BranchInfo, TimelineAction, TimelineImpact, FeatureMetadata } from "@pamatcad/sdk";
 import undoIcon from "./icons/undo.svg?raw";
 import redoIcon from "./icons/redo.svg?raw";
@@ -20,7 +27,7 @@ import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
-export const featureIcons = { importSolid: importSolidIcon, pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -61,7 +68,10 @@ export function initTimeline(actions: Actions) {
     }
     const switchBranch = makeButton("Switch branch"); switchBranch.className = "timeline-switch";
     const all = makeButton("Recalculate all"); all.className = "timeline-recalculate";
-    toolbar.append(current, expand, undo, redo, switchBranch, all);
+    const clearPart=makeButton("Show full timeline");
+    clearPart.hidden=true;
+    clearPart.onclick=actions.clearRelated;
+    toolbar.append(current, expand, undo, redo, switchBranch, all, clearPart);
     const row = document.createElement("div"); row.className = "timeline-main";
     const branchList = document.createElement("div"); branchList.className = "timeline-branches";
     branchList.setAttribute("aria-label", "All branches");
@@ -91,6 +101,7 @@ export function initTimeline(actions: Actions) {
     let layoutEntries: TimelineEntry[] | undefined, layoutStatus: TimelineStatus | undefined, layoutExpanded: boolean | undefined;
     const cellWidth = 36, laneHeight = 36;
     const isExpanded = () => expanded.has(documentId);
+    let partFilter:ReadonlySet<string>|undefined;
     let patternPicks:ReadonlyMap<string,string>|undefined, patternSelection:string[]=[];
     const locked = () => disabled || computing.length > 0;
     const scrollKey = () => `${documentId}/${isExpanded() ? "all" : status?.branch ?? ""}`;
@@ -139,7 +150,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { importSolid: 0, pattern:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
+            const counts = { part:0, importSolid: 0, pattern:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -173,7 +184,7 @@ export function initTimeline(actions: Actions) {
         }
         activeIndices = new Map(entries.map((entry, index) => [entry.id, index]));
         shown = new Map(); laneNodes = Array.from({ length: isExpanded() ? ordered.length : 1 }, () => []);
-        const visible = [...nodes.values()].filter(node => isExpanded() || activeIndices.has(node.entry.id) || node.entry.type === "branch" && ordered.find(branch => branch.id === node.entry.id)?.parent === status?.branch);
+        const visible = [...nodes.values()].filter(node=>!partFilter || partFilter.has(node.entry.id)).filter(node => isExpanded() || activeIndices.has(node.entry.id) || node.entry.type === "branch" && ordered.find(branch => branch.id === node.entry.id)?.parent === status?.branch);
         visible.sort((a, b) => a.column - b.column || a.lane - b.lane);
         visible.forEach((source, index) => {
             const node = isExpanded() ? source : { ...source, column: index, lane: 0 };
@@ -417,16 +428,16 @@ export function initTimeline(actions: Actions) {
     function iconButton(node: DisplayNode, existing?: HTMLButtonElement) {
         const { entry, number } = node, button = existing ?? makeButton("");
         button.className = "timeline-feature"; button.dataset.feature = entry.id;
-        const patternKind = entry.type === "pattern" ? status?.patternKinds?.[entry.id] : undefined;
+        const patternKind = status?.patternKinds?.[entry.id];
         const iconKey = entry.type === "construction" ? entry.kind : patternKind ? "pattern-" + patternKind : entry.type;
         if (button.dataset.icon !== iconKey) {
             button.innerHTML = entry.type === "construction" ? { plane: constructionIcon, axis: constructionAxisIcon, point: constructionPointIcon }[entry.kind]
-                : patternKind === "circular" ? circularPatternIcon : patternKind === "line" ? linePatternIcon : featureIcons[entry.type];
+                : patternKind==="create" ? createPartIcon : patternKind==="instance" ? insertPartIcon : patternKind==="ground" ? groundPartIcon : patternKind==="edit" ? editPartIcon : patternKind==="transfer" ? moveIcon : patternKind === "move" ? moveIcon : patternKind === "mirror" ? mirrorIcon : patternKind === "circular" ? circularPatternIcon : patternKind === "line" ? linePatternIcon : featureIcons[entry.type];
             button.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
         }
-        const typeLabel = entry.type === "importSolid" ? "Import Solid"
+        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type === "importSolid" ? "Import Solid"
             : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
         const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
@@ -643,7 +654,9 @@ export function initTimeline(actions: Actions) {
         redo.disabled = !redoLabel;
         undo.dataset.tooltip = undoLabel ? `Undo ${undoLabel}` : "Undo";
         redo.dataset.tooltip = redoLabel ? `Redo ${redoLabel}` : "Redo";
-    }, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[]) {
+    }, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[], filter?:ReadonlySet<string>) {
+        if(filter!==partFilter) layoutEntries=undefined;
+        partFilter=filter;clearPart.hidden=!filter;
         patternPicks=picks;patternSelection=picked;
         closeMenu();
         const focus = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset : undefined;

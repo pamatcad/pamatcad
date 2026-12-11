@@ -1,3 +1,4 @@
+pub(crate) mod placement;
 mod construction;
 mod scene;
 pub(crate) mod face_identity;

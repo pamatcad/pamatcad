@@ -8,6 +8,7 @@ mod persistence;
 mod construction;
 mod action_history;
 mod import;
+mod parts;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -19,6 +20,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Engine {
+    active_parts: BTreeMap<(u64,String),String>,
     scenes: BTreeMap<String, Scene>,
     timelines: BTreeMap<String, branches::DocumentTimeline>,
     next_id: u64,
@@ -110,6 +112,7 @@ impl Engine {
     }
 
     pub fn end_session(&mut self, session: u64) {
+        self.active_parts.retain(|(owner,_),_|*owner!=session);
         self.cancel_session_gestures(session);
         self.previews.retain(|(owner, _), _| *owner != session);
         self.sketch_previews
@@ -149,6 +152,23 @@ impl Engine {
                 self.scenes.insert(data.id.clone(), scene);
                 Ok(Response::SceneCreate(data))
             }
+            Request::PartActivate(input) => {
+                let key = (session,input.scene_id.clone());
+                let scene = self.scene(&input.scene_id)?;
+                if let Some(part) = input.part {
+                    if !scene.parts().definitions.contains_key(&part) { return Err(CoreError::new(ErrorCode::NotFound,"Part does not exist")); }
+                    self.active_parts.insert(key,part);
+                } else {self.active_parts.remove(&key);}
+                self.invalidate_previews(&input.scene_id);
+                Ok(Response::PartActivate(()))
+            }
+            Request::PartsList(input) => Ok(Response::PartsList(self.scene(&input.scene_id)?.parts())),
+            Request::PartApply(input) => {
+                if matches!(&input.command.action, PartAction::Create { objects, .. } if objects.is_empty()) {
+                    return Err(CoreError::new(ErrorCode::InvalidParameter, "Select at least one object for the Part"));
+                }
+                self.execute_modeling(session, input).map(Response::PartApply)
+            }
             Request::ConstructionList(input) => {
                 let mut objects=self.scene(&input.scene_id)?.data.construction.clone();
                 if let Some(doc)=self.timelines.get(&input.scene_id){
@@ -170,6 +190,7 @@ impl Engine {
                 Ok(Response::SceneEvaluateFormula(result))
             }
             Request::SceneClose(query) => {
+                self.active_parts.retain(|(_,id),_|id!=&query.scene_id);
                 self.scenes
                     .remove(&query.scene_id)
                     .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
@@ -204,6 +225,7 @@ impl Engine {
                     frame,
                     self.glyph_cache.clone(),
                 );
+                sketch.data.owner_part = self.active_parts.get(&(session,sketch.data.scene_id.clone())).cloned();
                 sketch.data.name = input.name;
                 self.validate_sketch_name(
                     &sketch.data.scene_id,

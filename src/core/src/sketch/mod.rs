@@ -101,6 +101,7 @@ impl Sketch {
     ) -> Self {
         let mut sketch = Self {
             data: SketchData {
+                owner_part: None,
                 id,
                 scene_id: plane.scene_id().to_owned(),
                 plane,

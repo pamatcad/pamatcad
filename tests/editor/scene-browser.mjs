@@ -189,7 +189,7 @@ export async function testSceneBrowser(browser, url) {
       const bounds = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + 20));
     }), "Navigator remains interactive above the viewport");
-    for (const name of ["Components", "Construction", "Bodies", "Sketches"]) {
+    for (const name of ["Parts", "Construction", "Bodies", "Sketches"]) {
       const label = page.locator("#" + name.toLowerCase() + "-tab span");
       assert.ok(await label.isVisible(), `${name} label remains visible`);
       assert.ok(await label.evaluate(element => element.scrollWidth <= element.parentElement.clientWidth), `${name} label fits its tab`);

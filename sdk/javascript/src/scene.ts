@@ -1,3 +1,4 @@
+import type {PartAction} from "./generated/protocol.js";
 import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
@@ -25,6 +26,7 @@ export class Scene {
   readonly units;
   readonly sketches;
   readonly bodies;
+  readonly parts;
   readonly timeline;
   readonly history;
   readonly features;
@@ -35,6 +37,11 @@ export class Scene {
   constructor(private readonly transport: Transport, data: SceneData) {
     this.id = data.id;
     this.name = data.name;
+    this.parts = {
+      list: () => transport.request("scene.parts.list", {sceneId:this.id}),
+      activate: (part:string|null) => transport.request("scene.parts.activate",{sceneId:this.id,part}),
+      apply: (action:PartAction, editFeature?:string) => transport.request("scene.parts.apply",{sceneId:this.id,action,editFeature}),
+    };
     this.construction = {
       ...data.construction,
       list: async () => { const objects = await transport.request("scene.construction.list", {sceneId:this.id}); Object.assign(this.construction,objects); return objects; },

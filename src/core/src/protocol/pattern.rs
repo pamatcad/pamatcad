@@ -30,6 +30,7 @@ pub struct SolidPatternDirection {
     deny_unknown_fields
 )]
 pub enum SolidPatternLayout {
+    Transform { transform: SpatialTransform, copy: bool },
     Rectangular {
         directions: Vec<SolidPatternDirection>,
         mode: PatternDistanceMode,

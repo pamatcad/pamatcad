@@ -1,3 +1,7 @@
+mod placement;
+pub use placement::*;
+mod parts;
+pub use parts::*;
 mod construction;
 pub use construction::*;
 mod timeline;
@@ -368,6 +372,9 @@ pub struct EvaluateFormula {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SketchData {
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub owner_part: Option<String>,
     pub id: String,
     pub scene_id: String,
     pub plane: SketchSupport,
@@ -646,6 +653,7 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Part { inputs: PartCommand },
     #[serde(rename = "importSolid")]
     ImportSolid { inputs: ImportSolidInputs },
     Pattern { parameters: Box<SolidPattern>,
@@ -689,6 +697,9 @@ pub enum Operation {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Feature {
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub owner_part: Option<String>,
     pub id: String,
     pub operation: Operation,
     pub new_solids: Vec<BodyRef>,
@@ -774,6 +785,7 @@ impl ImportSolidInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    Part { id: String },
     #[serde(rename = "importSolid")]
     ImportSolid { id: String },
     Pattern { id: String },
@@ -794,7 +806,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::ImportSolid {id} | Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Part {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -805,6 +817,7 @@ impl Feature {
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
+            Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
             Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
@@ -1160,6 +1173,9 @@ fn input_schema<T: schemars::JsonSchema>() -> serde_json::Value {
 }
 
 api! {
+    PartActivate(ActivatePart) -> () = "scene.parts.activate",
+    PartsList(SceneQuery) -> Parts = "scene.parts.list",
+    PartApply(ModelingRequest<PartCommand>) -> FeatureResult = "scene.parts.apply",
     ConstructionList(SceneQuery) -> Construction = "scene.construction.list",
     ConstructionCreate(ModelingRequest<CreateConstruction>) -> FeatureResult = "scene.construction.create",
     ConstructionResize(ResizePlane) -> ConstructionPlane = "scene.construction.resizePlane",
@@ -1303,6 +1319,7 @@ pub fn typescript() -> String {
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
         OffsetFace::decl(),
+        SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),

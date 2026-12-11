@@ -122,7 +122,7 @@ impl Scene {
         }
         Ok((body, slots))
     }
-    fn construction_point(&self, input: &mut ConstructionPointInput) -> Result<[f64; 3]> {
+    pub(crate) fn construction_point(&self, input: &mut ConstructionPointInput) -> Result<[f64; 3]> {
         match input {
             ConstructionPointInput::Construction { point } => self
                 .data

@@ -28,6 +28,31 @@ pub(crate) struct SavedSketch {
     profile_sources: BTreeMap<String, Vec<String>>,
 }
 impl Sketch {
+    pub(crate) fn placed(&self,matrix:crate::protocol::PlacementMatrix,id:&str)->Result<Self> {
+        let mut saved=self.saved_definition();
+        saved.frame=crate::model::placement::placed_frame(matrix,saved.frame);
+        saved.revision+=1;
+        if saved.data.id!=id {
+            fn rebind(value:&mut serde_json::Value,source:&str,id:&str) {
+                match value {
+                    serde_json::Value::Object(fields)=>{
+                        if fields.get("sketchId").and_then(|v|v.as_str())==Some(source) {
+                            fields.insert("sketchId".into(),id.into());
+                        }
+                        for value in fields.values_mut() {rebind(value,source,id);}
+                    }
+                    serde_json::Value::Array(items)=>for value in items {rebind(value,source,id);},
+                    _=>{}
+                }
+            }
+            let source=std::mem::replace(&mut saved.data.id,id.into());
+            let mut value=serde_json::to_value(saved).map_err(|e|CoreError::new(ErrorCode::InvalidState,e.to_string()))?;
+            rebind(&mut value,&source,id);
+            saved=serde_json::from_value(value).map_err(|e|CoreError::new(ErrorCode::InvalidState,e.to_string()))?;
+        }
+        saved.restore(self.glyph_cache.clone(),true)
+    }
+
     pub(crate) fn saved_definition(&self) -> SavedSketch {
         let sketch = self.saved.as_deref().unwrap_or(self);
         SavedSketch {

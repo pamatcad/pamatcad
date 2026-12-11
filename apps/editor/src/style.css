@@ -735,6 +735,8 @@ h2 {
 .extrude-pick-group { display: flex; min-width: 0; }
 .tool-pick-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tool-pick-row > .extrude-pick-group { flex: 1; }
+#part-members { display: grid; gap: 4px; }
+#part-members .extrude-pick { border: 1px solid var(--field-border); background: var(--field-background); overflow-wrap: anywhere; }
 .tool-pick-row .extrude-pick-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tool-panel .tool-pick-row .extrude-pick { flex-basis: max-content; min-width: 0; }
 .tool-pick-row > .sketch-icon-options { margin: 0; }

@@ -164,7 +164,9 @@ impl Engine {
             formula_inputs(&mut graph,&parameter.formula,&parameter.id,"formula");
         }
         let mut writers = BTreeMap::<String, String>::new();
+        let mut placements=BTreeMap::<String,String>::new();
         for entry in &scene.timeline {
+            let first_edge=graph.edges.len();
             let input_faces = history.and_then(|h| h.input_faces(entry.id()));
             match entry {
                 TimelineEntry::Sketch { id } => {
@@ -289,6 +291,20 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::Part { id } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    let Operation::Part { inputs } = &stored.data.operation else { unreachable!() };
+                    graph.nodes.push(DependencyNode { id:id.clone(), kind:"part".into(), label:id.clone(), feature:Some(id.clone()),
+                        definition_version:fingerprint(&serde_json::to_value(inputs).unwrap()), outputs:vec![], diagnostics:vec![] });
+                    if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&inputs.action {
+                        construction_inputs(&mut graph,&serde_json::to_value(transform).unwrap(),id,"transform",&writers,&scene.face_topology,input_faces);
+                    }
+                    for reference in inputs.action.references() {
+                        let source = placements.get(reference).or_else(||writers.get(reference)).map(String::as_str).unwrap_or(reference);
+                        edge(&mut graph, source, id, "part", "action", reference);
+                    }
+                    for b in &stored.data.affected_solids {writers.insert(b.id.clone(),id.clone());}
+                }
                 TimelineEntry::ImportSolid { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
@@ -433,7 +449,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -649,6 +665,35 @@ impl Engine {
                     }
                 }
             }
+            // The producer of a sketch stays the same when its evaluated placement changes.
+            // Record the intervening placement so an edit invalidates later consumers.
+            let links:Vec<_>=graph.edges[first_edge..].iter().filter_map(|edge|{
+                let writer=placements.get(&edge.source).or_else(||placements.get(&edge.reference))?;
+                (writer!=&edge.source && writer!=&edge.target).then(||(writer.clone(),edge.target.clone(),edge.reference.clone()))
+            }).collect();
+            for (writer,target,reference) in links {edge(&mut graph,&writer,&target,"part","placement",&reference);}
+            if let Some(feature)=scene.features.get(entry.id()) {
+                if let Some(owner)=&feature.data.owner_part {edge(&mut graph,owner,entry.id(),"part","owner",owner);}
+                if let Operation::Part {inputs}=&feature.data.operation {
+                    match &inputs.action {
+                        PartAction::Place {instances,copy,..}|PartAction::MoveSketches {sketches:instances,copy,..}=>{
+                            for source in instances {
+                                let key=if *copy {format!("{}/{source}",entry.id())} else {source.clone()};
+                                if *copy {
+                                    graph.nodes.push(DependencyNode {id:key.clone(),kind:"placement".into(),label:key.clone(),feature:Some(entry.id().into()),definition_version:entry.id().into(),outputs:vec![],diagnostics:vec![]});
+                                    edge(&mut graph,entry.id(),&key,"part","copy",entry.id());
+                                }
+                                placements.insert(key,entry.id().into());
+                            }
+                        }
+                        PartAction::Ground {instance,..}=>{placements.insert(instance.clone(),entry.id().into());}
+                        PartAction::Transfer {objects,..}|PartAction::Create {objects,..}=>for object in objects {placements.insert(object.clone(),entry.id().into());},
+                        _=>{}
+                    }
+                }
+            } else if let Some(owner)=scene.sketches.get(entry.id()).and_then(|s|s.data.owner_part.as_ref()) {
+                edge(&mut graph,owner,entry.id(),"part","owner",owner);
+            }
         }
         graph.edges.sort();
         graph.edges.dedup();
@@ -732,7 +777,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -744,6 +789,8 @@ pub(super) fn evaluation_key(
                 topology.bindings.get(&edge.reference).map(|locations| locations.iter()
                     .map(|(owner,slot)| (owner,slot,bodies.get(owner))).collect::<Vec<_>>())])
         } else { match edge.role.as_str() {
+            "part" => features.get(&edge.source).map(|f|Value::from(f.tool_revision))
+                .or_else(||sketches.get(&edge.reference).map(|s|Value::from(s.revision))).unwrap_or(Value::Null),
             "feature" => features.get(&edge.reference).map(|f|Value::from(f.tool_revision)).unwrap_or(Value::Null),
             "bodySetQuery" => serde_json::to_value(bodies).unwrap(),
             "parameter" => scene.parameters.get(&edge.reference).map(|p| serde_json::to_value(&p.computed).unwrap()).unwrap_or(Value::Null),

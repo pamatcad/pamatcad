@@ -33,11 +33,8 @@ Goal: user should be able to take a save file and product a web app to configure
 - better move and scale
 - good positioning for size + angle handles
 - stl / 3mf export
+- components
 - step export
-- step import
-- body split
-- remove 
-- warn on close
 
 To move to github:
 - settings

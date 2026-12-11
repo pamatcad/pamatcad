@@ -1,5 +1,6 @@
 import "./scene-browser.css";
 import sceneIcon from "./icons/scene.svg?url";
+import groundIcon from "./icons/part-ground.svg?url";
 import groupIcon from "./icons/components.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
 import axisIcon from "./icons/axis.svg?url";
@@ -7,18 +8,20 @@ import pointIcon from "./icons/construction-point.svg?url";
 import planeIcon from "./icons/construction-plane.svg?url";
 import { readUiSetting, writeUiSetting } from "./ui-settings";
 
-export type BrowserTab = "Components" | "Construction" | "Bodies" | "Sketches";
+export type BrowserTab = "Parts" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
+  kind: "part" | "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
+  grounded?: boolean;
   /** Stable expansion key when a runtime ID changes after reopening a model. */
   stateKey?: string;
 };
 type Callbacks = {
+  partActions?(id:string):{label:string;run:()=>void}[];
   onTab(tab: BrowserTab): void;
   onSelect(id: string, additive: boolean): void;
   onActivate?(id: string): void;
@@ -27,8 +30,8 @@ type Callbacks = {
   onHighlightTimeline(id: string): void;
   canHighlightTimeline(id: string): boolean;
 };
-const tabNames: BrowserTab[] = ["Components", "Construction", "Bodies", "Sketches"];
-const icons = { scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon, point:pointIcon };
+const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
+const icons = { part: groupIcon, scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon, point:pointIcon };
 
 export function initSceneBrowser(callbacks: Callbacks) {
   const browser = document.querySelector<HTMLElement>("#scene-browser")!;
@@ -45,7 +48,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
   content.replaceChildren(tree);
 
   const savedTab = readUiSetting<unknown>("browser.tab", "Bodies");
-  let initialTab: BrowserTab = tabNames.includes(savedTab as BrowserTab) ? savedTab as BrowserTab : "Bodies";
+  let initialTab: BrowserTab = savedTab === "Components" ? "Parts" : tabNames.includes(savedTab as BrowserTab) ? savedTab as BrowserTab : "Bodies";
   const savedWidth = readUiSetting<unknown>("browser.width", 280);
   let requestedWidth = typeof savedWidth === "number" && Number.isFinite(savedWidth) ? savedWidth : 280;
   let width = requestedWidth;
@@ -75,14 +78,15 @@ export function initSceneBrowser(callbacks: Callbacks) {
       for (const node of items) { if (node.id === id) return node; const found = findNode(node.children ?? []); if (found) return found; }
     };
     const node = findNode(nodes);
-    if (!node || !["body", "sketch", "region", "plane", "axis", "point"].includes(node.kind)) return;
+    if (!node || !["part","body", "sketch", "region", "plane", "axis", "point"].includes(node.kind)) return;
     menu = document.createElement("div");
     menu.className = "timeline-menu";
     menu.setAttribute("role", "menu");
-    for (const [label, action, enabled] of [
+    const genericActions = [
       ["Find in viewport", () => callbacks.onFind(node.id), true],
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
-    ] as const) {
+    ] as const;
+    for (const [label,action,enabled] of [...(callbacks.partActions?.(node.id)??[]).map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = label;
       button.setAttribute("role", "menuitem"); button.disabled = !enabled;
       button.onclick = () => { closeMenu(); action(); };
@@ -213,7 +217,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       item.dataset.nodeId = node.id;
       item.className = "scene-tree-item";
       const children = node.children ?? [];
-      const isObject = node.kind === "body" || node.kind === "sketch" || node.kind === "region" || node.kind === "plane" || node.kind === "axis";
+      const isObject = node.kind === "part" || node.kind === "point" || node.kind === "body" || node.kind === "sketch" || node.kind === "region" || node.kind === "plane" || node.kind === "axis";
       if (isObject) item.setAttribute("aria-selected", String(!!node.selected));
       const open = state[key] !== false;
       if (children.length) item.setAttribute("aria-expanded", String(open));
@@ -256,7 +260,9 @@ export function initSceneBrowser(callbacks: Callbacks) {
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
-      icon.src = icons[node.kind];
+      icon.src = node.grounded ? groundIcon : icons[node.kind];
+      if (node.grounded) icon.title = "Grounded";
+      icon.setAttribute("aria-hidden", "true");
       icon.alt = "";
       const text = document.createElement("span");
       text.textContent = node.label;

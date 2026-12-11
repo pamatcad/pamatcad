@@ -172,8 +172,20 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    if let Operation::Part {inputs}=operation {
+        if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
+            if let SpatialTransform::Move {translation,rotation,..}=transform {
+                for f in translation {rewrite_formula(f,None,old,next);}
+                for f in rotation {rewrite_formula(f,None,old,next);}
+            }
+        }
+    }
     if let Operation::Pattern { parameters, .. } = operation {
         match &mut parameters.layout {
+            SolidPatternLayout::Transform {transform,..} => if let SpatialTransform::Move {translation,rotation,..}=transform {
+                for f in translation {rewrite_formula(f,None,old,next);}
+                for f in rotation {rewrite_formula(f,None,old,next);}
+            },
             SolidPatternLayout::Rectangular { directions,.. } => for dir in directions {
                 for side in std::iter::once(&mut dir.positive).chain(dir.negative.iter_mut()) {
                     rewrite_formula(&mut side.count,None,old,next);
