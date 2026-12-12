@@ -55,6 +55,7 @@
               <button id="shell" aria-label="Shell" data-tooltip="Shell" data-tooltip-command="solid.shell" disabled><img alt="" /><span class="ribbon-command-label">Shell</span></button>
               <button id="offsetFace" aria-label="Offset Face" data-tooltip="Offset Face" data-tooltip-command="solid.offsetFace" disabled><img alt="" /><span class="ribbon-command-label">Offset Face</span></button>
               <button id="splitBody" aria-label="Split Body" data-tooltip="Split Body" data-tooltip-command="solid.splitBody" disabled><img alt="" /><span class="ribbon-command-label">Split Body</span></button>
+              <button id="boolean" aria-label="Boolean" data-tooltip="Boolean" data-tooltip-command="solid.boolean" disabled><img alt="" /><span class="ribbon-command-label">Boolean</span></button>
               <button id="pattern-move" data-solid-pattern="move" data-tooltip-command="solid.move" aria-label="Move" data-tooltip="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
               <button id="pattern-mirror" data-solid-pattern="mirror" data-tooltip-command="solid.mirror" aria-label="Mirror" data-tooltip="Mirror" disabled><img src="./src/icons/solid-mirror.svg" alt="" /><span class="ribbon-command-label">Mirror</span></button>
               <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/solid-rectangular-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
@@ -107,9 +108,9 @@
           </div>
         </div>
         <div id="mesh-ribbon" class="workbench-tools" hidden>
-          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create"><button id="pattern-meshImport" data-tooltip-command="mesh.import" data-tooltip="Import Mesh" data-tooltip-description="Import STL, OBJ or 3MF and place it in the scene." aria-label="Import Mesh" disabled><img src="./src/icons/mesh-import.svg" alt="" /><span class="ribbon-command-label">Import Mesh</span></button></div><span>Create</span></div>
-          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" data-tooltip-description="Translate, rotate or copy selected mesh bodies." aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
-            <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" data-tooltip-description="Reduce the triangle count of one mesh body." aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create"><button id="pattern-meshImport" data-tooltip-command="mesh.import" data-tooltip="Import Mesh" aria-label="Import Mesh" disabled><img src="./src/icons/mesh-import.svg" alt="" /><span class="ribbon-command-label">Import Mesh</span></button></div><span>Create</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
+            <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
           </div><span>Edit</span></div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
@@ -483,6 +484,34 @@
       </div>
       <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
+    <template id="boolean-fields">
+      <h2 class="extrude-heading" tabindex="0">Boolean</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section"><h3>Main body</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-boolean-main" class="extrude-pick" type="button" aria-label="Select main body"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select main body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-boolean-main" class="extrude-clear" type="button" aria-label="Clear main body">×</button>
+          </div>
+        </section>
+        <section class="extrude-section"><h3>Tool bodies</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-boolean-tools" class="extrude-pick" type="button" aria-label="Select tool bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select tool bodies…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-boolean-tools" class="extrude-clear" type="button" aria-label="Clear tool bodies">×</button>
+          </div>
+        </section>
+        <section class="extrude-section">
+          <h3>Operation</h3>
+          <div class="extrude-sides" role="group" aria-label="Boolean operation">
+            <button type="button" data-boolean-mode="join" aria-pressed="true" data-tooltip="Join the tools and the main body into one solid">Join</button>
+            <button type="button" data-boolean-mode="cut" aria-pressed="false" data-tooltip="Remove the tool volumes from the main body">Cut</button>
+            <button type="button" data-boolean-mode="intersect" aria-pressed="false" data-tooltip="Keep material inside the main body and at least one tool">Intersect</button>
+          </div>
+          <label class="shell-check"><input id="boolean-keep" type="checkbox" />Keep tool bodies</label>
+        </section>
+        <p id="boolean-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
+    </template>
     <template id="chamfer-fields">
       <h2 class="extrude-heading" tabindex="0">Chamfer</h2>
       <div class="tool-fields extrude-fields">
@@ -593,7 +622,7 @@
           </select></label>
           <div id="targets-section">
             <label id="target-scope-field" class="extrude-row"><span>Targets</span><select id="target-scope" data-tooltip="Target bodies">
-              <option value="all">All bodies</option><option value="selected">Selected bodies</option>
+              <option value="visible">Visible bodies</option><option value="all">All bodies</option><option value="selected">Selected bodies</option>
             </select></label>
             <div id="target-selection" class="extrude-selection" hidden>
               <div id="targets-selection" class="extrude-pick-group">

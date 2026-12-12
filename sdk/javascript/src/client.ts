@@ -9,7 +9,7 @@ import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
 import type { Shell, ShellFeature, ShellPreview } from "./generated/protocol.js";
 import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
-import type { Feature, FeaturePreview, SplitBody } from "./generated/protocol.js";
+import type { Feature, FeaturePreview, SplitBody, SolidBoolean } from "./generated/protocol.js";
 import type { SolidMove, SolidMirror, SolidPatternSources } from "./generated/protocol.js";
 import type { ImportSolid } from "./generated/protocol.js";
 import type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
@@ -150,6 +150,11 @@ export class Core {
       return transport.request("solid.shell", {...command, ...execution});
     }
     const importSolid = (source: ImportSolid) => transport.request("solid.import", source);
+    function boolean(command: SolidBoolean, execution?: {preview?: false; editFeature?: string}): Promise<Feature>;
+    function boolean(command: SolidBoolean, execution: {preview: true; editFeature?: string}): Promise<FeaturePreview>;
+    function boolean(command: SolidBoolean, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.boolean", {...command, ...execution});
+    }
     function splitBody(command: SplitBody, execution?: {preview?: false; editFeature?: string}): Promise<Feature>;
     function splitBody(command: SplitBody, execution: {preview: true; editFeature?: string}): Promise<FeaturePreview>;
     function splitBody(command: SplitBody, execution?: {preview?: boolean; editFeature?: string}) {
@@ -160,7 +165,7 @@ export class Core {
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
     };
-    this.solid = { import: importSolid, shell, offsetFace, splitBody, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
+    this.solid = { import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }
 
   static async connect(url: string): Promise<Core> {

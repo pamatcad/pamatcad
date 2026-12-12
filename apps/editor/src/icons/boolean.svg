@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">
+  <title>Boolean</title>
+  <path class="icon-surface-fill" fill="#ced3d5" d="M2 9 12 4l10 5-10 5Z"/>
+  <path class="icon-preview-fill" fill="#b9c3c6" d="M2 9l10 5v12L2 21Z"/>
+  <path class="icon-surface-fill" fill="#aebec3" d="M12 14l10-5v12l-10 5Z"/>
+  <path class="icon-solid-edge" stroke="#65727b" d="M2 9 12 4l10 5v12l-10 5-10-5Zm0 0 10 5 10-5M12 14v12"/>
+  <g class="icon-selection-edge" stroke="#487561">
+    <path class="icon-selection-fill" fill="#c0d8cc" d="M12 15 21 10.5 30 15l-9 4.5Z"/>
+    <path fill="#a7cbb7" d="M12 15l9 4.5v10L12 25Z"/>
+    <path fill="#80ae97" d="M21 19.5l9-4.5v10l-9 4.5Z"/>
+  </g>
+</svg>

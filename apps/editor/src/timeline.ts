@@ -17,6 +17,7 @@ import linePatternIcon from "./icons/sketch-along-line-pattern.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import shellIcon from "./icons/shell.svg?raw";
 import offsetFaceIcon from "./icons/offset-face.svg?raw";
+import booleanIcon from "./icons/boolean.svg?raw";
 import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import loftIcon from "./icons/loft.svg?raw";
@@ -31,7 +32,7 @@ import removeIcon from "./icons/remove.svg?raw";
 import meshSimplifyIcon from "./icons/mesh-simplify.svg?raw";
 import meshImportIcon from "./icons/mesh-import.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
-export const featureIcons = { remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshSimplify:meshSimplifyIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshSimplify:meshSimplifyIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -154,7 +155,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = {remove:0,meshImport:0,meshMove:0,meshSimplify:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
+            const counts = {remove:0,meshImport:0,meshMove:0,meshSimplify:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });

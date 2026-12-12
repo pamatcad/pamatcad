@@ -30,5 +30,9 @@ The name comes from a Latvian word "Pamats", meaning "base", or "foundation".
 | Plugins and extensions | Not started | | 
 | Cloud storage | Planning | Store your files in the cloud - purchase space in PamatCAD cloud or host it yourself | 
 | Export designs as configurable web pages | Planning | | 
+| Sheel metal | Not started | | 
+| Simulation | Not started | | 
+| Rendering | Not started | | 
+
 
 Interested in full feature list? Look at [features](https://pamatcad.com/en/features) page.

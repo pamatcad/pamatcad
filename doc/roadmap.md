@@ -28,12 +28,12 @@ Goal: user should be able to take a save file and product a web app to configure
 - spline to cut surface
 - joints
 
-- mesh
 - object properties
 - boolean operations
 - timeline improvements with lost geometry, branched timelines with lost geometry
 - better move and scale
 - good positioning for size + angle handles
+- better ui and more contrast 
 
 To move to github:
 - settings
@@ -47,3 +47,4 @@ To move to github:
 - skill: performance check
 - tangent chain selectors for most of the operations
 - g2 fillets
+- 3d scan processing

@@ -4,7 +4,7 @@ Import Mesh
 
 # Short Description
 
-Place an STL, OBJ or 3MF file in the scene.
+Import an STL, OBJ or 3MF file. Center, move or rotate the mesh before placing it in the scene.
 
 # Description
 
@@ -34,6 +34,8 @@ Store indexed triangles as one binary archive asset. Replay and edit use the emb
 Reject malformed geometry, invalid indices, missing components and unsupported required 3MF extensions. Preserve the committed scene on failed import.
 
 # Test cases
+Hover over Import Mesh in the Mesh ribbon and verify the expanded tooltip shows the command description and illustration.
+
 Import both STL encodings, multi-object OBJ, and transformed 3MF components. Verify units, initial and centered bounds, one entry after positioning, cancellation, separate body icons, timeline editing, replay and save/open without the source. Verify archive cleanup.
 
 Check solid and mesh materials together, triangle visibility on a flat panel, fading with zoom, theme changes and selection.

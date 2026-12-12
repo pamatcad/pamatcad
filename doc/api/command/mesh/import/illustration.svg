@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Import a mesh file</title>
+  <desc id="desc">A triangulated arch is placed on the scene grid with the origin axes visible.</desc>
+<defs>
+  <g id="arch">
+  <g id="inside" stroke="#485984" stroke-width="1.55" stroke-linejoin="round">
+    <path d="M-35 33.2 -35 -9.8 -3 -27.3ZM-3 -27.3 29 -44.8 29 -1.8Z" fill="#7b8ab7"/>
+    <path d="M-35 33.2 -3 -27.3 -3 15.7Z" fill="#8a97bf"/>
+    <path d="M-3 15.7 -3 -27.3 29 -1.8Z" fill="#8290bb"/>
+    <path d="M-35 -9.8 -32.3 -22.4 -3 -27.3ZM-3 -27.3 31.7 -57.4 29 -44.8ZM-32.3 -22.4 7.3 -49.2 -0.3 -39.9Z" fill="#6a7aa3"/>
+    <path d="M-32.3 -22.4 -0.3 -39.9 -3 -27.3ZM-3 -27.3 -0.3 -39.9 31.7 -57.4ZM-32.3 -22.4 -24.7 -31.7 7.3 -49.2ZM7.3 -49.2 39.3 -66.7 31.7 -57.4Z" fill="#61729e"/>
+    <path d="M-0.3 -39.9 7.3 -49.2 31.7 -57.4Z" fill="#7282a9"/>
+    <path d="M-35 33.2 -35 -9.8 -32.3 -22.4 -24.7 -31.7 39.3 -66.7 31.7 -57.4 29 -44.8 29 -1.8Z" fill="none" stroke="#354571" stroke-width="2.35"/>
+  </g>
+  <g id="roof" stroke="#485984" stroke-width="1.55" stroke-linejoin="round">
+    <path d="M-46.7 -59.7 -25.3 -68 6.7 -85.5ZM6.7 -85.5 38.7 -103 17.3 -94.7Z" fill="#dce4fa"/>
+    <path d="M-46.7 -59.7 6.7 -85.5 -14.7 -77.2Z" fill="#e0e7fb"/>
+    <path d="M-14.7 -77.2 6.7 -85.5 17.3 -94.7Z" fill="#dee5fa"/>
+    <path d="M-25.3 -68 0 -66 6.7 -85.5ZM6.7 -85.5 64 -101 38.7 -103Z" fill="#cbd6f2"/>
+    <path d="M0 -66 32 -83.5 6.7 -85.5ZM6.7 -85.5 32 -83.5 64 -101Z" fill="#c8d4f1"/>
+    <path d="M0 -66 25.3 -53.9 57.3 -71.4ZM57.3 -71.4 89.3 -88.9 64 -101Z" fill="#b5c3e6"/>
+    <path d="M0 -66 57.3 -71.4 32 -83.5Z" fill="#b9c6e7"/>
+    <path d="M32 -83.5 57.3 -71.4 64 -101Z" fill="#bdcae9"/>
+    <path d="M25.3 -53.9 46.7 -33.6 57.3 -71.4Z" fill="#a5b4da"/>
+    <path d="M46.7 -33.6 78.7 -51.1 57.3 -71.4ZM57.3 -71.4 78.7 -51.1 110.7 -68.6Z" fill="#9aabd5"/>
+    <path d="M57.3 -71.4 110.7 -68.6 89.3 -88.9Z" fill="#a0b0d7"/>
+    <path d="M46.7 -33.6 61 -8.2 93 -25.7ZM93 -25.7 125 -43.2 110.7 -68.6Z" fill="#8394c1"/>
+    <path d="M46.7 -33.6 93 -25.7 78.7 -51.1ZM78.7 -51.1 93 -25.7 110.7 -68.6Z" fill="#8a9ac4"/>
+    <path d="M61 -8.2 66 18.5 93 -25.7ZM98 1 98 44 130 -16.5Z" fill="#7386b2"/>
+    <path d="M66 18.5 98 1 93 -25.7ZM93 -25.7 98 1 130 -16.5ZM66 18.5 66 61.5 98 44ZM98 44 130 26.5 130 -16.5Z" fill="#6b7fad"/>
+    <path d="M93 -25.7 130 -16.5 125 -43.2ZM66 18.5 98 44 98 1Z" fill="#7b8db6"/>
+    <path d="M-46.7 -59.7 -25.3 -68 0 -66 25.3 -53.9 46.7 -33.6 61 -8.2 66 18.5 66 61.5 130 26.5 130 -16.5 125 -43.2 110.7 -68.6 89.3 -88.9 64 -101 38.7 -103 17.3 -94.7Z" fill="none" stroke="#354571" stroke-width="2.35"/>
+  </g>
+  <g id="end" stroke="#485984" stroke-width="1.55" stroke-linejoin="round">
+    <path d="M-66 24.5 -66 -18.5 -35 -9.8Z" fill="#acbde2"/>
+    <path d="M-66 24.5 -35 -9.8 -35 33.2Z" fill="#b5c4e5"/>
+    <path d="M-66 -18.5 -61 -42.3 -35 -9.8ZM-61 -42.3 -24.7 -31.7 -32.3 -22.4ZM-25.3 -68 0 -35 -13.4 -36.1ZM0 -66 25.3 -53.9 0 -35ZM46.7 -33.6 61 -8.2 24.7 -17.8ZM61 -8.2 35 9.8 32.3 -4.3Z" fill="#b8c7e8"/>
+    <path d="M-61 -42.3 -32.3 -22.4 -35 -9.8ZM-61 -42.3 -46.7 -59.7 -24.7 -31.7ZM-25.3 -68 -13.4 -36.1 -24.7 -31.7ZM-25.3 -68 0 -66 0 -35ZM25.3 -53.9 13.4 -28.6 0 -35ZM25.3 -53.9 46.7 -33.6 24.7 -17.8ZM61 -8.2 32.3 -4.3 24.7 -17.8ZM61 -8.2 66 18.5 35 9.8Z" fill="#b4c4e7"/>
+    <path d="M-46.7 -59.7 -25.3 -68 -24.7 -31.7ZM25.3 -53.9 24.7 -17.8 13.4 -28.6Z" fill="#bccaea"/>
+    <path d="M66 18.5 66 61.5 35 9.8Z" fill="#a2b3db"/>
+    <path d="M66 61.5 35 52.8 35 9.8Z" fill="#96aad6"/>
+    <path d="M-66 24.5 -66 -18.5 -61 -42.3 -46.7 -59.7 -25.3 -68 0 -66 25.3 -53.9 46.7 -33.6 61 -8.2 66 18.5 66 61.5 35 52.8 35 9.8 32.3 -4.3 24.7 -17.8 13.4 -28.6 0 -35 -13.4 -36.1 -24.7 -31.7 -32.3 -22.4 -35 -9.8 -35 33.2Z" fill="none" stroke="#354571" stroke-width="2.35"/>
+  </g>
+  </g>
+</defs>
+  <g stroke="#415970" stroke-width="3" stroke-linejoin="round">
+    <path fill="#f1f6fa" d="M56 42H147L189 84V204Q189 214 179 214H56Q46 214 46 204V52Q46 42 56 42Z"/>
+    <path fill="#c6d6e3" d="M147 42V77Q147 84 154 84H189Z"/>
+    <use href="#arch" transform="translate(101 146) scale(.49)"/>
+  </g>
+  <path transform="translate(206 126) rotate(0)" d="M0 0H48m-13-11 13 11-13 11" fill="none" stroke="#417660" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M266 164l164 46 70-38-164-46ZM283 154l165 46M301 145l164 46M319 135l164 46M307 176l70-38M348 187l70-38M389 199l70-38" stroke="#b3c5d0" stroke-width="1.5"/>
+    <path d="M275 167V52" stroke="#5589b7" stroke-width="4"/>
+    <path d="M275 167l118-65" stroke="#528364" stroke-width="4"/>
+    <path d="M275 167l183 51" stroke="#b1595e" stroke-width="4"/>
+  </g>
+  <use href="#arch" transform="translate(353 148) scale(.94)"/>
+</svg>

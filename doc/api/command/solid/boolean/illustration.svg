@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Boolean operations</title>
+  <desc id="desc">A cylinder through a block creates a raised boss with Join, a through hole with Cut, or a short cylinder with Intersect.</desc>
+  <defs>
+    <linearGradient id="round">
+      <stop stop-color="#87b69a"/><stop offset=".35" stop-color="#b9dac6"/><stop offset="1" stop-color="#65967c"/>
+    </linearGradient>
+    <linearGradient id="bore">
+      <stop stop-color="#335b68"/><stop offset="1" stop-color="#83b5bc"/>
+    </linearGradient>
+    <g id="block" stroke="#234b58">
+      <path d="M-76 0 0 -38 76 0 0 38Z" fill="#d0e9e6"/>
+      <path d="M-76 0 0 38V96L-76 58Z" fill="#a9cbd2"/>
+      <path d="M0 38 76 0V58L0 96Z" fill="#6a9eae"/>
+    </g>
+    <g id="cylinder" stroke="#406e58">
+      <path d="M-32 0v58a32 16 0 0 0 64 0V0Z" fill="url(#round)"/>
+      <ellipse rx="32" ry="16" fill="#d6eddb"/>
+    </g>
+  </defs>
+  <g stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(88 98)">
+      <use href="#block"/>
+      <use href="#cylinder" y="-58"/>
+    </g>
+    <g transform="translate(256 98)">
+      <use href="#block"/>
+      <ellipse rx="32" ry="16" fill="url(#bore)" stroke="#234b58"/>
+      <g fill="none" stroke="#487561" stroke-width="1.8" stroke-dasharray="5 6">
+        <ellipse cy="-58" rx="32" ry="16"/><path d="M-32 -58V0M32 -58V0"/>
+      </g>
+    </g>
+    <g transform="translate(424 98)">
+      <g fill="none" stroke="#6a9eae" stroke-width="1.8" stroke-dasharray="5 6">
+        <path d="M-76 0 0 -38 76 0V58L0 96 -76 58ZM-76 0 0 38 76 0M0 38V96"/>
+      </g>
+      <use href="#cylinder"/>
+    </g>
+  </g>
+  <g text-anchor="middle" font-family="system-ui,sans-serif" font-size="21" font-weight="600" fill="#345865">
+    <text x="88" y="234">Join</text>
+    <text x="256" y="234">Cut</text>
+    <text x="424" y="234">Intersect</text>
+  </g>
+</svg>

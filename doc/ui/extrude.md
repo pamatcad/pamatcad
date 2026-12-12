@@ -12,7 +12,7 @@ Click replaces selection; Shift-click toggles an item. Each document owns its se
 
 # Parameters
 
-Expose the protocol's start, sides, direction, extents, symmetric length, tapers, result mode, and targets. Only applicable parameters are submitted. All bodies is the default Boolean target scope; Selected bodies requires at least one body.
+Expose the protocol's start, sides, direction, extents, symmetric length, tapers, result mode, and targets. Only applicable parameters are submitted. Visible bodies is the default Boolean target scope for new extrusions. It follows visibility in the active part during preview. All bodies includes hidden bodies. Selected bodies requires at least one body. Edits and replay use the saved targets regardless of current visibility. An empty saved target list appears as No bodies when editing.
 
 Length and angle fields use the scene formula evaluator and retain typed expressions. A handle writes an explicit scene-unit value and selects the text. Typing preserves normal cursor editing. Angular dragging snaps to 5° (π/36 rad). Length steps use the nearest `1, 2, 2.5, 5 × 10ⁿ` increment to approximately 25 steps per half-screen; below 10 inches they use powers of two, down to 1/1024 inch. Snap scale is fixed for a drag.
 
@@ -41,6 +41,8 @@ Use model region and face references for extrusion. Sketch proxies supply world-
 Display field formula errors and operation errors in the window. Reject incompatible profile types, regions from different sketches, nonplanar profile faces, and noncoplanar faces. Invalid inputs never commit geometry.
 
 # Test cases
+
+- Extrude two overlapping 10 × 10 mm rectangles from one sketch to 10 mm, hiding the first body before the second extrusion. Auto previews New body, switches to Cut when the first body is shown or All bodies is chosen, and returns to New body when excluded. Apply leaves the hidden body unchanged and the second visible, each 1000 mm³. Show both, edit the second extrusion and recompute the timeline without changing either result. With mixed visibility, a through-all cut affects only visible targets.
 
 - Reopen early, middle, and final timeline extrusions through the context menu; check saved expressions/settings, live preview, Apply without extra entries, downstream results, failure recovery, and Cancel. Verify hidden sketches after sketch cancellation and extrusion editing, including document switches and history navigation.
 

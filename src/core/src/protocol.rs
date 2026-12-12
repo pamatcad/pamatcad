@@ -19,6 +19,8 @@ mod measure;
 pub use measure::*;
 mod shell;
 pub use shell::*;
+mod boolean;
+pub use boolean::*;
 mod split_body;
 pub use split_body::*;
 
@@ -699,6 +701,7 @@ pub enum Operation {
     OffsetFace { inputs: Box<OffsetFace> },
     #[serde(rename = "splitBody")]
     SplitBody { inputs: Box<SplitBody> },
+    Boolean { inputs: Box<SolidBoolean> },
     Chamfer { inputs: ChamferInputs, parameters: Box<ChamferParameters> },
     Construction { definition: Box<ConstructionDefinition>, resolved: Option<ConstructionGeometry>, guide: Option<ConstructionGuide> },
     Revolve {
@@ -872,13 +875,14 @@ pub enum TimelineEntry {
     OffsetFace { id: String },
     #[serde(rename = "splitBody")]
     SplitBody { id: String },
+    Boolean { id: String },
     Branch { id: String },
     Construction { id: String, kind: ConstructionKind },
 }
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -897,6 +901,7 @@ impl Feature {
             Operation::Shell { .. } => TimelineEntry::Shell { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
+            Operation::Boolean { .. } => TimelineEntry::Boolean { id: self.id.clone() },
             Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
@@ -1407,6 +1412,7 @@ api! {
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
     SolidShell(ModelingRequest<Shell>) -> ShellResult = "solid.shell",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
+    SolidBoolean(ModelingRequest<SolidBoolean>) -> FeatureResult = "solid.boolean",
     SolidSplitBody(ModelingRequest<SplitBody>) -> FeatureResult = "solid.splitBody",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
@@ -1493,6 +1499,8 @@ pub fn typescript() -> String {
         Shell::decl(),
         OffsetFace::decl(),
         RemoveTarget::decl(), RemoveObjects::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
+        BooleanMode::decl(),
+        SolidBoolean::decl(),
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),

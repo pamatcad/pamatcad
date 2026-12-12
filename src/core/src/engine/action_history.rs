@@ -143,6 +143,7 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::SolidFillet(input) => return model_action(input, "Fillet", "Edit Fillet"),
         Request::SolidShell(input) => return model_action(input, "Shell", "Edit Shell"),
         Request::SolidOffsetFace(input) => return model_action(input, "Offset Face", "Edit Offset Face"),
+        Request::SolidBoolean(input) => return model_action(input, "Boolean", "Edit Boolean"),
         Request::SolidSplitBody(input) => return model_action(input, "Split Body", "Edit Split Body"),
         Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),
         Request::SolidImport(input) => (&*input.scene_id, "Import Solid", true),

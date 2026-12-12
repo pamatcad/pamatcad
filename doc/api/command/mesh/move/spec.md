@@ -4,7 +4,7 @@ Move
 
 # Short Description
 
-Move or copy selected mesh bodies.
+Move or rotate selected mesh bodies around a pivot. Enable Create copy to keep the originals.
 
 # Description
 
@@ -32,6 +32,8 @@ Preserve triangle connectivity and share source assets between copies.
 Reject missing targets, solid targets and invalid placement values.
 
 # Test cases
+Hover over Move in the Mesh ribbon and verify the expanded tooltip shows the command description and illustration.
+
 Move one body from a multi-object import, copy and rotate about a pivot, edit translation and verify geometry through replay and reopening. Export the moved mesh as OBJ and verify the source survives cancellation.
 
 Pick a shared vertex on a triangulated panel and verify the Move gizmo uses its original mesh coordinates.

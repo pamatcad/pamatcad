@@ -135,6 +135,27 @@ export async function testMesh(browser,url) {
     await page.locator("#apply").click();
     await closed();
     const grid = page.locator("#object-list").getByRole("button", { name: "Grid", exact: true });
+    const tooltip = page.getByRole("tooltip");
+    const illustrations = new Set();
+    for (const [command, name, description] of [
+      ["import", "Import Mesh", /STL, OBJ or 3MF.*Center, move or rotate/],
+      ["move", "Move", /mesh bodies around a pivot.*Create copy/],
+      ["simplify", "Simplify Mesh", /one mesh body.*Adaptive.*Uniform/],
+    ]) {
+      await page.locator(`#mesh-ribbon [data-tooltip-command="mesh.${command}"]`).hover();
+      const image = tooltip.getByRole("img", { name: name + " illustration", exact: true });
+      await image.waitFor({ state: "visible" });
+      const src = await image.evaluate(async img => {
+        await img.decode();
+        return img.currentSrc;
+      });
+      illustrations.add(src);
+      assert.equal(await tooltip.locator(".ui-tooltip-name").textContent(), name);
+      assert.match(await tooltip.locator(".ui-tooltip-description").innerText(), description);
+    }
+    assert.equal(illustrations.size, 3, "Each Mesh command has its own illustration");
+    await page.mouse.move(720, 450);
+    await tooltip.waitFor({ state: "hidden" });
     await grid.click();
     await simplify.click();
     await ready();

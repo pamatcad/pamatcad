@@ -28,6 +28,7 @@ import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
 import { testSettings } from "./settings.mjs";
 import { testMeasure } from "./measure.mjs";
+import { testBoolean } from "./boolean.mjs";
 import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
 import { testMesh } from "./mesh.mjs";
@@ -85,6 +86,8 @@ try {
     await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "measure") {
     await testMeasure(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "boolean") {
+    await testBoolean(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "split-body") {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "import-solid") {
@@ -299,6 +302,7 @@ try {
   await testFilletEditor(browser);
   await testChamferEditor(browser);
   await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
+  await testBoolean(browser);
   await testShellEditor(browser);
   await testOffsetFaceEditor(browser);
   await testSweepEditor(browser);

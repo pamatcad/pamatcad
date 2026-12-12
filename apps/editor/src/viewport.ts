@@ -182,15 +182,15 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     const surface = this.meshInk ? theme.colors.meshSurface : theme.colors.surface;
     this.meshInk?.set(this.preview ? theme.colors.previewEdge : theme.colors.meshEdge);
     this.material[0].color.set(this.preview ? theme.colors.preview : surface);
-    const selectedEdge = this.measureSelection ? theme.colors.geometrySelected : theme.colors.highlight;
-    this.material[1].color.set(theme.colors.selection);
+    const selectedEdge = this.userData.booleanTool ? theme.colors.onAccent : this.measureSelection ? theme.colors.geometrySelected : theme.colors.highlight;
+    this.material[1].color.set(this.userData.booleanTool ? theme.colors.accent : theme.colors.selection);
     this.material[2].color.copy(this.material[0].color).lerp(this.material[1].color, 0.5);
     if (this.userData.activePart) this.material[0].color.lerp(this.material[1].color, 0.22);
     if (this.measureSelection) {
       this.material[1].color.copy(this.material[0].color)
         .lerp(new T.Color(theme.colors.geometrySelected), theme.opacity.selectedFill);
     }
-    const opacity = this.userData.dimmed ? 0.22 : this.preview ? theme.opacity.preview : 1;
+    const opacity = this.userData.dimmed ? 0.22 : this.userData.booleanTool ? 0.45 : this.preview ? theme.opacity.preview : 1;
     for (const material of this.material) {
       material.visible = !this.replacedByPreview;
       material.opacity = opacity;
@@ -218,10 +218,12 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     }
   }
 
-  filletOverlay(active: boolean, replaced: boolean) {
-    this.throughEdges = active;
-    this.replacedByPreview = active && replaced;
+  showOriginal(pickEdges: boolean, replaced: boolean) {
+    // Keep consumed Boolean tools visible as selectable outlines during preview.
+    this.throughEdges = pickEdges || (replaced && !!this.userData.booleanTool);
+    this.replacedByPreview = this.throughEdges && replaced;
     this.setTheme(this.theme);
+    return !replaced || this.throughEdges;
   }
 
   highlight(selection: SelectionItem[], hover?: SelectionItem, measureSelection = false) {
@@ -234,7 +236,9 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       }
       return (item.kind === "face" || item.kind === "edge") && item.ref.bodyId === this.proxy.body.id;
     });
-    const whole = selection.some((item) => item.kind === "body" && item.id === this.proxy.body.id);
+    const selectedBody = selection.find(item => item.kind === "body" && item.id === this.proxy.body.id);
+    const whole = !!selectedBody;
+    this.userData.booleanTool = selectedBody?.kind === "body" && selectedBody.booleanTool;
     this.userData.selected = whole;
     const selected = new Set(this.picks.map(selectionKey));
     this.geometry.clearGroups();
@@ -664,7 +668,8 @@ export class Viewport {
         return;
       }
     }
-    const hits = this.ray.intersectObjects(bodies.filter(body=>!body.userData.contextOnly), ["all","axis","curves","circle","points","measure"].includes(this.filter));
+    const hits = this.ray.intersectObjects(bodies.filter(body=>!body.userData.contextOnly &&
+      (this.filter !== "solidBodies" || body instanceof SolidDisplay && body.proxy.meshName === undefined)), ["all","axis","curves","circle","points","measure"].includes(this.filter));
     if (this.picksOriginalEdges) {
       // Pick the original topology even while its replacement preview is displayed.
       // Screen-space distance keeps the target width stable in perspective and orthographic views.
@@ -748,7 +753,7 @@ export class Viewport {
       if (this.filter === "measure") this.measureHit = hit.point.toArray();
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
-      if (this.filter === "bodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
+      if (this.filter === "bodies" || this.filter === "solidBodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
       if (this.filter === "shellFaces" && this.selection.find(item => item.kind === "body")?.id !== hit.object.proxy.body.id) return;
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
@@ -1150,8 +1155,8 @@ export class Viewport {
     for (const node of this.axes.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.axis.id);
     for (const node of this.bodies.children) {
       if (node instanceof SolidDisplay) {
-        node.filletOverlay(this.picksOriginalEdges, this.previewHidden.has(node.proxy.body.id));
-        node.visible = !this.camHidden.has(node.proxy.body.id) && this.occurrenceVisible(node) && !hidden.has(node.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(node.proxy.body.id));
+        const original = node.showOriginal(this.picksOriginalEdges, this.previewHidden.has(node.proxy.body.id));
+        node.visible = original && !this.camHidden.has(node.proxy.body.id) && this.occurrenceVisible(node) && !this.hidden.has(node.proxy.body.id);
       }
     }
     for (const node of this.preview.children) {
@@ -1377,9 +1382,9 @@ export class Viewport {
     this.updatePointStyles();
     this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) {
-      solid.filletOverlay(this.picksOriginalEdges, this.previewHidden.has(solid.proxy.body.id));
-      solid.visible = !this.camHidden.has(solid.proxy.body.id) && this.occurrenceVisible(solid) && !this.hidden.has(solid.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(solid.proxy.body.id));
       this.highlightBody(solid,displayed,this.hover);
+      const original = solid.showOriginal(this.picksOriginalEdges, this.previewHidden.has(solid.proxy.body.id));
+      solid.visible = original && !this.camHidden.has(solid.proxy.body.id) && this.occurrenceVisible(solid) && !this.hidden.has(solid.proxy.body.id);
     }
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) this.highlightPreview(solid);
     const keys = new Set(displayed.map(selectionKey));

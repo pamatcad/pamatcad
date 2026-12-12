@@ -4,6 +4,7 @@ pub mod chamfer;
 mod offset_face;
 mod shell;
 mod split_body;
+mod boolean;
 pub mod extrude;
 mod extrude_extent;
 mod extrude_faces;

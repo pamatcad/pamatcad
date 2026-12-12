@@ -43,6 +43,48 @@ export async function testExtrudeEditor(browser, url) {
     const base = `const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await s.primitives.add("rectangle", {from:[0,0],to:[10,10]}); await s.complete();`;
 
+    // Both rectangles include the shared region, so targeting the hidden body would cut it.
+    const [left, middle, right] = await fresh(`const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("rectangle", {from:[0,0],to:[10,10]});
+      await s.primitives.add("rectangle", {from:[5,5],to:[15,15]}); await s.complete();
+      const regions = (await s.getProxy()).regions;
+      return [[0,10], [5,10], [5,15]].map(([min,max]) => "Region " + (1 + regions.findIndex(({boundary}) =>
+        Math.min(...boundary.map(p=>p[0])) === min && Math.max(...boundary.map(p=>p[0])) === max)));`);
+    await page.locator("#sketches-tab").click();
+    await row(left).click(); await row(middle).click({ modifiers: ["Shift"] }); await start();
+    await page.locator("#length").fill("10"); await apply(); await volumes([1000]);
+    await row("Hide Body 1").click();
+    await page.locator("#sketches-tab").click(); await row("Show Sketch 1").click();
+    await row(right).click(); await row(middle).click({ modifiers: ["Shift"] }); await start();
+    await page.locator("#length").fill("10"); await ready();
+    const autoLabel = page.locator("#extrude-mode option:checked");
+    assert.equal(await autoLabel.textContent(), "Auto — New body");
+    assert.equal(await page.locator("#target-scope").inputValue(), "visible");
+    await choose("target-scope", "all"); await ready();
+    assert.equal(await autoLabel.textContent(), "Auto — Cut");
+    await choose("target-scope", "visible"); await ready();
+    await page.locator("#bodies-tab").click(); await row("Show Body 1").click(); await ready();
+    assert.equal(await autoLabel.textContent(), "Auto — Cut");
+    await row("Hide Body 1").click(); await ready();
+    assert.equal(await autoLabel.textContent(), "Auto — New body");
+    await apply(); await volumes([1000, 1000]);
+    assert.equal(await row("Show Body 1").getAttribute("aria-pressed"), "false");
+    assert.equal(await row("Hide Body 2").getAttribute("aria-pressed"), "true");
+    await page.locator("#home").click();
+    const canvas = page.locator("#model-canvas");
+    const secondBody = await canvas.screenshot();
+    await row("Hide Body 2").click();
+    assert.ok(!secondBody.equals(await canvas.screenshot()), "The second body must be rendered independently");
+    await row("Show Body 2").click();
+    await row("Show Body 1").click();
+    await page.locator(".timeline-feature").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click(); await ready();
+    assert.equal(await autoLabel.textContent(), "Auto — New body");
+    await apply(); await volumes([1000, 1000]);
+    await run(`await scene.timeline.recompute({scope:"active"}); return true;`);
+    await volumes([1000, 1000]);
+    console.log("Extrude hidden-body preview, visibility changes, Apply and timeline Edit passed");
+
     await fresh(base + `await core.solid.extrude(await s.regions.only(), {start:{type:"offset",offset:-10},length1:2});`); await sketch(); await start(); await choose("extrude-mode", "newBody"); await choose("extent1", "toObject");
     await choose("limit-kind1", "face");
     await page.locator("#home").click(); const faceView = await page.locator("#model-canvas").boundingBox();
@@ -338,6 +380,9 @@ export async function testExtrudeEditor(browser, url) {
       const lower = await core.solid.extrude(p, {start:{type:"offset",offset:3},length1:1});
       const upper = await core.solid.extrude(p, {start:{type:"offset",offset:8},length1:2});
       return {lower:lower.newSolids[0].id, upper:upper.newSolids[0].id};`;
+    await fresh(blocks); await page.locator("#bodies-tab").click(); await row("Hide Body 1").click();
+    await sketch(); await start(); await choose("extrude-mode", "cut");
+    await choose("extent1", "throughAll"); await apply(); await volumes([100]);
     const cutBlocks = await fresh(blocks); await sketch(); await start();
     await choose("extrude-mode", "cut"); await choose("target-scope", "selected");
     await page.locator("#pick-targets").click(); await page.locator("#bodies-tab").click(); await bodyRow(cutBlocks.upper).click();

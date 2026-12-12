@@ -4,7 +4,7 @@ Simplify Mesh
 
 # Short Description
 
-Reduce the triangle count of one mesh body.
+Reduce the polygon count of one mesh body. Choose Adaptive to preserve surface detail or Uniform for more evenly sized triangles.
 
 # Description
 
@@ -32,6 +32,8 @@ Retain placement and body identity. Vertex indices can change. Simplification do
 Reject missing bodies, solids, invalid settings and outputs below the minimum.
 
 # Test cases
+Hover over Simplify Mesh in the Mesh ribbon and verify the expanded tooltip shows the command description and illustration.
+
 Simplify one moved mesh, cancel, apply, undo, redo, edit, replay and reopen. Check count bounds, protected boundaries, diagnostics on non-manifold input, retention of disconnected fragments without pruning, and that other bodies and original import remain unchanged.
 
 # History

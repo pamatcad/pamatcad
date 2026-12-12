@@ -508,6 +508,7 @@ impl Engine {
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
             Request::SolidShell(input) => self.execute_modeling(session,input).map(Response::SolidShell),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
+            Request::SolidBoolean(input) => self.execute_modeling(session,input).map(Response::SolidBoolean),
             Request::SolidSplitBody(input) => self.execute_modeling(session,input).map(Response::SolidSplitBody),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),

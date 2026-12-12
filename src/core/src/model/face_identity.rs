@@ -36,6 +36,7 @@ pub(crate) enum FaceDefinition {
     Fillet { feature: String, corner: bool, supports: Vec<String> },
     Chamfer { feature: String, corner: bool, supports: Vec<String> },
     Shell { feature: String, transition: bool, supports: Vec<String> },
+    Boolean { feature: String, source: String },
     SplitBody { feature: String, piece: String, cutter: usize },
     Generated {
         feature: String,
@@ -57,7 +58,7 @@ impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
             Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
-            | Self::Shell { feature, .. } | Self::SplitBody { feature, .. } | Self::Generated { feature, .. }
+            | Self::Shell { feature, .. } | Self::SplitBody { feature, .. } | Self::Boolean { feature, .. } | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
         }
@@ -126,7 +127,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. })
+                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. } | FaceDefinition::Boolean { .. })
                 )
             })
             .collect()
@@ -267,6 +268,23 @@ impl FaceTopology {
             }
             let parts = body.shape.face_parts();
             for (index, slots) in &body.shape.profile_slots {
+                if let Operation::Boolean { inputs } = &feature.operation {
+                    // A kept tool and its imprint on the result must be separately selectable.
+                    let tool = inputs.tools.get(*index).ok_or_else(|| invalid("Missing Boolean tool"))?;
+                    for (source, bindings) in &self.bindings {
+                        let mut locations = Vec::new();
+                        for (owner, source_slot) in bindings {
+                            if owner != &tool.id || *source_slot >= slots.len() { continue; }
+                            let slot = slots.start + source_slot;
+                            locations.extend(body.shape.face_ids(Some(slot..slot+1))?.into_iter()
+                                .map(|face| (body.reference.id.clone(), face)));
+                        }
+                        if !locations.is_empty() {
+                            next.insert(FaceDefinition::Boolean { feature: feature.id.clone(), source: source.clone() }, locations)?;
+                        }
+                    }
+                    continue;
+                }
                 if matches!(feature.operation, Operation::SplitBody { .. }) {
                     let piece = body.reference.id.clone();
                     let locations = body.shape.face_ids(Some(slots.clone()))?.into_iter()
@@ -541,7 +559,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
+            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

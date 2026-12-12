@@ -8,6 +8,7 @@ import type { ToolHandle } from "../tool-handles";
 type Slot = "profiles" | "start" | "limit1" | "limit2" | "targets";
 type Callbacks = {
   changed(): void;
+  visibleTargets(): Request["targets"];
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   handles(items?: ToolHandle[]): void;
   status(text: string): void;
@@ -123,7 +124,10 @@ export class ExtrudeTool {
     this.inputs.profiles = await Promise.all(profiles.map(ref => "sketchId" in ref
       ? {kind: "region" as const, ref} : face(ref)));
     this.inputs.targets = (inputs.targets ?? []).map(ref => ({kind: "body", id: ref.id}));
-    this.field("target-scope").value = inputs.targets ? "selected" : "all";
+    const scope = this.panel.querySelector<HTMLSelectElement>("#target-scope")!;
+    // An empty saved list must stay empty even if the user has shown bodies since Apply.
+    if (inputs.targets?.length === 0) scope.add(new Option("No bodies", "none"));
+    scope.value = !inputs.targets ? "all" : inputs.targets.length ? "selected" : "none";
     this.field("extrude-type").value = p.type ?? "oneSide";
     this.field("extrude-mode").value = p.mode ?? "newBody";
     this.field("symmetric-length").value = p.symmetricLength ?? "total";
@@ -248,6 +252,10 @@ export class ExtrudeTool {
     }[this.slot];
   }
 
+  visibilityChanged() {
+    if (this.value("target-scope") === "visible" && this.value("extrude-mode") !== "newBody") this.change();
+  }
+
   private change() {
     this.version++;
     // Completed handle steps may be displayed while the next step is pending.
@@ -336,9 +344,14 @@ export class ExtrudeTool {
     const invalid = results.find((r) => r.status === "rejected");
     if (invalid?.status === "rejected") throw invalid.reason;
     let targets: Request["targets"];
-    if (parameters.mode !== "newBody" && this.value("target-scope") === "selected") {
-      targets = this.inputs.targets.filter((item) => item.kind === "body").map((item) => ({ sceneId: this.scene.id, id: item.id }));
-      if (!targets.length) throw new Error("Select at least one target body, or choose All bodies.");
+    if (parameters.mode !== "newBody") {
+      const scope = this.value("target-scope");
+      if (scope === "visible") targets = this.callbacks.visibleTargets();
+      if (scope === "none") targets = [];
+      if (scope === "selected") {
+        targets = this.inputs.targets.filter((item) => item.kind === "body").map((item) => ({ sceneId: this.scene.id, id: item.id }));
+        if (!targets.length) throw new Error("Select at least one target body, or choose All bodies.");
+      }
     }
     return { profile, parameters, ...(targets ? { targets } : {}), ...(this.editFeature ? {editFeature: this.editFeature} : {}) };
   }
