@@ -14,20 +14,21 @@ The name comes from a Latvian word "Pamats", meaning "base", or "foundation".
 - web-based CAD application for online and offline editing
 - embedded engine for custom applications and configurators, both web and desktop
 
-# Development principles
+# Components and status
 
-Use the [feature workflow](doc/dev/command.md) to write an operation spec, approve a delivery, verify it, and hand it off to another contributor or session.
+| Component | Status | Notes |
+| --------- | ------ | ----- |
+| Basic CAD | Usable | Basic solid operations |
+| Sketching | Usable | Basic 2D sketching works |
+| Parts | Initial implementaion | Basic part handling |
+| Joints and simulation | Not started | |
+| Meshes | Initial implementation | Import and remeshing, no complex operations |
+| 3D reconstruction | Not started | | 
+| CAM | Technical demo | Not usable, but gets some of the basic operations right | 
+| MCP | Usable | Basic connection works, not tested |
+| Scripting and API | Done | The editor and the core always work through API, so this component is as done as the PamatCAD itself |
+| Plugins and extensions | Not started | | 
+| Cloud storage | Planning | Store your files in the cloud - purchase space in PamatCAD cloud or host it yourself | 
+| Export designs as configurable web pages | Planning | | 
 
-# Components 
-
-TK
-
-# Testing
-
-TK
-
-# FAQ
-
-## Why another CAD app? We have XXX!
-
-FreeCad is slow to implement features, ugly and lacks CAM features. Lots of vibe coded apps, including SolidCraft, focus on recreating existing apps (e.g. Fusion), rather than create a polished and clean implementation. OpenSCAD is more of a coding platform, but PamatCAD SDK and scripting API are heavily influenced by OpenSCAD. PamatCAD is not a purist CAD implementation; it is an app created for people to collaborate and create. 
+Interested in full feature list? Look at [features](https://pamatcad.com/en/features) page.
