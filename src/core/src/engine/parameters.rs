@@ -172,6 +172,7 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    if matches!(operation, Operation::Remove { .. }) { return; }
     if let Operation::Part {inputs}=operation {
         if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
             if let SpatialTransform::Move {translation,rotation,..}=transform {
@@ -179,6 +180,18 @@ fn rewrite_operation(
                 for f in rotation {rewrite_formula(f,None,old,next);}
             }
         }
+    }
+    if let Operation::MeshImport{inputs,..}=operation {
+        for f in inputs.translation.iter_mut().flatten(){rewrite_formula(f,None,old,next);}
+        for f in inputs.rotation.iter_mut().flatten(){rewrite_formula(f,None,old,next);}
+    }
+    if let Some((translation,rotation))=match operation {
+        Operation::Move{inputs,..}=>Some((&mut inputs.translation,&mut inputs.rotation)),
+        Operation::MeshMove{inputs,..}=>Some((&mut inputs.translation,&mut inputs.rotation)),
+        _=>None,
+    } {
+        for f in translation { rewrite_formula(f, None, old, next); }
+        for f in rotation { rewrite_formula(f, None, old, next); }
     }
     if let Operation::Pattern { parameters, .. } = operation {
         match &mut parameters.layout {

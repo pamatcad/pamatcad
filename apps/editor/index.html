@@ -67,6 +67,10 @@
             <button data-part-command="ground" data-tooltip-name="Ground / Unground" data-tooltip-description="Lock or release the selected instance’s placement relative to its parent." data-tooltip-command="scene.parts" aria-label="Ground / Unground" data-tooltip="Ground / Unground" disabled><img src="./src/icons/part-ground.svg" alt="" /><span class="ribbon-command-label">Ground / Unground</span></button>
           </div><span>Part</span></div>
         </div>
+        <div id="mesh-ribbon" class="workbench-tools" hidden>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create"><button id="pattern-meshImport" data-tooltip-command="mesh.import" data-tooltip="Import Mesh" data-tooltip-description="Import STL, OBJ or 3MF and place it in the scene." aria-label="Import Mesh" disabled><img src="./src/icons/mesh-import.svg" alt="" /><span class="ribbon-command-label">Import Mesh</span></button></div><span>Create</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" data-tooltip-description="Translate, rotate or copy selected mesh bodies." aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button></div><span>Edit</span></div>
+        </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Construction">
@@ -76,6 +80,14 @@
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Configuration">
             <button id="parameters" aria-label="Parameters" data-tooltip="Parameters" data-tooltip-command="scene.parameters" disabled><img src="./src/icons/parameters.svg" alt="" /><span class="ribbon-command-label">Parameters</span></button>
           </div><span>Configuration</span></div>
+        </div>
+        <div id="tools-ribbon" class="workbench-tools">
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Tools">
+            <button id="measure" aria-label="Measure" data-tooltip="Measure" data-tooltip-command="scene.measure"
+              data-tooltip-description="Measure distances, angles, edge lengths and face areas." disabled>
+              <img src="./src/icons/measure.svg" alt="" /><span class="ribbon-command-label">Measure</span>
+            </button>
+          </div><span class="group-label">Tools</span></div>
         </div>
         <button id="ribbon-more" type="button" aria-label="More ribbon sections" data-tooltip="More ribbon sections"
           aria-haspopup="dialog" aria-expanded="false" aria-controls="ribbon-overflow-menu" hidden><span aria-hidden="true">More</span></button>
@@ -291,6 +303,19 @@
         <label class="extrude-row formula-field"><span>Distance</span><textarea rows="1" id="offset-distance" aria-label="Offset distance" data-tooltip="Positive adds material. Negative removes material.">1</textarea></label>
       </div>
       <div class="actions"><p id="offset-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="measure-fields">
+      <h2 class="extrude-heading" tabindex="0"><img class="measure-icon" src="./src/icons/measure.svg" alt="" />Measure</h2>
+      <div class="tool-fields measure-fields">
+        <p>Pick two or three points, edges or faces. The second pick is the angle corner.</p>
+        <div id="measure-selection"></div>
+        <div id="measure-results"></div>
+        <p id="measure-status" role="status"></p>
+      </div>
+      <div class="actions">
+        <button type="button" id="measure-clear" disabled>Clear</button>
+        <button type="button" id="cancel">Close</button>
+      </div>
     </template>
     <template id="export-fields">
       <h2 class="extrude-heading" tabindex="0" id="export-heading"></h2>

@@ -23,13 +23,13 @@ struct ExportBody<'a> {
     shape: Cow<'a, Shape>,
 }
 
-struct Occurrence<'a> {
-    part: &'a str,
+pub(crate) struct Occurrence<'a> {
+    pub(crate) part: &'a str,
     name: &'a str,
-    world: PlacementMatrix,
+    pub(crate) world: PlacementMatrix,
 }
 
-fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
+pub(crate) fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
     fn visit<'a>(
         parent: Option<&'a str>,
         path: &str,
@@ -58,10 +58,13 @@ fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
     }
     let mut out = BTreeMap::new();
     visit(None, "", IDENTITY, &children, &parts.definitions, &mut out);
+    if !parts.removed_occurrences.is_empty() {
+        out.retain(|path, _| !parts.removed_occurrences.iter().any(|removed| within(path, removed)));
+    }
     out
 }
 
-fn within(path: &str, parent: &str) -> bool {
+pub(crate) fn within(path: &str, parent: &str) -> bool {
     path == parent
         || path
             .strip_prefix(parent)
@@ -129,17 +132,25 @@ impl Scene {
         let parts = self.parts();
         let occurrences = occurrences(&parts);
         let mut bodies = Vec::new();
+        let imported=if is_mesh {self.mesh_bodies()} else {BTreeMap::new()};
+        let mut mesh_entries=Vec::new();
         if let Some(refs) = &request.bodies {
-            bodies = self
-                .selected_shapes(Some(refs))?
+            let mut selected=Vec::new();
+            let mut seen=BTreeSet::new();
+            for body in refs{
+                if body.scene_id!=self.data.id || !seen.insert(&body.id){return Err(invalid("Select distinct bodies in this scene"));}
+                if let Some(mesh)=imported.get(&body.id){mesh_entries.push(mesh.clone());}else{selected.push(body.clone());}
+            }
+            if !selected.is_empty(){bodies = self
+                .selected_shapes(Some(&selected))?
                 .into_iter()
-                .zip(refs)
+                .zip(&selected)
                 .map(|(shape, body)| ExportBody {
                     name: body.id.clone(),
                     occurrence: None,
                     shape: Cow::Borrowed(shape),
                 })
-                .collect();
+                .collect();}
         } else {
             let scope = request.scope.as_ref().unwrap_or(&ExportScope::All);
             let hidden = match scope {
@@ -152,7 +163,7 @@ impl Scene {
                 for target in targets {
                     match target {
                         ExportTarget::Body { id, occurrence } => {
-                            if !self.bodies.contains_key(id) {
+                            if !self.bodies.contains_key(id) && !imported.contains_key(id) {
                                 return Err(absent());
                             }
                             if let Some(path) = occurrence {
@@ -179,7 +190,7 @@ impl Scene {
                     .or_default()
                     .push((path, occurrence));
             }
-            for (index, (id, body)) in self.bodies.iter().enumerate() {
+            for (index,id) in self.bodies.keys().chain(imported.keys()).enumerate() {
                 let matching = |path: Option<&str>| match scope {
                     ExportScope::All => true,
                     ExportScope::Visible { .. } => {
@@ -206,6 +217,15 @@ impl Scene {
                         })
                     }
                 };
+                if let Some(mesh)=imported.get(id){
+                    if let Some(owner)=parts.owners.get(id){
+                        for &(path,occurrence) in placed.get(owner.as_str()).into_iter().flatten(){
+                            if matching(Some(path)){let mut m=mesh.clone();m.matrix=compose(occurrence.world,m.matrix);mesh_entries.push(m);}
+                        }
+                    }else if matching(None){mesh_entries.push(mesh.clone());}
+                    continue;
+                }
+                let body=&self.bodies[id];
                 let name = format!("Body {}", index + 1);
                 if let Some(owner) = parts.owners.get(id) {
                     for &(path, occurrence) in placed.get(owner.as_str()).into_iter().flatten() {
@@ -226,7 +246,7 @@ impl Scene {
                 }
             }
         }
-        if bodies.is_empty() {
+        if bodies.is_empty() && mesh_entries.is_empty() {
             return Err(CoreError::new(
                 ErrorCode::InvalidState,
                 "No committed bodies match the export scope",
@@ -274,7 +294,7 @@ impl Scene {
                     "application/octet-stream",
                 )
             }
-            _ => mesh::export(request, &bodies)?,
+            _ => mesh::export(request, &bodies, &mesh_entries)?,
         };
         Ok(EncodedFile {
             media_type: media_type.into(),

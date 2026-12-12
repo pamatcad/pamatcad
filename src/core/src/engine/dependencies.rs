@@ -164,6 +164,7 @@ impl Engine {
             formula_inputs(&mut graph,&parameter.formula,&parameter.id,"formula");
         }
         let mut writers = BTreeMap::<String, String>::new();
+        let mut mesh_writers=BTreeMap::<String,String>::new();
         let mut placements=BTreeMap::<String,String>::new();
         for entry in &scene.timeline {
             let first_edge=graph.edges.len();
@@ -291,6 +292,34 @@ impl Engine {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
                 },
+                TimelineEntry::Remove { id, target } => {
+                    let Some(stored) = scene.features.get(id) else { continue };
+                    graph.nodes.push(DependencyNode {
+                        id: id.clone(), kind: "remove".into(), label: id.clone(), feature: Some(id.clone()),
+                        definition_version: fingerprint(&serde_json::to_value(target).unwrap()),
+                        outputs: vec![], diagnostics: vec![],
+                    });
+                    match target {
+                        RemoveTarget::Body { id: body } => {
+                            let sources = if mesh_writers.contains_key(body) { &mesh_writers } else { &writers };
+                            body_input(&mut graph, body, id, "body", "target", sources);
+                        }
+                        RemoveTarget::Part { occurrence } => {
+                            for instance in occurrence.split('|').filter(|key| !key.is_empty()) {
+                                edge(&mut graph, instance, id, "part", "target.occurrence", instance);
+                            }
+                        }
+                        RemoveTarget::Sketch { id: object } | RemoveTarget::Construction { id: object } => {
+                            edge(&mut graph, object, id, "remove", "target", object);
+                        }
+                    }
+                    if let Operation::Remove { objects, .. } = &stored.data.operation {
+                        for object in objects {
+                            writers.remove(object);
+                            mesh_writers.remove(object);
+                        }
+                    }
+                }
                 TimelineEntry::Part { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let Operation::Part { inputs } = &stored.data.operation else { unreachable!() };
@@ -305,15 +334,30 @@ impl Engine {
                     }
                     for b in &stored.data.affected_solids {writers.insert(b.id.clone(),id.clone());}
                 }
-                TimelineEntry::ImportSolid { id } => {
+                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
+                    let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
+                    let kind=match &feature.operation {
+                        Operation::MeshMove{inputs:input,..}=>{
+                            for b in &input.bodies{body_input(&mut graph,&b.id,id,"body","inputs.bodies",&mesh_writers);}
+                            let pivot_writers=if matches!(&input.pivot,Some(ConstructionPointInput::Vertex{vertex,..}) if mesh_writers.contains_key(&vertex.body_id)){&mesh_writers}else{&writers};
+                            construction_inputs(&mut graph,&serde_json::json!({"pivot":input.pivot,"translation":input.translation,"rotation":input.rotation}),id,"inputs",pivot_writers,&scene.face_topology,input_faces);
+                            "meshMove"
+                        },
+                        Operation::MeshImport{inputs,..}=>{
+                            construction_inputs(&mut graph,&serde_json::json!({"translation":inputs.translation,"rotation":inputs.rotation}),id,"inputs",&writers,&scene.face_topology,input_faces);
+                            "meshImport"
+                        },
+                        _=>"importSolid",
+                    };
                     graph.nodes.push(DependencyNode {
-                        id: id.clone(), kind: "importSolid".into(), label: id.clone(), feature: Some(id.clone()),
+                        id: id.clone(), kind: kind.into(), label: id.clone(), feature: Some(id.clone()),
                         definition_version: fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
-                        outputs: feature.new_solids.clone(), diagnostics: vec![],
+                        outputs: outputs.clone(), diagnostics: vec![],
                     });
-                    for body in &feature.new_solids { writers.insert(body.id.clone(), id.clone()); }
+                    let outputs_by_body=if matches!(entry,TimelineEntry::ImportSolid{..}){&mut writers}else{&mut mesh_writers};
+                    for body in &outputs { outputs_by_body.insert(body.id.clone(), id.clone()); }
                 }
                 TimelineEntry::SplitBody { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
@@ -417,17 +461,34 @@ impl Engine {
                         writers.insert(body.id.clone(),id.clone());
                     }
                 }
-                TimelineEntry::Pattern { id } => {
+                TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
-                    let Operation::Pattern{parameters,..}=&feature.operation else { unreachable!() };
-                    graph.nodes.push(DependencyNode {id:id.clone(),kind:"pattern".into(),label:id.clone(),feature:Some(id.clone()),
-                        definition_version:fingerprint(&serde_json::to_value(parameters).unwrap()),
+                    let (kind, definition, source) = match &feature.operation {
+                        Operation::Pattern { parameters, .. } => {
+                            construction_inputs(&mut graph,&serde_json::to_value(&parameters.layout).unwrap(),id,"layout",&writers,&scene.face_topology,input_faces);
+                            ("pattern", serde_json::to_value(parameters), Some(&parameters.source))
+                        }
+                        Operation::Move { inputs, .. } => {
+                            for body in &inputs.bodies {
+                                body_input(&mut graph, &body.id, id, "body", "inputs.bodies", &writers);
+                            }
+                            construction_inputs(&mut graph, &serde_json::json!({"pivot": inputs.pivot, "translation": inputs.translation, "rotation": inputs.rotation}), id, "inputs", &writers, &scene.face_topology, input_faces);
+                            ("move", serde_json::to_value(inputs), None)
+                        }
+                        Operation::Mirror { inputs, .. } => {
+                            construction_inputs(&mut graph, &serde_json::to_value(&inputs.plane).unwrap(), id, "inputs.plane", &writers, &scene.face_topology, input_faces);
+                            ("mirror", serde_json::to_value(inputs), Some(&inputs.source))
+                        }
+                        _ => unreachable!(),
+                    };
+                    graph.nodes.push(DependencyNode {id:id.clone(),kind:kind.into(),label:id.clone(),feature:Some(id.clone()),
+                        definition_version:fingerprint(&definition.unwrap()),
                         outputs:feature.new_solids.iter().chain(&feature.affected_solids).cloned().collect(),diagnostics:vec![]});
-                    construction_inputs(&mut graph,&serde_json::to_value(&parameters.layout).unwrap(),id,"layout",&writers,&scene.face_topology,input_faces);
-                    match &parameters.source {
-                        SolidPatternSources::Bodies{bodies}=>for b in bodies{body_input(&mut graph,&b.id,id,"body","source.bodies",&writers);},
-                        SolidPatternSources::Features{features}=>{
+                    match source {
+                        None => {},
+                        Some(SolidPatternSources::Bodies{bodies})=>for b in bodies{body_input(&mut graph,&b.id,id,"body","source.bodies",&writers);},
+                        Some(SolidPatternSources::Features{features})=>{
                             for source in features {
                                 edge(&mut graph,source,id,"feature","source.features",source);
                                 match scene.features.get(source).and_then(|f| f.data.operation.pattern_body_mode()) {
@@ -449,7 +510,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -777,12 +838,19 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
     };
     let mut inputs = BTreeMap::new();
+    // Membership changes can invalidate a previously successful cached operation,
+    // including references to mesh bodies and paths with no solid revision.
+    for (key, feature) in features {
+        if let Operation::Remove { target, objects } = &feature.data.operation {
+            inputs.insert(format!("removal {key}"), fingerprint(&serde_json::json!([target, objects])));
+        }
+    }
     for edge in graph.edges.iter().filter(|edge| edge.target == id) {
         let value = if topology.definitions.contains_key(&edge.reference) {
             serde_json::json!([crate::model::face_identity::NAMING_VERSION,

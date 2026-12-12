@@ -129,6 +129,7 @@ fn sketch_action<'a>(
 
 fn action(request: &Request) -> Option<Action<'_>> {
     let (scene, label, document_changed) = match request {
+        Request::SceneRemove(input) => (&*input.scene_id, "Remove", true),
         Request::PartApply(input) => return model_action(input,"Part","Edit Part"),
         Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
         Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),
@@ -139,6 +140,8 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::SolidSplitBody(input) => return model_action(input, "Split Body", "Edit Split Body"),
         Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),
         Request::SolidImport(input) => (&*input.scene_id, "Import Solid", true),
+        Request::SolidMove(input) => return model_action(input, "Move", "Edit Move"),
+        Request::SolidMirror(input) => return model_action(input, "Mirror", "Edit Mirror"),
         Request::SolidPattern(input) => return model_action(input, "Pattern", "Edit Pattern"),
         Request::ConstructionCreate(input) => {
             return model_action(

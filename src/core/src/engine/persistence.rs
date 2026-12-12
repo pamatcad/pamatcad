@@ -293,7 +293,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -373,9 +373,9 @@ impl Engine {
         }
         let live_imports: BTreeSet<_> = doc.branches.values().flat_map(|branch|
             branch.info.entries.iter().filter_map(|entry| match entry {
-                TimelineEntry::ImportSolid {id} => Some(id.as_str()), _ => None,
+                TimelineEntry::MeshImport{id} | TimelineEntry::ImportSolid {id} => Some(id.as_str()), _ => None,
             })).collect();
-        features.retain(|id, feature| !matches!(feature.operation, Operation::ImportSolid {..})
+        features.retain(|id, feature| !matches!(feature.operation, Operation::MeshImport{..} | Operation::ImportSolid {..})
             || live_imports.contains(id.as_str()));
         let document = Document {
             format: "pamatcad".into(),
@@ -453,6 +453,11 @@ impl Engine {
         }
         let mut written_imports = BTreeSet::new();
         for feature in document.features.values() {
+            if let Some((hash,asset))=feature.operation.mesh_asset(){
+                let path=format!("imports/{hash}.mesh");
+                if written_imports.insert(path.clone()){write_member(path,&asset.encode())?;}
+                continue;
+            }
             let Operation::ImportSolid {inputs} = &feature.operation else { continue };
             let Some(bytes) = &inputs.source else { continue };
             let path = inputs.archive_path();
@@ -543,7 +548,16 @@ impl Engine {
         document.scene.id = id.clone();
         let mut import_sources = BTreeMap::<String, Option<std::sync::Arc<[u8]>>>::new();
         let mut imports_valid = true;
+        let mut mesh_sources=BTreeMap::new();
         for feature in document.features.values_mut() {
+            if let Operation::MeshImport{inputs,..}=&mut feature.operation{
+                if let Some(key)=&inputs.asset{
+                    inputs.source=mesh_sources.entry(key.clone()).or_insert_with(||files.get(&format!("imports/{key}.mesh")).filter(|b|hash(b)==*key)
+                        .and_then(|b|crate::model::mesh::MeshAsset::decode(b).ok()).map(std::sync::Arc::new)).clone();
+                }
+                imports_valid &= inputs.source.is_some();
+                continue;
+            }
             let Operation::ImportSolid {inputs} = &mut feature.operation else { continue };
             if inputs.asset.len() == 64 && inputs.asset.bytes().all(|byte|
                 byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -602,7 +616,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 tool_revision: 0,
@@ -681,7 +695,12 @@ impl Engine {
                         let mut scenes = Vec::new();
                         for saved in states.into_iter().take(limit + 1) {
                             let restored = saved.restore(&document.scene, &staged, &files, &references,
-                                &document.face_definitions, &mut shapes, &mut sketches).and_then(|scene| {
+                                &document.face_definitions, &mut shapes, &mut sketches).and_then(|mut scene| {
+                                for feature in scene.features.values_mut(){
+                                    if let Operation::MeshImport{inputs,..}=&mut Rc::make_mut(feature).data.operation {
+                                        inputs.source=inputs.asset.as_ref().and_then(|key|mesh_sources.get(key)).cloned().flatten();
+                                    }
+                                }
                                 let index = scenes.len();
                                 if scene.timeline.len() != index || scene.timeline.iter().zip(&branch.info.entries).any(|(a,b)| a.id() != b.id()) {
                                     return Err(invalid("Incomplete saved checkpoints"));
@@ -804,6 +823,7 @@ impl Engine {
                                 .get_mut(&key)
                                 .unwrap();
                             let mut full = b.scene.clone();
+                            for object in scene.removed_objects() { full.sketches.remove(object); }
                             full.data.construction = scene.data.construction;
                             full.bodies = scene.bodies;
                             full.features.extend(scene.features);
@@ -902,7 +922,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet{id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet{id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };

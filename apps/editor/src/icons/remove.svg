@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Remove</title>
+  <g stroke="#62717c" stroke-width="1.5" stroke-linejoin="round">
+    <path fill="#dbe2e4" d="M3 9 15 3l12 6-12 6Z"/>
+    <path fill="#c6d0d3" d="m3 9 12 6v13L3 22Z"/>
+    <path fill="#abbcc2" d="M15 15 27 9v13l-12 6Z"/>
+  </g>
+  <circle cx="23" cy="23" r="8" fill="#b44949" stroke="#fff" stroke-width="1.5"/>
+  <path d="M19 23h8" stroke="#fff" stroke-linecap="round" stroke-width="2.5"/>
+</svg>

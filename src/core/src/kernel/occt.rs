@@ -9,6 +9,8 @@ mod loft;
 pub(crate) use sweep::SweepOptions;
 mod construction;
 mod output;
+mod measure;
+pub(crate) use measure::MeasurementShape;
 use crate::error::{CoreError, ErrorCode, Result};
 use crate::{
     protocol::{
@@ -669,6 +671,7 @@ impl Shape {
             }
         }
         let mut p = BodyProxy {
+            mesh_name: None,
             body,
             revision,
             positions: vec![],

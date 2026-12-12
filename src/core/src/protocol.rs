@@ -1,3 +1,5 @@
+mod mesh;
+pub use mesh::*;
 mod placement;
 pub use placement::*;
 mod parts;
@@ -11,6 +13,8 @@ mod fillet;
 pub use fillet::*;
 mod chamfer;
 pub use chamfer::*;
+mod measure;
+pub use measure::*;
 mod split_body;
 pub use split_body::*;
 
@@ -653,9 +657,27 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Remove { target: RemoveTarget, objects: Vec<String> },
     Part { inputs: PartCommand },
     #[serde(rename = "importSolid")]
     ImportSolid { inputs: ImportSolidInputs },
+    #[serde(rename="meshImport")]
+    MeshImport { inputs: MeshImport, resolved: Option<PlacementMatrix> },
+    #[serde(rename="meshMove")]
+    MeshMove { inputs: MeshMove, resolved: Option<PlacementMatrix> },
+    Move {
+        inputs: SolidMove,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        resolved: Option<PlacementMatrix>,
+        #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
+        #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String>,
+    },
+    Mirror {
+        inputs: SolidMirror,
+        #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
+        #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String>,
+    },
     Pattern { parameters: Box<SolidPattern>,
         #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
         #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String> },
@@ -694,6 +716,33 @@ pub enum Operation {
     },
 }
 
+impl Operation {
+    pub(crate) fn copy_keys(&self) -> Option<&[String]> {
+        match self {
+            Self::Pattern { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn copy_keys_mut(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Self::Pattern { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn can_edit_as(&self, replacement: &Self) -> bool {
+        if let Self::Pattern { parameters, .. } = self {
+            if let SolidPatternLayout::Transform { transform, .. } = &parameters.layout {
+                return matches!((transform, replacement),
+                    (SpatialTransform::Move { .. }, Self::Move { .. }) |
+                    (SpatialTransform::Mirror { .. }, Self::Mirror { .. }));
+            }
+        }
+        std::mem::discriminant(self) == std::mem::discriminant(replacement)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Feature {
@@ -702,6 +751,10 @@ pub struct Feature {
     pub owner_part: Option<String>,
     pub id: String,
     pub operation: Operation,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub new_meshes: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub affected_meshes: Vec<BodyRef>,
     pub new_solids: Vec<BodyRef>,
     pub affected_solids: Vec<BodyRef>,
     #[serde(default)]
@@ -713,6 +766,10 @@ pub struct Feature {
 pub struct FeaturePreview {
     pub operation: Operation,
     pub revision: String,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub new_meshes: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub affected_meshes: Vec<BodyRef>,
     pub new_solids: Vec<BodyRef>,
     pub new_solid_properties: Vec<BodyProperties>,
     pub affected_solids: Vec<BodyRef>,
@@ -785,9 +842,14 @@ impl ImportSolidInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    Remove { id: String, target: RemoveTarget },
+    Move { id: String },
+    Mirror { id: String },
     Part { id: String },
     #[serde(rename = "importSolid")]
     ImportSolid { id: String },
+    #[serde(rename="meshImport")] MeshImport {id:String},
+    #[serde(rename="meshMove")] MeshMove {id:String},
     Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
@@ -806,14 +868,19 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Part {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
 impl Feature {
     pub(crate) fn timeline_entry(&self) -> TimelineEntry {
         match self.operation {
+            Operation::Remove {ref target,..} => TimelineEntry::Remove {id:self.id.clone(), target:target.clone()},
+            Operation::MeshImport { .. } => TimelineEntry::MeshImport { id:self.id.clone() },
+            Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
             Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
+            Operation::Move { .. } => TimelineEntry::Move { id: self.id.clone() },
+            Operation::Mirror { .. } => TimelineEntry::Mirror { id: self.id.clone() },
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
@@ -1002,6 +1069,8 @@ pub struct BodyVertex {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BodyProxy {
+    #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
+    pub mesh_name: Option<String>,
     pub body: BodyRef,
     pub revision: String,
     pub positions: Vec<f32>,
@@ -1227,7 +1296,26 @@ fn input_schema<T: schemars::JsonSchema>() -> serde_json::Value {
     schema
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum RemoveTarget {
+    Body { id: String },
+    Sketch { id: String },
+    Construction { id: String },
+    Part { occurrence: String },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveObjects {
+    pub scene_id: String,
+    pub targets: Vec<RemoveTarget>,
+}
+
 api! {
+    SceneRemove(RemoveObjects) -> Vec<Feature> = "scene.remove",
     PartActivate(ActivatePart) -> () = "scene.parts.activate",
     PartsList(SceneQuery) -> Parts = "scene.parts.list",
     PartApply(ModelingRequest<PartCommand>) -> FeatureResult = "scene.parts.apply",
@@ -1248,6 +1336,7 @@ api! {
     ParametersChange(ParameterChanges) -> ParameterTable = "scene.parameters.change",
     SceneEvaluateFormula(EvaluateFormula) -> EvaluatedFormula<FormulaUnit> = "scene.evaluateFormula",
     SceneExport(ExportScene) -> EncodedFile = "scene.export",
+    SceneMeasure(MeasureScene) -> Measurement = "scene.measure",
     SceneCapture(CaptureScene) -> EncodedFile = "scene.capture",
     SketchCreate(CreateSketch) -> SketchData = "sketch.create",
     PrimitiveAdd(AddPrimitive) -> PrimitiveData = "sketch.primitives.add",
@@ -1293,11 +1382,15 @@ api! {
     RelatedFeatures(RelatedQuery) -> RelatedFeatures = "scene.features.related",
     SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
+    SolidMove(ModelingRequest<SolidMove>) -> FeatureResult = "solid.move",
+    SolidMirror(ModelingRequest<SolidMirror>) -> FeatureResult = "solid.mirror",
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
     SolidSplitBody(ModelingRequest<SplitBody>) -> FeatureResult = "solid.splitBody",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
+    MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
+    MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
     SolidImport(ImportSolid) -> Feature = "solid.import",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
@@ -1374,11 +1467,11 @@ pub fn typescript() -> String {
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
         OffsetFace::decl(),
-        SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
+        RemoveTarget::decl(), RemoveObjects::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         sweep::sweep_declarations().join("\nexport "),
@@ -1410,6 +1503,14 @@ pub fn typescript() -> String {
         BodyProperties::decl(),
         SurfaceType::decl(),
         FaceProperties::decl(),
+        MeasureScene::decl(),
+        MeasurePick::decl(),
+        MeasureGeometry::decl(),
+        MeasuredItem::decl(),
+        MeasureDistance::decl(),
+        MeasurePair::decl(),
+        MeasureAngle::decl(),
+        Measurement::decl(),
         ShapeFormat::decl(),
         ExportEncoding::decl(),
         StepSchema::decl(),

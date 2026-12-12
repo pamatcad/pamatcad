@@ -8,7 +8,10 @@ mod persistence;
 mod construction;
 mod action_history;
 mod import;
+mod mesh;
+mod remove;
 mod parts;
+mod measure;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -162,6 +165,7 @@ impl Engine {
                 self.invalidate_previews(&input.scene_id);
                 Ok(Response::PartActivate(()))
             }
+            Request::SceneRemove(input) => self.remove_objects(input).map(Response::SceneRemove),
             Request::PartsList(input) => Ok(Response::PartsList(self.scene(&input.scene_id)?.parts())),
             Request::PartApply(input) => {
                 if matches!(&input.command.action, PartAction::Create { objects, .. } if objects.is_empty()) {
@@ -482,11 +486,20 @@ impl Engine {
             Request::RegionOnly(input) => Ok(Response::RegionOnly(
                 self.sketch(&input.sketch)?.only_region()?,
             )),
-            Request::SolidPattern(input) => self.execute_modeling(session,input).map(Response::SolidPattern),
+            Request::SolidMove(input) => self.execute_modeling(session, input).map(Response::SolidMove),
+            Request::SolidMirror(input) => self.execute_modeling(session, input).map(Response::SolidMirror),
+            Request::SolidPattern(input) => {
+                if matches!(input.command.layout, SolidPatternLayout::Transform { .. }) {
+                    return Err(CoreError::new(ErrorCode::InvalidParameter, "Use solid.move or solid.mirror for body placement"));
+                }
+                self.execute_modeling(session,input).map(Response::SolidPattern)
+            },
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
             Request::SolidSplitBody(input) => self.execute_modeling(session,input).map(Response::SolidSplitBody),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
+            Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
+            Request::MeshMove(input) => self.execute_modeling(session,input).map(Response::MeshMove),
             Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
@@ -499,6 +512,7 @@ impl Engine {
                     .bodies
                     .values()
                     .map(|body| body.reference.clone())
+                    .chain(self.scene(&input.scene_id)?.mesh_bodies().into_keys().map(|id|BodyRef{scene_id:input.scene_id.clone(),id}))
                     .collect(),
             )),
             Request::ExtrudeFacesAll(input) => Ok(Response::ExtrudeFacesAll(
@@ -550,6 +564,9 @@ impl Engine {
                     )),
                 }
             }
+            Request::SceneMeasure(input) => Ok(Response::SceneMeasure(
+                measure::measure(self.scene(&input.scene_id)?, input.items)?,
+            )),
             Request::FaceProperties(face) => {
                 let (body, slot) = self.scene(face.scene_id())?.resolve_face(&face)?;
                 Ok(Response::FaceProperties(body.shape.face_properties(slot)?))
@@ -579,7 +596,9 @@ impl Engine {
                 Ok(Response::FaceOnly(face))
             }
             Request::BodyGet(input) => {
-                Ok(Response::BodyGet(self.body(&input.body)?.reference.clone()))
+                if input.body.id.starts_with("mesh-") && self.scene(&input.body.scene_id)?.mesh_bodies().contains_key(&input.body.id) {
+                    Ok(Response::BodyGet(input.body))
+                }else{Ok(Response::BodyGet(self.body(&input.body)?.reference.clone()))}
             }
             Request::BodyRevisions(query) => Ok(Response::BodyRevisions(
                 self.scene(&query.scene_id)?
@@ -588,7 +607,7 @@ impl Engine {
                     .map(|b| BodyRevision {
                         body: b.reference.clone(),
                         revision: b.revision.to_string(),
-                    })
+                    }).chain(self.scene(&query.scene_id)?.mesh_bodies().into_iter().map(|(id,m)|BodyRevision{body:BodyRef{id,scene_id:query.scene_id.clone()},revision:m.revision}))
                     .collect(),
             )),
             Request::SceneGetProxyFor(query) => {
@@ -611,7 +630,9 @@ impl Engine {
                 ))
             }
             Request::BodyMesh(input) => Ok(Response::BodyMesh(
-                self.body(&input.body)?.shape.triangle_mesh()?,
+                if input.body.id.starts_with("mesh-") {
+                    self.scene(&input.body.scene_id)?.mesh_bodies().get(&input.body.id).ok_or_else(|| CoreError::new(ErrorCode::NotFound,"Mesh body no longer exists"))?.triangles()
+                } else {self.body(&input.body)?.shape.triangle_mesh()?}
             )),
             Request::BodyProperties(input) => Ok(Response::BodyProperties(BodyProperties {
                 volume: Volume {

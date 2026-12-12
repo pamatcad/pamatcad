@@ -1271,3 +1271,36 @@ main { position: relative; }
 #tool-panel .sweep-station { display: grid; gap: 8px; margin: 8px 0; }
 #tool-panel .sweep-remove-section { justify-self: end; }
 #sweep-compatibility:empty { display: none; }
+
+.measure-icon { width: 20px; height: 20px; }
+.measure-fields { padding: 0 12px; }
+.measure-fields section { border-top: 1px solid var(--border); padding: 6px 0; }
+#measure-selection h3 { border-inline-start: 3px solid var(--geometry-selected); padding-inline-start: 6px; }
+.measure-fields section h3 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 2px; font-size: 13px; }
+.measure-fields section > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-height: 24px; font-size: 12px; }
+.measure-fields section p { margin: 3px 0; }
+.measure-value, .measure-remove { padding: 1px 5px; background: transparent; border: 1px solid transparent; }
+.measure-value { font-variant-numeric: tabular-nums; color: var(--selection-foreground); }
+.measure-value:hover, .measure-remove:hover { background: var(--hover-background); }
+#measure-status:empty { display: none; }
+.measure-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.measure-overlay polyline { fill: none; stroke: var(--selection-foreground); stroke-width: 2; stroke-linecap: round; }
+.measure-overlay [data-kind="longest"] polyline { stroke-dasharray: 4 3; }
+.measure-overlay text {
+  fill: var(--selection-foreground);
+  stroke: var(--background);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  text-anchor: middle;
+  font-size: 12px;
+  font-weight: 600;
+}

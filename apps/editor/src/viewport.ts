@@ -1,4 +1,5 @@
 import * as T from "three";
+import type { MoveDisplay } from "./tools/solid-pattern";
 import type {PartOccurrence} from "./parts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -9,12 +10,13 @@ import type { EdgeRef, ConstructionPlane, ConstructionPoint, ConstructionGeometr
 import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
 import { ToolHandles, type ToolHandle } from "./tool-handles";
+import { MeasureOverlay, type MeasureAnnotation, type WorldPoint } from "./measure-overlay";
 import { SketchCursor } from "./sketch-cursor";
 import { readViewportSettings, type ViewportSettings } from "./settings";
 
 export type Point = [number, number];
 export type Rectangle = { from: Point; to: Point };
-export type Hit = { point: Point | null; item?: SelectionItem; additive: boolean; picks: SketchPick[]; client: Point };
+export type Hit = { point: Point | null; item?: SelectionItem; additive: boolean; picks: SketchPick[]; client: Point; world?: WorldPoint };
 export type ViewState = {
   mode: "orthographic" | "perspective";
   position: [number, number, number];
@@ -84,7 +86,41 @@ function rectangleObject({ from: [x, y], to: [u, v] }: Rectangle, selected: bool
   return profile;
 }
 
+// Draw triangle boundaries in the surface pass so they follow the same depth,
+// opacity and selection as the fill, without creating selectable CAD edges.
+function shadeMeshFacets(material: T.MeshStandardMaterial, ink: T.Color, pixelRatio: T.Uniform<number>) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.meshInk = new T.Uniform(ink);
+    shader.uniforms.meshPixelRatio = pixelRatio;
+    shader.vertexShader = `varying vec3 meshCorner;\n` + shader.vertexShader.replace(
+      "#include <project_vertex>",
+      `#include <project_vertex>
+       meshCorner = vec3(0.0);
+       meshCorner[gl_VertexID % 3] = gl_Position.w;`,
+    );
+    shader.fragmentShader = `
+      varying vec3 meshCorner;
+      uniform vec3 meshInk;
+      uniform float meshPixelRatio;
+    ` + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      // Undo perspective interpolation to measure distances in screen pixels.
+      vec3 bary = meshCorner * gl_FragCoord.w;
+      vec3 dx = dFdx(bary), dy = dFdy(bary);
+      vec3 slope = sqrt(dx * dx + dy * dy) * meshPixelRatio;
+      vec3 distances = bary / max(slope, vec3(1e-8));
+      float nearest = min(min(distances.x, distances.y), distances.z);
+      // Each slope is the reciprocal altitude. Fade dense or edge-on facets
+      // as their projected inradius drops below three CSS pixels.
+      float radius = 1.0 / max(slope.x + slope.y + slope.z, 1e-8);
+      float coverage = (1.0 - smoothstep(0.0, 0.85, nearest)) * smoothstep(0.65, 3.0, radius);
+      outgoingLight = mix(outgoingLight, meshInk, 0.65 * coverage);
+      #include <opaque_fragment>
+    `);
+  };
+}
+
 class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
+  private readonly meshInk?: T.Color;
   private throughEdges = false;
   private replacedByPreview = false;
   private picks: SelectionItem[] = [];
@@ -99,20 +135,31 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     private preview: boolean,
     private theme: ThemeDefinition,
   ) {
-    const geometry = new T.BufferGeometry();
+    const isMesh = proxy.meshName !== undefined;
+    let geometry = new T.BufferGeometry();
     geometry.setAttribute("position", new T.BufferAttribute(proxy.positions, 3));
-    geometry.setAttribute("normal", new T.BufferAttribute(proxy.normals, 3));
     geometry.setIndex(new T.BufferAttribute(proxy.triangles, 1));
+    // Only the display needs independent triangle corners. Flat shading
+    // computes normals from the surface, so expand positions alone.
+    if (isMesh) geometry = geometry.toNonIndexed();
+    else geometry.setAttribute("normal", new T.BufferAttribute(proxy.normals, 3));
     geometry.addGroup(0, proxy.triangles.length, 0);
     const material = new T.MeshStandardMaterial({
+      flatShading: isMesh,
       side: T.DoubleSide,
-      roughness: 0.82,
+      roughness: isMesh ? 0.94 : 0.82,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
     const highlighted = material.clone();
     super(geometry, [material, highlighted, material.clone()]);
+    if (isMesh) {
+      this.meshInk = new T.Color();
+      const pixelRatio = new T.Uniform(1);
+      this.onBeforeRender = renderer => { pixelRatio.value = renderer.getPixelRatio(); };
+      for (const layer of this.material) shadeMeshFacets(layer, this.meshInk, pixelRatio);
+    }
     for (const range of proxy.edges) {
       const line = new T.BufferGeometry();
       const begin = range.firstPoint * 3;
@@ -128,12 +175,21 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.setTheme(theme);
   }
 
+  private measureSelection = false;
+
   setTheme(theme: ThemeDefinition) {
     this.theme = theme;
-    this.material[0].color.set(this.preview ? theme.colors.preview : theme.colors.surface);
+    const surface = this.meshInk ? theme.colors.meshSurface : theme.colors.surface;
+    this.meshInk?.set(this.preview ? theme.colors.previewEdge : theme.colors.meshEdge);
+    this.material[0].color.set(this.preview ? theme.colors.preview : surface);
+    const selectedEdge = this.measureSelection ? theme.colors.geometrySelected : theme.colors.highlight;
     this.material[1].color.set(theme.colors.selection);
     this.material[2].color.copy(this.material[0].color).lerp(this.material[1].color, 0.5);
     if (this.userData.activePart) this.material[0].color.lerp(this.material[1].color, 0.22);
+    if (this.measureSelection) {
+      this.material[1].color.copy(this.material[0].color)
+        .lerp(new T.Color(theme.colors.geometrySelected), theme.opacity.selectedFill);
+    }
     const opacity = this.userData.dimmed ? 0.22 : this.preview ? theme.opacity.preview : 1;
     for (const material of this.material) {
       material.visible = !this.replacedByPreview;
@@ -148,13 +204,13 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       const hovered = this.hover?.kind === "body" || (this.hover?.kind === "edge" && this.hover.ref.edgeId === edge.userData.edge.edgeId);
       // Retain the thin line for raycasting while the wider stroke handles drawing.
       edge.visible = !this.replacedByPreview && !(selected && this.edgeHighlight?.visible) && !(hovered && this.edgeHover?.visible);
-      edge.material.color.set(selected ? theme.colors.highlight : this.preview ? theme.colors.previewEdge : theme.colors.edge);
+      edge.material.color.set(selected ? selectedEdge : this.preview ? theme.colors.previewEdge : theme.colors.edge);
       edge.material.opacity = opacity;
       if (edge.material.transparent !== (opacity < 1)) edge.material.needsUpdate = true;
       edge.material.transparent = opacity < 1;
       edge.material.depthWrite = opacity === 1;
     }
-    this.edgeHighlight?.material.color.set(theme.colors.highlight);
+    this.edgeHighlight?.material.color.set(selectedEdge);
     this.edgeHover?.material.color.set(this.preview ? theme.colors.previewEdge : theme.colors.edge).lerp(new T.Color(theme.colors.highlight), 0.5);
     for (const stroke of [this.edgeHighlight, this.edgeHover]) if (stroke) {
       stroke.material.depthTest = !this.throughEdges;
@@ -168,7 +224,8 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.setTheme(this.theme);
   }
 
-  highlight(selection: SelectionItem[], hover?: SelectionItem) {
+  highlight(selection: SelectionItem[], hover?: SelectionItem, measureSelection = false) {
+    this.measureSelection = measureSelection;
     this.hover = hover && selectionOwner(hover) === this.proxy.body.id ? hover : undefined;
     this.picks = selection.filter((item) => {
       if (item.kind === "face" && "faceKey" in item.ref) {
@@ -349,6 +406,8 @@ export class Viewport {
   private planeDrag?: {plane:ConstructionPlane; edge:keyof PlaneDisplay; pointer:number; initial:PlaneDisplay; start:number};
   private hidden = new Set<string>();
   private previewHidden = new Set<string>();
+  private measureOverlay: MeasureOverlay;
+  private measureHit?: WorldPoint;
   private bodies = new T.Group();
   private draft = new T.Group();
   private preview = new T.Group();
@@ -395,6 +454,7 @@ export class Viewport {
   }
   private hover?: SelectionItem;
   private hoverPointer?: PointerEvent;
+  pickMeshPivot=false;
   private filter: SelectionFilter = "all";
   private handles: ToolHandles;
   private renderPending = false;
@@ -426,6 +486,7 @@ export class Viewport {
     host.style.setProperty("--gizmo-size", `${gizmoSize}px`);
     canvas.id = "model-canvas";
     host.prepend(canvas);
+    this.measureOverlay = new MeasureOverlay(host);
     this.commandCursor = new SketchCursor(canvas, e => this.inGizmo(e) || !!this.gizmoDrag);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.autoClear = false;
@@ -530,7 +591,7 @@ export class Viewport {
       const point = this.point(e);
       const item = this.pick(e);
       if(this.pointedPart) {this.onPickPart?.(this.pointedPart,e.shiftKey);return;}
-      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.sketchPicks(e), client: [e.clientX, e.clientY] });
+      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.measureHit });
     });
     canvas.addEventListener("pointermove", (e) => {
       // Navigation must not update a sketch's in-progress drawing parameters.
@@ -571,6 +632,7 @@ export class Viewport {
   private pointedPart?:string;
   private pick(e: PointerEvent): SelectionItem | undefined {
     this.pointedPart=undefined;
+    this.measureHit = undefined;
     const canvas = this.renderer.domElement;
     const { right, top } = canvas.getBoundingClientRect();
     if (e.clientX >= right - gizmoSize && e.clientY < top + gizmoSize) return;
@@ -580,7 +642,7 @@ export class Viewport {
     const bodies = this.filter === "offsetFace"
       ? [...this.bodies.children.filter(body => body.visible), ...this.preview.children.filter(body => body.visible)]
       : this.bodies.children.filter((body) => body.visible ||
-      (!["all", "support"].includes(this.filter) && body instanceof SolidDisplay &&
+      (!["all", "support", "measure"].includes(this.filter) && body instanceof SolidDisplay &&
         this.occurrenceVisible(body) && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
@@ -594,7 +656,7 @@ export class Viewport {
         return;
       }
     }
-    const hits = this.ray.intersectObjects(bodies.filter(body=>!body.userData.contextOnly), ["all","axis","curves","circle","points"].includes(this.filter));
+    const hits = this.ray.intersectObjects(bodies.filter(body=>!body.userData.contextOnly), ["all","axis","curves","circle","points","measure"].includes(this.filter));
     if (this.picksOriginalEdges) {
       // Pick the original topology even while its replacement preview is displayed.
       // Screen-space distance keeps the target width stable in perspective and orthographic views.
@@ -623,13 +685,28 @@ export class Viewport {
       candidates.sort((a,b) => Number(b.visible) - Number(a.visible) || a.pixels - b.pixels || a.depth - b.depth);
       if (candidates.length) return {kind:"edge",ref:candidates[0].ref};
     }
-    if(["all","points"].includes(this.filter)) {
+    if(["all","points","measure"].includes(this.filter)) {
       const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible && !n.userData.contextOnly && !this.isTemporarilyRevealed(selectionOwner(n.userData.item))),false);
       const nearest=hits[0]?.distance??Infinity;
       const point=points.find(p=>p.distance<=nearest+tolerance*2 || this.filter==="points"&&p.object.userData.item.kind==="sketchPoint");
       if(point)return point.object.userData.item as SelectionItem;
     }
-    if (this.pickVertices || this.filter==="points") {
+    if(this.pickMeshPivot){
+      const hit=hits[0];
+      if(hit?.object instanceof SolidDisplay && hit.object.proxy.meshName!==undefined && hit.faceIndex != null){
+        const {proxy}=hit.object;
+        let best=tolerance, vertexId:number|undefined;
+        // Map the displayed triangle back to the original indexed mesh.
+        for (let corner = 0; corner < 3; corner++) {
+          const i = proxy.triangles[hit.faceIndex * 3 + corner];
+          const p=new T.Vector3().fromArray(proxy.positions,i*3).applyMatrix4(hit.object.matrixWorld);
+          const distance=this.ray.ray.distanceToPoint(p);
+          if(distance<=best){vertexId=i;best=distance;}
+        }
+        if(vertexId!==undefined)return {kind:"vertex",ref:{sceneId:proxy.body.sceneId,bodyId:proxy.body.id,revision:proxy.revision,vertexId}};
+      }
+    }
+    if (this.pickVertices || this.filter==="points" || this.filter==="measure") {
       const nearestDistance = hits[0]?.distance ?? Infinity;
       for (const body of bodies) if (!body.userData.contextOnly && body instanceof SolidDisplay) for (const vertex of body.proxy.vertices) {
         const position=new T.Vector3(...vertex.position);
@@ -660,9 +737,10 @@ export class Viewport {
     if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance)
       && (!sketch || axis.distance < sketch.distance - tolerance))) return {kind: "axis", ref: axis.object.userData.axis};
     if (hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay) {
+      if (this.filter === "measure") this.measureHit = hit.point.toArray();
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
-      if (this.filter === "bodies") return { kind: "body", id: hit.object.proxy.body.id };
+      if (this.filter === "bodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
       if (range && this.filter === "offsetFace" && hit.object.parent === this.preview) {
@@ -673,7 +751,10 @@ export class Viewport {
         if (input) return { kind:"face", ref:input.face, revision:original.proxy.revision };
         return;
       }
-      if (range) return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
+      if (range) {
+        if (this.filter === "measure") this.measureHit = hit.point.toArray();
+        return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
+      }
     } else {
       const plane = ["all", "support", "splitCutters"].includes(this.filter) ? this.ray.intersectObjects(this.construction.children.filter((node) => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.plane)), false)[0] : undefined;
       if (plane) return { kind: "plane", id: plane.object.userData.plane };
@@ -1212,11 +1293,14 @@ export class Viewport {
     const selection = this.displayedSelection;
     for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
       const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.partSelected(point)||selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
-      point.visible=this.occurrenceVisible(point)&&this.referenceVisible(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||selected);
+      point.visible=this.occurrenceVisible(point)&&this.referenceVisible(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||this.filter==="measure"||selected);
       const overlay=item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay || !!point.userData.dimmed;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
-      point.material.color.set(selected||hover||item.kind==="point"&&item.ref.sceneId==="preview"?this.theme.colors.highlight:this.theme.colors.constructionEdge);
+      const measured = this.filter === "measure" && this.selection.some(pick => selectionKey(pick) === key);
+      point.material.color.set(measured ? this.theme.colors.geometrySelected
+        : selected || hover || item.kind === "point" && item.ref.sceneId === "preview"
+          ? this.theme.colors.highlight : this.theme.colors.constructionEdge);
     }
   }
   setSketches(records: Map<string, SketchProxy>) {
@@ -1309,6 +1393,11 @@ export class Viewport {
     const rect = this.renderer.domElement.getBoundingClientRect();
     return [rect.left+(1+clip.x/clip.w)*rect.width/2, rect.top+(1-clip.y/clip.w)*rect.height/2, clip.w];
   }
+  setMeasurements(annotations: MeasureAnnotation[] = []) {
+    this.measureOverlay.set(annotations);
+    this.render();
+  }
+
   setHandles(handles: ToolHandle[] = []) { this.handles.set(handles); this.render(); }
 
   private owners: Record<string,string|undefined> = {};
@@ -1374,7 +1463,10 @@ export class Viewport {
   private highlightBody(solid:SolidDisplay,selection:SelectionItem[],hover?:SelectionItem) {
     if (this.partSelected(solid)) {
       solid.highlight([{kind:"body",id:solid.proxy.body.id}],hover);
-    } else solid.highlight(solid.userData.contextOnly ? [] : selection,solid.userData.contextOnly?undefined:hover);
+    } else {
+      solid.highlight(solid.userData.contextOnly ? [] : selection,
+        solid.userData.contextOnly ? undefined : hover, this.filter === "measure");
+    }
   }
 
   setBodies(records: Map<string, BodyProxy>) {
@@ -1404,16 +1496,28 @@ export class Viewport {
     if (rect) this.draft.add(rectangleObject(rect, true, this.theme));
     this.render();
   }
-  setPreview(proxies: BodyProxy[] = [], removed: string[] = []) {
-    discard(this.preview);
-    this.previewHidden = new Set([...removed, ...proxies.map((proxy) => proxy.body.id)]);
-    const active=this.occurrences.find(item=>item.path===this.activePath);
-    for(const proxy of proxies) {
-      const owner=this.owners[proxy.body.id] ?? active?.part;
-      const occurrences=owner ? this.occurrences.filter(i=>i.part===owner) : [undefined];
-      for(const occurrence of occurrences) {
-        const solid=new SolidDisplay(proxy,true,this.theme);
-        this.place(solid,occurrence);
+  setPreview(proxies: BodyProxy[] = [], removed: string[] = [], move?: MoveDisplay) {
+    this.previewHidden = new Set(move?.copy ? removed : [...removed, ...proxies.map(proxy => proxy.body.id)]);
+    const active = this.occurrences.find(item => item.path === this.activePath);
+    const placements = proxies.flatMap(proxy => {
+      const owner = this.owners[proxy.body.id] ?? active?.part;
+      const occurrences = owner ? this.occurrences.filter(i => i.part === owner) : [undefined];
+      return occurrences.map(occurrence => ({ proxy, occurrence }));
+    });
+    const reuse = move && this.preview.children.length === placements.length &&
+      placements.every(({ proxy, occurrence }, i) => {
+        const solid = this.preview.children[i];
+        return solid instanceof SolidDisplay && solid.proxy === proxy && solid.userData.partPath === occurrence?.path;
+      });
+    if (!reuse) discard(this.preview);
+    const matrix = move && new T.Matrix4().set(...move.matrix[0], ...move.matrix[1], ...move.matrix[2], 0, 0, 0, 1);
+    for (const [i, { proxy, occurrence }] of placements.entries()) {
+      const solid = reuse ? this.preview.children[i] as SolidDisplay : new SolidDisplay(proxy, true, this.theme);
+      if (matrix) {
+        matrix.decompose(solid.position, solid.quaternion, solid.scale);
+      }
+      this.place(solid, occurrence);
+      if (!reuse) {
         this.highlightPreview(solid);
         this.preview.add(solid);
       }
@@ -1552,6 +1656,7 @@ export class Viewport {
       this.handles.group.visible = handlesVisible;
     }
     if (!includeUi) return;
+    this.measureOverlay.update(point => this.projectToClient(point));
     this.gizmoCamera.quaternion.copy(this.camera.quaternion);
     this.gizmoCamera.position.set(0, 0, 5).applyQuaternion(this.camera.quaternion);
     this.renderer.clearDepth();

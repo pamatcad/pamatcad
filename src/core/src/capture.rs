@@ -13,6 +13,7 @@ type Triangle = [Point; 3];
 pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
     let mut triangles = Vec::new();
     for body in scene.bodies.values() { body.shape.mesh(&mut triangles)?; }
+    for mesh in scene.mesh_bodies().values(){triangles.extend(mesh.triangles().triangles);}
     let mut lines = Vec::new();
     for sketch in scene.sketches.values().filter(|s| s.data.completed) {
         for curve in sketch.proxy(false)?.curves {

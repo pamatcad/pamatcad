@@ -274,7 +274,7 @@ impl Engine {
         if self.sketch_edits.contains_key(id) || head.sketches.values().any(|s| !s.data.completed) {
             return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the active sketch edit first"));
         }
-        if !head.sketches.contains_key(&input.sketch.id) { return Err(CoreError::new(ErrorCode::NotFound, "Sketch does not exist in this scene")); }
+        if !self.timelines[id].sketches.contains_key(&input.sketch.id) { return Err(CoreError::new(ErrorCode::NotFound, "Sketch does not exist in this scene")); }
         let after = head.timeline.iter().position(|entry| matches!(entry, TimelineEntry::Sketch {id} if id == &input.sketch.id))
             .ok_or_else(|| invalid("Sketch has no completed timeline entry"))? + 1;
         let mut view = self.feature_input_boundary(id, after)?;
@@ -878,8 +878,8 @@ impl Engine {
         }
         if let Some((id, mut operation)) = replacement {
             let previous = &definitions.features.get(&id).ok_or_else(|| invalid("Feature is unavailable"))?.data.operation;
-            if let (Operation::Pattern {output_keys: existing,..}, Operation::Pattern {output_keys,..})=(previous,&mut operation) {
-                output_keys.clone_from(existing);
+            if let (Some(existing), Some(output_keys)) = (previous.copy_keys(), operation.copy_keys_mut()) {
+                *output_keys = existing.to_vec();
             }
             let old = serde_json::to_value(previous).unwrap();
             let new = serde_json::to_value(&operation).unwrap();
@@ -895,7 +895,11 @@ impl Engine {
                     if before != after { self.log_timeline(scene_id, &branch, Some(&id), "info", format!("Requested {id} {field}: {before} → {after}")); }
                 }
             }
-            std::rc::Rc::make_mut(definitions.features.get_mut(&id).unwrap()).data.operation = operation;
+            let feature = &mut std::rc::Rc::make_mut(definitions.features.get_mut(&id).unwrap()).data;
+            feature.operation = operation;
+            if let Some(entry) = definitions.timeline.iter_mut().find(|entry| entry.id() == id) {
+                *entry = feature.timeline_entry();
+            }
             changed.insert(id);
         }
         for id in &changed { self.log_timeline(scene_id, &branch, Some(id), "info", format!("Updating shared definition {id}")); }
@@ -997,7 +1001,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1007,7 +1011,7 @@ impl Engine {
                             }
                             _ => {
                                 let base = rebuilt.scene(scene_id)?;
-                                let changes = if matches!(previous.operation,Operation::Part {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
+                                let changes = if matches!(previous.operation,Operation::Part {..} | Operation::Remove {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
                                 rebuilt.modeling_evaluations += 1;
                                 changes
                             }
@@ -1057,8 +1061,13 @@ impl Engine {
 impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
+            Operation::Remove { .. } => Err(invalid("Remove requires a scene")),
             Operation::Part { inputs } => inputs.scene_id(),
+            Operation::MeshImport { inputs,.. } => inputs.scene_id(),
+            Operation::MeshMove { inputs,.. } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
+            Operation::Move { inputs, .. } => Ok(&inputs.scene_id),
+            Operation::Mirror { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::OffsetFace { inputs } => inputs.scene_id(),
@@ -1085,8 +1094,13 @@ impl super::modeling::ModelingCommand for Operation {
     fn operation(self) -> Operation { self }
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
+            Operation::Remove { target, .. } => scene.evaluate_removal(target),
             Operation::Part { inputs } => inputs.evaluate(scene),
+            Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
+            Operation::Move { inputs, .. } => inputs.evaluate(scene),
+            Operation::Mirror { inputs, .. } => inputs.evaluate(scene),
             Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::OffsetFace { inputs } => inputs.evaluate(scene),

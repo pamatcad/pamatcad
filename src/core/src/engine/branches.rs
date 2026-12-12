@@ -147,7 +147,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();
@@ -499,6 +499,7 @@ impl Engine {
         scene.data.construction = evaluated.data.construction.clone();
         scene.bodies = evaluated.bodies.clone();
         scene.sketches.extend(evaluated.sketches.clone());
+        for object in evaluated.removed_objects() { scene.sketches.remove(object); }
         scene.features.extend(evaluated.features.clone());
         scene.face_successors = evaluated.face_successors.clone();
         scene.face_topology.bindings = evaluated.face_topology.bindings.clone();

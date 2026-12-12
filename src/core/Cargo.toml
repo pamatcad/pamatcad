@@ -24,3 +24,7 @@ ttf-parser = "0.25.1"
 cmake = "0.1"
 sha2 = "0.10.9"
 
+
+[dependencies.quick-xml]
+version = "0.42"
+features = ["serialize"]

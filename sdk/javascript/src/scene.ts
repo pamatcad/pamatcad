@@ -1,4 +1,4 @@
-import type {PartAction} from "./generated/protocol.js";
+import type {PartAction, MeasurePick, RemoveTarget} from "./generated/protocol.js";
 import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
@@ -117,6 +117,14 @@ export class Scene {
   }
 
   dependencies(branch: string | null = null) { return this.transport.request("scene.dependencies", { sceneId: this.id, branch }); }
+
+  remove(targets: RemoveTarget[]) {
+    return this.transport.request("scene.remove", { sceneId: this.id, targets });
+  }
+
+  measure(items: MeasurePick[]) {
+    return this.transport.request("scene.measure", { sceneId: this.id, items });
+  }
 
   evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length"; sketch?: SketchRef }): Promise<EvaluatedFormula<LengthUnit>>;
   evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle"; sketch?: SketchRef }): Promise<EvaluatedFormula<AngleUnit>>;

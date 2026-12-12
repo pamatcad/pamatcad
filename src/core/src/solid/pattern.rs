@@ -388,284 +388,365 @@ impl ModelingCommand for SolidPattern {
         }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
-        if matches!((&self.layout,&self.source),(SolidPatternLayout::Transform {transform:SpatialTransform::Move {..},..}, SolidPatternSources::Features {..})) {
-            return Err(invalid("Select bodies to move"));
-        }
         let placements = self.layout.placements(scene)?;
-        if let SolidPatternLayout::Transform {copy:false,transform}=&self.layout {
-            if matches!(transform,SpatialTransform::Mirror {..}) {return Err(invalid("Mirror keeps its source"));}
-            let SolidPatternSources::Bodies {bodies}=&self.source else {return Err(invalid("Move requires bodies"));};
-            if bodies.is_empty() {return Err(invalid("Select bodies to move"));}
-            let mut updated=vec![];
-            for source in targets(scene,Some(bodies))? {
-                let mut body=source.clone();
-                body.shape=placements[0].1.apply(&source.shape)?;
-                for slot in 0..source.shape.slot_count() {
-                    body.shape.inherited_faces.push(((source.reference.id.clone(),slot),body.shape.face_ids(Some(slot..slot+1))?));
-                }
-                updated.push(BodyUpdate {body,material_changed:true});
+        if let SolidPatternLayout::Transform { copy, transform } = &self.layout {
+            if matches!(transform, SpatialTransform::Move { .. }) &&
+                matches!(self.source, SolidPatternSources::Features { .. }) {
+                return Err(invalid("Select bodies to move"));
             }
-            return Ok(ProposedChanges {operation:self.operation(),updated,created:vec![],removed:vec![],pattern_tools:vec![]});
-        }
-        let mut created = Vec::new();
-        let mut touched = BTreeSet::new();
-        let mut material_changed = BTreeSet::new();
-        let mut ancestry = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
-        let mut origins = BTreeMap::<(String, usize), String>::new();
-        let mut batches = vec![];
-        match &self.source {
-            SolidPatternSources::Bodies { bodies } => {
-                for body in targets(scene, Some(bodies))? {
-                    batches.push((
-                        body.reference.id.clone(),
-                        vec![body.shape.clone()],
-                        ExtrudeMode::NewBody,
-                        None,
-                    ));
+            if !copy {
+                if matches!(transform, SpatialTransform::Mirror { .. }) {
+                    return Err(invalid("Mirror keeps its source"));
                 }
-            }
-            SolidPatternSources::Features { features } => {
-                let mut selected: BTreeSet<_> = features.iter().map(String::as_str).collect();
-                if selected.len() != features.len() {
-                    return Err(invalid("Select distinct source features"));
-                }
-                for entry in &scene.timeline {
-                    if !selected.remove(entry.id()) {
-                        continue;
-                    }
-                    let stored = scene
-                        .features
-                        .get(entry.id())
-                        .filter(|f| f.data.operation.supports_patterns())
-                        .ok_or_else(|| invalid("This command does not support patterns"))?;
-                    let (mode, scope) = stored
-                        .data
-                        .operation
-                        .pattern_body_mode()
-                        .ok_or_else(|| invalid("Missing feature pattern geometry"))?;
-                    batches.push((
-                        entry.id().to_owned(),
-                        stored.pattern_tools.clone(),
-                        mode,
-                        scope,
-                    ));
-                }
-                if !selected.is_empty() {
-                    return Err(invalid("Pattern source feature is unavailable"));
-                }
+                let SolidPatternSources::Bodies { bodies } = &self.source else {
+                    return Err(invalid("Move requires bodies"));
+                };
+                return move_bodies(scene, bodies, &placements[0].1, self.clone().operation());
             }
         }
-        if batches.is_empty() {
-            return Err(invalid("Select at least one source"));
+        let source = self.source.clone();
+        evaluate_copies(scene, &source, &placements, self.operation())
+    }
+}
+
+impl ModelingCommand for SolidMove {
+    const REUSE_PREVIEW: bool = true;
+
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.scene_id)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::Move { inputs: self, resolved: None, output_keys: vec![], face_origins: vec![] }
+    }
+
+    fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        let mut transform = SpatialTransform::Move {
+            pivot: self.pivot, translation: self.translation, rotation: self.rotation,
+        };
+        let matrix = transform.resolve(scene)?;
+        let SpatialTransform::Move { pivot, translation, rotation } = transform else { unreachable!() };
+        self.pivot = pivot;
+        self.translation = translation;
+        self.rotation = rotation;
+        let copy = self.copy;
+        let bodies = self.bodies.clone();
+        let mut operation = self.operation();
+        if let Operation::Move { resolved, .. } = &mut operation {
+            *resolved = Some(matrix);
         }
-        if placements
-            .len()
-            .saturating_mul(batches.iter().map(|(_, shapes, _, _)| shapes.len()).sum())
-            > 100_000
-        {
-            return Err(invalid("Too many generated solids"));
+        let placement = CopyTransform::Matrix(matrix);
+        if copy {
+            let source = SolidPatternSources::Bodies { bodies };
+            evaluate_copies(scene, &source, &[("transform".into(), placement)], operation)
+        } else {
+            move_bodies(scene, &bodies, &placement, operation)
         }
-        // A seed-only Boolean can fail even when each original operation succeeds
-        // against the target. In that case the ordered path remains authoritative.
-        if let Ok(Some(changes)) = joined_pattern(scene, &self, &batches, &placements) {
+    }
+}
+
+impl ModelingCommand for SolidMirror {
+    const REUSE_PREVIEW: bool = true;
+
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.scene_id)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::Mirror { inputs: self, output_keys: vec![], face_origins: vec![] }
+    }
+
+    fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        let mut transform = SpatialTransform::Mirror { plane: self.plane };
+        let matrix = transform.resolve(scene)?;
+        let SpatialTransform::Mirror { plane } = transform else { unreachable!() };
+        self.plane = plane;
+        let source = self.source.clone();
+        evaluate_copies(scene, &source, &[("transform".into(), CopyTransform::Matrix(matrix))], self.operation())
+    }
+}
+
+fn move_bodies(scene: &Scene, bodies: &[BodyRef], placement: &CopyTransform, operation: Operation) -> Result<ProposedChanges> {
+    if bodies.is_empty() {
+        return Err(invalid("Select bodies to move"));
+    }
+    let mut updated = Vec::new();
+    for source in targets(scene, Some(bodies))? {
+        let mut body = source.clone();
+        body.shape = placement.apply(&source.shape)?;
+        for slot in 0..source.shape.slot_count() {
+            body.shape.inherited_faces.push(((source.reference.id.clone(), slot), body.shape.face_ids(Some(slot..slot+1))?));
+        }
+        updated.push(BodyUpdate { body, material_changed: true });
+    }
+    Ok(ProposedChanges { operation, updated, created: vec![], removed: vec![], pattern_tools: vec![] })
+}
+
+fn evaluate_copies(scene: &Scene, source: &SolidPatternSources, placements: &[Placement], operation: Operation) -> Result<ProposedChanges> {
+    let mut created = Vec::new();
+    let mut touched = BTreeSet::new();
+    let mut material_changed = BTreeSet::new();
+    let mut ancestry = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
+    let mut origins = BTreeMap::<(String, usize), String>::new();
+    let mut batches = vec![];
+    match source {
+        SolidPatternSources::Bodies { bodies } => {
+            for body in targets(scene, Some(bodies))? {
+                batches.push((
+                    body.reference.id.clone(),
+                    vec![body.shape.clone()],
+                    ExtrudeMode::NewBody,
+                    None,
+                ));
+            }
+        }
+        SolidPatternSources::Features { features } => {
+            let mut selected: BTreeSet<_> = features.iter().map(String::as_str).collect();
+            if selected.len() != features.len() {
+                return Err(invalid("Select distinct source features"));
+            }
+            for entry in &scene.timeline {
+                if !selected.remove(entry.id()) {
+                    continue;
+                }
+                let stored = scene
+                    .features
+                    .get(entry.id())
+                    .filter(|f| f.data.operation.supports_patterns())
+                    .ok_or_else(|| invalid("This command does not support patterns"))?;
+                let (mode, scope) = stored
+                    .data
+                    .operation
+                    .pattern_body_mode()
+                    .ok_or_else(|| invalid("Missing feature pattern geometry"))?;
+                batches.push((
+                    entry.id().to_owned(),
+                    stored.pattern_tools.clone(),
+                    mode,
+                    scope,
+                ));
+            }
+            if !selected.is_empty() {
+                return Err(invalid("Pattern source feature is unavailable"));
+            }
+        }
+    }
+    if batches.is_empty() {
+        return Err(invalid("Select at least one source"));
+    }
+    if placements
+        .len()
+        .saturating_mul(batches.iter().map(|(_, shapes, _, _)| shapes.len()).sum())
+        > 100_000
+    {
+        return Err(invalid("Too many generated solids"));
+    }
+    // A seed-only Boolean can fail even when each original operation succeeds
+    // against the target. In that case the ordered path remains authoritative.
+    if let Operation::Pattern { parameters, .. } = &operation {
+        if let Ok(Some(changes)) = joined_pattern(scene, parameters, &batches, placements) {
             return Ok(changes);
         }
-        let mut working = scene.clone();
-        let mut changes = ProposedChanges {
-            operation: self.clone().operation(),
-            pattern_tools: vec![],
-            created: vec![],
-            updated: vec![],
-            removed: vec![],
-        };
-        for (source, shapes, mode, scope) in batches {
-            let mut tools = vec![];
-            let mut keys = vec![];
-            for (index, shape) in shapes.iter().enumerate() {
-                for (key, transform) in &placements {
-                    let copy_key = format!("{source}/{index}/{key}");
-                    let mut copy = transform.apply(shape)?;
-                    for slot in copy.face_ids(None)? {
-                        let label = if matches!(self.source, SolidPatternSources::Bodies { .. }) {
-                            match scene.named_face(&source, slot)? {
-                                FaceRef::Named { face_key, .. } => face_key,
-                                _ => return Err(invalid("Missing source face identity")),
-                            }
-                        } else {
-                            slot.to_string()
-                        };
-                        origins.insert((copy_key.clone(), slot), format!("{copy_key}/{label}"));
-                        if mode == ExtrudeMode::NewBody {
-                            ancestry
-                                .insert((copy_key.clone(), slot), vec![(copy_key.clone(), slot)]);
-                        }
-                    }
-                    copy.record_profile(tools.len());
-                    tools.push(copy);
-                    keys.push(copy_key);
-                }
-            }
-            if tools.is_empty() {
-                continue;
-            }
-            if mode != ExtrudeMode::NewBody {
-                let bodies = targets(&working, scope)?;
-                if bodies.is_empty() {
-                    return Err(invalid("Feature pattern requires a target body"));
-                }
-                let target_shapes = bodies.iter().map(|b| &b.shape).collect::<Vec<_>>();
-                let mut partition = CellPartition::new(&target_shapes, &tools, mode)?;
-                apply_boolean(&bodies, &tools, &[], &mut partition, &mut changes)?;
-                drop(partition);
-                let mut remap = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
-                for b in &changes.removed {
-                    for slot in 0..working.bodies[&b.id].shape.slot_count() {
-                        remap.insert((b.id.clone(), slot), vec![]);
-                    }
-                }
-                let split_keys: Vec<_> = (0..changes.created.len())
-                    .map(|i| format!("{source}/split/{i}"))
-                    .collect();
-                for (id, shape) in changes
-                    .updated
-                    .iter()
-                    .map(|u| (&u.body.reference.id, &u.body.shape))
-                    .chain(split_keys.iter().zip(&changes.created))
-                {
-                    for (tool, range) in &shape.profile_slots {
-                        for (slot, result_slot) in range.clone().enumerate() {
-                            if !origins.contains_key(&(keys[*tool].clone(), slot)) {
-                                continue;
-                            }
-
-                            remap
-                                .entry((keys[*tool].clone(), slot))
-                                .or_default()
-                                .extend(
-                                    shape
-                                        .face_ids(Some(result_slot..result_slot + 1))?
-                                        .into_iter()
-                                        .map(|i| (id.clone(), i)),
-                                );
-                        }
-                    }
-                }
-                for body in changes.updated.iter_mut().map(|u| &mut u.body) {
-                    for (old, desc) in body.shape.inherited_faces.drain(..) {
-                        remap
-                            .entry(old)
-                            .or_default()
-                            .extend(desc.into_iter().map(|s| (body.reference.id.clone(), s)));
-                    }
-                    body.shape.profile_slots.clear();
-                }
-                tools = std::mem::take(&mut changes.created);
-                keys = split_keys;
-                for (shape, key) in tools.iter_mut().zip(&keys) {
-                    for (old, desc) in shape.inherited_faces.drain(..) {
-                        remap
-                            .entry(old)
-                            .or_default()
-                            .extend(desc.into_iter().map(|s| (key.clone(), s)));
-                    }
-                    shape.profile_slots.clear();
-                }
-                for descendants in ancestry.values_mut() {
-                    *descendants = descendants
-                        .iter()
-                        .flat_map(|d| remap.get(d).cloned().unwrap_or_else(|| vec![d.clone()]))
-                        .collect();
-                }
-                for (old, desc) in remap {
-                    if scene.bodies.contains_key(&old.0) || origins.contains_key(&old) {
-                        ancestry.entry(old).or_insert(desc);
-                    }
-                }
-                for b in changes.removed.drain(..) {
-                    working.bodies.remove(&b.id);
-                    touched.insert(b.id);
-                }
-                for u in changes.updated.drain(..) {
-                    if u.material_changed {
-                        material_changed.insert(u.body.reference.id.clone());
-                    }
-                    touched.insert(u.body.reference.id.clone());
-                    working.bodies.insert(u.body.reference.id.clone(), u.body);
-                }
-            }
-            for (shape, key) in tools.into_iter().zip(keys) {
-                let reference = BodyRef {
-                    scene_id: self.scene_id.clone(),
-                    id: key.clone(),
-                };
-                working.bodies.insert(
-                    key.clone(),
-                    Body {
-                        shape,
-                        reference,
-                        created_at: u64::MAX,
-                        revision: 0,
-                    },
-                );
-                created.push(key);
-            }
-        }
-        for id in &created {
-            if let Some(b) = working.bodies.get_mut(id) {
-                b.shape.profile_slots.clear();
-            }
-        }
-        let mut face_origins = vec![];
-        for (old, descendants) in ancestry {
-            if let Some(origin) = origins.get(&old) {
-                let index = face_origins.len();
-                face_origins.push(origin.clone());
-                for (id, slot) in descendants {
-                    if let Some(b) = working.bodies.get_mut(&id) {
-                        b.shape.profile_slots.push((index, slot..slot + 1));
-                    }
-                }
-                continue;
-            }
-            // Keep an empty mapping when a surviving body loses an original face.
-            // Removed bodies already get empty mappings during commit.
-            let mut owners = BTreeMap::<String, Vec<usize>>::new();
-            if working.bodies.contains_key(&old.0) {
-                owners.entry(old.0.clone()).or_default();
-            }
-            for (id, slot) in descendants {
-                owners.entry(id).or_default().push(slot);
-            }
-            for (id, slots) in owners {
-                if let Some(body) = working.bodies.get_mut(&id) {
-                    body.shape.inherited_faces.push((old.clone(), slots));
-                }
-            }
-        }
-        let mut output_keys = vec![];
-        for id in created {
-            if let Some(b) = working.bodies.remove(&id) {
-                output_keys.push(id);
-                changes.created.push(b.shape);
-            }
-        }
-        for id in touched {
-            if let Some(original) = scene.bodies.get(&id) {
-                if let Some(body) = working.bodies.remove(&id) {
-                    changes.updated.push(BodyUpdate {
-                        body,
-                        material_changed: material_changed.contains(&id),
-                    });
-                } else {
-                    changes.removed.push(original.reference.clone());
-                }
-            }
-        }
-        changes.operation = Operation::Pattern {
-            parameters: Box::new(self),
-            output_keys,
-            face_origins,
-        };
-        Ok(changes)
     }
+    let mut working = scene.clone();
+    let mut changes = ProposedChanges {
+        operation,
+        pattern_tools: vec![],
+        created: vec![],
+        updated: vec![],
+        removed: vec![],
+    };
+    let body_sources = matches!(source, SolidPatternSources::Bodies { .. });
+    for (source, shapes, mode, scope) in batches {
+        let mut tools = vec![];
+        let mut keys = vec![];
+        for (index, shape) in shapes.iter().enumerate() {
+            for (key, transform) in placements {
+                let copy_key = format!("{source}/{index}/{key}");
+                let mut copy = transform.apply(shape)?;
+                for slot in copy.face_ids(None)? {
+                    let label = if body_sources {
+                        match scene.named_face(&source, slot)? {
+                            FaceRef::Named { face_key, .. } => face_key,
+                            _ => return Err(invalid("Missing source face identity")),
+                        }
+                    } else {
+                        slot.to_string()
+                    };
+                    origins.insert((copy_key.clone(), slot), format!("{copy_key}/{label}"));
+                    if mode == ExtrudeMode::NewBody {
+                        ancestry
+                            .insert((copy_key.clone(), slot), vec![(copy_key.clone(), slot)]);
+                    }
+                }
+                copy.record_profile(tools.len());
+                tools.push(copy);
+                keys.push(copy_key);
+            }
+        }
+        if tools.is_empty() {
+            continue;
+        }
+        if mode != ExtrudeMode::NewBody {
+            let bodies = targets(&working, scope)?;
+            if bodies.is_empty() {
+                return Err(invalid("Feature pattern requires a target body"));
+            }
+            let target_shapes = bodies.iter().map(|b| &b.shape).collect::<Vec<_>>();
+            let mut partition = CellPartition::new(&target_shapes, &tools, mode)?;
+            apply_boolean(&bodies, &tools, &[], &mut partition, &mut changes)?;
+            drop(partition);
+            let mut remap = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
+            for b in &changes.removed {
+                for slot in 0..working.bodies[&b.id].shape.slot_count() {
+                    remap.insert((b.id.clone(), slot), vec![]);
+                }
+            }
+            let split_keys: Vec<_> = (0..changes.created.len())
+                .map(|i| format!("{source}/split/{i}"))
+                .collect();
+            for (id, shape) in changes
+                .updated
+                .iter()
+                .map(|u| (&u.body.reference.id, &u.body.shape))
+                .chain(split_keys.iter().zip(&changes.created))
+            {
+                for (tool, range) in &shape.profile_slots {
+                    for (slot, result_slot) in range.clone().enumerate() {
+                        if !origins.contains_key(&(keys[*tool].clone(), slot)) {
+                            continue;
+                        }
+
+                        remap
+                            .entry((keys[*tool].clone(), slot))
+                            .or_default()
+                            .extend(
+                                shape
+                                    .face_ids(Some(result_slot..result_slot + 1))?
+                                    .into_iter()
+                                    .map(|i| (id.clone(), i)),
+                            );
+                    }
+                }
+            }
+            for body in changes.updated.iter_mut().map(|u| &mut u.body) {
+                for (old, desc) in body.shape.inherited_faces.drain(..) {
+                    remap
+                        .entry(old)
+                        .or_default()
+                        .extend(desc.into_iter().map(|s| (body.reference.id.clone(), s)));
+                }
+                body.shape.profile_slots.clear();
+            }
+            tools = std::mem::take(&mut changes.created);
+            keys = split_keys;
+            for (shape, key) in tools.iter_mut().zip(&keys) {
+                for (old, desc) in shape.inherited_faces.drain(..) {
+                    remap
+                        .entry(old)
+                        .or_default()
+                        .extend(desc.into_iter().map(|s| (key.clone(), s)));
+                }
+                shape.profile_slots.clear();
+            }
+            for descendants in ancestry.values_mut() {
+                *descendants = descendants
+                    .iter()
+                    .flat_map(|d| remap.get(d).cloned().unwrap_or_else(|| vec![d.clone()]))
+                    .collect();
+            }
+            for (old, desc) in remap {
+                if scene.bodies.contains_key(&old.0) || origins.contains_key(&old) {
+                    ancestry.entry(old).or_insert(desc);
+                }
+            }
+            for b in changes.removed.drain(..) {
+                working.bodies.remove(&b.id);
+                touched.insert(b.id);
+            }
+            for u in changes.updated.drain(..) {
+                if u.material_changed {
+                    material_changed.insert(u.body.reference.id.clone());
+                }
+                touched.insert(u.body.reference.id.clone());
+                working.bodies.insert(u.body.reference.id.clone(), u.body);
+            }
+        }
+        for (shape, key) in tools.into_iter().zip(keys) {
+            let reference = BodyRef {
+                scene_id: scene.data.id.clone(),
+                id: key.clone(),
+            };
+            working.bodies.insert(
+                key.clone(),
+                Body {
+                    shape,
+                    reference,
+                    created_at: u64::MAX,
+                    revision: 0,
+                },
+            );
+            created.push(key);
+        }
+    }
+    for id in &created {
+        if let Some(b) = working.bodies.get_mut(id) {
+            b.shape.profile_slots.clear();
+        }
+    }
+    let mut face_origins = vec![];
+    for (old, descendants) in ancestry {
+        if let Some(origin) = origins.get(&old) {
+            let index = face_origins.len();
+            face_origins.push(origin.clone());
+            for (id, slot) in descendants {
+                if let Some(b) = working.bodies.get_mut(&id) {
+                    b.shape.profile_slots.push((index, slot..slot + 1));
+                }
+            }
+            continue;
+        }
+        // Keep an empty mapping when a surviving body loses an original face.
+        // Removed bodies already get empty mappings during commit.
+        let mut owners = BTreeMap::<String, Vec<usize>>::new();
+        if working.bodies.contains_key(&old.0) {
+            owners.entry(old.0.clone()).or_default();
+        }
+        for (id, slot) in descendants {
+            owners.entry(id).or_default().push(slot);
+        }
+        for (id, slots) in owners {
+            if let Some(body) = working.bodies.get_mut(&id) {
+                body.shape.inherited_faces.push((old.clone(), slots));
+            }
+        }
+    }
+    let mut output_keys = vec![];
+    for id in created {
+        if let Some(b) = working.bodies.remove(&id) {
+            output_keys.push(id);
+            changes.created.push(b.shape);
+        }
+    }
+    for id in touched {
+        if let Some(original) = scene.bodies.get(&id) {
+            if let Some(body) = working.bodies.remove(&id) {
+                changes.updated.push(BodyUpdate {
+                    body,
+                    material_changed: material_changed.contains(&id),
+                });
+            } else {
+                changes.removed.push(original.reference.clone());
+            }
+        }
+    }
+    let (keys, origins) = match &mut changes.operation {
+        Operation::Pattern { output_keys, face_origins, .. }
+        | Operation::Move { output_keys, face_origins, .. }
+        | Operation::Mirror { output_keys, face_origins, .. } => (output_keys, face_origins),
+        _ => unreachable!(),
+    };
+    *keys = output_keys;
+    *origins = face_origins;
+    Ok(changes)
 }

@@ -26,7 +26,9 @@ import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
 import { testSettings } from "./settings.mjs";
+import { testMeasure } from "./measure.mjs";
 import { testSplitBody } from "./split-body.mjs";
+import { testMesh } from "./mesh.mjs";
 import { testImportSolid } from "./import-solid.mjs";
 import { testGeometryExport } from "./export.mjs";
 import { testScreenshots } from "./screenshots.mjs";
@@ -59,7 +61,8 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
+  if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
+  else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
   } else if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
     await testLoftEditor(browser);
@@ -77,6 +80,8 @@ try {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "settings") {
     await testSettings(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "measure") {
+    await testMeasure(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "split-body") {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "import-solid") {
@@ -299,7 +304,9 @@ try {
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
   }
   if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testMeasure(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);
 } finally {

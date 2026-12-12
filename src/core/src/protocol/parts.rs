@@ -114,6 +114,9 @@ pub struct PartInstance {
 #[derive(Debug, Default, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Parts {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub removed_occurrences: Vec<String>,
     pub related_features: BTreeMap<String, Vec<String>>,
     pub linked_sketches: BTreeMap<String, String>,
     pub definitions: BTreeMap<String, String>,

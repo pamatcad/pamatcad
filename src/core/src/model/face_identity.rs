@@ -264,7 +264,7 @@ impl FaceTopology {
                     }
                     continue;
                 }
-                if let Operation::Pattern { face_origins, .. } = &feature.operation {
+                if let Operation::Pattern { face_origins, .. } | Operation::Move { face_origins, .. } | Operation::Mirror { face_origins, .. } = &feature.operation {
                     let origin=face_origins.get(*index).ok_or_else(||invalid("Missing pattern face origin"))?;
                     let locations=body.shape.face_ids(Some(slots.clone()))?.into_iter().map(|s|(body.reference.id.clone(),s)).collect();
                     next.insert(FaceDefinition::Pattern { feature: feature.id.clone(), origin: origin.clone() },locations)?;
@@ -505,7 +505,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
+            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

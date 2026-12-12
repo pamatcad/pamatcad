@@ -49,10 +49,29 @@ export async function testParts(browser) {
     await page.locator("#js").fill('await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:30});const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:10});');
     await page.locator("#js").press("Enter");
     await page.waitForFunction(()=>document.querySelectorAll(".timeline-feature").length===3 && !document.querySelector("#js").disabled);
+    // Frame the fixture's full travel, including the Move handles above the raised cube.
+    await page.evaluate(() => window.partsViewport.restoreView({
+      mode: "orthographic", position: [40, -40, 50], target: [5, 5, 15],
+      up: [0, 0, 1], span: 70, zoom: 1
+    }));
     await page.locator("#bodies-tab").click();
     await tree.getByRole("button",{name:"Body 1",exact:true}).click();
     await page.locator("#pattern-move").click();
     await page.locator("#pattern-translateZ").fill("10 mm");
+    await ready();
+    await page.evaluate(() => {
+      const solid = window.partsViewport.preview.children[0];
+      window.movePreview = { solid, geometry: solid.geometry, edge: solid.children[0], matrix: [...solid.matrix.elements] };
+    });
+    await page.locator("#pattern-rotateY").fill("35 deg");
+    await ready();
+    assert.ok(await page.evaluate(() => {
+      const current = window.partsViewport.preview.children[0], old = window.movePreview;
+      current.updateMatrix();
+      return current === old.solid && current.geometry === old.geometry && current.children[0] === old.edge &&
+        current.matrix.elements.some((value, i) => value !== old.matrix[i]);
+    }));
+    await page.locator("#pattern-rotateY").fill("0 deg");
     await finish();
     await command("create").click();
     await page.locator("#part-name").fill("Bracket");
@@ -64,7 +83,7 @@ export async function testParts(browser) {
     assert.equal(await source.getAttribute("aria-pressed"), "true");
     await page.locator("#bodies-tab").click();
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);
-    const move=page.locator('.timeline-feature[data-icon="pattern-move"]');
+    const move=page.locator('.timeline-feature[data-icon="move"], .timeline-feature[data-icon="pattern-move"]');
     await edit(move.first());
     assert.match(await page.locator("#pattern-translateZ").inputValue(),/10/);
     await page.locator("#pattern-translateZ").fill("15 mm");
@@ -165,6 +184,30 @@ export async function testParts(browser) {
     await finish();
     await page.locator("#construction-tab").click();
     await datum.waitFor();
+    const remove = page.getByRole("menuitem",{name:"Remove",exact:true});
+    const removals = page.locator('.timeline-feature[data-icon="remove"]');
+    await tree.getByRole("button",{name:"YZ plane",exact:true}).click({button:"right"});
+    assert.equal(await remove.count(),0);
+    await page.keyboard.press("Escape");
+    await datum.click();
+    await parts.click();
+    const sketch = tree.getByRole("button",{name:"Sketch 1",exact:true});
+    await sketch.click({modifiers:["Shift"]});
+    await sketch.click({button:"right"});
+    await remove.click();
+    await removals.nth(1).waitFor();
+    assert.equal(await sketch.count(),0);
+    await page.locator("#construction-tab").click();
+    assert.equal(await datum.count(),0);
+    await parts.click();
+    await third.getByRole("button",{name:"Bracket · 3",exact:true}).click({button:"right"});
+    await remove.click();
+    await removals.nth(2).waitFor();
+    assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),2);
+    await tree.getByRole("button",{name:"Body 1",exact:true}).first().click({button:"right"});
+    await remove.click();
+    await removals.nth(3).waitFor();
+    assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);
     assert.deepEqual(errors,[]);
     console.log("Parts navigator, linked placement, gizmo drag, numeric timeline Edit, grounding, timeline search, Mirror and membership transfer through a chosen instance passed");
   } finally {await page.close(); await server.close();}

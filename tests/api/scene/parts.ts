@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type {Scene} from "@pamatcad/sdk";
 import {test} from "node:test";
 import {startCore} from "../../support/core.js";
@@ -46,17 +47,80 @@ test("Move edits replace the original displacement and Mirror reflects a body ac
   const {core,scene}=await startCore(t,"Edit placements");
   const {ref}=await block(core,scene,0,10);
   const source={kind:"bodies" as const,bodies:[ref]};
-  const move=(z:number)=>({type:"transform" as const,copy:false,transform:{type:"move" as const,translation:[0,0,z] as [number,number,number],rotation:[0,0,0] as [number,number,number]}});
   const first=await core.solid.move(scene.id,[ref],{translation:[0,0,2],rotation:[0,0,0]});
   assert.ok("id" in first);
   near(Math.min(...(await scene.getProxyFor(ref)).vertices.map(v=>v.position[2])),2);
-  const edit=await core.solid.pattern({sceneId:scene.id,source,layout:move(3)},{editFeature:first.id});
+  const edit=await core.solid.move(scene.id,[ref],{translation:[0,0,3],rotation:[0,0,0]},{editFeature:first.id});
   assert.ok("id" in edit);
   near(Math.min(...(await scene.getProxyFor(ref)).vertices.map(v=>v.position[2])),3);
   const reflected=await core.solid.mirror(scene.id,source,scene.construction.builtin.planes.xy);
   const body=reflected.newSolids[0]!;
   near(Math.max(...(await scene.getProxyFor(body)).vertices.map(v=>v.position[2])),-3);
   near((await (await scene.bodies.get(body.id)).properties()).volume.value,1000);
+});
+
+test("Move preview matrix agrees with exact geometry and legacy placements replay and edit", async t => {
+  const {core,scene}=await startCore(t,"Body placement commands");
+  const {ref}=await block(core,scene,0,10);
+  const original=await scene.getProxyFor(ref);
+  const before=await scene.timeline.list();
+  const options={translation:[160,0,0] as [number,number,number],rotation:[0,37,0] as [number,number,number]};
+  const preview=await core.solid.move(scene.id,[ref],options,{preview:true});
+  assert.equal(preview.operation.type,"move");
+  assert.ok(preview.operation.resolved);
+  const matrix=preview.operation.resolved;
+  assert.deepEqual(await scene.timeline.list(),before);
+  const sorted=(points: number[][])=>points.map(p=>p.map(x=>Math.round(x*1e6)).join(",")).sort();
+  const expected=sorted(original.vertices.map(v=>matrix.map(row=>row[0]*v.position[0]+row[1]*v.position[1]+row[2]*v.position[2]+row[3])));
+  const exact=await scene.getProxyFor(ref,{preview:true,revision:preview.revision});
+  assert.deepEqual(sorted(exact.vertices.map(v=>v.position)),expected);
+  const move=await core.solid.move(scene.id,[ref],options);
+  assert.equal(move.operation.type,"move");
+  assert.deepEqual(move.affectedSolids,[ref]);
+  assert.deepEqual(sorted((await scene.getProxyFor(ref)).vertices.map(v=>v.position)),expected);
+  await scene.history.undo();
+  assert.deepEqual(sorted((await scene.getProxyFor(ref)).vertices.map(v=>v.position)),sorted(original.vertices.map(v=>v.position)));
+  await scene.history.redo();
+  const source={kind:"bodies" as const,bodies:[ref]};
+  const plane=scene.construction.builtin.planes.xy;
+  const mirror=await core.solid.mirror(scene.id,source,plane);
+  assert.equal(mirror.operation.type,"mirror");
+  const mirrorBody=mirror.newSolids[0]!;
+  assert.deepEqual((await scene.timeline.list()).slice(-2).map(entry=>entry.type),["move","mirror"]);
+  const archive=(await scene.save()).file.base64;
+  const current=await core.scene.open(archive);
+  assert.deepEqual((await current.scene.timeline.list()).slice(-2).map(entry=>entry.type),["move","mirror"]);
+  await current.scene.close();
+
+  const files=unzipSync(Buffer.from(archive,"base64"));
+  const doc=JSON.parse(strFromU8(files["document.json"]!));
+  const moveRecord=doc.features[move.id], mirrorRecord=doc.features[mirror.id];
+  moveRecord.operation={type:"pattern",outputKeys:moveRecord.operation.outputKeys,faceOrigins:moveRecord.operation.faceOrigins,
+    parameters:{sceneId:scene.id,source,layout:{type:"transform",copy:false,transform:{type:"move",...options}}}};
+  mirrorRecord.operation={type:"pattern",outputKeys:mirrorRecord.operation.outputKeys,faceOrigins:mirrorRecord.operation.faceOrigins,
+    parameters:{sceneId:scene.id,source,layout:{type:"transform",copy:true,transform:{type:"mirror",plane}}}};
+  for(const entry of doc.branches.main.entries) if(entry.id===move.id || entry.id===mirror.id) entry.type="pattern";
+  files["document.json"]=strToU8(JSON.stringify(doc));
+  delete files["scene.json"];
+  const opened=await core.scene.open(Buffer.from(zipSync(files)).toString("base64"));
+  const legacy=opened.scene;
+  try {
+    assert.ok(opened.rebuilt);
+    assert.deepEqual((await legacy.timeline.list()).slice(-2).map(entry=>entry.type),["pattern","pattern"]);
+    const bodyRef={...ref,sceneId:legacy.id};
+    assert.deepEqual(sorted((await legacy.getProxyFor(bodyRef)).vertices.map(v=>v.position)),expected);
+    const legacyPlane=legacy.construction.builtin.planes.xy;
+    const editedMove=await core.solid.move(legacy.id,[bodyRef],{...options,rotation:[0,43,0]},{editFeature:move.id});
+    assert.equal(editedMove.id,move.id);
+    assert.equal(editedMove.operation.type,"move");
+    const editedMirror=await core.solid.mirror(legacy.id,{kind:"bodies",bodies:[bodyRef]},legacyPlane,{editFeature:mirror.id});
+    assert.equal(editedMirror.id,mirror.id);
+    assert.equal(editedMirror.operation.type,"mirror");
+    assert.equal(editedMirror.newSolids[0]!.id,mirrorBody.id);
+    assert.deepEqual((await legacy.timeline.list()).slice(-2).map(entry=>entry.type),["move","mirror"]);
+    const report=await legacy.timeline.replay({branch:(await legacy.timeline.status()).branch,after:null});
+    assert.ok(report.success,JSON.stringify(report.diagnostics));
+  } finally { await legacy.close(); }
 });
 
 test("transferring a body and sketch preserves the selected occurrence's world position at the transfer boundary",async t=>{
@@ -160,7 +224,7 @@ test("mirror repeats a cut on its target and Move Copy rotates around the picked
 test("grouping a moved cube follows its input on replay and rotates copied Parts about their local origin", async t => {
   const {core, scene} = await startCore(t, "Group moved cube");
   const {ref} = await block(core, scene, 0, 10);
-  const transform = (z: number) => ({type: "move" as const, translation: [0,0,z] as [number,number,number], rotation: [0,0,0] as [number,number,number]});
+  const transform = (z: number) => ({translation: [0,0,z] as [number,number,number], rotation: [0,0,0] as [number,number,number]});
   const move = await core.solid.move(scene.id, [ref], transform(10));
   assert.ok("id" in move);
   await assert.rejects(scene.parts.apply({type: "create", name: "Empty", parent: null, objects: []}), /at least one/);
@@ -181,8 +245,7 @@ test("grouping a moved cube follows its input on replay and rotates copied Parts
     near(Math.max(...proxy.vertices.map(v => v.position[2] + original[2][3])), z + 10);
   };
   await check(scene, 10);
-  await core.solid.pattern({sceneId:scene.id, source:{kind:"bodies", bodies:[ref]},
-    layout:{type:"transform", copy:false, transform:transform(15)}}, {editFeature:move.id});
+  await core.solid.move(scene.id, [ref], transform(15), {editFeature:move.id});
   await check(scene, 15);
   const {scene: reopened} = await core.scene.open((await scene.save()).file.base64);
   try {

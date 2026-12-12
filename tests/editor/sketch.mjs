@@ -38,7 +38,7 @@ export async function testWorkbenchPicker(browser, url) {
     await page.keyboard.press("Home");
     assert.equal(await page.locator(":focus").textContent(), "Solid");
     await page.keyboard.press("End");
-    assert.equal(await page.locator(":focus").textContent(), "Sketch");
+    assert.equal(await page.locator(":focus").textContent(), "Mesh");
     await page.keyboard.press("Escape");
     assert.equal(await selector.getAttribute("value"), "sketch", "Escape does not change workbench");
     assert.equal(await menu.isVisible(), false);

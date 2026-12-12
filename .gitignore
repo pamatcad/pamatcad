@@ -13,3 +13,4 @@ node_modules/
 /apps/editor/public/wasm/
 /build/web/
 /build/desktop-ui/
+/deploy/

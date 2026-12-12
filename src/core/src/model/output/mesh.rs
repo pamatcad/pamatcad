@@ -220,6 +220,7 @@ fn three_mf(meshes: &[(String, IndexedMesh)]) -> Result<Vec<u8>> {
 pub(super) fn export(
     request: &ExportScene,
     bodies: &[ExportBody<'_>],
+    imported: &[crate::model::mesh::PlacedMesh],
 ) -> Result<(Vec<u8>, &'static str)> {
     let (linear, angular) = request.mesh.as_ref().map_or((0.1, 12.), |quality| {
         (
@@ -255,6 +256,7 @@ pub(super) fn export(
         }
         meshes.push(triangles);
     }
+    meshes.extend(imported.iter().map(|m| m.triangles().triangles));
     if matches!(request.format, ShapeFormat::Stl) {
         return Ok((
             stl(
@@ -267,14 +269,16 @@ pub(super) fn export(
     let mut used_names = HashMap::new();
     let indexed = bodies
         .iter()
+        .map(|b| b.name.as_str())
+        .chain(imported.iter().map(|m| m.geometry().name.as_str()))
         .zip(meshes)
-        .map(|(body, triangles)| {
-            let count = used_names.entry(body.name.as_str()).or_insert(0);
+        .map(|(name, triangles)| {
+            let count = used_names.entry(name).or_insert(0);
             *count += 1;
             let name = if *count > 1 {
-                format!("{} ({count})", body.name)
+                format!("{name} ({count})")
             } else {
-                body.name.clone()
+                name.to_owned()
             };
             Ok((name, IndexedMesh::weld(&triangles)?))
         })

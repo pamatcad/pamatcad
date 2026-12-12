@@ -24,6 +24,8 @@ export interface ThemeDefinition {
     readonly error: string;
     readonly shadow: string;
     readonly surface: string;
+    readonly meshSurface: string;
+    readonly meshEdge: string;
     readonly sketch: string;
     readonly sketchEdge: string;
     readonly sketchHighlight: string;
@@ -99,6 +101,8 @@ export const lightTheme: ThemeDefinition = {
     error: "#964650",
     shadow: "#39434b",
     surface: "#ced3d5",
+    meshSurface: "#929dc5",
+    meshEdge: "#394977",
     sketch: "#d8e6ed",
     sketchEdge: "#6588a3",
     sketchHighlight: "#294f6d",

@@ -31,6 +31,7 @@ export function partOccurrences(parts: Parts): PartOccurrence[] {
   function visit(parent: string | null, root?: PartOccurrence) {
     const counts = new Map<string, number>();
     for (const [instance, item] of children.get(parent) ?? []) {
+      if (parts.removedOccurrences?.includes((root?.path ?? "") + "|" + instance)) continue;
       const number = (counts.get(item.part) ?? 0) + 1;
       counts.set(item.part, number);
       const local = matrix(item.placement);

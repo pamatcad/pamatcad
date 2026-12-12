@@ -26,8 +26,10 @@ import constructionPointIcon from "./icons/construction-point.svg?raw";
 import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
+import removeIcon from "./icons/remove.svg?raw";
+import meshImportIcon from "./icons/mesh-import.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
-export const featureIcons = { part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -150,7 +152,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = { part:0, importSolid: 0, pattern:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
+            const counts = {remove:0,meshImport:0,meshMove:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -390,7 +392,7 @@ export function initTimeline(actions: Actions) {
         const active = id === undefined || activeIndices.has(id);
         if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
         if (id) {
-            if (node?.entry.type !== "importSolid") menuItem("Edit", () => actions.edit(id), !active);
+            if (node?.entry.type !== "importSolid" && node?.entry.type !== "remove") menuItem("Edit", () => actions.edit(id), !active);
             menuItem("View after feature", () => seek(activeIndices.get(id)! + 1), !active);
         }
         menuItem("Go to end", () => seek(status?.head ?? 0), status?.cursor === status?.head);
@@ -437,7 +439,7 @@ export function initTimeline(actions: Actions) {
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
         }
-        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type === "importSolid" ? "Import Solid"
+        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type==="meshImport" ? "Import Mesh" : entry.type==="meshMove" ? "Mesh Move" : entry.type === "importSolid" ? "Import Solid"
             : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
         const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
@@ -447,6 +449,11 @@ export function initTimeline(actions: Actions) {
         button.dataset.diagnostic = kind;
         const messages = [...new Set(issues.map(issue => issue.message))];
         if (kind === "stale") messages.push("Changed upstream; needs recalculation");
+        if (entry.type === "remove") {
+            const target = entry.target;
+            if (target.type === "part") messages.unshift("Part " + target.occurrence.slice(1).replaceAll("|", " / "));
+            else messages.unshift(status?.metadata[target.id]?.name ?? target.id);
+        }
         button.dataset.tooltip = [name, ...messages, "Right-click for actions"].join(" · ");
         button.setAttribute("aria-label", [name + " timeline feature", ...messages].join(" · "));
         button.setAttribute("aria-pressed", String(patternPicks ? patternSelection.includes(entry.id) : entry.id === selected));

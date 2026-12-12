@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 
 pub(super) struct PreviewOverlay {
     revision: String,
+    pub(super) mesh_asset: Option<(String, std::sync::Arc<crate::model::mesh::MeshAsset>)>,
+    meshes: BTreeMap<String,crate::model::mesh::PlacedMesh>,
     shapes: BTreeMap<String, Shape>,
     face_keys: BTreeMap<String, BTreeMap<usize, Vec<String>>>,
     reusable: Option<ReusablePreview>,
@@ -114,7 +116,11 @@ impl ProposedChanges {
                 }
             }
         }
+        let mesh_asset=self.operation.mesh_asset();
+        let meshes=self.operation.placed_meshes(scene,&format!("preview-{revision}"),&revision);
+        let (new_meshes,affected_meshes)=self.operation.mesh_refs(scene,&meshes);
         let result = FeaturePreview {
+            new_meshes, affected_meshes,
             operation: self.operation,
             revision: revision.clone(),
             new_solids,
@@ -122,12 +128,21 @@ impl ProposedChanges {
             affected_solids,
             removed_solids: self.removed,
         };
-        Ok((result, PreviewOverlay { revision, shapes, face_keys, reusable: None }))
+        Ok((result, PreviewOverlay { revision, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None }))
     }
 }
 
 impl Engine {
     pub(super) fn proxy_for(&self, session: u64, query: ProxyQuery) -> Result<BodyProxy> {
+        let placed=if query.preview.unwrap_or(false) {
+            self.previews.get(&(session,query.body.scene_id.clone())).and_then(|overlay|overlay.meshes.get(&query.body.id).cloned())
+        } else if query.body.id.starts_with("mesh-") {
+            self.scene(&query.body.scene_id)?.mesh_bodies().remove(&query.body.id)
+        } else {None};
+        if let Some(mesh)=placed {
+            if query.revision.as_ref().is_some_and(|r|r!=&mesh.revision){return Err(CoreError::new(ErrorCode::InvalidState,"Mesh revision has changed"));}
+            return Ok(mesh.proxy(query.body,mesh.revision.clone()));
+        }
         let (shape, revision, preview_keys) = if query.preview.unwrap_or(false) {
             let overlay = self.previews.get(&(session, query.body.scene_id.clone()));
             let (overlay, shape) = overlay
@@ -190,10 +205,10 @@ impl Engine {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Finish or cancel the sketch before editing a feature"));
             }
             let existing=head.features.get(id).ok_or_else(||CoreError::new(ErrorCode::NotFound,"Feature does not exist in this scene"))?;
-            if std::mem::discriminant(&existing.data.operation)!=std::mem::discriminant(&request.command.clone().operation()) {
+            if !existing.data.operation.can_edit_as(&request.command.clone().operation()) {
                 return Err(CoreError::new(ErrorCode::InvalidParameter,"Edit the feature using its original command"));
             }
-            let boundary = head.timeline.iter().position(|entry| matches!(entry, crate::protocol::TimelineEntry::Extrude {id: feature} | crate::protocol::TimelineEntry::Revolve {id: feature} | crate::protocol::TimelineEntry::Loft {id: feature} | crate::protocol::TimelineEntry::Sweep {id: feature} | crate::protocol::TimelineEntry::Pattern {id: feature} | crate::protocol::TimelineEntry::Fillet {id: feature} | crate::protocol::TimelineEntry::OffsetFace {id: feature} | crate::protocol::TimelineEntry::Part {id: feature} | crate::protocol::TimelineEntry::SplitBody {id: feature} | crate::protocol::TimelineEntry::Chamfer {id: feature} | crate::protocol::TimelineEntry::Construction {id: feature,..} if feature == id))
+            let boundary = head.timeline.iter().position(|entry| entry.id()==id)
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Feature does not exist in this scene"))?;
             if boundary > self.timeline_status(&scene_id)?.cursor {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Move the timeline cursor to include this feature before editing it"));
@@ -313,8 +328,8 @@ impl Engine {
                 scene_id: scene_id.clone(),
                 id: previous
                     .and_then(|f| {
-                        if let (Operation::Pattern { output_keys: old,.. }, Operation::Pattern { output_keys: new,.. })=(&f.operation,&changes.operation) {
-                            old.iter().position(|key|key==&new[index]).and_then(|i|f.new_solids.get(i))
+                        if let (Some(old), Some(new)) = (f.operation.copy_keys(), changes.operation.copy_keys()) {
+                            new.get(index).and_then(|key| old.iter().position(|old_key| old_key == key)).and_then(|i| f.new_solids.get(i))
                         } else { f.new_solids.get(index) }
                     })
                     .map(|b| b.id.clone())
@@ -333,11 +348,14 @@ impl Engine {
                 revision: self.next_revision,
             });
         }
+        let id=previous.map(|f| f.id.clone()).unwrap_or_else(||self.id("feature"));
+        let scene=&self.scenes[&scene_id];
+        let meshes=changes.operation.placed_meshes(scene,&id,&self.next_revision.to_string());
+        let (new_meshes,affected_meshes)=changes.operation.mesh_refs(scene,&meshes);
         let feature = Feature {
+            new_meshes,affected_meshes,
             owner_part: owner,
-            id: previous
-                .map(|f| f.id.clone())
-                .unwrap_or_else(|| self.id("feature")),
+            id,
             operation: changes.operation,
             new_solids,
             affected_solids,
@@ -400,6 +418,7 @@ impl Engine {
         }
         scene.face_topology = next_topology;
         scene.install_construction(&feature);
+        scene.install_removal(&feature);
         scene.timeline.push(feature.timeline_entry());
         scene.features.insert(
             feature.id.clone(),

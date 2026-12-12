@@ -12,7 +12,7 @@ export type SelectionItem =
   | { kind: "body"; id: string }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string };
-export type SelectionFilter = "parts" | "all" | "profiles" | "faces" | "bodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "none";
+export type SelectionFilter = "parts" | "all" | "profiles" | "faces" | "bodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "measure" | "none";
 
 export function selectionKey(item: SelectionItem): string {
   if ("id" in item) return item.kind + ":" + item.id;
@@ -32,7 +32,9 @@ export function selectionOwner(item: SelectionItem): string {
 }
 
 export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
-  return filter === "all" || (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
+  return filter === "all" ||
+    (filter === "measure" && ["point", "sketchPoint", "vertex", "edge", "face"].includes(item.kind)) ||
+    (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
     ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "offsetFace") && item.kind === "face") || (filter === "bodies" && item.kind === "body");
 }
 

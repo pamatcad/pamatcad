@@ -1,0 +1,600 @@
+//! Indexed geometry shared by mesh import, placements, and the portable archive.
+use super::placement::{vector, IDENTITY};
+use crate::{
+    error::{CoreError, ErrorCode, Result},
+    protocol::*,
+};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    io::{Cursor, Read},
+    sync::Arc,
+};
+
+pub(crate) fn invalid(message: impl ToString) -> CoreError {
+    CoreError::new(ErrorCode::InvalidParameter, message.to_string())
+}
+const MAX_BYTES: usize = 512 * 1024 * 1024;
+type Point = [f64; 3];
+
+#[derive(Default, Debug)]
+pub(crate) struct IndexedBody {
+    pub name: String,
+    pub points: Vec<Point>,
+    pub triangles: Vec<[u32; 3]>,
+}
+#[derive(Debug)]
+pub(crate) struct MeshAsset {
+    pub bodies: Vec<IndexedBody>,
+}
+impl IndexedBody {
+    fn validate(&self) -> Result<()> {
+        if self.triangles.is_empty()
+            || self.points.iter().flatten().any(|v| !v.is_finite())
+            || self
+                .triangles
+                .iter()
+                .flatten()
+                .any(|i| *i as usize >= self.points.len())
+        {
+            return Err(invalid(
+                "Mesh contains invalid coordinates, triangle indices, or no triangles",
+            ));
+        }
+        Ok(())
+    }
+}
+impl MeshAsset {
+    pub fn parse(bytes: &[u8], format: MeshFormat, filename: &str) -> Result<Self> {
+        let name = filename.rsplit_once('.').map_or(filename, |p| p.0);
+        let bodies = match format {
+            MeshFormat::Stl => vec![stl(bytes, name)?],
+            MeshFormat::Obj => obj(bytes, name)?,
+            MeshFormat::ThreeMf => three_mf(bytes, name)?,
+        };
+        if bodies.is_empty() {
+            return Err(invalid("Mesh file contains no objects with triangles"));
+        }
+        for body in &bodies {
+            body.validate()?;
+        }
+        Ok(Self { bodies })
+    }
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = b"PMESH\x01".to_vec();
+        bytes.extend((self.bodies.len() as u32).to_le_bytes());
+        for body in &self.bodies {
+            for n in [body.name.len(), body.points.len(), body.triangles.len()] {
+                bytes.extend((n as u32).to_le_bytes());
+            }
+            bytes.extend(body.name.as_bytes());
+            for v in body.points.iter().flatten() {
+                bytes.extend(v.to_le_bytes());
+            }
+            for i in body.triangles.iter().flatten() {
+                bytes.extend(i.to_le_bytes());
+            }
+        }
+        bytes
+    }
+    pub fn decode(mut bytes: &[u8]) -> Result<Self> {
+        fn take<'a>(s: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+            let (a, b) = s
+                .split_at_checked(n)
+                .ok_or_else(|| invalid("Truncated mesh asset"))?;
+            *s = b;
+            Ok(a)
+        }
+        fn count(s: &mut &[u8]) -> Result<usize> {
+            Ok(u32::from_le_bytes(take(s, 4)?.try_into().unwrap()) as usize)
+        }
+        if take(&mut bytes, 6)? != b"PMESH\x01" {
+            return Err(invalid("Unknown mesh asset version"));
+        }
+        let n = count(&mut bytes)?;
+        let mut bodies = Vec::new();
+        for _ in 0..n {
+            let (name, points, triangles) =
+                (count(&mut bytes)?, count(&mut bytes)?, count(&mut bytes)?);
+            let name = std::str::from_utf8(take(&mut bytes, name)?)
+                .map_err(invalid)?
+                .into();
+            let points = take(
+                &mut bytes,
+                points
+                    .checked_mul(24)
+                    .ok_or_else(|| invalid("Mesh too large"))?,
+            )?
+            .chunks_exact(24)
+            .map(|p| {
+                std::array::from_fn(|i| f64::from_le_bytes(p[i * 8..i * 8 + 8].try_into().unwrap()))
+            })
+            .collect();
+            let triangles = take(
+                &mut bytes,
+                triangles
+                    .checked_mul(12)
+                    .ok_or_else(|| invalid("Mesh too large"))?,
+            )?
+            .chunks_exact(12)
+            .map(|p| {
+                std::array::from_fn(|i| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap()))
+            })
+            .collect();
+            let body = IndexedBody {
+                name,
+                points,
+                triangles,
+            };
+            body.validate()?;
+            bodies.push(body);
+        }
+        if !bytes.is_empty() || bodies.is_empty() {
+            return Err(invalid("Invalid mesh asset"));
+        }
+        Ok(Self { bodies })
+    }
+}
+
+fn xyz<'a>(mut values: impl Iterator<Item = &'a str>) -> Result<Point> {
+    let mut p = [0.; 3];
+    for v in &mut p {
+        *v = values
+            .next()
+            .ok_or_else(|| invalid("Missing vertex coordinate"))?
+            .parse()
+            .map_err(invalid)?;
+    }
+    Ok(p)
+}
+fn stl(bytes: &[u8], name: &str) -> Result<IndexedBody> {
+    let mut body = IndexedBody {
+        name: name.into(),
+        ..Default::default()
+    };
+    let mut indices = HashMap::new();
+    let mut facet = |points: [Point; 3]| {
+        let triangle = points.map(|p| {
+            *indices.entry(p.map(f64::to_bits)).or_insert_with(|| {
+                body.points.push(p);
+                (body.points.len() - 1) as u32
+            })
+        });
+        body.triangles.push(triangle);
+    };
+    if let Some(raw) = bytes.get(80..84) {
+        let n = u32::from_le_bytes(raw.try_into().unwrap()) as usize;
+        if n.checked_mul(50) == Some(bytes.len() - 84) {
+            for row in bytes[84..].chunks_exact(50) {
+                facet(std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        let k = 12 + i * 12 + j * 4;
+                        f32::from_le_bytes(row[k..k + 4].try_into().unwrap()) as f64
+                    })
+                }));
+            }
+            return Ok(body);
+        }
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("Invalid binary STL length"))?;
+    let mut points = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("facet") if !inside => {
+                inside = true;
+                points.clear();
+            }
+            Some("vertex") if inside && points.len() < 3 => points.push(xyz(words)?),
+            Some("endfacet") if inside && points.len() == 3 => {
+                facet([points[0], points[1], points[2]]);
+                inside = false;
+            }
+            Some("facet" | "vertex" | "endfacet") => return Err(invalid("Invalid STL facet")),
+            _ => {}
+        }
+    }
+    if inside {
+        return Err(invalid("Incomplete STL facet"));
+    }
+    Ok(body)
+}
+
+fn polygon(face: &[u32], body: &mut IndexedBody) -> Result<()> {
+    if face.len() < 3 {
+        return Err(invalid("OBJ face requires three vertices"));
+    }
+    if face.len() == 3 {
+        body.triangles.push([face[0], face[1], face[2]]);
+        return Ok(());
+    }
+    // Project into the polygon's dominant plane and clip convex ears in winding order.
+    let mut normal = [0.; 3];
+    for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+        let (p, q) = (body.points[*a as usize], body.points[*b as usize]);
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let k = (i + 2) % 3;
+            normal[i] += (p[j] - q[j]) * (p[k] + q[k]);
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap();
+    let cross = |a: u32, b: u32, c: u32| {
+        let [a, b, c] = [a, b, c].map(|i| body.points[i as usize]);
+        let (x, y) = ((axis + 1) % 3, (axis + 2) % 3);
+        ((b[x] - a[x]) * (c[y] - a[y]) - (b[y] - a[y]) * (c[x] - a[x])) * normal[axis].signum()
+    };
+    let mut ring = face.to_vec();
+    while ring.len() > 3 {
+        let n = ring.len();
+        let ear = (0..n)
+            .find(|&i| {
+                let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+                cross(a, b, c) > 0.
+                    && !ring.iter().any(|&v| {
+                        v != a
+                            && v != b
+                            && v != c
+                            && cross(a, b, v) >= 0.
+                            && cross(b, c, v) >= 0.
+                            && cross(c, a, v) >= 0.
+                    })
+            })
+            .ok_or_else(|| invalid("Cannot triangulate OBJ polygon"))?;
+        body.triangles
+            .push([ring[(ear + n - 1) % n], ring[ear], ring[(ear + 1) % n]]);
+        ring.remove(ear);
+    }
+    body.triangles.push([ring[0], ring[1], ring[2]]);
+    Ok(())
+}
+fn obj(bytes: &[u8], name: &str) -> Result<Vec<IndexedBody>> {
+    let mut points = Vec::new();
+    let mut objects = Vec::new();
+    let mut body = IndexedBody {
+        name: name.into(),
+        ..Default::default()
+    };
+    let mut local = HashMap::new();
+    for line in std::str::from_utf8(bytes).map_err(invalid)?.lines() {
+        let mut words = line.split('#').next().unwrap().split_whitespace();
+        match words.next() {
+            Some("v") => points.push(xyz(words)?),
+            Some("o") => {
+                let next = IndexedBody {
+                    name: words.collect::<Vec<_>>().join(" "),
+                    ..Default::default()
+                };
+                let prev = std::mem::replace(&mut body, next);
+                if !prev.triangles.is_empty() {
+                    objects.push(prev);
+                }
+                local.clear();
+            }
+            Some("f") => {
+                let mut face = Vec::new();
+                for token in words {
+                    let index: i64 = token.split('/').next().unwrap().parse().map_err(invalid)?;
+                    let i = if index < 0 {
+                        points.len() as i64 + index
+                    } else {
+                        index - 1
+                    };
+                    let p = *points
+                        .get(i as usize)
+                        .ok_or_else(|| invalid("OBJ vertex index outside file"))?;
+                    face.push(*local.entry(i).or_insert_with(|| {
+                        body.points.push(p);
+                        (body.points.len() - 1) as u32
+                    }));
+                }
+                polygon(&face, &mut body)?;
+            }
+            _ => {}
+        }
+    }
+    if !body.triangles.is_empty() {
+        objects.push(body);
+    }
+    Ok(objects)
+}
+
+#[derive(Deserialize)]
+struct Relationships {
+    #[serde(rename = "Relationship", default)]
+    links: Vec<Relationship>,
+}
+#[derive(Deserialize)]
+struct Relationship {
+    #[serde(rename = "@Type")]
+    kind: String,
+    #[serde(rename = "@Target")]
+    target: String,
+}
+#[derive(Deserialize)]
+struct Model {
+    #[serde(rename = "@unit", default)]
+    unit: String,
+    #[serde(rename = "@requiredextensions", default)]
+    required: String,
+    resources: Resources,
+    build: Build,
+}
+#[derive(Deserialize)]
+struct Resources {
+    #[serde(default, rename = "object")]
+    objects: Vec<Object>,
+}
+#[derive(Deserialize)]
+struct Object {
+    #[serde(rename = "@id")]
+    id: u32,
+    #[serde(rename = "@name", default)]
+    name: String,
+    mesh: Option<Geometry>,
+    components: Option<Components>,
+}
+#[derive(Deserialize)]
+struct Geometry {
+    vertices: Vertices,
+    triangles: Triangles,
+}
+#[derive(Deserialize)]
+struct Vertices {
+    vertex: Vec<Vertex>,
+}
+#[derive(Deserialize)]
+struct Vertex {
+    #[serde(rename = "@x")]
+    x: f64,
+    #[serde(rename = "@y")]
+    y: f64,
+    #[serde(rename = "@z")]
+    z: f64,
+}
+#[derive(Deserialize)]
+struct Triangles {
+    triangle: Vec<Tri>,
+}
+#[derive(Deserialize)]
+struct Tri {
+    #[serde(rename = "@v1")]
+    a: u32,
+    #[serde(rename = "@v2")]
+    b: u32,
+    #[serde(rename = "@v3")]
+    c: u32,
+}
+#[derive(Deserialize)]
+struct Components {
+    component: Vec<Item>,
+}
+#[derive(Deserialize)]
+struct Build {
+    item: Vec<Item>,
+}
+#[derive(Deserialize)]
+struct Item {
+    #[serde(rename = "@objectid")]
+    id: u32,
+    #[serde(rename = "@transform")]
+    transform: Option<String>,
+}
+impl Item {
+    fn matrix(&self) -> Result<PlacementMatrix> {
+        let Some(text) = &self.transform else {
+            return Ok(IDENTITY);
+        };
+        let values: Vec<f64> = text
+            .split_whitespace()
+            .map(str::parse)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(invalid)?;
+        if values.len() != 12 || values.iter().any(|v| !v.is_finite()) {
+            return Err(invalid("Invalid 3MF transform"));
+        }
+        Ok(std::array::from_fn(|i| {
+            std::array::from_fn(|j| values[j * 3 + i])
+        }))
+    }
+}
+fn three_mf(bytes: &[u8], name: &str) -> Result<Vec<IndexedBody>> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(invalid)?;
+    let mut read = |path: &str| -> Result<Vec<u8>> {
+        let mut member = zip.by_name(path).map_err(invalid)?;
+        if member.size() > MAX_BYTES as u64 {
+            return Err(invalid("3MF member too large"));
+        }
+        let mut buf = Vec::new();
+        (&mut member)
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .map_err(invalid)?;
+        if buf.len() > MAX_BYTES {
+            return Err(invalid("3MF member too large"));
+        }
+        Ok(buf)
+    };
+    let rels: Relationships =
+        quick_xml::de::from_reader(read("_rels/.rels")?.as_slice()).map_err(invalid)?;
+    let root = rels
+        .links
+        .iter()
+        .find(|r| r.kind.ends_with("/3dmodel"))
+        .ok_or_else(|| invalid("3MF model relationship missing"))?;
+    let model: Model =
+        quick_xml::de::from_reader(read(root.target.trim_start_matches('/'))?.as_slice())
+            .map_err(invalid)?;
+    if !model.required.trim().is_empty() {
+        return Err(invalid("Unsupported required 3MF extension"));
+    }
+    let scale = match model.unit.as_str() {
+        "" | "millimeter" => 1.,
+        "micron" => 0.001,
+        "centimeter" => 10.,
+        "inch" => 25.4,
+        "foot" => 304.8,
+        "meter" => 1000.,
+        _ => return Err(invalid("Unknown 3MF unit")),
+    };
+    let mut objects = BTreeMap::new();
+    for o in &model.resources.objects {
+        if objects.insert(o.id, o).is_some() {
+            return Err(invalid("Duplicate 3MF object ID"));
+        }
+    }
+    fn append(
+        item: &Item,
+        objects: &BTreeMap<u32, &Object>,
+        parent: PlacementMatrix,
+        path: &mut HashSet<u32>,
+        out: &mut IndexedBody,
+        budget: &mut usize,
+    ) -> Result<()> {
+        if path.len() >= 128 || !path.insert(item.id) {
+            return Err(invalid("Invalid recursive 3MF component"));
+        }
+        let obj = objects
+            .get(&item.id)
+            .ok_or_else(|| invalid("Missing 3MF component"))?;
+        let matrix = super::placement::compose(parent, item.matrix()?);
+        match (&obj.mesh, &obj.components) {
+            (Some(mesh), None) => {
+                *budget = budget
+                    .checked_sub(
+                        mesh.vertices.vertex.len() * 24 + mesh.triangles.triangle.len() * 12,
+                    )
+                    .ok_or_else(|| invalid("Expanded 3MF too large"))?;
+                let start = out.points.len() as u32;
+                out.points.extend(
+                    mesh.vertices
+                        .vertex
+                        .iter()
+                        .map(|v| vector(matrix, [v.x, v.y, v.z], true)),
+                );
+                for t in &mesh.triangles.triangle {
+                    if [t.a, t.b, t.c]
+                        .iter()
+                        .any(|i| *i as usize >= mesh.vertices.vertex.len())
+                    {
+                        return Err(invalid("Invalid 3MF vertex index"));
+                    }
+                    let mut triangle = [start + t.a, start + t.b, start + t.c];
+                    let [a, b, c] = matrix;
+                    if a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                        + a[2] * (b[0] * c[1] - b[1] * c[0])
+                        < 0.
+                    {
+                        triangle.swap(1, 2);
+                    }
+                    out.triangles.push(triangle);
+                }
+            }
+            (None, Some(group)) => {
+                for child in &group.component {
+                    append(child, objects, matrix, path, out, budget)?;
+                }
+            }
+            _ => return Err(invalid("Invalid 3MF object geometry")),
+        }
+        path.remove(&item.id);
+        Ok(())
+    }
+    let mut bodies = Vec::new();
+    let mut budget = MAX_BYTES;
+    for item in &model.build.item {
+        let mut body = IndexedBody::default();
+        append(
+            item,
+            &objects,
+            IDENTITY,
+            &mut HashSet::new(),
+            &mut body,
+            &mut budget,
+        )?;
+        body.name = objects
+            .get(&item.id)
+            .map(|o| o.name.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name)
+            .into();
+        for v in body.points.iter_mut().flatten() {
+            *v *= scale;
+        }
+        bodies.push(body);
+    }
+    Ok(bodies)
+}
+
+#[derive(Clone)]
+pub(crate) struct PlacedMesh {
+    pub source: Arc<MeshAsset>,
+    pub index: usize,
+    pub matrix: PlacementMatrix,
+    pub revision: String,
+}
+impl PlacedMesh {
+    pub fn geometry(&self) -> &IndexedBody {
+        &self.source.bodies[self.index]
+    }
+    pub fn triangles(&self) -> TriangleMesh {
+        let g = self.geometry();
+        TriangleMesh {
+            triangles: g
+                .triangles
+                .iter()
+                .map(|ids| ids.map(|i| vector(self.matrix, g.points[i as usize], true)))
+                .collect(),
+        }
+    }
+    pub fn proxy(&self, body: BodyRef, revision: String) -> BodyProxy {
+        let g = self.geometry();
+        let mut proxy = BodyProxy {
+            body,
+            revision,
+            mesh_name: Some(g.name.clone()),
+            positions: vec![],
+            normals: vec![],
+            triangles: vec![],
+            faces: vec![],
+            edge_points: vec![],
+            edges: vec![],
+            vertices: vec![],
+        };
+        let positions: Vec<_> = g
+            .points
+            .iter()
+            .map(|p| vector(self.matrix, *p, true))
+            .collect();
+        let mut normals = vec![[0.; 3]; positions.len()];
+        for &tri in &g.triangles {
+            let [a, b, c] = tri.map(|i| positions[i as usize]);
+            let (u, v): ([f64; 3], [f64; 3]) = (
+                std::array::from_fn(|i| b[i] - a[i]),
+                std::array::from_fn(|i| c[i] - a[i]),
+            );
+            let n: [f64; 3] = std::array::from_fn(|i| {
+                u[(i + 1) % 3] * v[(i + 2) % 3] - u[(i + 2) % 3] * v[(i + 1) % 3]
+            });
+            for i in tri {
+                for j in 0..3 {
+                    normals[i as usize][j] += n[j];
+                }
+            }
+            proxy.triangles.extend(tri);
+        }
+        proxy.positions = positions.into_iter().flatten().map(|v| v as f32).collect();
+        for n in normals {
+            let length = n.iter().map(|v| v * v).sum::<f64>().sqrt();
+            proxy.normals.extend(if length > 0. {
+                n.map(|v| (v / length) as f32)
+            } else {
+                [0.; 3]
+            });
+        }
+        proxy
+    }
+}

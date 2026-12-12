@@ -1,4 +1,5 @@
 import "./scene-browser.css";
+import meshIcon from "./icons/mesh-body.svg?url";
 import sceneIcon from "./icons/scene.svg?url";
 import groundIcon from "./icons/part-ground.svg?url";
 import groupIcon from "./icons/components.svg?url";
@@ -17,10 +18,12 @@ export type TreeNode = {
   visible?: boolean;
   selected?: boolean;
   grounded?: boolean;
+  mesh?: boolean;
   /** Stable expansion key when a runtime ID changes after reopening a model. */
   stateKey?: string;
 };
 type Callbacks = {
+  removeAction?(id: string): (() => void) | undefined;
   partActions?(id:string):{label:string;run:()=>void}[];
   exportActions?(id:string):{label:string;run:()=>void}[];
   onTab(tab: BrowserTab): void;
@@ -88,6 +91,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
     ] as const;
     const actions = [...callbacks.partActions?.(node.id) ?? [], ...callbacks.exportActions?.(node.id) ?? []];
+    const remove = callbacks.removeAction?.(node.id);
+    if (remove) actions.push({ label: "Remove", run: remove });
     for (const [label,action,enabled] of [...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = label;
       button.setAttribute("role", "menuitem"); button.disabled = !enabled;
@@ -262,7 +267,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
-      icon.src = node.grounded ? groundIcon : icons[node.kind];
+      icon.src = node.mesh ? meshIcon : node.grounded ? groundIcon : icons[node.kind];
       if (node.grounded) icon.title = "Grounded";
       icon.setAttribute("aria-hidden", "true");
       icon.alt = "";

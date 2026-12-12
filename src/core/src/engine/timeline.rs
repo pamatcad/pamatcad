@@ -295,8 +295,8 @@ impl Engine {
 
     pub(super) fn publish_insertion(&mut self, id: &str, mut staged: Engine) -> Result<()> {
         let evaluated = &staged.scenes[id];
-        let entry = evaluated.timeline.last().unwrap().clone();
-        let cursor = evaluated.timeline.len() - 1;
+        let cursor = self.scene(id)?.timeline.len();
+        let inserted = &evaluated.timeline[cursor..];
         let doc = &self.timelines[id];
         let active = doc.active.clone();
         let mut owner = active.clone();
@@ -323,16 +323,19 @@ impl Engine {
                 .eq(evaluated.timeline.iter().take(cursor).map(TimelineEntry::id)) {
                 return Err(CoreError::new(ErrorCode::InvalidState, "Insertion would change an inconsistent shared branch prefix"));
             }
-            definitions.timeline.insert(cursor, entry.clone());
-            if let Some(sketch) = evaluated.sketches.get(entry.id()) { definitions.sketches.insert(entry.id().into(), sketch.clone()); }
-            if let Some(feature) = evaluated.features.get(entry.id()) { definitions.features.insert(entry.id().into(), feature.clone()); }
+            definitions.timeline.splice(cursor..cursor, inserted.iter().cloned());
+            for entry in inserted {
+                if let Some(sketch) = evaluated.sketches.get(entry.id()) { definitions.sketches.insert(entry.id().into(), sketch.clone()); }
+                if let Some(feature) = evaluated.features.get(entry.id()) { definitions.features.insert(entry.id().into(), feature.clone()); }
+            }
             let graph = Self::graph_for_scene(&definitions, Some(&doc.branches[key].history));
             for dependency in &graph.edges {
                 let owner = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.feature.as_deref());
-                if owner(&dependency.target) == Some(entry.id()) {
-                    if let Some(source) = owner(&dependency.source).filter(|source| *source != entry.id()) {
-                        if definitions.timeline.iter().position(|e| e.id() == source).is_some_and(|i| i >= cursor) {
-                            return Err(CoreError::new(ErrorCode::InvalidState, format!("{} needs {source} before it ({})", entry.id(), dependency.input_path)));
+                let Some(target) = owner(&dependency.target) else { continue };
+                if let Some(offset) = inserted.iter().position(|entry| entry.id() == target) {
+                    if let Some(source) = owner(&dependency.source).filter(|source| *source != target) {
+                        if definitions.timeline.iter().position(|e| e.id() == source).is_some_and(|i| i >= cursor + offset) {
+                            return Err(CoreError::new(ErrorCode::InvalidState, format!("{target} needs {source} before it ({})", dependency.input_path)));
                         }
                     }
                 }
@@ -340,8 +343,10 @@ impl Engine {
             prepared.insert(key.clone(), definitions);
         }
         let doc = self.timelines.get_mut(id).unwrap();
-        if let Some(sketch) = evaluated.sketches.get(entry.id()) { doc.sketches.insert(entry.id().into(), sketch.clone()); }
-        if let Some(feature) = evaluated.features.get(entry.id()) { doc.operations.insert(entry.id().into(), feature.data.operation.clone()); }
+        for entry in inserted {
+            if let Some(sketch) = evaluated.sketches.get(entry.id()) { doc.sketches.insert(entry.id().into(), sketch.clone()); }
+            if let Some(feature) = evaluated.features.get(entry.id()) { doc.operations.insert(entry.id().into(), feature.data.operation.clone()); }
+        }
         for (key, definitions) in &prepared {
             let branch = doc.branches.get_mut(key).unwrap();
             branch.scene = definitions.clone();
@@ -351,15 +356,15 @@ impl Engine {
                 branch.info.fork = marker.checked_sub(1).map(|i| definitions.timeline[i].id().to_owned());
             }
             branch.history = branch.history.clone().prefix(cursor);
-            if branch.cursor >= cursor { branch.cursor += 1; }
+            if branch.cursor >= cursor { branch.cursor += inserted.len(); }
             branch.info.state = BranchState::Stale;
-            branch.info.changed.push(entry.id().into());
+            branch.info.changed.extend(inserted.iter().map(|entry| entry.id().to_owned()));
             branch.info.diagnostics.retain(|d|
                 definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i < cursor)
             );
         }
         let diagnostics = doc.branches[&active].info.diagnostics.clone();
-        let report = RecomputeReport { branch: active.clone(), success: true, evaluated: vec![entry.id().into()], reused: vec![], diagnostics };
+        let report = RecomputeReport { branch: active.clone(), success: true, evaluated: inserted.iter().map(|entry| entry.id().to_owned()).collect(), reused: vec![], diagnostics };
         self.publish_branch_result(id, &active, &prepared[&active], &mut staged, &report);
         Ok(())
     }
@@ -447,6 +452,7 @@ impl Engine {
             .get(id)
             .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Scene does not exist"))?;
         Ok(TimelineStatus {
+            removed_objects: self.scene(id)?.removed_objects().cloned().collect(),
             can_create: self.can_create(id),
             head: scene.timeline.len(),
             cursor: self
@@ -514,9 +520,10 @@ impl Engine {
             return self.timeline_status(&input.scene_id);
         }
         let view = self.checkpoint_scene(&input.scene_id, input.after)?;
+        let removed: BTreeSet<_> = view.removed_objects().collect();
         let has_failed_entries = view.timeline.iter().any(|entry| match entry {
             TimelineEntry::Branch { .. } => false,
-            TimelineEntry::Sketch { id } => !view.sketches.contains_key(id),
+            TimelineEntry::Sketch { id } => !view.sketches.contains_key(id) && !removed.contains(id),
             _ => !view.features.contains_key(entry.id()),
         });
         if input.after == head && !has_failed_entries {
@@ -831,6 +838,8 @@ mod tests {
 
 impl Engine {
     pub(super) fn evaluation_status(&self, scene: &str, entry: &TimelineEntry, graph: &DependencyGraph, definitions: &Scene, current: &Scene) -> (bool,String) {
+        // The last occurrence and its owned objects depend on the complete evaluated prefix.
+        if matches!(entry, TimelineEntry::Remove { .. }) { return (false, "resolve current removal targets".into()); }
         let Some(previous) = self.histories.get(scene).and_then(|history| history.keys.get(entry.id())) else { return (false,"no retained result".into()); };
         let bodies = current.bodies.iter().map(|(id,b)| (id.clone(),b.revision)).collect();
         let sketches = current.timeline.iter().filter_map(|entry| match entry {
@@ -869,7 +878,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => { target.install_part_geometry(&after.features[id].data)?; target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => { target.install_part_geometry(&after.features[id].data)?; target.install_construction(&after.features[id].data); target.features.insert(id.clone(), after.features[id].clone()); },
             TimelineEntry::Branch {..} => {},
         }
         target.timeline.push(entry.clone());

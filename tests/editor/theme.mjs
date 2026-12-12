@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { testMeshAppearance } from "./mesh.mjs";
 
 const editorRequire = createRequire(new URL("../../apps/editor/package.json", import.meta.url));
 const { createServer } = await import(editorRequire.resolve("vite"));
@@ -88,6 +89,9 @@ export async function testEditorTheme(browser) {
     assert.ok((await page.screenshot({ clip: modelClip })).equals(preview), "Restore cached preview without recomputing it");
     assert.equal(await page.locator("#log summary").count(), previewCommands);
     assert.equal(await page.locator("#features li").count(), 2);
+    await page.locator("#cancel").click();
+    await page.locator("#tool-panel").waitFor({ state: "hidden" });
+    await testMeshAppearance(page);
     assert.deepEqual(errors, []);
     console.log("Live theme updates, detached console, selected bodies and sketches, preview, and theme round trip passed");
   } finally {

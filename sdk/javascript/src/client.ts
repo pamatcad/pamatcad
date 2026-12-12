@@ -9,7 +9,7 @@ import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
 import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
 import type { Feature, FeaturePreview, SplitBody } from "./generated/protocol.js";
-import type { SolidPattern, SolidPatternSources, SpatialTransform } from "./generated/protocol.js";
+import type { SolidMove, SolidMirror, SolidPatternSources } from "./generated/protocol.js";
 import type { ImportSolid } from "./generated/protocol.js";
 import type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
@@ -53,6 +53,7 @@ function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, 
 
 export class Core {
   readonly scene;
+  readonly mesh;
   readonly solid;
 
   constructor(private readonly transport: Transport) {
@@ -120,19 +121,17 @@ export class Core {
       return transport.request("solid.pattern", { ...command, ...execution });
     }
     type Execution = {preview?:boolean;editFeature?:string};
-    type MoveOptions = Omit<Extract<SpatialTransform,{type:"move"}>,"type"> & {copy?:boolean};
-    function move(sceneId:string,bodies:Extract<SolidPatternSources,{kind:"bodies"}>["bodies"],options:MoveOptions,execution?:Execution & {preview?:false}):Promise<Feature>;
-    function move(sceneId:string,bodies:Extract<SolidPatternSources,{kind:"bodies"}>["bodies"],options:MoveOptions,execution:Execution & {preview:true}):Promise<FeaturePreview>;
-    function move(sceneId:string,bodies:Extract<SolidPatternSources,{kind:"bodies"}>["bodies"],{copy=false,...values}:MoveOptions,execution?:Execution) {
-      const command:SolidPattern={sceneId,source:{kind:"bodies",bodies},layout:{type:"transform",copy,transform:{type:"move",...values}}};
-      return transport.request("solid.pattern",{...command,...execution});
+    type MoveOptions = Omit<SolidMove, "sceneId" | "bodies">;
+    function move(sceneId:string,bodies:SolidMove["bodies"],options:MoveOptions,execution?:Execution & {preview?:false}):Promise<Feature>;
+    function move(sceneId:string,bodies:SolidMove["bodies"],options:MoveOptions,execution:Execution & {preview:true}):Promise<FeaturePreview>;
+    function move(sceneId:string,bodies:SolidMove["bodies"],{pivot,translation,rotation,copy}:MoveOptions,execution?:Execution) {
+      return transport.request("solid.move", { sceneId, bodies, pivot, translation, rotation, copy, ...execution });
     }
-    type MirrorPlane=Extract<SpatialTransform,{type:"mirror"}>["plane"];
+    type MirrorPlane = SolidMirror["plane"];
     function mirror(sceneId:string,source:SolidPatternSources,plane:MirrorPlane,execution?:Execution & {preview?:false}):Promise<Feature>;
     function mirror(sceneId:string,source:SolidPatternSources,plane:MirrorPlane,execution:Execution & {preview:true}):Promise<FeaturePreview>;
     function mirror(sceneId:string,source:SolidPatternSources,plane:MirrorPlane,execution?:Execution) {
-      const command:SolidPattern={sceneId,source,layout:{type:"transform",copy:true,transform:{type:"mirror",plane}}};
-      return transport.request("solid.pattern",{...command,...execution});
+      return transport.request("solid.mirror", { sceneId, source, plane, ...execution });
     }
     function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution?: {preview?: false; editFeature?: string; edgeScope?: ChamferEdgeScope}): Promise<ChamferFeature>;
     function chamfer(edges: ChamferEdge[], parameters: ChamferParameters, execution: {preview: true; editFeature?: string; edgeScope?: ChamferEdgeScope}): Promise<ChamferPreview>;
@@ -150,6 +149,10 @@ export class Core {
     function splitBody(command: SplitBody, execution?: {preview?: boolean; editFeature?: string}) {
       return transport.request("solid.splitBody", {...command, ...execution});
     }
+    this.mesh = {
+      import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),
+      move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
+    };
     this.solid = { import: importSolid, offsetFace, splitBody, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }
 

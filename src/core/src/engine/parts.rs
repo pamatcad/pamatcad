@@ -1,4 +1,5 @@
 use super::modeling::{BodyUpdate, ModelingCommand, ProposedChanges};
+use crate::model::output::{occurrences, within};
 use crate::model::placement::{compose, inverse, placed_frame, vector, IDENTITY};
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -60,6 +61,26 @@ impl Scene {
     pub(crate) fn parts(&self) -> Parts {
         let mut parts = Parts::default();
         for entry in &self.timeline {
+            if let TimelineEntry::Remove { id, target } = entry {
+                if let Some(feature) = self.features.get(id) {
+                    if let Operation::Remove { objects, .. } = &feature.data.operation {
+                        if let RemoveTarget::Part { occurrence } = target {
+                            if let Some(instance) = occurrence.rsplit('|').next().and_then(|key| parts.instances.get(key)) {
+                                parts.related_features.entry(instance.part.clone()).or_default().push(id.clone());
+                            }
+                            parts.remove_occurrence(occurrence);
+                            parts.owners.retain(|_, owner| parts.definitions.contains_key(owner));
+                        }
+                        for object in objects {
+                            if let Some(owner) = parts.owners.remove(object) {
+                                parts.related_features.entry(owner).or_default().push(id.clone());
+                            }
+                            parts.linked_sketches.remove(object);
+                        }
+                    }
+                }
+                continue;
+            }
             let TimelineEntry::Part { id } = entry else {
                 if let Some(sketch) = self.sketches.get(entry.id()) {
                     if let Some(owner) = &sketch.data.owner_part {
@@ -78,7 +99,7 @@ impl Scene {
                             .or_default()
                             .push(entry.id().into());
                         parts.owners.insert(entry.id().into(), owner.clone());
-                        for body in &feature.data.new_solids {
+                        for body in feature.data.new_solids.iter().chain(&feature.data.new_meshes) {
                             parts.owners.insert(body.id.clone(), owner.clone());
                         }
                     }
@@ -220,6 +241,12 @@ impl Parts {
         let mut world = IDENTITY;
         if let Some(path) = path {
             let mut parent = None;
+            if !self.removed_occurrences.is_empty() {
+                let key = format!("|{}", path.join("|"));
+                if self.removed_occurrences.iter().any(|removed| within(&key, removed)) {
+                    return Err(invalid());
+                }
+            }
             for id in path {
                 let item = self.instances.get(id).ok_or_else(invalid)?;
                 if item.parent.as_ref() != parent {
@@ -233,10 +260,22 @@ impl Parts {
             }
         } else {
             let mut parent = owner;
+            let mut default_path = String::new();
             while let Some(id) = parent {
-                let item = self.instances.get(id).ok_or_else(invalid)?;
+                if !self.removed_occurrences.is_empty() {
+                    default_path = format!("|{id}{default_path}");
+                }
+                let Some(item) = self.instances.get(id) else { break };
                 world = compose(item.placement, world);
                 parent = item.parent.as_ref();
+            }
+            // After removing the original occurrence, only infer a replacement
+            // placement when there is exactly one surviving path.
+            if parent.is_some() || self.removed_occurrences.iter().any(|path| within(&default_path, path)) {
+                let live = occurrences(self);
+                let mut candidates = live.values().filter(|o| Some(o.part) == owner.map(String::as_str));
+                world = candidates.next().ok_or_else(invalid)?.world;
+                if candidates.next().is_some() { return Err(invalid()); }
             }
         }
         Ok(world)

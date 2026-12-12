@@ -1,7 +1,9 @@
-export type { SpatialTransform } from "./generated/protocol.js";
-export type { PartAction, Parts, PartInstance } from "./generated/protocol.js";
+export type { MeasurePick, MeasureGeometry, Measurement } from "./generated/protocol.js";
+export type { SpatialTransform, SolidMove, SolidMirror } from "./generated/protocol.js";
+export type { RemoveTarget, PartAction, Parts, PartInstance } from "./generated/protocol.js";
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
+export type { MeshImport, MeshMove, MeshFormat } from "./generated/protocol.js";
 export type { ImportSolid, ImportSolidFormat, ImportSolidInputs } from "./generated/protocol.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { OffsetFace, OffsetFaceFeature, OffsetFacePreview, OffsetFaceResult } from "./generated/protocol.js";

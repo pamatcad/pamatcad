@@ -30,6 +30,8 @@ pub struct SolidPatternDirection {
     deny_unknown_fields
 )]
 pub enum SolidPatternLayout {
+    // Retained for saved timelines from before the Move and Mirror commands.
+    #[cfg_attr(feature = "api-schema", schemars(skip))]
     Transform { transform: SpatialTransform, copy: bool },
     Rectangular {
         directions: Vec<SolidPatternDirection>,

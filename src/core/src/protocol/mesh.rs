@@ -1,0 +1,59 @@
+use super::*;
+use crate::model::mesh::MeshAsset;
+use std::sync::Arc;
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum MeshFormat {
+    Stl,
+    Obj,
+    #[serde(rename = "3mf")]
+    #[ts(rename = "3mf")]
+    ThreeMf,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshImport {
+    pub scene_id: String,
+    pub filename: String,
+    pub format: MeshFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_unit: Option<LengthUnit>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub center: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub translation: Option<[Formula<LengthUnit>; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rotation: Option<[Formula<AngleUnit>; 3]>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) source: Option<Arc<MeshAsset>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshMove {
+    pub scene_id: String,
+    pub bodies: Vec<BodyRef>,
+    #[ts(optional)]
+    pub pivot: Option<ConstructionPointInput>,
+    pub translation: [Formula<LengthUnit>; 3],
+    pub rotation: [Formula<AngleUnit>; 3],
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub copy: bool,
+}

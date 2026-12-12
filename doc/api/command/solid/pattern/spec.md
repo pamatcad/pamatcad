@@ -45,3 +45,13 @@ Reject unsupported features, invalid selections, degenerate layouts, excessive c
 2026-12-06: implemented the three layouts, body and feature sources, command capability metadata, timeline editing, and native and browser execution.
 
 2026-12-07: shared Boolean cleanup removes sub-tolerance breaks in straight tile boundaries and preserves wall face references.
+
+## Body placement commands
+
+- `core.solid.move(sceneId, bodies, {pivot?, translation, rotation, copy?}, execution?)` applies a rigid transform with XYZ translation and rotation formulas. The default pivot is the origin. Move preserves body IDs unless Copy is enabled. Its preview returns the resolved matrix so the viewport can reuse the body’s mesh and edges.
+- `core.solid.mirror(sceneId, source, plane, execution?)` reflects bodies or supported feature tools across a construction plane or planar face. Mirrored features retain their Boolean modes and targets.
+- Move and Mirror have separate timeline entries. Older saved transform patterns still replay and can be edited with the dedicated commands.
+
+### Placement verification
+
+Compare the Move preview matrix applied to the source vertices with the exact preview and committed vertices. Verify undo, moved and copied body identities, Mirror’s reflected bounds and volume, and cached and cache-free reopen. Replay and edit a legacy transform pattern through the dedicated command.

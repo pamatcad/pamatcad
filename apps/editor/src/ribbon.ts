@@ -5,7 +5,8 @@ import type { ConstraintKind } from "@pamatcad/sdk";
 import type { SketchTool } from "./tools/sketch";
 import type { SketchToolName } from "./tools/sketch-geometry";
 
-const workbenches = { solid: solidIcon, sketch: sketchIcon };
+import meshIcon from "./icons/mesh-body.svg?url";
+const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon };
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
@@ -23,6 +24,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
   workbenchMenu.style.setProperty("--workbench-columns", String(columns));
   const solid = root.querySelector<HTMLElement>("#solid-ribbon")!;
   const sketch = root.querySelector<HTMLElement>("#sketch-ribbon")!;
+  const toolsRibbon = root.querySelector<HTMLElement>("#tools-ribbon")!;
   const buttons: HTMLButtonElement[] = [];
   const more = root.querySelector<HTMLButtonElement>("#ribbon-more")!;
   const popup = root.querySelector<HTMLElement>("#ribbon-overflow-menu")!;
@@ -336,8 +338,11 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
         button.tabIndex = selected ? 0 : -1;
         button.disabled = selector.disabled;
       }
+      root.querySelector<HTMLElement>("#mesh-ribbon")!.hidden = workbench !== "mesh";
+      for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="mesh";
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
+      toolsRibbon.hidden = workbench !== "solid";
       root.setAttribute("aria-label", title(workbench) + " workbench");
       for (const button of buttons) {
         button.disabled = busy || !tool?.sketch || tool.pickingSupport;
