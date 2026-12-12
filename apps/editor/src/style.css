@@ -1334,3 +1334,6 @@ main { position: relative; }
 .simplify-fields summary { cursor: pointer; font-weight: 600; }
 .simplify-fields table { margin-top: 6px; width: 100%; text-align: right; font-size: 12px; }
 .simplify-fields th:first-child { text-align: left; font-weight: 400; }
+
+#tool-panel .mesh-precision .extrude-row { grid-template-columns: 139px minmax(0, 1fr); }
+#tool-panel label.tessellate-keep { justify-content: flex-start; font-size: 12px; }

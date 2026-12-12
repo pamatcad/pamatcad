@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" stroke-linejoin="round" stroke-linecap="round">
+  <title>Tessellate</title>
+  <g stroke="#456579" stroke-width="1.45">
+    <path d="M2 25V14A10 10 0 0 1 12 4L20 2Q29 3 30 12V21L21 26V15A9.5 9.5 0 0 0 2 14Z" fill="#d0e7e8"/>
+    <path d="M2 25V14A9.5 9.5 0 0 1 21 15V28L14 30V15A3.5 3.5 0 0 0 7 15V27Z" fill="#aed0d4"/>
+  </g>
+  <g stroke="#394977" stroke-width="1.25">
+    <path d="M14 5L21 2L27 5L30 12V23L21 28V15L19 9Z" fill="#9caed8"/>
+    <path d="M14 5L27 5L19 9ZM19 9L30 12L21 15ZM21 15L30 23L21 28Z" fill="#d2dcf5"/>
+    <path d="M27 5L19 9 30 12 21 15" fill="none"/>
+  </g>
+</svg>

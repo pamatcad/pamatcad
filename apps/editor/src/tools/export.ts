@@ -1,9 +1,9 @@
 import type { ExportEncoding, ExportOptions, ExportScope, ExportTarget, Scene, ShapeFormat, StepSchema } from "@pamatcad/sdk";
+import { MeshPrecision } from "./mesh-precision";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
 
 export type ExportKind = "solid" | "mesh";
 
-const presets = { low: [0.5, 25], medium: [0.1, 12], high: [0.02, 5] } as const;
 const formats: Record<ExportKind, readonly ShapeFormat[]> = { solid: ["step", "brep"], mesh: ["stl", "obj", "3mf"] };
 
 export class ExportTool {
@@ -11,21 +11,17 @@ export class ExportTool {
   private readonly format: HTMLSelectElement;
   private readonly schema: HTMLSelectElement;
   private readonly encoding: HTMLSelectElement;
-  private readonly linear: HTMLInputElement;
-  private readonly angular: HTMLInputElement;
+  private readonly precision?: MeshPrecision;
   private readonly error: HTMLElement;
 
-  constructor(panel: HTMLElement, private readonly kind: ExportKind, private readonly contextTargets: ExportTarget[] | undefined,
+  constructor(panel: HTMLElement, kind: ExportKind, private readonly contextTargets: ExportTarget[] | undefined,
     private readonly selected: () => ExportTarget[], private readonly hidden: () => string[], changed: () => void) {
     const field = <T extends HTMLElement>(name: string) => panel.querySelector<T>("#export-" + name)!;
     this.scope = field("scope");
     this.format = field("format");
     this.schema = field("step");
     this.encoding = field("encoding");
-    this.linear = field("linear");
-    this.angular = field("angular");
     this.error = field("error");
-    const preset = field<HTMLSelectElement>("preset");
     field("heading").textContent = kind === "solid" ? "Export Solid" : "Export Mesh";
     field("scope-row").hidden = contextTargets !== undefined;
     this.scope.value = selected().length ? "selected" : "all";
@@ -40,7 +36,6 @@ export class ExportTool {
       const format = this.format.value as ShapeFormat;
       field("step-row").hidden = format !== "step";
       field("encoding-row").hidden = format !== "brep" && format !== "stl";
-      for (const row of ["preset-row", "linear-row", "angular-row"]) field(row).hidden = kind !== "mesh";
       if (format !== previousFormat) {
         this.encoding.value = format === "brep" ? "text" : "binary";
         previousFormat = format;
@@ -48,21 +43,17 @@ export class ExportTool {
       this.error.hidden = true;
       changed();
     };
-    const applyPreset = () => {
-      const quality = presets[preset.value as keyof typeof presets];
-      if (quality) [this.linear.value, this.angular.value] = quality.map(String);
-      update();
-    };
-    preset.onchange = applyPreset;
-    this.linear.oninput = this.angular.oninput = () => { preset.value = "custom"; update(); };
+    if (kind === "mesh") {
+      panel.querySelector<HTMLElement>(".mesh-precision")!.hidden = false;
+      this.precision = new MeshPrecision(panel, "export", update);
+    }
     this.scope.onchange = this.format.onchange = this.schema.onchange = this.encoding.onchange = update;
-    applyPreset();
+    update();
   }
 
   get ready() {
     if (!this.contextTargets && this.scope.value === "selected" && !this.selected().length) return false;
-    return this.kind === "solid" || this.linear.valueAsNumber > 0
-      && this.angular.valueAsNumber > 0 && this.angular.valueAsNumber <= 180;
+    return this.precision?.valid ?? true;
   }
 
   get options(): ExportOptions {
@@ -74,9 +65,7 @@ export class ExportTool {
     };
     if (options.format === "step") options.stepSchema = this.schema.value as StepSchema;
     if (options.format === "brep" || options.format === "stl") options.encoding = this.encoding.value as ExportEncoding;
-    if (this.kind === "mesh") options.mesh = {
-      surfaceDeviationMm: this.linear.valueAsNumber, angularDeviationDegrees: this.angular.valueAsNumber,
-    };
+    if (this.precision) options.mesh = this.precision.value;
     return options;
   }
 

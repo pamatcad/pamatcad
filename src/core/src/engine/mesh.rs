@@ -7,7 +7,8 @@ use crate::{
     error::Result,
     model::{
         mesh::{invalid, MeshAsset, PlacedMesh},
-        placement::{compose, vector},
+        output::tessellate_body,
+        placement::{compose, vector, IDENTITY},
         Scene,
     },
     protocol::*,
@@ -211,6 +212,61 @@ impl ModelingCommand for MeshMove {
         })
     }
 }
+impl MeshTessellate {
+    pub(super) fn tessellate(&self, scene: &Scene) -> Result<Arc<MeshAsset>> {
+        let mut seen = BTreeSet::new();
+        if self.bodies.is_empty()
+            || self.bodies.iter().any(|body| {
+                body.scene_id != scene.data.id
+                    || !scene.bodies.contains_key(&body.id)
+                    || !seen.insert(&body.id)
+            })
+        {
+            return Err(invalid("Select distinct solid bodies in the active scope"));
+        }
+        let bodies = self
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(index, body)| {
+                tessellate_body(
+                    &scene.bodies[&body.id].shape,
+                    format!("Mesh {}", index + 1),
+                    self.mesh.as_ref(),
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Arc::new(MeshAsset { bodies }))
+    }
+}
+
+impl ModelingCommand for MeshTessellate {
+    const REUSE_PREVIEW: bool = true;
+
+    fn scene_id(&self) -> Result<&str> {
+        self.bodies
+            .first()
+            .map(|b| b.scene_id.as_str())
+            .ok_or_else(|| invalid("Select at least one solid body"))
+    }
+
+    fn operation(self) -> Operation {
+        Operation::MeshTessellate { inputs: self }
+    }
+
+    fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        self.output = Some(self.tessellate(scene)?);
+        let removed = if self.keep_original_body {
+            vec![]
+        } else {
+            self.bodies.clone()
+        };
+        let mut result = changes(self.operation())?;
+        result.removed = removed;
+        Ok(result)
+    }
+}
+
 impl ModelingCommand for MeshSimplify {
     const REUSE_PREVIEW: bool = true;
 
@@ -270,6 +326,27 @@ impl Operation {
                                 source: source.clone(),
                                 index,
                                 matrix: *matrix,
+                                revision: revision.into(),
+                            },
+                        )
+                    })
+                    .collect()
+            }
+            Self::MeshTessellate { inputs } => {
+                let Some(source) = &inputs.output else {
+                    return vec![];
+                };
+                inputs
+                    .bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(index, body)| {
+                        (
+                            format!("mesh-{id}-{}", body.id),
+                            PlacedMesh {
+                                source: source.clone(),
+                                index,
+                                matrix: IDENTITY,
                                 revision: revision.into(),
                             },
                         )
@@ -368,6 +445,7 @@ impl Scene {
                 TimelineEntry::MeshImport { .. }
                     | TimelineEntry::MeshMove { .. }
                     | TimelineEntry::MeshSimplify { .. }
+                    | TimelineEntry::MeshTessellate { .. }
             ) {
                 continue;
             }

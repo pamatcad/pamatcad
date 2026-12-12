@@ -164,6 +164,7 @@ export class Core {
       import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
+      tessellate:(command:import("./generated/protocol.js").MeshTessellate,execution?:Execution)=>transport.request("mesh.tessellate",{...command,...execution}),
     };
     this.solid = { import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }

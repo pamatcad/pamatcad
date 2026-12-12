@@ -28,11 +28,14 @@ The name comes from a Latvian word "Pamats", meaning "base", or "foundation".
 | MCP | Usable | Basic connection works, not tested |
 | Scripting and API | Done | The editor and the core always work through API, so this component is as done as the PamatCAD itself |
 | Plugins and extensions | Not started | | 
-| Cloud storage | Planning | Store your files in the cloud - purchase space in PamatCAD cloud or host it yourself | 
+| Cloud storage + model repository | Planning | Store your files in the cloud - purchase space in PamatCAD cloud or host it yourself | 
 | Export designs as configurable web pages | Planning | | 
 | Sheel metal | Not started | | 
 | Simulation | Not started | | 
 | Rendering | Not started | | 
+| Surface modeling | Not started | | 
+| Form modeling | Not started | |
+
 
 
 Interested in full feature list? Look at [features](https://pamatcad.com/en/features) page.

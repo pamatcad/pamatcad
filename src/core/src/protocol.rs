@@ -671,6 +671,8 @@ pub enum Operation {
     MeshImport { inputs: MeshImport, resolved: Option<PlacementMatrix> },
     #[serde(rename="meshMove")]
     MeshMove { inputs: MeshMove, resolved: Option<PlacementMatrix> },
+    #[serde(rename="meshTessellate")]
+    MeshTessellate { inputs: MeshTessellate },
     #[serde(rename="meshSimplify")]
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Move {
@@ -862,6 +864,7 @@ pub enum TimelineEntry {
     #[serde(rename="meshImport")] MeshImport {id:String},
     #[serde(rename="meshMove")] MeshMove {id:String},
     #[serde(rename="meshSimplify")] MeshSimplify {id:String},
+    #[serde(rename="meshTessellate")] MeshTessellate {id:String},
     Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
@@ -882,7 +885,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -893,6 +896,7 @@ impl Feature {
             Operation::MeshImport { .. } => TimelineEntry::MeshImport { id:self.id.clone() },
             Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
             Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
+            Operation::MeshTessellate { .. } => TimelineEntry::MeshTessellate { id:self.id.clone() },
             Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
             Operation::Move { .. } => TimelineEntry::Move { id: self.id.clone() },
             Operation::Mirror { .. } => TimelineEntry::Mirror { id: self.id.clone() },
@@ -1418,6 +1422,7 @@ api! {
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
     MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
     MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
+    MeshTessellate(ModelingRequest<MeshTessellate>) -> FeatureResult = "mesh.tessellate",
     SolidImport(ImportSolid) -> Feature = "solid.import",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
@@ -1504,7 +1509,7 @@ pub fn typescript() -> String {
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshSimplify::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshSimplify::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         sweep::sweep_declarations().join("\nexport "),

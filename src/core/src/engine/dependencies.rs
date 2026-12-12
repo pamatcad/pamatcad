@@ -334,11 +334,20 @@ impl Engine {
                     }
                     for b in &stored.data.affected_solids {writers.insert(b.id.clone(),id.clone());}
                 }
-                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshSimplify{id} => {
+                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::MeshTessellate{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
                     let kind=match &feature.operation {
+                        Operation::MeshTessellate { inputs } => {
+                            for (i, body) in inputs.bodies.iter().enumerate() {
+                                body_input(&mut graph, &body.id, id, "body", &format!("inputs.bodies[{i}]"), &writers);
+                            }
+                            for body in &feature.removed_solids {
+                                writers.remove(&body.id);
+                            }
+                            "meshTessellate"
+                        }
                         Operation::MeshSimplify { inputs, .. } => {
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
                             "meshSimplify"
@@ -554,7 +563,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -882,7 +891,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -927,6 +936,12 @@ pub(super) fn evaluation_key(
             "profile" | "axis" | "construction" | "projection" if sketches.contains_key(&edge.source) => {
                 Value::String(sketches[&edge.source].revision.to_string())
             }
+            // Mesh bodies have no solid revision. Track the feature that last
+            // wrote this mesh so changes propagate through Move and Simplify.
+            _ if features.get(&edge.source).is_some_and(|writer| {
+                writer.data.new_meshes.iter().chain(&writer.data.affected_meshes)
+                    .any(|mesh| mesh.id == edge.reference)
+            }) => serde_json::json!([edge.source, features[&edge.source].tool_revision]),
             _ => bodies
                 .get(&edge.reference)
                 .map(|revision| Value::String(revision.to_string()))

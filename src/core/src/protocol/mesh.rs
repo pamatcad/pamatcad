@@ -97,3 +97,23 @@ pub struct MeshSimplify {
     #[ts(skip)]
     pub(crate) output: Option<Arc<MeshAsset>>,
 }
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshTessellate {
+    pub bodies: Vec<BodyRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mesh: Option<ExportMeshQuality>,
+    #[serde(default = "keep_original")]
+    #[ts(optional, as = "Option<_>")]
+    pub keep_original_body: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshAsset>>,
+}
+
+fn keep_original() -> bool {
+    true
+}

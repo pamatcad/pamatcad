@@ -135,6 +135,7 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::CamEdit(i) => (&*i.scene_id, "Edit CAM sequence", true),
         Request::SceneRemove(input) => (&*input.scene_id, "Remove", true),
         Request::MeshSimplify(input) => return model_action(input, "Simplify Mesh", "Edit Simplify Mesh"),
+        Request::MeshTessellate(input) => return model_action(input, "Tessellate", "Edit Tessellate"),
         Request::PartApply(input) => return model_action(input,"Part","Edit Part"),
         Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
         Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),

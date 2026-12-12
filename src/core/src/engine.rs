@@ -514,6 +514,7 @@ impl Engine {
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
             Request::MeshMove(input) => self.execute_modeling(session,input).map(Response::MeshMove),
             Request::MeshSimplify(input) => self.execute_modeling(session,input).map(Response::MeshSimplify),
+            Request::MeshTessellate(input) => self.execute_modeling(session,input).map(Response::MeshTessellate),
             Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),

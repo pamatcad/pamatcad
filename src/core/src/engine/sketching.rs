@@ -1001,7 +1001,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1066,6 +1066,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshImport { inputs,.. } => inputs.scene_id(),
             Operation::MeshMove { inputs,.. } => inputs.scene_id(),
             Operation::MeshSimplify { inputs,.. } => inputs.scene_id(),
+            Operation::MeshTessellate { inputs,.. } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
             Operation::Move { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Mirror { inputs, .. } => Ok(&inputs.scene_id),
@@ -1102,6 +1103,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshSimplify { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshTessellate { inputs,.. } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
             Operation::Move { inputs, .. } => inputs.evaluate(scene),
             Operation::Mirror { inputs, .. } => inputs.evaluate(scene),

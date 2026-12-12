@@ -1,7 +1,9 @@
 use super::ExportBody;
 use crate::{
     error::{CoreError, ErrorCode, Result},
-    protocol::{ExportEncoding, ExportScene, ShapeFormat},
+    kernel::Shape,
+    model::mesh::IndexedBody,
+    protocol::{ExportEncoding, ExportMeshQuality, ExportScene, ShapeFormat},
 };
 use std::{
     collections::HashMap,
@@ -217,12 +219,8 @@ fn three_mf(meshes: &[(String, IndexedMesh)]) -> Result<Vec<u8>> {
         .into_inner())
 }
 
-pub(super) fn export(
-    request: &ExportScene,
-    bodies: &[ExportBody<'_>],
-    imported: &[crate::model::mesh::PlacedMesh],
-) -> Result<(Vec<u8>, &'static str)> {
-    let (linear, angular) = request.mesh.as_ref().map_or((0.1, 12.), |quality| {
+fn deviations(quality: Option<&ExportMeshQuality>) -> Result<(f64, f64)> {
+    let (linear, angular) = quality.map_or((0.1, 12.), |quality| {
         (
             quality.surface_deviation_mm,
             quality.angular_deviation_degrees,
@@ -237,24 +235,55 @@ pub(super) fn export(
         return Err(CoreError::new(ErrorCode::InvalidParameter,
             "Surface deviation must be positive and angular deviation must be between 0 and 180 degrees"));
     }
+    Ok((linear, angular.to_radians()))
+}
+
+fn triangles_for(shape: &Shape, name: &str, quality: (f64, f64)) -> Result<Vec<Triangle>> {
+    let mut triangles = Vec::new();
+    shape.collect_triangles(&mut triangles, Some(quality))?;
+    if triangles.iter().flatten().flatten().any(|x| !x.is_finite()) {
+        return Err(kernel_error(
+            "Tessellation produced a non-finite coordinate",
+        ));
+    }
+    triangles.retain(|triangle| normal(*triangle) != [0.; 3]);
+    if triangles.is_empty() {
+        return Err(kernel_error(format!(
+            "{name} did not tessellate into any triangles"
+        )));
+    }
+    Ok(triangles)
+}
+
+pub(crate) fn tessellate_body(
+    shape: &Shape,
+    name: String,
+    quality: Option<&ExportMeshQuality>,
+) -> Result<IndexedBody> {
+    let mesh = IndexedMesh::weld(&triangles_for(shape, &name, deviations(quality)?)?)?;
+    if mesh.points.len() > u32::MAX as usize {
+        return Err(kernel_error("Too many mesh vertices"));
+    }
+    Ok(IndexedBody {
+        name,
+        points: mesh.points,
+        triangles: mesh
+            .faces
+            .into_iter()
+            .map(|face| face.map(|i| i as u32))
+            .collect(),
+    })
+}
+
+pub(super) fn export(
+    request: &ExportScene,
+    bodies: &[ExportBody<'_>],
+    imported: &[crate::model::mesh::PlacedMesh],
+) -> Result<(Vec<u8>, &'static str)> {
+    let quality = deviations(request.mesh.as_ref())?;
     let mut meshes = Vec::with_capacity(bodies.len());
     for body in bodies {
-        let mut triangles = Vec::new();
-        body.shape
-            .collect_triangles(&mut triangles, Some((linear, angular.to_radians())))?;
-        if triangles.iter().flatten().flatten().any(|x| !x.is_finite()) {
-            return Err(kernel_error(
-                "Tessellation produced a non-finite coordinate",
-            ));
-        }
-        triangles.retain(|triangle| normal(*triangle) != [0.; 3]);
-        if triangles.is_empty() {
-            return Err(kernel_error(format!(
-                "{} did not tessellate into any triangles",
-                body.name
-            )));
-        }
-        meshes.push(triangles);
+        meshes.push(triangles_for(&body.shape, &body.name, quality)?);
     }
     meshes.extend(imported.iter().map(|m| m.triangles().triangles));
     if matches!(request.format, ShapeFormat::Stl) {

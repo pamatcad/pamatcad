@@ -15,6 +15,9 @@ pub struct TimelineStatus {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<_>")]
     pub removed_objects: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub tessellated_sources: Vec<String>,
     pub cursor: usize,
     pub head: usize,
     pub can_create: bool,

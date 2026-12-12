@@ -1,4 +1,5 @@
 mod mesh;
+pub(crate) use mesh::tessellate_body;
 
 use super::placement::{compose, IDENTITY};
 use super::Scene;

@@ -1,5 +1,7 @@
 //! Portable document archives. Storage and dialogs belong to the runtime adapter.
 use super::*;
+use crate::model::mesh::MeshAsset;
+use std::sync::Arc;
 use crate::{model::{StoredFeature, face_identity::{FaceDefinition, FaceTopology, NAMING_VERSION}}, sketch::SavedSketch};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -60,6 +62,8 @@ struct SavedBody {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavedFeature {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tessellation: Option<String>,
     #[serde(default)]
     tool_revision: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -95,6 +99,7 @@ struct Evaluation {
 #[derive(Default)]
 struct Geometry {
     files: BTreeMap<String, Vec<u8>>,
+    mesh_files: BTreeMap<(String, u64), String>,
     references: BTreeMap<String, String>,
     tool_files: BTreeMap<(String,u64),Vec<String>>,
     versions: BTreeMap<(String, u64), String>,
@@ -165,9 +170,22 @@ impl SavedScene {
                 .features
                 .iter()
                 .map(|(id, f)| {
+                    // A round trip through text BREP can change a subdivision
+                    // at a tolerance boundary. Preserve the exact vertex indices.
+                    let tessellation = if let Operation::MeshTessellate { inputs } = &f.data.operation {
+                        let asset = inputs.output.as_ref().ok_or_else(|| invalid("Missing tessellation"))?;
+                        let path = geometry.mesh_files.entry((id.clone(), f.tool_revision)).or_insert_with(|| {
+                            let bytes = asset.encode();
+                            let path = format!("meshes/{}.mesh", hash(&bytes));
+                            geometry.files.entry(path.clone()).or_insert(bytes);
+                            path
+                        });
+                        Some(path.clone())
+                    } else { None };
                     Ok((
                         id.clone(),
                         SavedFeature {
+                            tessellation,
                             tool_revision: f.tool_revision,
                             pattern_tools: geometry.feature_tools(f)?,
                             data: f.data.clone(),
@@ -195,6 +213,7 @@ impl SavedScene {
         references: &BTreeMap<String, String>,
         definitions: &BTreeMap<String, FaceDefinition>,
         shapes: &mut BTreeMap<String, crate::kernel::Shape>,
+        meshes: &mut BTreeMap<String, Arc<MeshAsset>>,
         sketches: &mut BTreeMap<String, (Vec<u8>, Sketch)>,
     ) -> Result<Scene> {
         let mut scene = Scene::new(data.id.clone(), data.name.clone(), data.units);
@@ -243,7 +262,22 @@ impl SavedScene {
         scene.features = self
             .features
             .into_iter()
-            .map(|(id, f)| {
+            .map(|(id, mut f)| {
+                if let Operation::MeshTessellate { inputs } = &mut f.data.operation {
+                    let path = f.tessellation.ok_or_else(|| invalid("Missing tessellation cache"))?;
+                    if !meshes.contains_key(&path) {
+                        let bytes = files.get(&path).ok_or_else(|| invalid("Missing tessellation cache"))?;
+                        if path != format!("meshes/{}.mesh", hash(bytes)) {
+                            return Err(invalid("Invalid tessellation cache"));
+                        }
+                        meshes.insert(path.clone(), Arc::new(MeshAsset::decode(bytes)?));
+                    }
+                    let asset = &meshes[&path];
+                    if asset.bodies.len() != inputs.bodies.len() {
+                        return Err(invalid("Incomplete tessellation cache"));
+                    }
+                    inputs.output = Some(asset.clone());
+                }
                 Ok((
                     id,
                     Rc::new(StoredFeature {
@@ -295,7 +329,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -620,7 +654,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 tool_revision: 0,
@@ -686,6 +720,7 @@ impl Engine {
             if let (Some(evaluation), Ok(references)) = (evaluation, refs) {
                 // Decode everything before replacing any branch or checkpoint.
                 let mut shapes = BTreeMap::new();
+                let mut meshes = BTreeMap::new();
                 // Saved checkpoints repeat unchanged sketch definitions. Reuse an
                 // evaluation only when the entire remapped definition matches.
                 let mut sketches = BTreeMap::new();
@@ -699,10 +734,9 @@ impl Engine {
                         let mut scenes: Vec<Scene> = Vec::new();
                         for saved in states.into_iter().take(limit + 1) {
                             let restored = saved.restore(&document.scene, &staged, &files, &references,
-                                &document.face_definitions, &mut shapes, &mut sketches).and_then(|mut scene| {
+                                &document.face_definitions, &mut shapes, &mut meshes, &mut sketches).and_then(|mut scene| {
                                 for (feature_id, feature) in &mut scene.features {
-                                    // Derived meshes are rebuilt once per feature from the preceding
-                                    // checkpoint and shared with all later snapshots.
+                                    // Simplify once at the feature, then share its immutable result with later checkpoints.
                                     if let Operation::MeshSimplify { inputs, .. } = &mut Rc::make_mut(feature).data.operation {
                                         let before = scenes.last().ok_or_else(|| invalid("Missing mesh input"))?;
                                         inputs.output = match before.features.get(feature_id).map(|f| &f.data.operation) {
@@ -940,7 +974,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet{id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet{id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };
