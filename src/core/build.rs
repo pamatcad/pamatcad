@@ -14,7 +14,7 @@ fn main() {
     }
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let mut fingerprint = Sha256::new();
-    for path in ["src", "build.rs", "Cargo.toml", "../../native/occt", "../../native/sketch", "../../Cargo.lock", "../../VERSION"] {
+    for path in ["src", "build.rs", "Cargo.toml", "../../native/occt", "../../native/mesh", "../../native/cam", "../../native/sketch", "../../Cargo.lock", "../../VERSION"] {
         let path = root.join(path);
         println!("cargo:rerun-if-changed={}", path.display());
         hash_tree(&path, &mut fingerprint);
@@ -69,6 +69,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}/lib", install.display());
     for library in [
         "pamatcad_occt",
+        "pamatcad_cam",
         "pamatcad_sketch",
         "TKDESTEP",
         "TKDE",

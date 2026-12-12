@@ -1,3 +1,4 @@
+mod cam;
 mod capture;
 mod engine;
 mod formula;

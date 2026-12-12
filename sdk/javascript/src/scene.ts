@@ -2,7 +2,7 @@ import type {PartAction, MeasurePick, RemoveTarget} from "./generated/protocol.j
 import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
-import type { Transport } from "./transport.js";
+import type { Parameters, Transport } from "./transport.js";
 
 export type BodyProxy = Omit<WireBodyProxy, "positions" | "normals" | "triangles" | "edgePoints"> & {
   positions: Float32Array;
@@ -26,6 +26,7 @@ export class Scene {
   readonly units;
   readonly sketches;
   readonly bodies;
+  readonly cam;
   readonly parts;
   readonly timeline;
   readonly history;
@@ -37,6 +38,15 @@ export class Scene {
   constructor(private readonly transport: Transport, data: SceneData) {
     this.id = data.id;
     this.name = data.name;
+    this.cam = {
+      state: () => transport.request("cam.state", {sceneId:this.id}),
+      setup: (input: Omit<Parameters<"cam.setup">, "sceneId">) => transport.request("cam.setup", {...input, sceneId:this.id}),
+      contour: (input: Omit<Parameters<"cam.contour">, "sceneId">) => transport.request("cam.contour", {...input, sceneId:this.id}),
+      pocket: (input: Omit<Parameters<"cam.pocket">, "sceneId">) => transport.request("cam.pocket", {...input, sceneId:this.id}),
+      edit: (input: Omit<Parameters<"cam.edit">, "sceneId">) => transport.request("cam.edit", {...input, sceneId:this.id}),
+      generate: (input: Omit<Parameters<"cam.generate">, "sceneId">) => transport.request("cam.generate", {...input, sceneId:this.id}),
+      generateGcode: (input: Omit<Parameters<"cam.generateGcode">, "sceneId">) => transport.request("cam.generateGcode", {...input, sceneId:this.id}),
+    };
     this.parts = {
       list: () => transport.request("scene.parts.list", {sceneId:this.id}),
       activate: (part:string|null) => transport.request("scene.parts.activate",{sceneId:this.id,part}),

@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 
+function gridPanel() {
+  const panel = ["o Grid"];
+  for (let y = 0; y <= 16; y++) for (let x = 0; x <= 16; x++) {
+    panel.push(`v ${22 + x} ${22 + y} 30`);
+    if (x && y) {
+      const i = y * 17 + x + 1;
+      panel.push(`f ${i-18} ${i-17} ${i}`, `f ${i-18} ${i} ${i-1}`);
+    }
+  }
+  return panel;
+}
+
 // Run in the theme suite's source editor, alongside its existing solid.
 export async function testMeshAppearance(page) {
   await page.evaluate(async () => {
@@ -11,14 +23,7 @@ export async function testMeshAppearance(page) {
       return original.apply(this, args);
     };
   });
-  const panel = ["o Grid"];
-  for (let y = 0; y <= 16; y++) for (let x = 0; x <= 16; x++) {
-    panel.push(`v ${22 + x} ${22 + y} 30`);
-    if (x && y) {
-      const i = y * 17 + x + 1;
-      panel.push(`f ${i-18} ${i-17} ${i}`, `f ${i-18} ${i} ${i-1}`);
-    }
-  }
+  const panel = gridPanel();
   await page.locator("#workbench").click();
   await page.getByRole("menuitemradio", { name: "Mesh" }).click();
   await page.locator("#pattern-meshImport").click();
@@ -120,6 +125,62 @@ export async function testMesh(browser,url) {
     await row.waitFor({state:"detached"});
     await page.locator('.timeline-feature[data-icon="remove"]').waitFor();
     await entry.waitFor();
+    const simplify = page.locator("#meshSimplify");
+    assert.equal(await simplify.isDisabled(), true);
+    await importButton.click();
+    await page.locator("#mesh-file").setInputFiles({
+      name: "grid.obj", mimeType: "text/plain", buffer: Buffer.from(gridPanel().join("\n")),
+    });
+    await ready();
+    await page.locator("#apply").click();
+    await closed();
+    const grid = page.locator("#object-list").getByRole("button", { name: "Grid", exact: true });
+    await grid.click();
+    await simplify.click();
+    await ready();
+    const tool = page.locator("#tool-panel");
+    const slider = tool.locator("#simplify-slider");
+    const target = tool.locator("#simplify-target");
+    assert.equal(await tool.locator("#simplify-current").textContent(), "512");
+    assert.equal(await target.inputValue(), "256");
+    assert.equal(await slider.getAttribute("min"), "100");
+    assert.equal(await slider.getAttribute("max"), "512");
+    assert.doesNotMatch(await tool.textContent(), /result polygons|reduction|estimated error/i);
+    await tool.getByText("Mesh diagnostics", {exact:true}).click();
+    assert.deepEqual(await tool.locator("tbody td").allTextContents(), ["64","64","0","0","1","1"]);
+    await tool.locator("#cancel").click();
+    await closed();
+    const simplified = page.locator('.timeline-feature[data-icon="meshSimplify"]');
+    assert.equal(await simplified.count(), 0);
+    await simplify.click();
+    await grid.click();
+    await ready();
+    await target.fill("99");
+    await tool.locator("#simplify-error").getByText(/between 100 and 512/).waitFor();
+    assert.equal(await tool.locator("#apply").isDisabled(), true);
+    await slider.fill("310");
+    assert.equal(await target.inputValue(), "310");
+    await tool.locator("#simplify-mode").selectOption("uniform");
+    await tool.getByText("Advanced", {exact:true}).click();
+    await tool.locator("#simplify-optimize").check();
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    await simplified.click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
+    await ready();
+    assert.equal(await target.inputValue(), "310");
+    assert.equal(await slider.inputValue(), "310");
+    assert.equal(await tool.locator("#simplify-mode").inputValue(), "uniform");
+    assert.equal(await tool.locator("#simplify-optimize").isChecked(), true);
+    assert.equal(await tool.locator("#simplify-current").textContent(), "512");
+    await target.fill("360");
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    await simplified.waitFor();
+    assert.equal(await simplified.count(), 1);
+    console.log("Simplify Mesh selection, controls, diagnostics, cancel, apply and edit passed");
     assert.deepEqual(errors,[]);
     console.log("Mesh workspace, cancel, centered import, mesh body navigator icon, independent Move and timeline editing passed");
   }finally{await page.close();}

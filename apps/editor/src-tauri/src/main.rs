@@ -114,6 +114,20 @@ async fn execute(host: State<'_, Host>, request: Request) -> Result<Response, Co
 }
 
 #[tauri::command]
+async fn save_cam_file(window: tauri::WebviewWindow, filename: String, content: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if filename.contains(['/', '\\', ':']) || filename.starts_with('.') {
+        return Err("Invalid output name".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = window.dialog().file().set_parent(&window)
+            .set_file_name(filename).blocking_save_file() else { return Ok(false); };
+        documents::atomic_write(&file.into_path().map_err(|e|e.to_string())?,content.as_bytes())?;
+        Ok(true)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, stem: String, request: ExportScene) -> Result<bool, String> {
     let (label, extension) = match request.format {
         ShapeFormat::Step => ("STEP", "step"),
@@ -303,7 +317,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, export_geometry, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -350,6 +364,7 @@ fn main() {
         list_fonts,
         load_font,
         execute,
+        save_cam_file,
         export_geometry,
         start_editor_mcp,
         close_output,

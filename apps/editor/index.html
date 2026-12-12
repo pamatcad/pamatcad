@@ -52,6 +52,7 @@
             <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
               <button id="fillet" aria-label="Fillet" data-tooltip="Fillet" data-tooltip-command="solid.fillet" disabled><img alt="" /><span class="ribbon-command-label">Fillet</span></button>
               <button id="chamfer" aria-label="Chamfer" data-tooltip="Chamfer" data-tooltip-command="solid.chamfer" disabled><img alt="" /><span class="ribbon-command-label">Chamfer</span></button>
+              <button id="shell" aria-label="Shell" data-tooltip="Shell" data-tooltip-command="solid.shell" disabled><img alt="" /><span class="ribbon-command-label">Shell</span></button>
               <button id="offsetFace" aria-label="Offset Face" data-tooltip="Offset Face" data-tooltip-command="solid.offsetFace" disabled><img alt="" /><span class="ribbon-command-label">Offset Face</span></button>
               <button id="splitBody" aria-label="Split Body" data-tooltip="Split Body" data-tooltip-command="solid.splitBody" disabled><img alt="" /><span class="ribbon-command-label">Split Body</span></button>
               <button id="pattern-move" data-solid-pattern="move" data-tooltip-command="solid.move" aria-label="Move" data-tooltip="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
@@ -67,9 +68,49 @@
             <button data-part-command="ground" data-tooltip-name="Ground / Unground" data-tooltip-description="Lock or release the selected instance’s placement relative to its parent." data-tooltip-command="scene.parts" aria-label="Ground / Unground" data-tooltip="Ground / Unground" disabled><img src="./src/icons/part-ground.svg" alt="" /><span class="ribbon-command-label">Ground / Unground</span></button>
           </div><span>Part</span></div>
         </div>
+        <div id="cam-ribbon" class="workbench-tools" hidden>
+          <div class="tool-group">
+            <div class="tools">
+              <button type="button" data-cam="Machines" data-tooltip="Machines"><img src="./src/icons/cam.svg" alt="" />Machines</button>
+              <button type="button" data-cam="Tool library" data-tooltip="Tool library"><img src="./src/icons/cam-tools.svg" alt="" />Tool library</button>
+              <button type="button" data-cam="Posts" data-tooltip="Posts"><img src="./src/icons/cam-post.svg" alt="" />Posts</button>
+            </div>
+            <span>Library</span>
+          </div>
+          <div class="tool-group">
+            <div class="tools">
+              <button type="button" data-cam="New setup" data-tooltip="New setup"><img src="./src/icons/cam-setup.svg" alt="" />New setup</button>
+              <button type="button" data-cam="Edit setup" data-tooltip="Edit setup"><img src="./src/icons/part-edit.svg" alt="" />Edit setup</button>
+            </div>
+            <span>Setup</span>
+          </div>
+          <div class="tool-group">
+            <div class="tools">
+              <button type="button" data-cam="Contour" data-tooltip="Contour"><img src="./src/icons/cam-contour.svg" alt="" />Contour</button>
+              <button type="button" data-cam="Pocket" data-tooltip="Pocket"><img src="./src/icons/cam-pocket.svg" alt="" />Pocket</button>
+            </div>
+            <span>2.5D</span>
+          </div>
+          <div class="tool-group">
+            <div class="tools">
+              <button type="button" data-cam="Generate path" data-tooltip="Generate path"><img src="./src/icons/cam-path.svg" alt="" />Generate path</button>
+              <button type="button" data-cam="Show paths" data-tooltip="Show paths"><img src="./src/icons/eye.svg" alt="" />Show paths</button>
+            </div>
+            <span>Toolpath</span>
+          </div>
+          <div class="tool-group">
+            <div class="tools">
+              <button type="button" data-cam="Simulate" data-tooltip="Simulate"><img src="./src/icons/cam-play.svg" alt="" />Simulate</button>
+              <button type="button" data-cam="Generate G-code" data-tooltip="Generate G-code"><img src="./src/icons/cam-code.svg" alt="" />Generate G-code</button>
+            </div>
+            <span>Output</span>
+          </div>
+        </div>
         <div id="mesh-ribbon" class="workbench-tools" hidden>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create"><button id="pattern-meshImport" data-tooltip-command="mesh.import" data-tooltip="Import Mesh" data-tooltip-description="Import STL, OBJ or 3MF and place it in the scene." aria-label="Import Mesh" disabled><img src="./src/icons/mesh-import.svg" alt="" /><span class="ribbon-command-label">Import Mesh</span></button></div><span>Create</span></div>
-          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" data-tooltip-description="Translate, rotate or copy selected mesh bodies." aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button></div><span>Edit</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" data-tooltip-description="Translate, rotate or copy selected mesh bodies." aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
+            <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" data-tooltip-description="Reduce the triangle count of one mesh body." aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
+          </div><span>Edit</span></div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
@@ -101,6 +142,7 @@
             <img src="./src/icons/collapse-left.svg" alt="" />
           </button>
         </div>
+        <section id="cam-tree" hidden aria-label="Manufacturing"></section>
         <div class="tabs" id="browser-tabs" role="tablist" aria-label="Scene objects">
           <button id="parts-tab" role="tab" aria-label="Parts" title="Parts"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
@@ -290,6 +332,97 @@
         <p id="fillet-error" class="field-error" role="status"></p>
       </div>
       <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
+    </template>
+    <template id="meshSimplify-fields">
+      <h2 class="extrude-heading" tabindex="0">Simplify Mesh</h2>
+      <div class="tool-fields extrude-fields simplify-fields">
+        <section class="extrude-section"><h3>Mesh body</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-mesh" class="extrude-pick" type="button" aria-label="Select mesh body"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select mesh body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-mesh" class="extrude-clear" type="button" aria-label="Clear mesh body">×</button>
+          </div>
+        </section>
+        <div class="extrude-row"><span>Current polygons</span><output id="simplify-current">—</output></div>
+        <label class="extrude-row"><span>Target polygons</span><input id="simplify-target" type="number" step="1" disabled /></label>
+        <input id="simplify-slider" type="range" aria-label="Target polygon slider" step="1" disabled />
+        <label class="extrude-row"><span>Mode</span><select id="simplify-mode">
+          <option value="adaptive">Adaptive</option><option value="uniform">Uniform</option>
+        </select></label>
+        <label class="simplify-check"><input id="simplify-boundary" type="checkbox" checked />Preserve boundaries</label>
+        <label class="simplify-check"><input id="simplify-sharp" type="checkbox" checked />Preserve sharp edges</label>
+        <label class="extrude-row"><span id="simplify-angle-label">Feature angle</span><input id="simplify-angle" type="number" step="any" /></label>
+        <label class="simplify-check"><input id="simplify-limit" type="checkbox" />Limit deviation</label>
+        <label class="extrude-row" hidden><span id="simplify-tolerance-label">Tolerance</span><input id="simplify-tolerance" type="number" step="any" /></label>
+        <details>
+          <summary>Advanced</summary>
+          <label class="simplify-check"><input id="simplify-optimize" type="checkbox" />Optimize vertex positions</label>
+          <label class="simplify-check"><input id="simplify-prune" type="checkbox" />Remove isolated fragments</label>
+        </details>
+        <details>
+          <summary>Mesh diagnostics</summary>
+          <table>
+            <thead><tr><th>Topology</th><th>Before</th><th>After</th></tr></thead>
+            <tbody>
+              <tr><th>Open edges</th><td>—</td><td>—</td></tr>
+              <tr><th>Non-manifold edges</th><td>—</td><td>—</td></tr>
+              <tr><th>Components</th><td>—</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </details>
+      </div>
+      <div class="actions"><p id="simplify-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="shell-fields">
+      <h2 class="extrude-heading" tabindex="0">Shell</h2>
+      <div class="tool-fields extrude-fields shell-fields">
+        <section class="extrude-section"><h3>Body</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-shell-body" class="extrude-pick" type="button" aria-label="Select body"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-shell-body" class="extrude-clear" type="button" aria-label="Clear body">×</button>
+          </div>
+          <label class="shell-check"><input id="shell-hollow" type="checkbox" />Hollow without openings</label>
+        </section>
+        <section class="extrude-section" id="shell-openings"><h3>Faces to remove</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-shell-faces" class="extrude-pick" type="button" aria-label="Select faces to remove"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select faces to remove…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-shell-faces" class="extrude-clear" type="button" aria-label="Clear faces to remove">×</button>
+          </div>
+        </section>
+        <section class="extrude-section">
+          <label class="extrude-row"><span>Direction</span><select id="shell-direction">
+            <option value="inside">Inside</option><option value="outside">Outside</option><option value="both">Both sides</option>
+          </select></label>
+          <label class="extrude-row formula-field"><span id="shell-label">Thickness</span><textarea rows="1" id="shell-thickness">2 mm</textarea></label>
+          <label class="extrude-row formula-field" hidden><span>Outside</span><textarea rows="1" id="shell-outside">1 mm</textarea></label>
+        </section>
+        <section class="extrude-section">
+          <div class="shell-fillet formula-field">
+            <label class="shell-check" data-tooltip="Round internal wall intersections. The opening rim stays sharp."><input id="shell-internal-fillet" type="checkbox" />Internal fillet</label>
+            <textarea rows="1" id="shell-internal-radius" aria-label="Internal fillet radius" disabled>1 mm</textarea>
+          </div>
+          <div class="shell-fillet formula-field">
+            <label class="shell-check" data-tooltip="Round external wall intersections. The opening rim stays sharp."><input id="shell-external-fillet" type="checkbox" />External fillet</label>
+            <textarea rows="1" id="shell-external-radius" aria-label="External fillet radius" disabled>1 mm</textarea>
+          </div>
+        </section>
+        <details class="extrude-section" id="shell-walls">
+          <summary>Individual wall thickness</summary>
+          <div class="extrude-pick-group">
+            <button id="pick-shell-walls" class="extrude-pick" type="button" aria-label="Select wall faces"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select wall faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-shell-walls" class="extrude-clear" type="button" aria-label="Clear wall faces">×</button>
+          </div>
+          <div id="shell-wall-list"></div>
+          <template id="shell-wall">
+            <section class="extrude-section">
+              <h4></h4>
+              <label class="extrude-row formula-field"><span>Thickness</span><textarea rows="1"></textarea></label>
+              <label class="extrude-row formula-field"><span>Outside</span><textarea rows="1"></textarea></label>
+            </section>
+          </template>
+        </details>
+        <p id="shell-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
     <template id="offsetFace-fields">
       <h2 class="extrude-heading" tabindex="0">Offset Face</h2>

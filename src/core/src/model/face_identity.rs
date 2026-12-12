@@ -35,6 +35,7 @@ pub(crate) enum FaceDefinition {
     Pattern { feature: String, origin: String },
     Fillet { feature: String, corner: bool, supports: Vec<String> },
     Chamfer { feature: String, corner: bool, supports: Vec<String> },
+    Shell { feature: String, transition: bool, supports: Vec<String> },
     SplitBody { feature: String, piece: String, cutter: usize },
     Generated {
         feature: String,
@@ -56,7 +57,7 @@ impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
             Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
-            | Self::SplitBody { feature, .. } | Self::Generated { feature, .. }
+            | Self::Shell { feature, .. } | Self::SplitBody { feature, .. } | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
         }
@@ -125,7 +126,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::SplitBody { .. })
+                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. })
                 )
             })
             .collect()
@@ -226,6 +227,41 @@ impl FaceTopology {
                     next.insert(FaceDefinition::Imported {
                         feature: feature.id.clone(), body: body.clone(), slot,
                     }, vec![(body, slot)])?;
+                }
+                continue;
+            }
+            if matches!(feature.operation, Operation::Shell { .. }) {
+                let owner = &body.reference.id;
+                for (source, slots) in &body.shape.profile_slots {
+                    let locations: Vec<_> = body.shape.face_ids(Some(slots.clone()))?.into_iter()
+                        .map(|slot| (owner.clone(), slot)).collect();
+                    if locations.is_empty() { continue; }
+                    let supports = self.aliases(&(owner.clone(), *source));
+                    if supports.is_empty() { return Err(invalid("Shell wall has no source face")); }
+                    next.insert(FaceDefinition::Shell {
+                        feature: feature.id.clone(), transition: false, supports,
+                    }, locations)?;
+                }
+                // Rounded joins have no source face. Name strips from their
+                // adjacent walls, then name corner patches from those strips.
+                let mut missing = body.shape.face_ids(None)?.into_iter()
+                    .filter(|slot| next.aliases(&(owner.clone(), *slot)).is_empty()).collect::<Vec<_>>();
+                while !missing.is_empty() {
+                    let mut joins = Vec::new();
+                    for &slot in &missing {
+                        let mut supports = body.shape.face_boundary(slot, false)?.into_iter()
+                            .flatten().flatten().flat_map(|neighbor| next.origins(&(owner.clone(), neighbor)))
+                            .collect::<Vec<_>>();
+                        normalize(&mut supports);
+                        if !supports.is_empty() { joins.push((slot, supports)); }
+                    }
+                    if joins.is_empty() { return Err(invalid("Shell lost wall references")); }
+                    for (slot, supports) in joins {
+                        next.insert(FaceDefinition::Shell {
+                            feature: feature.id.clone(), transition: true, supports,
+                        }, vec![(owner.clone(), slot)])?;
+                    }
+                    missing.retain(|slot| next.aliases(&(owner.clone(), *slot)).is_empty());
                 }
                 continue;
             }
@@ -505,7 +541,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
+            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

@@ -10,3 +10,10 @@ FetchContent_Declare(occt
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(occt)
 
+
+FetchContent_Declare(meshoptimizer
+  URL https://codeload.github.com/zeux/meshoptimizer/tar.gz/refs/tags/v1.1.1
+  URL_HASH SHA256=30cd4d28fe71bf58c614c23c87fed385bac223acbb2dfaf343d20ffc3584a083
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(meshoptimizer)

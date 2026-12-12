@@ -114,6 +114,8 @@ export async function testParameterAutocomplete(page) {
   const savedFormula="wall * 2 + 1 mm"+" + 0 mm".repeat(10);
   await loaded.fill(savedFormula);await commit();await open();
   assert.equal(await loaded.inputValue(),savedFormula);assert.equal((await layout(loaded)).rows,Math.ceil(savedFormula.length/40));
+  await loaded.click();
+  assert.equal(await loaded.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),savedFormula);
   await page.screenshot({path:join(tmpdir(),"pamatcad-adaptive-parameters.png")});
   await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
   await script(`const s=await scene.sketches.create(scene.construction.builtin.planes.xy);const r=await s.primitives.add("rectangle",{from:[0,0],to:[20,10]});await s.dimensions.add("length",{line:r.lines[0],mode:"driving",value:20});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:"total"});`);

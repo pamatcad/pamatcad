@@ -111,6 +111,8 @@ export async function testSketchPatterns(page) {
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
     // Narrow panels retain all controls without horizontal scrolling.
     await page.setViewportSize({width:1280,height:840});
+    // Let the ribbon's ResizeObserver move commands into overflow before picking.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
     await clickSketchCommand(page, "gridPattern");await click([2,0]);
     await page.locator("#pattern-dimensions").selectOption("2");
     for(const [i,axis] of [[0,"X"],[1,"Y"]]){
@@ -123,6 +125,7 @@ export async function testSketchPatterns(page) {
     const spacing=page.locator('#pattern-length-1-negative');await spacing.fill('pattern_pitch / 2');await idle();await spacing.press('Enter');await idle();
     assert.equal(await page.locator('#pattern-result').textContent(),'8 new copies');
     await spacing.focus();assert.equal(await spacing.inputValue(),'pattern_pitch / 2');
+    assert.equal(await spacing.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'pattern_pitch / 2');
     assert.ok(await page.locator("#sketch-pattern-controls").evaluate(e => e.scrollWidth <= e.clientWidth));
     assert.ok(await page.locator('#sketch-pattern-controls').evaluate(e=>[...e.querySelectorAll('textarea')].filter(f=>f.getClientRects().length).every(f=>{const a=f.getBoundingClientRect(),b=f.parentElement.getBoundingClientRect();return a.left>=b.left&&a.right<=b.right+.5&&a.height>=30;})));
     const actions=await page.locator('#sketch-pattern-actions').evaluate(e=>{const r=e.getBoundingClientRect();return {visible:r.top>=0&&r.bottom<=innerHeight,buttons:[...e.querySelectorAll('button')].map(b=>({h:b.getBoundingClientRect().height,border:getComputedStyle(b).borderTopStyle}))};});

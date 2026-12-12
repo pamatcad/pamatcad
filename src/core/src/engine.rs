@@ -1,4 +1,5 @@
 pub(crate) mod modeling;
+mod manufacturing;
 mod sketching;
 mod timeline;
 mod dependencies;
@@ -133,6 +134,16 @@ impl Engine {
 
     fn dispatch(&mut self, session: u64, request: Request) -> Result<Response> {
         match request {
+            Request::CamState(i) => self.cam_state(&i.scene_id).map(Response::CamState),
+            Request::CamSetup(i) => self.cam_setup(i).map(Response::CamSetup),
+            Request::CamContour(i) => self.cam_step(i,CamKind::Contour).map(Response::CamContour),
+            Request::CamPocket(i) => self.cam_step(i,CamKind::Pocket).map(Response::CamPocket),
+            Request::CamEdit(i) => self.cam_edit(i).map(Response::CamEdit),
+            Request::CamGenerate(i) => self.cam_generate(i).map(Response::CamGenerate),
+            Request::CamGenerateGcode(i) => {
+                let program=self.cam_generate(CamQuery{scene_id:i.scene_id,setup:i.setup,steps:i.steps})?;
+                crate::cam::post(program,i.source,i.split).map(Response::CamGenerateGcode)
+            }
             Request::SceneHistoryStatus(_) | Request::SceneUndo(_) | Request::SceneRedo(_)
             | Request::SketchGestureBegin(_) | Request::SketchGestureFinish(_) | Request::SketchGestureCancel(_) => unreachable!(),
             Request::SceneSave(input) => self.save_archive(input).map(Response::SceneSave),
@@ -495,11 +506,13 @@ impl Engine {
                 self.execute_modeling(session,input).map(Response::SolidPattern)
             },
             Request::SolidFillet(input) => self.execute_modeling(session,input).map(Response::SolidFillet),
+            Request::SolidShell(input) => self.execute_modeling(session,input).map(Response::SolidShell),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
             Request::SolidSplitBody(input) => self.execute_modeling(session,input).map(Response::SolidSplitBody),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
             Request::MeshMove(input) => self.execute_modeling(session,input).map(Response::MeshMove),
+            Request::MeshSimplify(input) => self.execute_modeling(session,input).map(Response::MeshSimplify),
             Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),

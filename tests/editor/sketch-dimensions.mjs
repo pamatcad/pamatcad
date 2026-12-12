@@ -135,6 +135,7 @@ export async function testSketchDimensions(page) {
     await page.waitForFunction(() => document.querySelector(".sketch-dimension-input").value === "12.3457 mm");
     await formula.focus();
     assert.equal(await formula.inputValue(), "12.345678901 mm");
+    assert.equal(await formula.evaluate(e => e.value.slice(e.selectionStart, e.selectionEnd)), "12.345678901 mm");
     const fieldStyle = await formula.evaluate(input => ({ height: input.getBoundingClientRect().height, width: input.getBoundingClientRect().width, fontSize: getComputedStyle(input).fontSize, outline: getComputedStyle(input).outlineStyle, color: getComputedStyle(input).color }));
     assert.equal(fieldStyle.height, 22); assert.ok(fieldStyle.width < 240); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
     assert.equal(await page.locator(".sketch-popup").count(), 0, "Dimension editing has no popup shell");

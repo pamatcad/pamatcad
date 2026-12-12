@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" stroke-linejoin="round">
+  <title>Remove the selected top face to form a hollow box with a solid base</title>
+  <defs>
+    <linearGradient id="front" x2="0.4" y2="1"><stop stop-color="#dfe6e9"/><stop offset="1" stop-color="#bdcbd0"/></linearGradient>
+    <linearGradient id="inside" x2="0" y2="1"><stop stop-color="#677e86"/><stop offset="1" stop-color="#9aacb1"/></linearGradient>
+    <g id="box" stroke="#566b73" stroke-width="2">
+      <path fill="url(#front)" d="M0 85 98 132v99L0 184Z"/>
+      <path fill="#a1b3ba" d="M98 132 190 85v99L98 231Z"/>
+      <path fill="#dbe4e7" d="M0 85 92 38 190 85 98 132Z"/>
+    </g>
+  </defs>
+  <use href="#box" x="16"/>
+  <g stroke="#42775c" stroke-width="2">
+    <path d="M16 85 108 38 206 85 114 132Z" fill="#abd8be"/>
+    <path d="M16 85 108 38 206 85 114 132Z" transform="translate(0 -25)" fill="#bde3ce" fill-opacity=".72" stroke-dasharray="6 4"/>
+    <path d="M16 60v25m98 22v25m92-72v25" stroke-dasharray="4 4"/>
+  </g>
+  <path d="M226 119h39v-10l20 17-20 17v-10h-39Z" fill="#db9149" stroke="#926439" stroke-width="1.5"/>
+  <g transform="translate(306)">
+    <use href="#box"/>
+    <g stroke="#44735c" stroke-width="2">
+      <path fill="#bce0c9" d="M0 85 92 38 190 85 98 132Z"/>
+      <path fill="url(#inside)" d="M20 85 92 48 170 85 98 122Z"/>
+      <path fill="#95a8ae" d="M92 48 170 85 98 122 92 119Z"/>
+      <path d="M92 48v71" fill="none"/>
+    </g>
+    <path d="M10 100v77l88 42 82-41v-77" fill="none" stroke="#566b73" stroke-width="1.6" stroke-dasharray="5 5"/>
+  </g>
+</svg>

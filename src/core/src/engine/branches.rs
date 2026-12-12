@@ -10,6 +10,7 @@ pub(super) struct Branch {
 }
 #[derive(Clone)]
 pub(super) struct DocumentTimeline {
+    pub cam: std::rc::Rc<CamState>,
     pub active: String,
     pub revision: u64,
     pub branches: BTreeMap<String, Branch>,
@@ -39,6 +40,7 @@ impl DocumentTimeline {
             cursor: 0,
         };
         Self {
+            cam: Default::default(),
             active: "main".into(),
             revision: 0,
             branches: BTreeMap::from([("main".into(), branch)]),
@@ -147,7 +149,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
                     if let Some(definition) = doc.operations.get(id) {
                         if let Some(feature) = scene.features.get_mut(id) {
                             std::rc::Rc::make_mut(feature).data.operation = definition.clone();

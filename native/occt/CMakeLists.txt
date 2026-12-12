@@ -50,7 +50,7 @@ ExternalProject_Add_StepDependencies(occt_build patch
   "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
   "${CMAKE_CURRENT_SOURCE_DIR}/sweep_validation.hxx")
 
-add_library(pamatcad_occt STATIC bridge.cpp fillet.cpp chamfer.cpp offset_face.cpp extrusion.cpp revolution.cpp sweep.cpp loft.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp measure.cpp)
+add_library(pamatcad_occt STATIC bridge.cpp cam.cpp fillet.cpp chamfer.cpp offset_face.cpp shell.cpp extrusion.cpp revolution.cpp sweep.cpp loft.cpp construction.cpp boolean.cpp scene_io.cpp proxy.cpp sketch.cpp measure.cpp)
 target_compile_features(pamatcad_occt PRIVATE cxx_std_17)
 target_include_directories(pamatcad_occt SYSTEM PRIVATE "${occt_install}/include/opencascade")
 add_dependencies(pamatcad_occt occt_build)
@@ -58,3 +58,10 @@ install(TARGETS pamatcad_occt ARCHIVE DESTINATION lib)
 install(DIRECTORY "${occt_install}/lib/" DESTINATION lib
   FILES_MATCHING PATTERN "*.a" PATTERN "*.lib")
 
+
+target_sources(pamatcad_occt PRIVATE ../mesh/simplify.cpp
+  "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp"
+  "${meshoptimizer_SOURCE_DIR}/src/allocator.cpp")
+target_include_directories(pamatcad_occt PRIVATE "${meshoptimizer_SOURCE_DIR}/src")
+install(FILES "${meshoptimizer_SOURCE_DIR}/LICENSE.md" DESTINATION share/pamatcad/licenses RENAME meshoptimizer.txt)
+add_subdirectory(../cam cam)

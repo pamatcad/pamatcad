@@ -121,9 +121,11 @@ export async function testFormulaConsistency(page) {
       await field.evaluate();
       const unfocused = input.value;
       input.focus(); const focused = input.value;
+      const selected = input.value.slice(input.selectionStart, input.selectionEnd);
       field.bind(mirror, () => {});
       const mirrored = mirror.value;
       mirror.focus(); const mirrorSource = mirror.value;
+      const mirrorSelected = mirror.value.slice(mirror.selectionStart, mirror.selectionEnd);
       mirror.value = "2 deg"; mirror.dispatchEvent(new Event("input", { bubbles: true }));
       await field.evaluate().catch(() => {});
       const errors = [input, mirror].map(el => el.getAttribute("aria-invalid"));
@@ -144,13 +146,15 @@ export async function testFormulaConsistency(page) {
         if (shadow) root.style.setProperty("--shadow", shadow); else root.style.removeProperty("--shadow");
         if (opacity) root.style.setProperty("--backdrop-opacity", opacity); else root.style.removeProperty("--backdrop-opacity");
       }
-      return { unfocused, focused, mirrored, mirrorSource, errors, corrected, dialogs };
+      return { unfocused, focused, selected, mirrored, mirrorSource, mirrorSelected, errors, corrected, dialogs };
     } finally { field.invalidate(); container.remove(); await scene.close(); core.close(); }
   }, "/@fs" + resolve("sdk/javascript/dist/index.js"));
   assert.equal(result.unfocused, "3.3333 mm");
   assert.equal(result.focused, "dimension[width] / 3");
+  assert.equal(result.selected, result.focused);
   assert.equal(result.mirrored, "3.3333 mm");
   assert.equal(result.mirrorSource, result.focused);
+  assert.equal(result.mirrorSelected, result.focused);
   assert.deepEqual(result.errors, ["true", "true"]);
   assert.equal(result.corrected.input, "0.3333 mm");
   assert.equal(result.corrected.mirror, result.corrected.input);

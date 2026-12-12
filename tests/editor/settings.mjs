@@ -90,6 +90,10 @@ export async function testSettings(browser, url) {
     const viewportSize = dialog.getByRole("textbox", {name: "Viewport size"});
     const gridBase = unitField("Grid base");
     assert.equal(await viewportSize.inputValue(), "10 m");
+    assert.ok(await viewportSize.evaluate(e => document.activeElement === e && e.selectionStart === 0 && e.selectionEnd === 4));
+    await gridBase.focus();
+    await viewportSize.click();
+    assert.deepEqual(await viewportSize.evaluate(e => [e.selectionStart, e.selectionEnd]), [0, 4]);
     assert.equal(await gridBase.inputValue(), "metric");
     await viewportSize.fill("666 ft");
     await gridBase.selectOption("imperial");

@@ -129,13 +129,19 @@ fn sketch_action<'a>(
 
 fn action(request: &Request) -> Option<Action<'_>> {
     let (scene, label, document_changed) = match request {
+        Request::CamSetup(i) => (&*i.scene_id, "CAM setup", true),
+        Request::CamContour(i) => (&*i.scene_id, "Contour", true),
+        Request::CamPocket(i) => (&*i.scene_id, "Pocket", true),
+        Request::CamEdit(i) => (&*i.scene_id, "Edit CAM sequence", true),
         Request::SceneRemove(input) => (&*input.scene_id, "Remove", true),
+        Request::MeshSimplify(input) => return model_action(input, "Simplify Mesh", "Edit Simplify Mesh"),
         Request::PartApply(input) => return model_action(input,"Part","Edit Part"),
         Request::SolidExtrude(input) => return model_action(input, "Extrude", "Edit Extrude"),
         Request::SolidRevolve(input) => return model_action(input, "Revolve", "Edit Revolve"),
         Request::SolidLoft(input) => return model_action(input, "Loft", "Edit Loft"),
         Request::SolidSweep(input) => return model_action(input, "Sweep", "Edit Sweep"),
         Request::SolidFillet(input) => return model_action(input, "Fillet", "Edit Fillet"),
+        Request::SolidShell(input) => return model_action(input, "Shell", "Edit Shell"),
         Request::SolidOffsetFace(input) => return model_action(input, "Offset Face", "Edit Offset Face"),
         Request::SolidSplitBody(input) => return model_action(input, "Split Body", "Edit Split Body"),
         Request::SolidChamfer(input) => return model_action(input, "Chamfer", "Edit Chamfer"),

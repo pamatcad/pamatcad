@@ -20,6 +20,7 @@ import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
 import { testFilletEditor } from "./fillet.mjs";
+import { testShellEditor } from "./shell.mjs";
 import { testOffsetFaceEditor } from "./offset-face.mjs";
 import { testChamferEditor } from "./chamfer.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
@@ -28,6 +29,7 @@ import { testPersistence } from "./persistence.mjs";
 import { testSettings } from "./settings.mjs";
 import { testMeasure } from "./measure.mjs";
 import { testSplitBody } from "./split-body.mjs";
+import { testCam } from "./cam.mjs";
 import { testMesh } from "./mesh.mjs";
 import { testImportSolid } from "./import-solid.mjs";
 import { testGeometryExport } from "./export.mjs";
@@ -61,7 +63,8 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
+  if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
+  else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
   } else if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
@@ -90,6 +93,8 @@ try {
     await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
     await testSweepEditor(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "shell") {
+    await testShellEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "offset-face") {
     await testOffsetFaceEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "chamfer") {
@@ -294,6 +299,7 @@ try {
   await testFilletEditor(browser);
   await testChamferEditor(browser);
   await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
+  await testShellEditor(browser);
   await testOffsetFaceEditor(browser);
   await testSweepEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
@@ -306,6 +312,7 @@ try {
   if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMeasure(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);

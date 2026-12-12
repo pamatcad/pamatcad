@@ -1,6 +1,8 @@
+mod cam;
 mod fillet;
 mod chamfer;
 mod offset_face;
+mod shell;
 mod split_body;
 pub(crate) use split_body::SplitTool;
 mod revolve;

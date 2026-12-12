@@ -1001,7 +1001,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1065,11 +1065,13 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Part { inputs } => inputs.scene_id(),
             Operation::MeshImport { inputs,.. } => inputs.scene_id(),
             Operation::MeshMove { inputs,.. } => inputs.scene_id(),
+            Operation::MeshSimplify { inputs,.. } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
             Operation::Move { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Mirror { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
+            Operation::Shell { inputs } => inputs.scene_id(),
             Operation::OffsetFace { inputs } => inputs.scene_id(),
             Operation::SplitBody { inputs } => inputs.scene_id(),
             Operation::Chamfer { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing chamfer edges")),
@@ -1098,11 +1100,13 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Part { inputs } => inputs.evaluate(scene),
             Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshSimplify { inputs,.. } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
             Operation::Move { inputs, .. } => inputs.evaluate(scene),
             Operation::Mirror { inputs, .. } => inputs.evaluate(scene),
             Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
+            Operation::Shell { inputs } => inputs.evaluate(scene),
             Operation::OffsetFace { inputs } => inputs.evaluate(scene),
             Operation::SplitBody { inputs } => inputs.evaluate(scene),
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),

@@ -211,6 +211,35 @@ impl ModelingCommand for MeshMove {
         })
     }
 }
+impl ModelingCommand for MeshSimplify {
+    const REUSE_PREVIEW: bool = true;
+
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.body.scene_id)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::MeshSimplify {
+            inputs: self,
+            diagnostics: None,
+        }
+    }
+
+    fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        let meshes = scene.mesh_bodies();
+        let mesh = meshes
+            .get(&self.body.id)
+            .filter(|_| self.body.scene_id == scene.data.id)
+            .ok_or_else(|| invalid("Select one mesh body from this scene"))?;
+        let (output, diagnostics) = mesh.simplify(&self)?;
+        self.output = Some(Arc::new(output));
+        changes(Operation::MeshSimplify {
+            inputs: self,
+            diagnostics: Some(diagnostics),
+        })
+    }
+}
+
 impl Operation {
     pub(super) fn mesh_asset(&self) -> Option<(String, Arc<MeshAsset>)> {
         if let Self::MeshImport { inputs, .. } = self {
@@ -247,6 +276,23 @@ impl Operation {
                     })
                     .collect()
             }
+            Self::MeshSimplify { inputs, .. } => {
+                let Some(source) = &inputs.output else {
+                    return vec![];
+                };
+                let Some(previous) = existing.get(&inputs.body.id) else {
+                    return vec![];
+                };
+                vec![(
+                    inputs.body.id.clone(),
+                    PlacedMesh {
+                        source: source.clone(),
+                        index: 0,
+                        matrix: previous.matrix,
+                        revision: revision.into(),
+                    },
+                )]
+            }
             Self::MeshMove {
                 inputs: input,
                 resolved: Some(matrix),
@@ -276,7 +322,7 @@ impl Operation {
         id: &str,
         revision: &str,
     ) -> Vec<(String, PlacedMesh)> {
-        if matches!(self, Self::MeshMove { .. }) {
+        if matches!(self, Self::MeshMove { .. } | Self::MeshSimplify { .. }) {
             self.mesh_outputs(&scene.mesh_bodies(), id, revision)
         } else {
             self.mesh_outputs(&BTreeMap::new(), id, revision)
@@ -294,7 +340,9 @@ impl Operation {
                 id: id.clone(),
             })
             .collect();
-        if matches!(self,Self::MeshMove{inputs:input,..} if !input.copy) {
+        if matches!(self, Self::MeshSimplify { .. })
+            || matches!(self,Self::MeshMove{inputs:input,..} if !input.copy)
+        {
             (vec![], refs)
         } else {
             (refs, vec![])
@@ -308,14 +356,18 @@ impl Scene {
             if let TimelineEntry::Remove { id, .. } = entry {
                 if let Some(feature) = self.features.get(id) {
                     if let Operation::Remove { objects, .. } = &feature.data.operation {
-                        for object in objects { meshes.remove(object); }
+                        for object in objects {
+                            meshes.remove(object);
+                        }
                     }
                 }
                 continue;
             }
             if !matches!(
                 entry,
-                TimelineEntry::MeshImport { .. } | TimelineEntry::MeshMove { .. }
+                TimelineEntry::MeshImport { .. }
+                    | TimelineEntry::MeshMove { .. }
+                    | TimelineEntry::MeshSimplify { .. }
             ) {
                 continue;
             }

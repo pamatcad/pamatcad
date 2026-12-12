@@ -57,3 +57,43 @@ pub struct MeshMove {
     #[ts(optional, as = "Option<_>")]
     pub copy: bool,
 }
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum MeshSimplifyMode {
+    Adaptive,
+    Uniform,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshDiagnostics {
+    pub open_edges: u32,
+    pub non_manifold_edges: u32,
+    pub components: u32,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshSimplify {
+    pub body: BodyRef,
+    pub target_polygons: usize,
+    pub mode: MeshSimplifyMode,
+    pub preserve_boundaries: bool,
+    pub preserve_sharp_edges: bool,
+    pub feature_angle: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tolerance_mm: Option<f64>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub optimize_positions: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub remove_fragments: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshAsset>>,
+}

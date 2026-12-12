@@ -225,6 +225,17 @@ fn rewrite_operation(
         }
         return;
     }
+    if let Operation::Shell { inputs } = operation {
+        rewrite_formula(&mut inputs.thickness,None,old,next);
+        if let Some(value) = &mut inputs.outside_thickness { rewrite_formula(value,None,old,next); }
+        if let Some(value) = &mut inputs.internal_fillet { rewrite_formula(value,None,old,next); }
+        if let Some(value) = &mut inputs.external_fillet { rewrite_formula(value,None,old,next); }
+        for wall in &mut inputs.walls {
+            rewrite_formula(&mut wall.thickness,None,old,next);
+            if let Some(value) = &mut wall.outside_thickness { rewrite_formula(value,None,old,next); }
+        }
+        return;
+    }
     if let Operation::OffsetFace { inputs } = operation {
         rewrite_formula(&mut inputs.distance,None,old,next);
         return;

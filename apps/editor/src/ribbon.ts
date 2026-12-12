@@ -6,13 +6,14 @@ import type { SketchTool } from "./tools/sketch";
 import type { SketchToolName } from "./tools/sketch-geometry";
 
 import meshIcon from "./icons/mesh-body.svg?url";
-const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon };
+import camIcon from "./icons/cam.svg?url";
+const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon, cam:camIcon };
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
 const editing: SketchToolName[] = ["dimension", "project", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
-const title = (name: string) => (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
+const title = (name: string) => name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
   const selector = root.querySelector<HTMLButtonElement>("#workbench")!;
@@ -338,8 +339,10 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
         button.tabIndex = selected ? 0 : -1;
         button.disabled = selector.disabled;
       }
+      root.querySelector<HTMLElement>("#cam-ribbon")!.hidden = workbench !== "cam";
+      for (const command of root.querySelectorAll<HTMLButtonElement>("[data-cam]")) command.disabled=selector.disabled;
       root.querySelector<HTMLElement>("#mesh-ribbon")!.hidden = workbench !== "mesh";
-      for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="mesh";
+      for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="mesh" || workbench==="cam";
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
       toolsRibbon.hidden = workbench !== "solid";

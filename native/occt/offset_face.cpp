@@ -12,10 +12,9 @@
 #include <TopoDS.hxx>
 #include <memory>
 
-namespace {
 // OCCT can wrap an inward cylindrical offset through its axis and return a
 // valid cylinder on the other side. Reject that collapsed offset before build.
-void check_radius(const TopoDS_Face& face, double distance) {
+void check_offset_radius(const TopoDS_Face& face, double distance, const char* operation) {
     BRepAdaptor_Surface s(face);
     const auto kind = s.GetType();
     if (kind != GeomAbs_Cylinder && kind != GeomAbs_Sphere) return;
@@ -27,8 +26,7 @@ void check_radius(const TopoDS_Face& face, double distance) {
     const gp_Pnt center = kind == GeomAbs_Cylinder ? s.Cylinder().Location() : s.Sphere().Location();
     const double radius = kind == GeomAbs_Cylinder ? s.Cylinder().Radius() : s.Sphere().Radius();
     if (radius + (normal.Dot(gp_Vec(center,p)) > 0 ? distance : -distance) <= Precision::Confusion())
-        throw std::invalid_argument("Offset Face would collapse the selected radius");
-}
+        throw std::invalid_argument(std::string(operation) + " would collapse the selected radius");
 }
 
 extern "C" int pamat_offset_face(const PamatShape* body, const size_t* slots, size_t count,
@@ -48,7 +46,7 @@ extern "C" int pamat_offset_face(const PamatShape* body, const size_t* slots, si
         for (const auto& shape : copiedFaces) {
             const auto face = TopoDS::Face(shape);
             const bool move = selected.Contains(face);
-            if (move) check_radius(face,distance);
+            if (move) check_offset_radius(face,distance,"Offset Face");
             offset.SetOffsetOnFace(face,move ? distance : 0.);
         }
         offset.MakeOffsetShape();

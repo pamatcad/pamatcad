@@ -2,6 +2,7 @@ mod pattern;
 pub mod fillet;
 pub mod chamfer;
 mod offset_face;
+mod shell;
 mod split_body;
 pub mod extrude;
 mod extrude_extent;

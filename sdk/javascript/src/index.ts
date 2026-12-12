@@ -1,11 +1,13 @@
+export type { CamMachine, CamPreset, CamTool, CamFixture, CamSetup, CamHeight, CamTab, CamOperation, CamOverrides, CamStep, CamGroup, CamState, CamSaveSetup, CamSaveStep, CamEdit, CamQuery, CamExport, CamFrame, CamMotion, CamPath, CamSpindle, CamProgram, CamFile, CamAction, CamReference, CamEntry, CamSide, CamKind, CamPurpose, CamGeometry } from "./generated/protocol.js";
 export type { MeasurePick, MeasureGeometry, Measurement } from "./generated/protocol.js";
 export type { SpatialTransform, SolidMove, SolidMirror } from "./generated/protocol.js";
 export type { RemoveTarget, PartAction, Parts, PartInstance } from "./generated/protocol.js";
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
-export type { MeshImport, MeshMove, MeshFormat } from "./generated/protocol.js";
+export type { MeshImport, MeshMove, MeshSimplify, MeshSimplifyMode, MeshDiagnostics, MeshFormat } from "./generated/protocol.js";
 export type { ImportSolid, ImportSolidFormat, ImportSolidInputs } from "./generated/protocol.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
+export type { Shell, ShellWall, ShellDirection, ShellCorners, ShellFeature, ShellPreview, ShellResult } from "./generated/protocol.js";
 export type { OffsetFace, OffsetFaceFeature, OffsetFacePreview, OffsetFaceResult } from "./generated/protocol.js";
 export type { SplitBody, SplitBodyTool } from "./generated/protocol.js";
 export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";

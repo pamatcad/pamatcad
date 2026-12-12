@@ -136,6 +136,7 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
     for (const key of keys) fields[key].value = units[key];
   };
   const viewportSize = form.querySelector<HTMLInputElement>('[name="viewport-size"]')!;
+  viewportSize.addEventListener("focus", () => viewportSize.select());
   const gridBase = form.querySelector<HTMLSelectElement>('[name="grid-base"]')!;
   const setViewportDraft = (settings: ViewportSettings) => {
     viewportSize.value = settings.expression;

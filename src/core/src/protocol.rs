@@ -1,3 +1,5 @@
+mod cam;
+pub use cam::*;
 mod mesh;
 pub use mesh::*;
 mod placement;
@@ -15,6 +17,8 @@ mod chamfer;
 pub use chamfer::*;
 mod measure;
 pub use measure::*;
+mod shell;
+pub use shell::*;
 mod split_body;
 pub use split_body::*;
 
@@ -665,6 +669,8 @@ pub enum Operation {
     MeshImport { inputs: MeshImport, resolved: Option<PlacementMatrix> },
     #[serde(rename="meshMove")]
     MeshMove { inputs: MeshMove, resolved: Option<PlacementMatrix> },
+    #[serde(rename="meshSimplify")]
+    MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Move {
         inputs: SolidMove,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -688,6 +694,7 @@ pub enum Operation {
         #[serde(rename = "resolvedMode", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "resolvedMode")] resolved_mode: Option<ExtrudeMode> },
     Fillet { inputs: FilletInputs, parameters: Box<FilletParameters> },
+    Shell { inputs: Box<Shell> },
     #[serde(rename = "offsetFace")]
     OffsetFace { inputs: Box<OffsetFace> },
     #[serde(rename = "splitBody")]
@@ -791,6 +798,7 @@ pub type LoftResult = FeatureResult;
 pub type SweepResult = FeatureResult;
 pub type RevolveResult = FeatureResult;
 pub type FilletResult = FeatureResult;
+pub type ShellResult = FeatureResult;
 pub type OffsetFaceResult = FeatureResult;
 pub type ChamferResult = FeatureResult;
 
@@ -850,6 +858,7 @@ pub enum TimelineEntry {
     ImportSolid { id: String },
     #[serde(rename="meshImport")] MeshImport {id:String},
     #[serde(rename="meshMove")] MeshMove {id:String},
+    #[serde(rename="meshSimplify")] MeshSimplify {id:String},
     Pattern { id: String },
     Sketch { id: String },
     Extrude { id: String },
@@ -858,6 +867,7 @@ pub enum TimelineEntry {
     Revolve { id: String },
     Fillet { id: String },
     Chamfer { id: String },
+    Shell { id: String },
     #[serde(rename = "offsetFace")]
     OffsetFace { id: String },
     #[serde(rename = "splitBody")]
@@ -868,7 +878,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -878,11 +888,13 @@ impl Feature {
             Operation::Remove {ref target,..} => TimelineEntry::Remove {id:self.id.clone(), target:target.clone()},
             Operation::MeshImport { .. } => TimelineEntry::MeshImport { id:self.id.clone() },
             Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
+            Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
             Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
             Operation::Move { .. } => TimelineEntry::Move { id: self.id.clone() },
             Operation::Mirror { .. } => TimelineEntry::Mirror { id: self.id.clone() },
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
+            Operation::Shell { .. } => TimelineEntry::Shell { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
             Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
@@ -1315,6 +1327,13 @@ pub struct RemoveObjects {
 }
 
 api! {
+    CamState(SceneQuery) -> CamState = "cam.state",
+    CamSetup(CamSaveSetup) -> CamState = "cam.setup",
+    CamContour(CamSaveStep) -> CamState = "cam.contour",
+    CamPocket(CamSaveStep) -> CamState = "cam.pocket",
+    CamEdit(CamEdit) -> CamState = "cam.edit",
+    CamGenerate(CamQuery) -> CamProgram = "cam.generate",
+    CamGenerateGcode(CamExport) -> Vec<CamFile> = "cam.generateGcode",
     SceneRemove(RemoveObjects) -> Vec<Feature> = "scene.remove",
     PartActivate(ActivatePart) -> () = "scene.parts.activate",
     PartsList(SceneQuery) -> Parts = "scene.parts.list",
@@ -1386,11 +1405,13 @@ api! {
     SolidMirror(ModelingRequest<SolidMirror>) -> FeatureResult = "solid.mirror",
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
     SolidFillet(ModelingRequest<Fillet>) -> FilletResult = "solid.fillet",
+    SolidShell(ModelingRequest<Shell>) -> ShellResult = "solid.shell",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
     SolidSplitBody(ModelingRequest<SplitBody>) -> FeatureResult = "solid.splitBody",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
     MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
+    MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
     SolidImport(ImportSolid) -> Feature = "solid.import",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
@@ -1466,12 +1487,16 @@ pub fn typescript() -> String {
         Primitive::decl(),
         [FilletEdge::decl(), FilletRadiusType::decl(), FilletChaining::decl(), FilletConnection::decl(), FilletControlPoint::decl(),
             FilletChainEdge::decl(), FilletChain::decl(), FilletInputs::decl(), FilletParameters::decl(), Fillet::decl()].join("\nexport "),
+        ShellDirection::decl(),
+        ShellCorners::decl(),
+        ShellWall::decl(),
+        Shell::decl(),
         OffsetFace::decl(),
         RemoveTarget::decl(), RemoveObjects::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [MeshImport::decl(), MeshMove::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshSimplify::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         sweep::sweep_declarations().join("\nexport "),
@@ -1540,6 +1565,36 @@ pub fn typescript() -> String {
         BodyRevision::decl(),
         ProxyQuery::decl(),
         BodyQuery::decl(),
+        CamMachine::decl(),
+        CamPreset::decl(),
+        CamTool::decl(),
+        CamFixture::decl(),
+        CamSetup::decl(),
+        CamHeight::decl(),
+        CamTab::decl(),
+        CamOperation::decl(),
+        CamOverrides::decl(),
+        CamStep::decl(),
+        CamGroup::decl(),
+        CamState::decl(),
+        CamSaveSetup::decl(),
+        CamSaveStep::decl(),
+        CamEdit::decl(),
+        CamQuery::decl(),
+        CamExport::decl(),
+        CamFrame::decl(),
+        CamMotion::decl(),
+        CamPath::decl(),
+        CamSpindle::decl(),
+        CamProgram::decl(),
+        CamFile::decl(),
+        CamAction::decl(),
+        CamReference::decl(),
+        CamEntry::decl(),
+        CamSide::decl(),
+        CamKind::decl(),
+        CamPurpose::decl(),
+        CamGeometry::decl(),
         Request::decl(),
         Response::decl(),
         ErrorCode::decl(),
@@ -1561,8 +1616,11 @@ pub fn typescript() -> String {
         "export type FilletFeature = Feature & { operation: Extract<Operation, { type: \"fillet\" }> };\n",
         "export type FilletPreview = FeaturePreview & { operation: FilletFeature[\"operation\"] };\n",
         "export type FilletResult = FilletFeature | FilletPreview;\n",
+        "export type ShellFeature = Feature & { operation: Extract<Operation, { type: \"shell\" }> };\n",
         "export type OffsetFaceFeature = Feature & { operation: Extract<Operation, { type: \"offsetFace\" }> };\n",
+        "export type ShellPreview = FeaturePreview & { operation: ShellFeature[\"operation\"] };\n",
         "export type OffsetFacePreview = FeaturePreview & { operation: OffsetFaceFeature[\"operation\"] };\n",
+        "export type ShellResult = ShellFeature | ShellPreview;\n",
         "export type OffsetFaceResult = OffsetFaceFeature | OffsetFacePreview;\n",
         "export type ChamferFeature = Feature & { operation: Extract<Operation, { type: \"chamfer\" }> };\n",
         "export type ChamferPreview = FeaturePreview & { operation: ChamferFeature[\"operation\"] };\n",

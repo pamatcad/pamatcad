@@ -30,6 +30,8 @@ enum Command {
         #[arg(long)]
         headless: bool,
     },
+    /// Evaluate a CAM request from stdin against a saved .pamatcad archive.
+    Cam { document: PathBuf },
     /// Generate the SDK's protocol types from the Rust contract.
     Bindings {
         #[arg(long)]
@@ -45,6 +47,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pamatcad_host::mcp::serve_stdio(pamatcad_host::Host::default(), |_| {}).await?;
         }
         Command::Mcp { headless: false } => bridge_editor()?,
+        Command::Cam { document } => {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            use pamatcad_core::{Engine, protocol::{OpenScene, Request, Response}};
+            let mut engine = Engine::default();
+            let Response::SceneOpen(opened) = engine.execute(Request::SceneOpen(OpenScene {
+                base64: STANDARD.encode(std::fs::read(document)?),
+            }))? else { unreachable!() };
+            let mut input: serde_json::Value = serde_json::from_reader(io::stdin().lock())?;
+            if !matches!(input["method"].as_str(), Some("cam.state" | "cam.generate" | "cam.generateGcode")) {
+                return Err("Expected cam.state, cam.generate or cam.generateGcode".into());
+            }
+            let params = input.get_mut("params").and_then(|v| v.as_object_mut())
+                .ok_or("Expected request parameters")?;
+            params.insert("sceneId".into(), opened.scene.id.into());
+            let response = engine.execute(serde_json::from_value(input)?)?;
+            serde_json::to_writer(io::stdout().lock(), &response)?;
+        }
         Command::Bindings { output } => {
             let bindings = pamatcad_core::protocol::typescript();
             if std::fs::read_to_string(&output).ok().as_deref() != Some(&bindings) {

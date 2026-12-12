@@ -18,6 +18,8 @@
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <ShapeFix_Shape.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepTools_History.hxx>
@@ -263,7 +265,8 @@ static EdgeProfiles extend_profiles(const FilletBuild& input, BRepFilletAPI_Make
 }
 
 static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_t>& ids, double radius,
-                               const EdgeProfiles* profiles = nullptr, bool validate_result = true) {
+                               const EdgeProfiles* profiles = nullptr, bool validate_result = true,
+                               const std::map<size_t, double>* contour_radii = nullptr) {
     const auto base = copied(input);
     BRepFilletAPI_MakeFillet fillet(base.shape);
     TopTools_IndexedMapOfShape selected;
@@ -272,7 +275,7 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
             throw std::invalid_argument("Fillet edge has no unique successor after removing holes");
         const auto edge = TopoDS::Edge(base.sources[id](1));
         selected.Add(edge);
-        if (!fillet.Contour(edge)) fillet.Add(radius, edge);
+        if (!fillet.Contour(edge)) fillet.Add(contour_radii ? contour_radii->at(id) : radius, edge);
         if (!fillet.Contour(edge)) throw std::invalid_argument("Could not start a fillet on the selected edge");
     }
     if (profiles) for (int c = 1; c <= fillet.NbContours(); ++c) {
@@ -317,6 +320,14 @@ static FilletBuild round_edges(const FilletBuild& input, const std::vector<size_
     for (int c = 1; c <= fillet.NbContours(); ++c) {
         bool all = true;
         for (int e = 1; e <= fillet.NbEdges(c); ++e) all &= selected.Contains(fillet.Edge(c, e));
+        if (contour_radii) {
+            // Complete wall contours must never spill onto an opening rim.
+            if (!all) throw std::invalid_argument("Fillet would extend beyond the selected walls");
+            const auto first = contour_radii->at(source_id(fillet.Edge(c, 1)));
+            for (int e = 2; e <= fillet.NbEdges(c); ++e)
+                if (contour_radii->at(source_id(fillet.Edge(c, e))) != first)
+                    throw std::invalid_argument("A tangent contour requires a single fillet radius");
+        }
         if (!all) partial.push_back(c);
         else for (int e = 1; e <= fillet.NbEdges(c); ++e) complete.push_back(source_id(fillet.Edge(c, e)));
     }
@@ -697,6 +708,110 @@ static FilletBuild fallback(const PamatShape& original_body, const FilletBuild& 
     require_solid(result);
     return restore(result);
 }
+
+static FilletBuild fillet_input(const PamatShape& body, TopTools_IndexedMapOfShape& edges) {
+    FilletBuild input;
+    input.shape = body.value; input.faces = body.named_faces;
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(body.value, TopAbs_EDGE, edges); TopExp::MapShapes(body.value, TopAbs_VERTEX, vertices);
+    for (const auto* shapes : {&edges, &vertices}) for (const auto& shape : *shapes) {
+        input.sources.emplace_back(); input.sources.back().Add(shape);
+    }
+    input.blends.resize(input.sources.size());
+    return input;
+}
+
+static FilletBuild finish_fillet(FilletBuild built) {
+    const auto unify_and_validate = [](FilletBuild built) {
+        ShapeUpgrade_UnifySameDomain simplify(built.shape, true, true, false);
+        simplify.SetLinearTolerance(Precision::Confusion());
+        simplify.SetAngularTolerance(Precision::Angular());
+        simplify.SetSafeInputMode(true);
+        simplify.AllowInternalEdges(false);
+        simplify.Build();
+        built = follow(built, simplify.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+            return simplify.History()->Modified(source);
+        });
+        require_solid(built);
+        return built;
+    };
+    ShapeAnalysis_CheckSmallFace analysis;
+    TopoDS_Edge first, second;
+    const double tolerance = Precision::Confusion();
+    bool collapsed = false;
+    for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next())
+        if (analysis.CheckStripFace(TopoDS::Face(face.Current()), first, second, tolerance)) {
+            collapsed = true;
+            break;
+        }
+    if (!collapsed) return unify_and_validate(std::move(built));
+
+    const auto repair_strips = [&](FilletBuild result, bool local) {
+        ShapeFix_FixSmallFace repair;
+        repair.Init(result.shape);
+        repair.SetPrecision(tolerance);
+        repair.SetMaxTolerance(tolerance);
+        auto context = repair.Context();
+        TopoDS_Shape repaired;
+        if (local) {
+            for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
+                auto face = TopoDS::Face(context->Apply(it.Current()));
+                if (face.IsNull() || !analysis.CheckStripFace(face, first, second, tolerance)) continue;
+                if (!repair.ReplaceInCaseOfStrip(face, first, second, tolerance))
+                    throw std::runtime_error("Could not locally replace collapsed strip edges");
+                repair.RemoveFacesInCaseOfStrip(face);
+            }
+            // Reshape rebuilds only faces touched by a strip replacement.
+            // Repair their pcurves without running FixFace over the unaffected faces.
+            for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
+                const auto face = TopoDS::Face(context->Apply(it.Current()));
+                if (!face.IsNull() && !face.IsSame(it.Current()))
+                    context->Replace(face, repair.FixFace(face));
+            }
+            repaired = context->Apply(result.shape);
+        } else {
+            repair.FixStripFace();
+            repaired = repair.Shape();
+        }
+        const auto history = context->History();
+        return follow(result, repaired, [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+            return history->Modified(source);
+        });
+    };
+    // Isolate local healing so a rejected attempt leaves fallback input intact.
+    try { return unify_and_validate(repair_strips(copied(built), true)); }
+    catch (const Standard_Failure&) {}
+    catch (const std::runtime_error&) {}
+    catch (const std::invalid_argument&) {}
+    return unify_and_validate(repair_strips(std::move(built), false));
+}
+
+static std::unique_ptr<PamatShape> fillet_result(const PamatShape& body, FilletBuild& built) {
+    auto result = std::make_unique<PamatShape>();
+    result->value = built.shape; result->named_faces = std::move(built.faces);
+    result->historical_slots = body.historical_slots;
+    result->index_faces();
+    return result;
+}
+}
+
+std::unique_ptr<PamatShape> fillet_contours(const PamatShape& body, const std::map<size_t, double>& radii) {
+    TopTools_IndexedMapOfShape edges;
+    const auto input = fillet_input(body, edges);
+    std::vector<size_t> ids;
+    for (const auto& entry : radii) ids.push_back(entry.first);
+    auto built = round_edges(input, ids, 0., nullptr, false, &radii);
+    // Filleting an outward offset can require a second repair before unification.
+    if (!BRepCheck_Analyzer(built.shape, true).IsValid()) {
+        ShapeFix_Shape repair(built.shape);
+        repair.Perform();
+        const auto history = repair.Context()->History();
+        built = follow(built, repair.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
+            return history->Modified(source);
+        });
+    }
+    built = finish_fillet(std::move(built));
+    return fillet_result(body, built);
 }
 
 extern "C" int pamat_fillet_edge(const PamatShape* body, size_t id, const size_t* slots, size_t count,
@@ -723,14 +838,8 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
     return checked([&] {
         if (!count)
             throw std::invalid_argument("Fillet needs selected edges and a positive radius");
-        FilletBuild input;
-        input.shape = body->value; input.faces = body->named_faces;
-        TopTools_IndexedMapOfShape edges, vertices;
-        TopExp::MapShapes(body->value, TopAbs_EDGE, edges); TopExp::MapShapes(body->value, TopAbs_VERTEX, vertices);
-        for (const auto* shapes : {&edges, &vertices}) for (const auto& shape : *shapes) {
-            input.sources.emplace_back(); input.sources.back().Add(shape);
-        }
-        input.blends.resize(input.sources.size());
+        TopTools_IndexedMapOfShape edges;
+        const auto input = fillet_input(*body, edges);
         std::vector<size_t> selected(ids, ids + count);
         for (const auto id : selected) if (id >= static_cast<size_t>(edges.Extent()))
             throw std::invalid_argument("Fillet edge is unavailable");
@@ -749,76 +858,12 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
             constant &= std::abs(r-radii[0]) <= 1e-12; radius = std::max(radius, r);
         }
         const auto* law = constant ? nullptr : &profiles;
-        const auto unify_and_validate = [](FilletBuild built) {
-            ShapeUpgrade_UnifySameDomain simplify(built.shape, true, true, false);
-            simplify.SetLinearTolerance(Precision::Confusion());
-            simplify.SetAngularTolerance(Precision::Angular());
-            simplify.SetSafeInputMode(true);
-            simplify.AllowInternalEdges(false);
-            simplify.Build();
-            built = follow(built, simplify.Shape(), [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
-                return simplify.History()->Modified(source);
-            });
-            require_solid(built);
-            return built;
-        };
-        const auto finish = [&](FilletBuild built) {
-            ShapeAnalysis_CheckSmallFace analysis;
-            TopoDS_Edge first, second;
-            const double tolerance = Precision::Confusion();
-            bool collapsed = false;
-            for (TopExp_Explorer face(built.shape, TopAbs_FACE); face.More(); face.Next())
-                if (analysis.CheckStripFace(TopoDS::Face(face.Current()), first, second, tolerance)) {
-                    collapsed = true;
-                    break;
-                }
-            if (!collapsed) return unify_and_validate(std::move(built));
-
-            const auto repair_strips = [&](FilletBuild result, bool local) {
-                ShapeFix_FixSmallFace repair;
-                repair.Init(result.shape);
-                repair.SetPrecision(tolerance);
-                repair.SetMaxTolerance(tolerance);
-                auto context = repair.Context();
-                TopoDS_Shape repaired;
-                if (local) {
-                    for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
-                        auto face = TopoDS::Face(context->Apply(it.Current()));
-                        if (face.IsNull() || !analysis.CheckStripFace(face, first, second, tolerance)) continue;
-                        if (!repair.ReplaceInCaseOfStrip(face, first, second, tolerance))
-                            throw std::runtime_error("Could not locally replace collapsed strip edges");
-                        repair.RemoveFacesInCaseOfStrip(face);
-                    }
-                    // Reshape rebuilds only faces touched by a strip replacement.
-                    // Repair their pcurves without running FixFace over the unaffected faces.
-                    for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
-                        const auto face = TopoDS::Face(context->Apply(it.Current()));
-                        if (!face.IsNull() && !face.IsSame(it.Current()))
-                            context->Replace(face, repair.FixFace(face));
-                    }
-                    repaired = context->Apply(result.shape);
-                } else {
-                    repair.FixStripFace();
-                    repaired = repair.Shape();
-                }
-                const auto history = context->History();
-                return follow(result, repaired, [&](const TopoDS_Shape& source) -> const TopTools_ListOfShape& {
-                    return history->Modified(source);
-                });
-            };
-            // Isolate local healing so a rejected attempt leaves fallback input intact.
-            try { return unify_and_validate(repair_strips(copied(built), true)); }
-            catch (const Standard_Failure&) {}
-            catch (const std::runtime_error&) {}
-            catch (const std::invalid_argument&) {}
-            return unify_and_validate(repair_strips(std::move(built), false));
-        };
         FilletBuild built;
         std::exception_ptr failure;
         // The direct result is structurally checked first. Its full geometric
         // validation belongs after repair. Recursive Boolean inputs still validate
         // before they are used, and a failed final validation can use the fallback.
-        try { built = finish(round_edges(input, selected, radius, law, false)); }
+        try { built = finish_fillet(round_edges(input, selected, radius, law, false)); }
         catch (const Standard_Failure&) { failure = std::current_exception(); }
         catch (const std::runtime_error&) { failure = std::current_exception(); }
         catch (const std::invalid_argument&) { failure = std::current_exception(); }
@@ -827,12 +872,9 @@ extern "C" int pamat_fillet(const PamatShape* body, const size_t* ids, const dou
             catch (const Standard_Failure&) { std::rethrow_exception(failure); }
             catch (const std::runtime_error&) { std::rethrow_exception(failure); }
             catch (const std::invalid_argument&) { std::rethrow_exception(failure); }
-            built = finish(std::move(built));
+            built = finish_fillet(std::move(built));
         }
-        auto result = std::make_unique<PamatShape>();
-        result->value = built.shape; result->named_faces = std::move(built.faces);
-        result->historical_slots = body->historical_slots;
-        result->index_faces();
+        auto result = fillet_result(*body, built);
         for (size_t i = 0; i < input.sources.size(); ++i) {
             if (built.blends[i].IsEmpty()) continue;
             std::vector<size_t> source_slots;

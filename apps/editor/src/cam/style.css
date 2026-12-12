@@ -1,0 +1,183 @@
+#cam-ribbon .tools {
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+}
+#cam-ribbon .tool-group {
+  min-width: 94px;
+}
+#cam-tree {
+  padding: 4px 9px 10px;
+  border-bottom: 1px solid var(--border);
+  max-height: 40vh;
+  overflow: auto;
+  min-height: 62px;
+}
+.browser-collapsed #cam-tree {
+  display: none;
+}
+#cam-tree button,
+#cam-panel button {
+  font-size: 12px;
+  padding: 4px 7px;
+  min-height: 26px;
+}
+#cam-tree .cam-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 3px 0;
+}
+#cam-tree .cam-line button:first-child {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+#cam-tree .cam-step {
+  margin-left: 12px;
+}
+#cam-panel {
+  position: fixed;
+  right: 18px;
+  top: calc(var(--ribbon-height) + 96px);
+  width: min(380px, 47vw);
+  max-height: calc(100vh - var(--ribbon-height) - 146px);
+  background: var(--panel-background);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  z-index: 7;
+  box-shadow: 0 6px 26px #162a391f;
+}
+#cam-panel header,
+#cam-panel footer,
+.cam-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#cam-panel header,
+#cam-panel footer {
+  padding: 8px 12px;
+  justify-content: space-between;
+}
+#cam-panel header {
+  border-bottom: 1px solid var(--border);
+}
+#cam-panel footer {
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+}
+.cam-body {
+  overflow: auto;
+  padding: 10px 12px;
+  min-height: 65px;
+}
+.cam-body label {
+  display: grid;
+  grid-template-columns: 44% minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 5px 0;
+  font-size: 12px;
+}
+.cam-body :is(select, input:not([type="checkbox"]), textarea) {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px;
+  width: 100%;
+  font: inherit;
+  min-width: 0;
+}
+.cam-body input[type="checkbox"] {
+  justify-self: start;
+}
+.cam-body textarea {
+  font: 12px/1.5 monospace;
+  min-height: 185px;
+  resize: vertical;
+  white-space: pre;
+}
+.cam-body .cam-strip {
+  margin: 5px 0 8px;
+}
+.cam-body img {
+  width: 100%;
+  height: 130px;
+}
+#cam-panel button[aria-pressed="true"],
+#cam-tree button[aria-pressed="true"],
+#cam-panel .cam-primary {
+  background: var(--active-background);
+  color: var(--on-accent);
+}
+#cam-error,
+#cam-message {
+  display: block;
+  width: 100%;
+  font-size: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#cam-error:not(:empty),
+#cam-tree .warning {
+  color: #b86b16;
+}
+#cam-panel small,
+#cam-tree small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.8;
+  line-height: 1.55;
+}
+.cam-zero {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  background: var(--border);
+  padding: 4px;
+  border-radius: 6px;
+  margin: 6px 0;
+}
+.cam-body h3 {
+  font-size: 12px;
+  margin: 10px 0 4px;
+}
+#cam-panel .cam-anchor {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #186d85;
+  background: #208aa4;
+  width: 12px;
+  height: 12px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+#cam-panel .cam-anchor:hover,
+#cam-panel .cam-anchor[aria-pressed="true"] {
+  background: #e18b22;
+  box-shadow: 0 0 0 2px #bd6a06;
+}
+.cam-body fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.cam-body fieldset:disabled {
+  opacity: 0.78;
+}
+#cam-tree > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 12px;
+}

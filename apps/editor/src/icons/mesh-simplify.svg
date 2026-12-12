@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Simplify Mesh</title>
+  <g stroke="#456579" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#cee0e6" d="M2 9 10 4l5 4-3 15-6 4-4-4z"/>
+    <path fill="#94b7c7" d="m2 9 6 4-6 4zm0 14 6-10 4 10zm6-10 2-9 5 4z"/>
+    <path fill="none" d="m2 17 10 6M6 27l2-14"/>
+    <path fill="#cfe4dc" d="m21 9 9-5v19l-9 5z"/>
+    <path fill="#89b49f" d="m21 9 9 14-9 5z"/>
+    <path fill="#78ad91" stroke="#416c56" d="M12 14h6v-4l7 6-7 6v-4h-6z"/>
+  </g>
+</svg>

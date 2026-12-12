@@ -409,6 +409,14 @@ export class Viewport {
   private measureOverlay: MeasureOverlay;
   private measureHit?: WorldPoint;
   private bodies = new T.Group();
+  private camHidden = new Set<string>();
+  private camLayer = new T.Group();
+  setCam(layer?: T.Group, hidden: string[] = []) {
+    discard(this.camLayer);
+    if (layer) this.camLayer.add(layer);
+    this.camHidden = new Set(hidden);
+    this.setVisibility(this.hidden);
+  }
   private draft = new T.Group();
   private preview = new T.Group();
   private gizmo = new T.Scene();
@@ -441,7 +449,7 @@ export class Viewport {
   }
 
   private highlightPreview(solid: SolidDisplay) {
-    const faces = this.filter === "chamfer" || this.filter === "offsetFace" ? this.selection.filter(item => item.kind === "face") : [];
+    const faces = this.filter === "chamfer" || this.filter === "offsetFace" || this.filter === "shellFaces" ? this.selection.filter(item => item.kind === "face") : [];
     solid.highlight(faces, this.picksOriginalEdges ? undefined : this.hover);
   }
 
@@ -530,7 +538,7 @@ export class Viewport {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endGizmo, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
-    this.scene.add(this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
+    this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
     this.cubeLight.position.set(-3, 4, 6);
@@ -741,6 +749,7 @@ export class Viewport {
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
       if (this.filter === "bodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
+      if (this.filter === "shellFaces" && this.selection.find(item => item.kind === "body")?.id !== hit.object.proxy.body.id) return;
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
       if (range && this.filter === "offsetFace" && hit.object.parent === this.preview) {
@@ -1142,7 +1151,7 @@ export class Viewport {
     for (const node of this.bodies.children) {
       if (node instanceof SolidDisplay) {
         node.filletOverlay(this.picksOriginalEdges, this.previewHidden.has(node.proxy.body.id));
-        node.visible = this.occurrenceVisible(node) && !hidden.has(node.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(node.proxy.body.id));
+        node.visible = !this.camHidden.has(node.proxy.body.id) && this.occurrenceVisible(node) && !hidden.has(node.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(node.proxy.body.id));
       }
     }
     for (const node of this.preview.children) {
@@ -1369,7 +1378,7 @@ export class Viewport {
     this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) {
       solid.filletOverlay(this.picksOriginalEdges, this.previewHidden.has(solid.proxy.body.id));
-      solid.visible = this.occurrenceVisible(solid) && !this.hidden.has(solid.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(solid.proxy.body.id));
+      solid.visible = !this.camHidden.has(solid.proxy.body.id) && this.occurrenceVisible(solid) && !this.hidden.has(solid.proxy.body.id) && (this.picksOriginalEdges || !this.previewHidden.has(solid.proxy.body.id));
       this.highlightBody(solid,displayed,this.hover);
     }
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) this.highlightPreview(solid);
@@ -1464,7 +1473,8 @@ export class Viewport {
     if (this.partSelected(solid)) {
       solid.highlight([{kind:"body",id:solid.proxy.body.id}],hover);
     } else {
-      solid.highlight(solid.userData.contextOnly ? [] : selection,
+      const picks = this.filter === "shellFaces" ? selection.filter(item => item.kind === "face") : selection;
+      solid.highlight(solid.userData.contextOnly ? [] : picks,
         solid.userData.contextOnly ? undefined : hover, this.filter === "measure");
     }
   }

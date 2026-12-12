@@ -7,6 +7,7 @@ import { Body } from "./solid.js";
 import { Scene } from "./scene.js";
 import type { Transport } from "./transport.js";
 import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from "./generated/protocol.js";
+import type { Shell, ShellFeature, ShellPreview } from "./generated/protocol.js";
 import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
 import type { Feature, FeaturePreview, SplitBody } from "./generated/protocol.js";
 import type { SolidMove, SolidMirror, SolidPatternSources } from "./generated/protocol.js";
@@ -143,6 +144,11 @@ export class Core {
     function offsetFace(command: OffsetFace, execution?: {preview?: boolean; editFeature?: string}) {
       return transport.request("solid.offsetFace", {...command, ...execution});
     }
+    function shell(command: Shell, execution?: {preview?: false; editFeature?: string}): Promise<ShellFeature>;
+    function shell(command: Shell, execution: {preview: true; editFeature?: string}): Promise<ShellPreview>;
+    function shell(command: Shell, execution?: {preview?: boolean; editFeature?: string}) {
+      return transport.request("solid.shell", {...command, ...execution});
+    }
     const importSolid = (source: ImportSolid) => transport.request("solid.import", source);
     function splitBody(command: SplitBody, execution?: {preview?: false; editFeature?: string}): Promise<Feature>;
     function splitBody(command: SplitBody, execution: {preview: true; editFeature?: string}): Promise<FeaturePreview>;
@@ -152,8 +158,9 @@ export class Core {
     this.mesh = {
       import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
+      simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
     };
-    this.solid = { import: importSolid, offsetFace, splitBody, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
+    this.solid = { import: importSolid, shell, offsetFace, splitBody, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }
 
   static async connect(url: string): Promise<Core> {

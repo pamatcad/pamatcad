@@ -101,7 +101,7 @@ impl ProposedChanges {
                 }
             }
         }
-        if matches!(self.operation, Operation::OffsetFace { .. }) {
+        if matches!(self.operation, Operation::OffsetFace { .. } | Operation::Shell { .. }) {
             // Let the user pick the moved face or its re-trimmed neighbors in
             // the visible preview. Selection still refers to the input body.
             let descendants: BTreeMap<_,_> = shapes.values()

@@ -156,7 +156,10 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
       render();
     } catch { if (version === request) close(); }
   };
-  input.addEventListener("focus", () => { available = []; forced = false; void load(); });
+  input.addEventListener("focus", () => {
+    input.select();
+    available = []; forced = false; void load();
+  });
   input.addEventListener("blur", () => { request++; close(); });
   input.addEventListener("input", () => { resize(); if (!accepting) { forced = false; render(); } }, { capture: true });
   input.addEventListener("click", () => { if (!accepting) render(); });

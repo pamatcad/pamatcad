@@ -15,6 +15,7 @@ import patternIcon from "./icons/sketch-grid-pattern.svg?raw";
 import circularPatternIcon from "./icons/sketch-circular-pattern.svg?raw";
 import linePatternIcon from "./icons/sketch-along-line-pattern.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
+import shellIcon from "./icons/shell.svg?raw";
 import offsetFaceIcon from "./icons/offset-face.svg?raw";
 import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
@@ -27,9 +28,10 @@ import constructionIcon from "./icons/construction-plane.svg?raw";
 import warningIcon from "./icons/warning.svg?raw";
 import errorIcon from "./icons/error.svg?raw";
 import removeIcon from "./icons/remove.svg?raw";
+import meshSimplifyIcon from "./icons/mesh-simplify.svg?raw";
 import meshImportIcon from "./icons/mesh-import.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
-export const featureIcons = { remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
+export const featureIcons = { remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshSimplify:meshSimplifyIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -152,7 +154,7 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = {remove:0,meshImport:0,meshMove:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
+            const counts = {remove:0,meshImport:0,meshMove:0,meshSimplify:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -439,7 +441,7 @@ export function initTimeline(actions: Actions) {
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
         }
-        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type==="meshImport" ? "Import Mesh" : entry.type==="meshMove" ? "Mesh Move" : entry.type === "importSolid" ? "Import Solid"
+        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type==="meshImport" ? "Import Mesh" : entry.type==="meshMove" ? "Mesh Move" : entry.type==="meshSimplify" ? "Simplify Mesh" : entry.type === "importSolid" ? "Import Solid"
             : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
         const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;

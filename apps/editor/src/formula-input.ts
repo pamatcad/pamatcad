@@ -38,16 +38,15 @@ export class FormulaInput {
     this.fields.set(field, resized);
     field.spellcheck = false;
     field.setAttribute("aria-describedby", this.error.id);
-    parameterAutocomplete(field, async () => (await this.scene.parameters.list()).parameters, resized);
+    // Restore the expression before the shared formula editor selects it.
     field.addEventListener("focus", () => {
       this.finishResize?.();
-      const selected = field.selectionStart === 0 && field.selectionEnd === field.value.length;
       const text = this.showComputedWhenFocused && this.valid ? this.computedText : this.source;
       if (field.value !== text) field.value = text;
       this.displayed.set(field, field.value);
-      if (selected) field.select();
       resizeFormulaField(field); resized();
     });
+    parameterAutocomplete(field, async () => (await this.scene.parameters.list()).parameters, resized);
     field.addEventListener("input", () => {
       this.showComputedWhenFocused = false;
       this.version++;

@@ -3,6 +3,7 @@
 #include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <vector>
 #include <set>
 #include <map>
+#include <memory>
 #include <string>
 
 struct PamatShape {
@@ -29,8 +31,10 @@ struct PamatShape {
     void index_faces();
 };
 
+std::unique_ptr<PamatShape> fillet_contours(const PamatShape& body, const std::map<size_t, double>& radii);
 double mesh_for_display(const TopoDS_Shape& copy);
 TopoDS_Shape single_solid(const TopoDS_Shape& shape, const char* operation);
+void check_offset_radius(const TopoDS_Face& face, double distance, const char* operation);
 double validated_volume(const TopoDS_Shape& solid);
 double positive_volume(const TopoDS_Shape& shape);
 

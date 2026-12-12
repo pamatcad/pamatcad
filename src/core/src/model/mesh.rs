@@ -598,3 +598,120 @@ impl PlacedMesh {
         proxy
     }
 }
+
+unsafe extern "C" {
+    fn pamatcad_simplify(
+        points: *mut f64,
+        vertices: usize,
+        indices: *mut u32,
+        faces: usize,
+        target: usize,
+        minimum: usize,
+        uniform: bool,
+        boundaries: bool,
+        angle: f64,
+        tolerance: f64,
+        optimize: bool,
+        prune: bool,
+        stats: *mut u32,
+    ) -> usize;
+}
+
+impl PlacedMesh {
+    pub fn simplify(&self, input: &MeshSimplify) -> Result<(MeshAsset, [MeshDiagnostics; 2])> {
+        let source = self.geometry();
+        let count = source.triangles.len();
+        let minimum = 100.max(count.div_ceil(100));
+        if count <= 100 {
+            return Err(invalid("Select a mesh with more than 100 polygons"));
+        }
+        if !(minimum..=count).contains(&input.target_polygons) {
+            return Err(invalid(format!(
+                "Target polygons must be between {minimum} and {count}"
+            )));
+        }
+        if !(input.feature_angle > 0. && input.feature_angle <= 180.) {
+            return Err(invalid(
+                "Feature angle must be greater than 0 and at most 180 degrees",
+            ));
+        }
+        // Import applies the source unit as a uniform scale in the placement matrix.
+        let scale = self
+            .matrix
+            .iter()
+            .take(3)
+            .map(|row| row[0].powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let tolerance = input.tolerance_mm.map(|mm| mm / scale);
+        if tolerance.is_some_and(|t| !(t as f32).is_finite() || t as f32 <= 0.) {
+            return Err(invalid("Deviation tolerance must be positive"));
+        }
+        let mut points = source.points.clone();
+        let mut triangles = source.triangles.clone();
+        let mut stats = [[0u32; 3]; 2];
+        // The bridge operates on owned copies of validated triples. Both output
+        // buffers are bounded by the input sizes and stats holds two triples.
+        let n = unsafe {
+            pamatcad_simplify(
+                points.as_mut_ptr().cast(),
+                points.len(),
+                triangles.as_mut_ptr().cast(),
+                count,
+                input.target_polygons,
+                minimum,
+                input.mode == MeshSimplifyMode::Uniform,
+                input.preserve_boundaries,
+                if input.preserve_sharp_edges {
+                    input.feature_angle
+                } else {
+                    0.
+                },
+                tolerance.unwrap_or(0.),
+                input.optimize_positions,
+                input.remove_fragments,
+                stats.as_mut_ptr().cast(),
+            )
+        };
+        if !(minimum..=count).contains(&n) {
+            return Err(invalid(
+                "Simplification failed to produce a mesh within the polygon limits",
+            ));
+        }
+        triangles.truncate(n);
+        // Keep only referenced points. Orphans would affect bounds and vertex picks.
+        if n < count {
+            let mut remap = vec![u32::MAX; points.len()];
+            for &i in triangles.iter().flatten() {
+                remap[i as usize] = 0;
+            }
+            let mut next = 0;
+            for (i, dst) in remap.iter_mut().enumerate() {
+                if *dst == 0 {
+                    points[next] = points[i];
+                    *dst = next as u32;
+                    next += 1;
+                }
+            }
+            points.truncate(next);
+            for i in triangles.iter_mut().flatten() {
+                *i = remap[*i as usize];
+            }
+        }
+        let body = IndexedBody {
+            name: source.name.clone(),
+            points,
+            triangles,
+        };
+        body.validate()?;
+        let diagnostics =
+            stats.map(
+                |[open_edges, non_manifold_edges, components]| MeshDiagnostics {
+                    open_edges,
+                    non_manifold_edges,
+                    components,
+                },
+            );
+        Ok((MeshAsset { bodies: vec![body] }, diagnostics))
+    }
+}
