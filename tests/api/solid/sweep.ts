@@ -77,6 +77,30 @@ test("sweep guide modes and surface support build real solids",async t=>{
   await assert.rejects(core.solid.sweep(p.profile,onFace,{orientation:{type:"supportSurface",faces:[await box.faces.endCap1({profile:base.profile}).only()]}}),/support face/);
 });
 
+test("sweep merges collinear tube walls and retains a miter",async t=>{
+  const {core,scene}=await startCore(t,"Sweep face cleanup");
+  const {profile,edge}=await circle(scene,1);
+  for(const [end,count] of [[[0,20],1],[[10,10],2]] as const){
+    const spine=await path(scene,[[0,0],[0,10],[...end]]);
+    const sweep=await core.solid.sweep(profile,spine,{transition:"miter"});
+    const body=await scene.bodies.get(sweep.newSolids[0]!.id);
+    near(await volume(body),20*Math.PI,1e-4);
+    assert.equal((await body.faces.all()).length,count+2);
+    assert.equal((await sweep.faces.sideFaces1({profile,edge}).all()).length,count);
+    if(count===1){
+      const tapered={section:{type:"scale" as const,endPercent:200}};
+      const preview=await core.solid.sweep(profile,spine,tapered,{preview:true,editFeature:sweep.id});
+      const expected=140*Math.PI/3;
+      near(preview.newSolidProperties[0]!.volume.value,expected,1e-4);
+      await core.solid.sweep(profile,spine,tapered,{editFeature:sweep.id});
+      near(await volume(body),expected,1e-4);
+      const bore=await circle(scene,0.5);
+      await core.solid.sweep(bore.profile,spine,{mode:"cut",targets:[body]});
+      near(await volume(body),expected-5*Math.PI,1e-4);
+    }
+  }
+});
+
 test("sweep miter and round corners, reversed paths and invalid selections",async t=>{
   const {core,scene}=await startCore(t,"Sweep corners");const {profile}=await circle(scene,1);const spine=await path(scene,[[0,0],[0,10],[10,10]]);
   for(const transition of ["miter","round"] as const){const p=await core.solid.sweep(profile,spine,{transition},{preview:true});assert.ok(p.newSolidProperties[0]!.volume.value>0);}

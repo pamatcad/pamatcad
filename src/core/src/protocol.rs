@@ -131,15 +131,36 @@ pub struct PlaneFrame {
     pub normal: [f64; 3],
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SketchRegionProxy {
     pub region: RegionRef,
     pub boundary: Vec<[f64; 3]>,
     pub holes: Vec<Vec<[f64; 3]>>,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct IntersectionSource {
+    pub sketch: SketchRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub curves: Option<Vec<SketchEntityRef>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct IntersectSketch {
+    pub first: IntersectionSource,
+    pub second: IntersectionSource,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SketchProxy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub spatial: Option<bool>,
     pub sketch: SketchRef,
     pub frame: PlaneFrame,
     pub regions: Option<Vec<SketchRegionProxy>>,
@@ -150,14 +171,14 @@ pub struct SketchProxy {
     pub points: Vec<SketchPointProxy>,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SketchCurveProxy {
     pub entity: SketchEntityRef,
     pub points: Vec<[f64; 3]>,
     pub construction: bool,
     pub projected: bool,
 }
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SketchPointProxy {
     pub entity: SketchEntityRef,
     pub position: [f64; 3],
@@ -663,6 +684,10 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    #[serde(rename = "intersectSketch")]
+    IntersectSketch {
+        inputs: Box<IntersectSketch>,
+    },
     Remove { target: RemoveTarget, objects: Vec<String> },
     Part { inputs: PartCommand },
     #[serde(rename = "importSolid")]
@@ -776,6 +801,9 @@ pub struct Feature {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FeaturePreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sketch: Option<SketchProxy>,
     pub operation: Operation,
     pub revision: String,
     #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
@@ -855,6 +883,8 @@ impl ImportSolidInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    #[serde(rename = "intersectSketch")]
+    IntersectSketch { id: String },
     Remove { id: String, target: RemoveTarget },
     Move { id: String },
     Mirror { id: String },
@@ -885,7 +915,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -905,6 +935,7 @@ impl Feature {
             Operation::Shell { .. } => TimelineEntry::Shell { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
+            Operation::IntersectSketch { .. } => TimelineEntry::IntersectSketch { id: self.id.clone() },
             Operation::Boolean { .. } => TimelineEntry::Boolean { id: self.id.clone() },
             Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
@@ -1366,6 +1397,7 @@ api! {
     SceneExport(ExportScene) -> EncodedFile = "scene.export",
     SceneMeasure(MeasureScene) -> Measurement = "scene.measure",
     SceneCapture(CaptureScene) -> EncodedFile = "scene.capture",
+    SketchIntersect(ModelingRequest<IntersectSketch>) -> FeatureResult = "sketch.intersect",
     SketchCreate(CreateSketch) -> SketchData = "sketch.create",
     PrimitiveAdd(AddPrimitive) -> PrimitiveData = "sketch.primitives.add",
     SketchTextUpdate(UpdateSketchText) -> SketchText = "sketch.texts.update",
@@ -1457,6 +1489,8 @@ pub fn typescript() -> String {
         ConstructionAxis::decl(),
         Axes::decl(),
         SketchRef::decl(),
+        IntersectionSource::decl(),
+        IntersectSketch::decl(),
         LineRef::decl(),
         RegionRef::decl(),
         PlaneFrame::decl(),

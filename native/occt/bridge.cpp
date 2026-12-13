@@ -115,16 +115,25 @@ static gp_Dir outward_normal(const TopoDS_Face& face, const gp_Pln& plane) {
     return normal;
 }
 
+// A joined periodic Sweep wall has internal knots where derivative changes
+// used to coincide with face boundaries. Integrate across those spans.
+static bool needs_span_integration(const BRepAdaptor_Surface& surface) {
+    return surface.GetType() == GeomAbs_BSplineSurface && surface.IsVPeriodic() &&
+           surface.UContinuity() == GeomAbs_C0;
+}
+
 extern "C" int pamat_face_properties(const PamatShape* body, size_t face_id, double* properties,
                                       int* surface_type, char* error, size_t error_size) {
     return checked([&] {
         const auto& face = TopoDS::Face(body->named_faces.at(face_id).FindKey(1));
         GProp_GProps props;
-        BRepGProp::SurfaceProperties(face, props);
+        const BRepAdaptor_Surface surface(face);
+        if (needs_span_integration(surface)) BRepGProp::SurfaceProperties(face, props, 1e-9);
+        else BRepGProp::SurfaceProperties(face, props);
         properties[0] = props.Mass();
         const gp_Pnt center = props.CentreOfMass();
         for (int i = 1; i <= 3; ++i) properties[i] = center.Coord(i);
-        switch (BRepAdaptor_Surface(face).GetType()) {
+        switch (surface.GetType()) {
             case GeomAbs_Plane: *surface_type = 1; break;
             case GeomAbs_Cylinder: *surface_type = 2; break;
             case GeomAbs_Cone: *surface_type = 3; break;
@@ -234,6 +243,10 @@ extern "C" int pamat_face_frame(const PamatShape* shape, size_t face_id, double*
 extern "C" int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size) {
     return checked([&] {
         if (!shape || !output) throw std::runtime_error("Invalid shape handle");
+        if (shape->verified_volume) {
+            *output = *shape->verified_volume;
+            return;
+        }
         for (TopExp_Explorer it(shape->value, TopAbs_FACE); it.More(); it.Next()) {
             const auto type = BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType();
             if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone ||
@@ -253,8 +266,15 @@ extern "C" int pamat_volume(const PamatShape* shape, double* output, char* error
             }
             const gp_Pln reference_plane(min.Translated(extent * 0.5), normal);
             GProp_GProps properties;
+            bool useSpans = false;
+            for (; it.More(); it.Next()) {
+                if (needs_span_integration(BRepAdaptor_Surface(TopoDS::Face(it.Current())))) {
+                    useSpans = true;
+                    break;
+                }
+            }
             const double estimate = BRepGProp::VolumePropertiesGK(
-                shape->value, properties, reference_plane, 1e-9, true);
+                shape->value, properties, reference_plane, 1e-9, true, useSpans);
             const double volume = properties.Mass();
             if (estimate < 0. || !std::isfinite(volume) || volume <= 0.)
                 throw std::runtime_error("Could not measure a positive finite solid volume");

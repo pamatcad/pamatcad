@@ -3,6 +3,16 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepTools.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_Plane.hxx>
+#include <ShapeFix_Face.hxx>
+#include <ShapeUpgrade_ShapeDivideContinuity.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRepLib.hxx>
@@ -33,15 +43,41 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
     *output = nullptr;
     return checked([&]{
         BRepBuilderAPI_Copy copy(body->value,true,false);
-        const auto source = copy.Shape();
+        auto source = copy.Shape();
+        // MakeOffset rejects even tangent joins with full knot multiplicity.
+        // Split only the working copy and keep the original face slots.
+        ShapeUpgrade_ShapeDivideContinuity split(source);
+        bool divided = false;
+        for (const auto& face : body->faces) {
+            if (BRep_Tool::Surface(TopoDS::Face(face))->Continuity()!=GeomAbs_C0) continue;
+            split.SetSurfaceCriterion(GeomAbs_C1);
+            split.SetBoundaryCriterion(GeomAbs_C0);
+            split.SetPCurveCriterion(GeomAbs_C0);
+            split.SetMaxTolerance(10*Precision::Confusion());
+            if (!split.Perform()) throw std::invalid_argument("Shell cannot split the discontinuous wall");
+            source = single_solid(split.Result(),"Shell");
+            divided = true;
+            break;
+        }
         TopTools_IndexedMapOfShape faces, removed;
         TopExp::MapShapes(source,TopAbs_FACE,faces);
-        auto selected = [&](size_t slot) {
+        std::vector<TopTools_IndexedMapOfShape> patches(body->faces.Extent()+1);
+        for (int i=1; i<=body->faces.Extent(); ++i) {
+            const auto face = copy.ModifiedShape(body->faces(i));
+            if (divided) TopExp::MapShapes(split.GetContext()->Apply(face),TopAbs_FACE,patches[i]);
+            else patches[i].Add(face);
+            if (patches[i].IsEmpty()) throw std::invalid_argument("Shell lost a source face");
+            for (const auto& part : patches[i])
+                if (!faces.Contains(part)) throw std::invalid_argument("Shell lost a wall patch");
+        }
+        auto selected = [&](size_t slot) -> const TopTools_IndexedMapOfShape& {
             const auto& group = body->named_faces.at(slot);
-            if (group.Extent()!=1) throw std::invalid_argument("Shell face is missing or ambiguous");
-            return TopoDS::Face(copy.ModifiedShape(group.FindKey(1)));
+            if (group.Extent()!=1 || !body->faces.Contains(group(1)))
+                throw std::invalid_argument("Shell face is missing or ambiguous");
+            return patches.at(body->faces.FindIndex(group.FindKey(1)));
         };
-        for (size_t i=0; i<count; ++i) removed.Add(selected(openings[i]));
+        for (size_t i=0; i<count; ++i)
+            for (const auto& part : selected(openings[i])) removed.Add(part);
         if (removed.Extent()>=faces.Extent()) throw std::invalid_argument("Shell must retain at least one wall");
 
         // A closed cavity needs two complete bounding solids. With openings,
@@ -59,9 +95,10 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             for (const auto& face : removed) op.AddFace(TopoDS::Face(face));
             std::vector<double> thickness(faces.Extent()+1,distances[side]);
             for (size_t i=0; i<wallCount; ++i) {
-                auto face = selected(walls[i].slot);
-                thickness.at(faces.FindIndex(face)) = walls[i].distances[side];
-                op.SetOffsetOnFace(face,sign*walls[i].distances[side]);
+                for (const auto& part : selected(walls[i].slot)) {
+                    thickness.at(faces.FindIndex(part)) = walls[i].distances[side];
+                    op.SetOffsetOnFace(TopoDS::Face(part),sign*walls[i].distances[side]);
+                }
             }
             for (int i=1; i<=faces.Extent(); ++i)
                 if (!removed.Contains(faces(i))) check_offset_radius(TopoDS::Face(faces(i)),sign*thickness[i],"Shell");
@@ -80,13 +117,15 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             // OCCT propagates offsets across connected faces. Do not silently
             // substitute a neighboring wall's value for a requested thickness.
             for (size_t i=0; i<wallCount; ++i) {
-                const auto face = selected(walls[i].slot);
                 TopoDS_Compound group;
                 builder.MakeCompound(group);
                 NCollection_Map<TopoDS_Shape,TopTools_ShapeMapHasher> visited;
-                if (arc) analysis.AddFaces(face,group,visited,ChFiDS_Tangential,
-                    side ? ChFiDS_Convex : ChFiDS_Concave);
-                else analysis.AddFaces(face,group,visited,ChFiDS_Tangential);
+                for (const auto& part : selected(walls[i].slot)) {
+                    const auto& face = TopoDS::Face(part);
+                    if (arc) analysis.AddFaces(face,group,visited,ChFiDS_Tangential,
+                        side ? ChFiDS_Convex : ChFiDS_Concave);
+                    else analysis.AddFaces(face,group,visited,ChFiDS_Tangential);
+                }
                 TopTools_IndexedMapOfShape connected;
                 TopExp::MapShapes(group,TopAbs_FACE,connected);
                 for (const auto& f : connected) {
@@ -129,17 +168,6 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
         unify.Build();
         auto result = std::make_unique<PamatShape>();
         result->value = single_solid(unify.Shape(),"Shell");
-        const double volume = validated_volume(result->value);
-        if (!BRepAlgoAPI_Check(result->value,false,true).IsValid() ||
-            (!distances[1] && volume>=positive_volume(source)))
-            throw std::invalid_argument("Shell would collapse or intersect the body");
-        if (!count) {
-            TopTools_IndexedMapOfShape shells;
-            TopExp::MapShapes(result->value,TopAbs_SHELL,shells);
-            const double outer = positive_volume(sides[1]), inner = positive_volume(sides[0]);
-            if (shells.Extent()<2 || std::abs(volume-(outer-inner))>outer*1e-6)
-                throw std::invalid_argument("Shell could not form a completely enclosed cavity");
-        }
         TopTools_IndexedMapOfShape finalFaces;
         TopExp::MapShapes(result->value,TopAbs_FACE,finalFaces);
         result->historical_slots = body->historical_slots;
@@ -166,18 +194,176 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             for (const auto& f : body->named_faces[slot]) {
                 const int index = body->faces.FindIndex(f);
                 if (!index) continue;
-                const auto face = copy.ModifiedShape(f);
-                if (!both) follow(result->named_faces[slot],face);
-                for (int side=0; side<2; ++side) {
-                    if (!distances[side]) continue;
-                    for (const auto& part : offset[side].Modified(face)) follow(result->named_faces[slot],part);
-                    if (both && side) {
-                        for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[slot],part);
-                    } else if (body->selectable_slots[index] == slot) {
-                        for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[n+index-1],part);
+                for (const auto& face : patches[index]) {
+                    if (!both) follow(result->named_faces[slot],face);
+                    for (int side=0; side<2; ++side) {
+                        if (!distances[side]) continue;
+                        for (const auto& part : offset[side].Modified(face)) follow(result->named_faces[slot],part);
+                        if (both && side) {
+                            for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[slot],part);
+                        } else if (body->selectable_slots[index] == slot) {
+                            for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[n+index-1],part);
+                        }
                     }
                 }
             }
+        }
+        // A through opening can have two complete periodic skins. Rejoin
+        // only if scaling the original sections reproduces the normal offset
+        // across every knot span. Otherwise keep the kernel's trimmed patches.
+        auto join = [&]() -> bool {
+            if (!divided || count!=2 || body->faces.Extent()!=3 || removed.Extent()!=2 ||
+                radii[0] || radii[1]) return false;
+            const int a = body->faces.FindIndex(body->named_faces[openings[0]](1));
+            const int b = body->faces.FindIndex(body->named_faces[openings[1]](1));
+            int wall = 1;
+            while (wall==a || wall==b) ++wall;
+            if (patches[wall].Extent()<2 || patches[a].Extent()!=1 || patches[b].Extent()!=1)
+                return false;
+            auto face = TopoDS::Face(copy.ModifiedShape(body->faces(wall)));
+            // ModifiedShape returns a forward face regardless of the solid's orientation.
+            face.Orientation(body->faces(wall).Orientation());
+            const auto base = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face));
+            if (base.IsNull() || !base->IsVPeriodic() || base->IsUPeriodic()) return false;
+            TopTools_IndexedMapOfShape boundary;
+            TopExp::MapShapes(face,TopAbs_EDGE,boundary);
+            if (boundary.Extent()!=3) return false;
+            for (const auto& edge : boundary)
+                if (!BRep_Tool::IsClosed(TopoDS::Edge(edge),face) && !BRep_Tool::IsClosed(edge))
+                    return false;
+            double u0,u1,v0,v1;
+            BRepTools::UVBounds(face,u0,u1,v0,v1);
+            if (std::abs(u0-base->UKnot(1))>Precision::PConfusion() ||
+                std::abs(u1-base->UKnot(base->NbUKnots()))>Precision::PConfusion() ||
+                std::abs(v0-base->VKnot(1))>Precision::PConfusion() ||
+                std::abs(v1-base->VKnot(base->NbVKnots()))>Precision::PConfusion()) return false;
+            const auto start = Handle(Geom_BSplineCurve)::DownCast(base->VIso(v0));
+            const auto opposite = Handle(Geom_BSplineCurve)::DownCast(base->VIso((v0+v1)/2));
+            if (start.IsNull() || opposite.IsNull() || start->NbPoles()!=base->NbUPoles() ||
+                opposite->NbPoles()!=base->NbUPoles()) return false;
+            gp_Pnt p,q;
+            gp_Vec pu,pv,qu,qv;
+            base->D1(u0,v0,p,pu,pv);
+            const double radius = gp_Vec(opposite->Pole(1),p).Dot(pu.Crossed(pv).Normalized())/2;
+            if (std::abs(radius)<=Precision::Confusion()) return false;
+
+            const double tol = Precision::Confusion();
+            BRepBuilderAPI_Sewing sewing(10*tol);
+            sewing.SetMaxTolerance(10*tol);
+            TopoDS_Face skins[2] = {face,face};
+            for (int side=0; side<2; ++side) {
+                if (!distances[side]) continue;
+                double distance = wallCount ? walls[0].distances[side] : distances[side];
+                if (!side) distance = -distance;
+                if (face.Orientation()==TopAbs_REVERSED) distance = -distance;
+                const double scale = 1+distance/radius;
+                auto skin = Handle(Geom_BSplineSurface)::DownCast(base->Copy());
+                for (int i=1; i<=base->NbUPoles(); ++i) {
+                    const auto center = (start->Pole(i).XYZ()+opposite->Pole(i).XYZ())/2;
+                    for (int j=1; j<=base->NbVPoles(); ++j)
+                        skin->SetPole(i,j,gp_Pnt(center+(base->Pole(i,j).XYZ()-center)*scale));
+                }
+                const int nu = 2*base->UDegree()+1, nv = 2*base->VDegree()+1;
+                for (int i=1; i<base->NbUKnots(); ++i) for (int j=1; j<base->NbVKnots(); ++j) {
+                    for (int k=0; k<=nu; ++k) for (int l=0; l<nv; ++l) {
+                        const double u = base->UKnot(i)+(base->UKnot(i+1)-base->UKnot(i))*k/nu;
+                        const double v = base->VKnot(j)+(base->VKnot(j+1)-base->VKnot(j))*l/nv;
+                        base->D1(u,v,p,pu,pv);
+                        skin->D1(u,v,q,qu,qv);
+                        const auto normal = pu.Crossed(pv).Normalized();
+                        const gp_Vec delta(p,q);
+                        if (std::abs(delta.Dot(normal)-distance)>tol ||
+                            std::abs(delta.Magnitude()-std::abs(distance))>tol) return false;
+                        if (normal.Dot(qu.Crossed(qv))<=0 || scale*std::abs(radius)<=tol)
+                            throw std::invalid_argument("Shell would collapse the wall");
+                    }
+                }
+                skins[side] = BRepBuilderAPI_MakeFace(skin,tol).Face();
+            }
+            // Only replace complete strips. A trimmed patch, an extra face
+            // from repair or a partial offset must keep its own boundaries.
+            if (finalFaces.Extent()!=2*patches[wall].Extent()+2 ||
+                result->named_faces[body->selectable_slots[wall]].Extent()!=patches[wall].Extent() ||
+                result->named_faces[n+wall-1].Extent()!=patches[wall].Extent()) return false;
+            // Use each skin's own closed edges for the planar rims. Sewing
+            // approximated offset edges back onto the spline loses precision.
+            for (const auto& skin : skins) sewing.Add(skin);
+            TopoDS_Face rims[2];
+            int end = 0;
+            for (int index : {a,b}) {
+                const auto plane = Handle(Geom_Plane)::DownCast(BRep_Tool::Surface(TopoDS::Face(patches[index](1))));
+                if (plane.IsNull()) return false;
+                TopoDS_Wire bounds[2];
+                for (int side=0; side<2; ++side) {
+                    TopTools_IndexedMapOfShape edges;
+                    TopExp::MapShapes(skins[side],TopAbs_EDGE,edges);
+                    for (const auto& part : edges) {
+                        const auto& edge = TopoDS::Edge(part);
+                        if (!BRep_Tool::IsClosed(edge)) continue;
+                        double first,last;
+                        const auto curve = BRep_Tool::Curve(edge,first,last);
+                        if (curve.IsNull() || plane->Pln().Distance(curve->Value(first))>tol) continue;
+                        if (!bounds[side].IsNull()) return false;
+                        bounds[side] = BRepBuilderAPI_MakeWire(edge).Wire();
+                    }
+                    if (bounds[side].IsNull()) return false;
+                }
+                BRepBuilderAPI_MakeFace rim(plane->Pln(),bounds[1]);
+                rim.Add(bounds[0]);
+                ShapeFix_Face fix(rim.Face());
+                fix.FixOrientation();
+                rims[end++] = fix.Face();
+                sewing.Add(fix.Face());
+            }
+            sewing.Perform();
+            if (sewing.NbFreeEdges() || sewing.NbMultipleEdges() ||
+                sewing.SewedShape().ShapeType()!=TopAbs_SHELL) return false;
+            auto solid = BRepBuilderAPI_MakeSolid(TopoDS::Shell(sewing.SewedShape())).Solid();
+            if (!BRepLib::OrientClosedSolid(solid) || !BRepCheck_Analyzer(solid,true).IsValid()) return false;
+            TopTools_IndexedMapOfShape joined;
+            TopExp::MapShapes(solid,TopAbs_FACE,joined);
+            if (joined.Extent()!=4) return false;
+            const int generated = distances[0] ? 0 : 1;
+            TopoDS_Shape replacements[4];
+            replacements[a] = rims[0];
+            replacements[b] = rims[1];
+            replacements[wall] = skins[1-generated];
+            replacements[0] = skins[generated];
+            for (auto& f : replacements) {
+                if (sewing.IsModified(f)) f = sewing.Modified(f);
+                if (!joined.Contains(f)) return false;
+            }
+            result->value = solid;
+            for (auto& group : result->named_faces) group.Clear();
+            for (size_t slot=0; slot<n; ++slot) for (const auto& f : body->named_faces[slot]) {
+                const int index = body->faces.FindIndex(f);
+                if (index) result->named_faces[slot].Add(replacements[index]);
+            }
+            result->named_faces[n+wall-1].Add(replacements[0]);
+            return true;
+        };
+        TopoDS_Shape check = result->value;
+        if (join()) {
+            // Validate the final skins at their joins as well as within each
+            // span, without publishing temporary patch edges.
+            ShapeUpgrade_ShapeDivideContinuity spans(result->value);
+            spans.SetSurfaceCriterion(GeomAbs_C1);
+            spans.SetBoundaryCriterion(GeomAbs_C0);
+            spans.SetPCurveCriterion(GeomAbs_C0);
+            spans.SetMaxTolerance(10*Precision::Confusion());
+            if (!spans.Perform()) throw std::invalid_argument("Shell could not verify the joined walls");
+            check = single_solid(spans.Result(),"Shell");
+        }
+        const double volume = validated_volume(result->value);
+        if (!BRepAlgoAPI_Check(check,false,true).IsValid() ||
+            (!distances[1] && volume>=positive_volume(source)))
+            throw std::invalid_argument("Shell would collapse or intersect the body");
+        if (!count) {
+            TopTools_IndexedMapOfShape shells;
+            TopExp::MapShapes(result->value,TopAbs_SHELL,shells);
+            const double outer = positive_volume(sides[1]), inner = positive_volume(sides[0]);
+            if (shells.Extent()<2 || std::abs(volume-(outer-inner))>outer*1e-6)
+                throw std::invalid_argument("Shell could not form a completely enclosed cavity");
         }
         result->index_faces();
         if (radii[0] || radii[1]) {

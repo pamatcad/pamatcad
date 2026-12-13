@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <title>Intersect Sketch</title>
+  <path class="icon-edge" stroke="#6588a3" d="M4 23V8l14-5v15Z M4 23l10 6 14-6-10-5"/>
+  <path class="icon-handle-edge" stroke="#815a36" stroke-width="2.6" d="M7 21c7-15 9 2 18-11"/>
+</svg>

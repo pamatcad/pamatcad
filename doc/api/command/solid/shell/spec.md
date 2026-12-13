@@ -50,6 +50,7 @@ InvalidParameter for inconsistent selections, nonpositive dimensions, collapsed 
 - Measure internal, external and combined fillets on a box with a side opening. Check planar rim area, rounded corners on the opposite side, through openings and sealed cavities. Verify measured volumes for independent radii, preview isolation, failed edits, formula updates, face identity and replay.
 - On the three-fillet box, remove the positive X end (Face 7), offset inward by 0.2 mm and round the cleaned inner wall intersections. Verify small radii, the rim and replay.
 - On a cylindrical cup, fillet the circular base intersections and verify the opening area. Removing both ends leaves only seams and rims, so a fillet must report no eligible edges.
+- Open both caps of the merged circular Sweep along the intersected fit splines. Reject a collapsed bore. At 0.2 mm inward, verify preview isolation, two continuous walls and two rims, their areas, volume and stable references after replay and reopening.
 - In the editor, toggle each radius, check the open preview, apply a sealed two-sided shell and reopen it with both radii intact.
 
 # History

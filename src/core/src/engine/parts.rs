@@ -618,6 +618,7 @@ impl ModelingCommand for PartCommand {
             }
         }
         Ok(ProposedChanges {
+            intersection: None,
             operation: self.operation(),
             created: vec![],
             updated,

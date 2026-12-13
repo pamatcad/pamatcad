@@ -735,8 +735,8 @@ export class Viewport {
       ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
     const axis = axisHits.find(hit => hit.object.userData.overlay) ?? axisHits[0];
     if (axis && this.filter === "axis") return {kind: "axis", ref: axis.object.userData.axis};
-    if (["all","axis","curves","circle","points"].includes(this.filter)) {
-      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible && !n.userData.contextOnly && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
+    if (["all","axis","curves","circle","points","planarSketches"].includes(this.filter)) {
+      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible && (this.filter !== "planarSketches" || !n.userData.spatial) && !n.userData.contextOnly && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
       if (curve && (!hit || curve.distance < hit.distance - tolerance ||
         ((["axis","curves","circle"].includes(this.filter) || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
         (!sketch || curve.distance <= sketch.distance + tolerance)) return {kind: "sketchCurve", ref: curve.object.userData.entity};
@@ -1332,7 +1332,7 @@ export class Viewport {
         : new T.LineBasicMaterial({color: this.theme.colors.sketchEdge});
       const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
       if (curve.construction) line.computeLineDistances();
-      line.userData.sketch = id; line.userData.entity = curve.entity;
+      line.userData.sketch = id; line.userData.entity = curve.entity; line.userData.spatial = proxy.spatial;
       line.visible = !this.hidden.has(id) && id !== this.sketchDisplayState?.[1].sketch.id;
       this.place(line,occurrence);
       this.sketchCurves.add(line);
@@ -1505,6 +1505,19 @@ export class Viewport {
     }
     for (const stale of existing.values()) { stale.removeFromParent(); discard(stale); }
     this.setVisibility(this.hidden);
+  }
+  setIntersectionPreview(proxy?: SketchProxy) {
+    discard(this.draft);
+    for (const curve of proxy?.curves ?? []) {
+      const positions: number[] = [];
+      for (let i = 1; i < curve.points.length; i++) positions.push(...curve.points[i-1], ...curve.points[i]);
+      const line = new LineSegments2(new LineSegmentsGeometry().setPositions(positions),
+        new LineMaterial({ color: this.theme.colors.geometrySelected, linewidth: 3, depthTest: false }));
+      line.renderOrder = 2;
+      this.place(line, this.occurrences.find(item => item.path === this.activePath));
+      this.draft.add(line);
+    }
+    this.render();
   }
   setDraft(rect?: Rectangle) {
     discard(this.draft);

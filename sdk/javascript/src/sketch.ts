@@ -19,7 +19,7 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
   readonly splines;
   readonly support;
   readonly gesture;
-  private readonly reference: SketchRef;
+  readonly reference: SketchRef;
 
   constructor(private readonly transport: Transport, data: SketchData & { plane: P }) {
     this.id = data.id;

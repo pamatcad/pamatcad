@@ -135,6 +135,7 @@ impl ModelingCommand for Fillet {
             updated.push(BodyUpdate { body: Body { reference: body.reference.clone(), created_at: body.created_at, revision: 0, shape }, material_changed: true });
         }
         Ok(ProposedChanges {
+            intersection: None,
             pattern_tools: vec![], operation: Operation::Fillet { inputs: FilletInputs { edges: self.edges, chains }, parameters: self.parameters }, created: vec![], updated, removed: vec![] })
     }
 }

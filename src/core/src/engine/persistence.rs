@@ -281,6 +281,7 @@ impl SavedScene {
                 Ok((
                     id,
                     Rc::new(StoredFeature {
+                        intersection: None,
                         tool_revision: f.tool_revision,
                         pattern_tools: f.pattern_tools.iter().map(|path| load_shape(path)).collect::<Result<_>>()?,
                         data: f.data,
@@ -329,7 +330,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -654,9 +655,10 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction { id, .. } => {
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
+                                intersection: None,
                                 tool_revision: 0,
                                 pattern_tools: vec![],
                                 data: feature.clone(),
@@ -736,6 +738,14 @@ impl Engine {
                             let restored = saved.restore(&document.scene, &staged, &files, &references,
                                 &document.face_definitions, &mut shapes, &mut meshes, &mut sketches).and_then(|mut scene| {
                                 for (feature_id, feature) in &mut scene.features {
+                                    if let Operation::IntersectSketch { inputs } = &feature.data.operation {
+                                        let before = scenes.last().ok_or_else(|| invalid("Missing intersection inputs"))?;
+                                        let geometry = match before.features.get(feature_id) {
+                                            Some(previous) => previous.intersection.clone(),
+                                            None => Some(crate::sketch::intersect::IntersectionGeometry::build(inputs, before)?),
+                                        };
+                                        Rc::make_mut(feature).intersection = geometry;
+                                    }
                                     // Simplify once at the feature, then share its immutable result with later checkpoints.
                                     if let Operation::MeshSimplify { inputs, .. } = &mut Rc::make_mut(feature).data.operation {
                                         let before = scenes.last().ok_or_else(|| invalid("Missing mesh input"))?;

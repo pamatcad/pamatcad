@@ -113,6 +113,7 @@ impl ModelingCommand for Loft {
             mode
         };
         let mut changes = ProposedChanges {
+            intersection: None,
             pattern_tools: tools.to_vec(),
             created: vec![],
             updated: vec![],

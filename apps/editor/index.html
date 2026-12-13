@@ -503,6 +503,29 @@
       </div>
       <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
+    <template id="intersectSketch-fields">
+      <h2 class="extrude-heading" tabindex="0">Intersect Sketch</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section"><h3>First sketch</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-intersect-first" class="extrude-pick" type="button" aria-label="Select first sketch or curves"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select first sketch or curves…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-intersect-first" class="extrude-clear" type="button" aria-label="Clear first sketch or curves">×</button>
+          </div>
+        </section>
+        <section class="extrude-section"><h3>Second sketch</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-intersect-second" class="extrude-pick" type="button" aria-label="Select second sketch or curves"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select second sketch or curves…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-intersect-second" class="extrude-clear" type="button" aria-label="Clear second sketch or curves">×</button>
+          </div>
+        </section>
+        <section class="extrude-section">
+          <label class="shell-check"><input id="intersect-hide" type="checkbox" checked />Hide source sketches</label>
+        </section>
+        <p id="selection-hint">Pick a sketch in the Navigator or a curve in the viewport. Shift-click adds connected curves.</p>
+        <p id="intersect-error" class="field-error" role="status"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
+    </template>
     <template id="boolean-fields">
       <h2 class="extrude-heading" tabindex="0">Boolean</h2>
       <div class="tool-fields extrude-fields">

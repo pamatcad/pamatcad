@@ -1001,7 +1001,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::Construction {id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1077,6 +1077,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::SplitBody { inputs } => inputs.scene_id(),
             Operation::Boolean { inputs } => inputs.scene_id(),
             Operation::Chamfer { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing chamfer edges")),
+            Operation::IntersectSketch { inputs, .. } => inputs.scene_id(),
             Operation::Construction { .. } => Err(invalid("Construction operations require a scene")),
             Operation::Loft { inputs, .. } => inputs.scene_id(),
             Operation::Sweep { inputs, .. } => inputs.scene_id(),
@@ -1114,6 +1115,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::SplitBody { inputs } => inputs.evaluate(scene),
             Operation::Boolean { inputs } => inputs.evaluate(scene),
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),
+            Operation::IntersectSketch { inputs, .. } => inputs.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
             Operation::Loft { inputs, .. } => inputs.evaluate(scene),
             Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),

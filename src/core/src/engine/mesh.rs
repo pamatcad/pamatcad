@@ -79,6 +79,7 @@ impl Engine {
 }
 fn changes(operation: Operation) -> Result<ProposedChanges> {
     Ok(ProposedChanges {
+        intersection: None,
         operation,
         created: vec![],
         updated: vec![],

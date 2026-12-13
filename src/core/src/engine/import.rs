@@ -50,6 +50,7 @@ impl ModelingCommand for ImportSolidInputs {
         let scale = FormulaUnit::from(self.source_unit.unwrap_or_default()).scale();
         let created = Shape::import_solids(bytes, step, scale)?;
         Ok(ProposedChanges {
+            intersection: None,
             pattern_tools: vec![], operation: self.operation(), created, updated: vec![], removed: vec![],
         })
     }

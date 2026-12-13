@@ -1,5 +1,5 @@
 import type {PartAction, MeasurePick, RemoveTarget} from "./generated/protocol.js";
-import type { SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
+import type { IntersectSketch, Feature, FeaturePreview, SketchProxy, SketchRef, BodyProxy as WireBodyProxy, BodyRef, ProxyQuery, AngleUnit, CaptureScene, EncodedFile, EvaluatedFormula, ExportScene, Formula, FormulaDimension, FormulaUnit, LengthUnit, SketchSupport, SceneData, TimelineAction, FeatureMetadata, ParameterDraft, ParameterChanges, ConstructionDefinition, PlaneRef, PlaneDisplay } from "./generated/protocol.js";
 import { Sketch } from "./sketch.js";
 import { Body } from "./solid.js";
 import type { Parameters, Transport } from "./transport.js";
@@ -108,7 +108,15 @@ export class Scene {
       breakdown: () => transport.request("scene.cache.breakdown", { sceneId: this.id }),
       configure: (budgetBytes: number) => transport.request("scene.cache.configure", { sceneId: this.id, budgetBytes }),
     };
+    function intersect(inputs: IntersectSketch, options?: {preview?: false; editFeature?: string}): Promise<Feature>;
+    function intersect(inputs: IntersectSketch, options: {preview: true; editFeature?: string}): Promise<FeaturePreview & {sketch: SketchProxy}>;
+    function intersect(inputs: IntersectSketch, options: {preview?: boolean; editFeature?: string} = {}) {
+      if (inputs.first.sketch.sceneId !== data.id || inputs.second.sketch.sceneId !== data.id)
+        throw new Error("Select sketches in this scene");
+      return transport.request("sketch.intersect", { ...inputs, ...options });
+    }
     this.sketches = {
+      intersect,
       findByName: async (name: string) => new Sketch(transport, await transport.request("sketch.find", { sceneId: this.id, name })),
       get: async (id: string) => new Sketch(transport, await transport.request("sketch.find", { sceneId: this.id, id })),
       getProxy: (id: string) => transport.request("sketch.getProxy", { sketch: { sceneId: this.id, id } }),

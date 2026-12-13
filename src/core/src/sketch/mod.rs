@@ -1,3 +1,4 @@
+pub(crate) mod intersect;
 mod display;
 mod persistence;
 pub(crate) use persistence::SavedSketch;
@@ -511,6 +512,7 @@ impl Sketch {
             }).collect::<Result<Vec<_>>>()?)
         } else { None };
         Ok(SketchProxy {
+            spatial: None,
             sketch: SketchRef {
                 scene_id: self.data.scene_id.clone(),
                 id: self.data.id.clone(),

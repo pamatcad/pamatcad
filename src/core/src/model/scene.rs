@@ -16,6 +16,7 @@ pub struct Body {
 
 #[derive(Clone)]
 pub struct StoredFeature {
+    pub(crate) intersection: Option<crate::sketch::intersect::IntersectionGeometry>,
     pub pattern_tools: Vec<Shape>,
     pub tool_revision: u64,
     pub data: Feature,

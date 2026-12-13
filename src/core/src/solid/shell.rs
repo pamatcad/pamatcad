@@ -119,6 +119,7 @@ impl ModelingCommand for Shell {
             shape.profile_slots.push((source, slot..slot + 1));
         }
         Ok(ProposedChanges {
+            intersection: None,
             operation: input.operation(),
             updated: vec![BodyUpdate {
                 body: Body {

@@ -10,6 +10,7 @@ mod sweep;
 mod loft;
 pub(crate) use sweep::SweepOptions;
 mod construction;
+mod intersect_sketch;
 mod output;
 mod measure;
 pub(crate) use measure::MeasurementShape;

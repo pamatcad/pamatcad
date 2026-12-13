@@ -108,7 +108,7 @@ impl Scene {
                 vec![id.clone()]
             }
             RemoveTarget::Sketch { id } => {
-                if !self.sketches.get(id).is_some_and(|s| s.data.completed) {
+                if !self.sketches.get(id).is_some_and(|s| s.data.completed) && self.intersection(id).is_none() {
                     return Err(missing());
                 }
                 vec![id.clone()]
@@ -136,6 +136,7 @@ impl Scene {
             .filter_map(|id| self.bodies.get(id).map(|b| b.reference.clone()))
             .collect();
         Ok(ProposedChanges {
+            intersection: None,
             operation: Operation::Remove { target, objects },
             created: vec![],
             updated: vec![],
@@ -144,7 +145,7 @@ impl Scene {
         })
     }
 
-    pub(super) fn removed_objects(&self) -> impl Iterator<Item = &String> {
+    pub(crate) fn removed_objects(&self) -> impl Iterator<Item = &String> {
         self.features
             .values()
             .filter_map(|f| match &f.data.operation {

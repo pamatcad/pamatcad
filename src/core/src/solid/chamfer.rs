@@ -102,6 +102,6 @@ impl ModelingCommand for Chamfer {
                 reference: body.reference.clone(), created_at: body.created_at, revision: 0, shape,
             }, material_changed: true });
         }
-        Ok(ProposedChanges { operation: self.operation(), created: vec![], updated, removed: vec![], pattern_tools: vec![] })
+        Ok(ProposedChanges { intersection: None, operation: self.operation(), created: vec![], updated, removed: vec![], pattern_tools: vec![] })
     }
 }

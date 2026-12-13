@@ -62,6 +62,7 @@ impl ModelingCommand for Extrude {
             mode
         };
         let mut changes = ProposedChanges {
+            intersection: None,
             pattern_tools: shapes.clone(),
             created: vec![],
             updated: vec![],

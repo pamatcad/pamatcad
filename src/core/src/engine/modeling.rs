@@ -43,6 +43,7 @@ pub(crate) struct BodyUpdate {
 
 #[derive(Clone)]
 pub(crate) struct ProposedChanges {
+    pub intersection: Option<crate::sketch::intersect::IntersectionGeometry>,
     pub pattern_tools: Vec<Shape>,
     pub operation: Operation,
     pub created: Vec<Shape>,
@@ -120,6 +121,8 @@ impl ProposedChanges {
         let meshes=self.operation.placed_meshes(scene,&format!("preview-{revision}"),&revision);
         let (new_meshes,affected_meshes)=self.operation.mesh_refs(scene,&meshes);
         let result = FeaturePreview {
+            sketch: self.intersection.map(|geometry| geometry.proxy(
+                crate::protocol::SketchRef { scene_id: scene.data.id.clone(), id: format!("preview-{revision}") }, true)),
             new_meshes, affected_meshes,
             operation: self.operation,
             revision: revision.clone(),
@@ -425,6 +428,7 @@ impl Engine {
             std::rc::Rc::new(crate::model::StoredFeature {
                 data: feature.clone(),
                 tool_revision: self.next_revision,
+                intersection: changes.intersection,
                 pattern_tools: changes.pattern_tools,
                 faces_by_body,
                 fillet_faces,

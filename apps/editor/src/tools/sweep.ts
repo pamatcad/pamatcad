@@ -70,13 +70,19 @@ export class SweepTool {
     return this.slot==="profiles" || this.slot.startsWith("section-")?"profiles":this.slot==="path"||this.slot==="guide"?"curves":this.slot==="axis"?"axis":this.slot==="frame"?"support":this.slot==="support"?"faces":"bodies";
   }
   async seed(selection:SelectionItem[]){
-    for(const item of selection){this.slot=item.kind==="sketchCurve"||item.kind==="edge"?"path":"profiles";await this.select(item,true,true);}
+    for(const item of selection){this.slot=item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
     this.slot=this.inputs.profiles.length?"path":"profiles";this.change();
   }
   async select(item?:SelectionItem,additive=false,seed=false){
-    if(this.disposed || item&&!accepts(this.filter,item))return;
-    let items=item?[item]:[];
-    if(item?.kind==="sketch")items=(this.sketches.get(item.id)?.regions??[]).map(r=>({kind:"region",ref:r.region}));
+    const sketch = item?.kind === "sketch" ? this.sketches.get(item.id) : undefined;
+    const spatialPath = sketch?.spatial && this.filter === "curves";
+    if (this.disposed || (item && !spatialPath && !accepts(this.filter,item))) return;
+    let items: SelectionItem[] = item ? [item] : [];
+    if (sketch) {
+      if (sketch.spatial && !spatialPath) return;
+      items = spatialPath ? sketch.curves.map(c => ({kind:"sketchCurve", ref:c.entity}))
+        : (sketch.regions ?? []).map(r => ({kind:"region", ref:r.region}));
+    }
     const multi=["profiles","path","guide","support","targets"].includes(this.slot);
     this.inputs[this.slot]=selectGeometry(this.inputs[this.slot]??[],items,additive,multi,seed);
     this.savedPaths.delete(this.slot);if(this.slot==="axis")this.savedAxis=undefined;

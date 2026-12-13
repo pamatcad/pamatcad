@@ -163,6 +163,11 @@ impl Scene {
     pub(crate) fn construction_curve(&self, input: &mut ConstructionCurve) -> Result<Shape> {
         match input {
             ConstructionCurve::Sketch { curve } => {
+                if curve.scene_id == self.data.id {
+                    if let Some(geometry) = self.intersection(&curve.sketch_id) {
+                        return geometry.edge(&curve.id);
+                    }
+                }
                 let sketch = self
                     .sketches
                     .get(&curve.sketch_id)
@@ -400,6 +405,7 @@ impl ModelingCommand for CreateConstruction {
             },
         };
         Ok(ProposedChanges {
+            intersection: None,
             pattern_tools: vec![],
             operation: Operation::Construction {
                 definition: Box::new(self.definition),

@@ -13,6 +13,7 @@
 #include <set>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 struct PamatShape {
@@ -28,6 +29,9 @@ struct PamatShape {
     // Built on the engine thread at the first face-boundary query.
     mutable NCollection_IndexedDataMap<TopoDS_Shape, std::vector<int>, TopTools_ShapeMapHasher> edge_faces;
     std::vector<size_t> selectable_slots; // Indexed by the one-based face map.
+    // Set only after final cleanup verifies this immutable solid. New shapes
+    // (including Boolean results and restored B-reps) start unmeasured.
+    std::optional<double> verified_volume;
     void index_faces();
 };
 

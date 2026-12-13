@@ -63,6 +63,7 @@ impl ModelingCommand for SolidBoolean {
                 .collect()
         };
         let mut changes = ProposedChanges {
+            intersection: None,
             operation: self.operation(),
             created: vec![],
             updated: vec![],

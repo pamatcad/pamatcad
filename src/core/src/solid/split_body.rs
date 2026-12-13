@@ -60,6 +60,7 @@ impl ModelingCommand for SplitBody {
         let survivor = pieces.next().ok_or_else(||
             CoreError::new(ErrorCode::KernelFailure, "Split Body returned no solid"))?;
         Ok(ProposedChanges {
+            intersection: None,
             operation: input.operation(),
             created: pieces.collect(),
             updated: vec![BodyUpdate {

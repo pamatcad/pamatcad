@@ -261,6 +261,14 @@ impl Engine {
                 self.invalidate_previews(&data.scene_id);
                 Ok(Response::SketchCreate(data))
             }
+            Request::SketchIntersect(input) => self.execute_modeling(session, input).map(Response::SketchIntersect),
+            Request::SketchGetProxy(query) if !query.preview.unwrap_or(false) &&
+                self.scene(&query.sketch.scene_id)?.features.contains_key(&query.sketch.id) => {
+                let scene = self.scene(&query.sketch.scene_id)?;
+                let geometry = scene.intersection(&query.sketch.id)
+                    .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "3D sketch does not exist"))?;
+                Ok(Response::SketchGetProxy(geometry.proxy(query.sketch, query.regions.unwrap_or(true))))
+            }
             Request::SketchGetProxy(query) => Ok(Response::SketchGetProxy(
                 self.view_sketch(
                     session,

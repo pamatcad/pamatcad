@@ -151,6 +151,7 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::SolidMove(input) => return model_action(input, "Move", "Edit Move"),
         Request::SolidMirror(input) => return model_action(input, "Mirror", "Edit Mirror"),
         Request::SolidPattern(input) => return model_action(input, "Pattern", "Edit Pattern"),
+        Request::SketchIntersect(input) => return model_action(input, "Intersect Sketch", "Edit Intersect Sketch"),
         Request::ConstructionCreate(input) => {
             return model_action(
                 input,

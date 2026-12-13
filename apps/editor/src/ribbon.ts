@@ -12,7 +12,7 @@ export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
-const editing: SketchToolName[] = ["dimension", "project", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
+const editing: (SketchToolName | "intersectSketch")[] = ["dimension", "project", "intersectSketch", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
 const title = (name: string) => name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
@@ -136,6 +136,13 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       const iconName = label === "Constraints" ? "constraint-" + name.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
       button.innerHTML = icons[`./icons/sketch-${iconName}.svg`];
       button.querySelector("svg")!.setAttribute("aria-hidden", "true");
+      if (name === "intersectSketch") {
+        button.id = name;
+        button.dataset.tooltipCommand = "sketch.intersect";
+        button.disabled = true;
+        tools.append(button);
+        continue;
+      }
       if (label === "Constraints") {
         button.dataset.constraint = name;
         button.onclick = () => { currentSketch()?.chooseConstraint(name as ConstraintKind); };

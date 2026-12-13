@@ -41,6 +41,10 @@ Use the existing modeling request, preview overlay, Boolean partition, body iden
 
 # Topology and references
 
+Merge adjacent faces on the same surface. For compatible full spline bands on a smooth path, join the control nets without refitting. Keep the validated original if cleanup cannot preserve the solid, its volume, sharp edges or face ancestry.
+
+If surface approximation error is finite and exceeds 0.000001 mm, retry with the path split at second-derivative discontinuities. Request 100 spans per surface initially, then 200, 400 and 800 on successive retries. Keep the same accuracy and solid validation requirements on every attempt.
+
 Use the existing profile-origin face naming: end cap, start cap, then generated faces by initial profile boundary. Distinguish side faces by source path edge and exact span; keep fit-spline span boundaries during construction. Closed paths have no artificial caps. Follow generated faces through overlap cleanup, hole subtraction and result Booleans. Missing or ambiguous source ancestry fails explicitly; unrelated source entities do not rename surviving faces.
 
 # Errors
@@ -51,6 +55,7 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 
 # Test cases
 
+- Verify the [curved Intersect Sketch regression](../../sketch/intersect/spec.md#test-cases) with the default Sweep settings. Check that collinear path segments leave no redundant face boundary and that a real miter remains selectable on both sides. Check the merged solid's volume after a scale edit and a concentric cut.
 - Straight circular and rectangular sweeps: analytic volume, cap dimensions and boundary ancestry; compare preview/commit and repeat replay. Repeat with planar face input, holes (including a cleaned outer sweep), multiple disjoint profiles, reverse path and closed circular path.
 - Percentage scale 50/100/200 along a straight path: exact frustum volume and end-section dimensions, with matching Apply reusing the preview evaluation; parameter edits, formula rename, and rejection of zero/negative/nonfinite values. Check unequal-length path edges use traveled distance.
 - Exercise all seven frame modes with asymmetric sections; compare frame orientation at multiple stations on planar and spatial paths, initial rotation, fixed-frame parallelism, fixed binormal references, and discrete output validity.

@@ -2,6 +2,12 @@
 #include "sweep_validation.hxx"
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <BRepTools_History.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
@@ -86,7 +92,8 @@ std::vector<TopoDS_Wire> boundaries(const TopoDS_Face& f) {
 }
 TopoDS_Wire path(const PamatShape* const* curves,size_t count,bool reverse,const double* percentages,size_t stations,
     std::vector<TopoDS_Vertex>& locations,double& length,bool& closed,
-    const char* const* keys=nullptr,std::vector<std::pair<TopoDS_Edge,std::string>>* parts=nullptr) {
+    const char* const* keys=nullptr,std::vector<std::pair<TopoDS_Edge,std::string>>* parts=nullptr,
+    GeomAbs_Shape continuity=GeomAbs_C1) {
     std::vector<TopoDS_Edge> input;
     for(size_t i=0;i<count;++i){
         if(curves[i]->value.ShapeType()!=TopAbs_EDGE)throw std::invalid_argument("Select path edges");
@@ -107,9 +114,9 @@ TopoDS_Wire path(const PamatShape* const* curves,size_t count,bool reverse,const
         // Fit splines contain exact polynomial spans with only geometric tangent
         // continuity. Keep these boundaries: approximating one sweep surface over
         // the entire C0-parametric edge can distort it and make validation explode.
-        const int intervals=adaptor.NbIntervals(GeomAbs_C1);
+        const int intervals=adaptor.NbIntervals(continuity);
         if(intervals>1){
-            NCollection_Array1<double> knots(1,intervals+1);adaptor.Intervals(knots,GeomAbs_C1);
+            NCollection_Array1<double> knots(1,intervals+1);adaptor.Intervals(knots,continuity);
             for(int i=2;i<=intervals;++i)cuts.push_back(knots(i));
         }
         for(size_t i=0;i<stations;++i){double distance=length*percentages[i]/100.-traveled;
@@ -161,18 +168,166 @@ TopoDS_Solid solid(const TopoDS_Shape& shape) {
 void add_faces(TopTools_IndexedMapOfShape& output,const TopoDS_Shape& shape){
     TopExp::MapShapes(shape,TopAbs_FACE,output);
 }
+
+// The retry can produce a strip of periodic spline faces along a single
+// smooth spine. Concatenate their control nets in the path direction.
+void join_wall(const PamatShape& result,PamatShape& candidate) {
+    const auto& names=result.named_faces;
+    if(names[0].Extent()!=1 || names[1].Extent()!=1 || names[2].Extent()<2)return;
+    std::vector<Handle(Geom_BSplineSurface)> patches;
+    int degree=0;
+    for(const auto& f:names[2]){
+        const auto& face=TopoDS::Face(f);
+        auto s=Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face));
+        if(s.IsNull() || !s->IsUPeriodic() || s->IsVPeriodic())return;
+        // Never replace a trimmed patch by its untrimmed underlying surface.
+        double u0,u1,v0,v1;
+        BRepTools::UVBounds(face,u0,u1,v0,v1);
+        if(std::abs(u0-s->UKnot(1))>Precision::PConfusion() ||
+           std::abs(u1-s->UKnot(s->NbUKnots()))>Precision::PConfusion() ||
+           std::abs(v0-s->VKnot(1))>Precision::PConfusion() ||
+           std::abs(v1-s->VKnot(s->NbVKnots()))>Precision::PConfusion())return;
+        if(s->VMultiplicity(1)!=s->VDegree()+1 || s->VMultiplicity(s->NbVKnots())!=s->VDegree()+1)return;
+        degree=std::max(degree,s->VDegree());
+        patches.push_back(Handle(Geom_BSplineSurface)::DownCast(s->Copy()));
+    }
+    std::sort(patches.begin(),patches.end(),[](const auto& a,const auto& b){return a->VKnot(1)<b->VKnot(1);});
+    const auto& first=patches.front();
+    int columns=1,nknots=1;
+    for(const auto& s:patches){
+        if(s->UDegree()!=first->UDegree() || s->NbUPoles()!=first->NbUPoles() || s->NbUKnots()!=first->NbUKnots())return;
+        for(int i=1;i<=s->NbUKnots();++i)
+            if(s->UKnot(i)!=first->UKnot(i) || s->UMultiplicity(i)!=first->UMultiplicity(i))return;
+        s->IncreaseDegree(s->UDegree(),degree);
+        columns+=s->NbVPoles()-1;
+        nknots+=s->NbVKnots()-1;
+    }
+    NCollection_Array2<gp_Pnt> poles(1,first->NbUPoles(),1,columns);
+    NCollection_Array2<double> weights(1,first->NbUPoles(),1,columns);
+    NCollection_Array1<double> knots(1,nknots);
+    NCollection_Array1<int> mult(1,nknots);
+    // Share exactly one control column at a joint. Full internal multiplicity
+    // retains the one-sided derivatives without smoothing or refitting.
+    int col=0,k=0;
+    for(size_t index=0;index<patches.size();++index){
+        const auto& s=patches[index];
+        if(k){
+            if(knots(k)!=s->VKnot(1))return;
+            // A shared position alone can also describe a crease. Compare
+            // one-sided normals around the complete profile before joining.
+            const auto& previous=patches[index-1];
+            for(int j=1;j<s->NbUKnots();++j){
+                const int samples=2*s->UDegree()+1;
+                for(int i=0;i<samples;++i){
+                    const double u=s->UKnot(j)+(s->UKnot(j+1)-s->UKnot(j))*i/samples;
+                    gp_Pnt p;
+                    gp_Vec pu,pv,qu,qv;
+                    previous->D1(u,knots(k),p,pu,pv);
+                    s->D1(u,knots(k),p,qu,qv);
+                    if(pu.Crossed(pv).Angle(qu.Crossed(qv))>1e-6)return;
+                }
+            }
+            mult(k)=degree;
+            for(int u=1;u<=s->NbUPoles();++u){
+                if(poles(u,col).Distance(s->Pole(u,1))>tolerance ||
+                    std::abs(weights(u,col)-s->Weight(u,1))>1e-12)return;
+            }
+        }
+        for(int i=k?2:1;i<=s->NbVKnots();++i){
+            knots(++k)=s->VKnot(i);
+            mult(k)=s->VMultiplicity(i);
+        }
+        for(int v=col?2:1;v<=s->NbVPoles();++v){
+            ++col;
+            for(int u=1;u<=s->NbUPoles();++u){
+                poles(u,col)=s->Pole(u,v);
+                weights(u,col)=s->Weight(u,v);
+            }
+        }
+    }
+    const Handle(Geom_BSplineSurface) wall=new Geom_BSplineSurface(poles,weights,first->UKnots(),knots,
+        first->UMultiplicities(),mult,first->UDegree(),degree,true,false);
+    // OCCT integrates by surface knots in U, and by trimming curve knots in V.
+    wall->ExchangeUV();
+    const auto side=BRepBuilderAPI_MakeFace(wall,tolerance).Face();
+    BRepBuilderAPI_Sewing sewing(tolerance*10);
+    sewing.SetMaxTolerance(tolerance*10);
+    sewing.Add(side);
+    const auto end=BRepBuilderAPI_Copy(names[0](1)).Shape();
+    const auto start=BRepBuilderAPI_Copy(names[1](1)).Shape();
+    sewing.Add(end);
+    sewing.Add(start);
+    sewing.Perform();
+    if(sewing.NbFreeEdges() || sewing.NbMultipleEdges() || sewing.SewedShape().ShapeType()!=TopAbs_SHELL)
+        return;
+    auto joined=BRepBuilderAPI_MakeSolid(TopoDS::Shell(sewing.SewedShape())).Solid();
+    if(!BRepLib::OrientClosedSolid(joined))return;
+    // Retain every generated span as an alias of the joined side.
+    for(size_t i=0;i<names.size();++i){
+        const auto& original=i==0 ? end : i==1 ? start : side;
+        candidate.named_faces.emplace_back().Add(sewing.IsModified(original)?sewing.Modified(original):original);
+    }
+    candidate.value=joined;
+}
+
+// Cleanup is optional. Only publish a replacement after confirming the
+// already validated solid's volume, face ancestry and closed topology.
+void simplify_sweep(PamatShape& result,bool joinWall) {
+    PamatShape candidate;
+    if(joinWall)join_wall(result,candidate);
+    if(candidate.value.IsNull()){
+        ShapeUpgrade_UnifySameDomain unify(result.value,true,true,false);
+        unify.SetSafeInputMode(true);
+        unify.AllowInternalEdges(false);
+        unify.Build();
+        if(unify.Shape().IsSame(result.value))return;
+        candidate.value=single_solid(unify.Shape(),"Sweep");
+        TopTools_IndexedMapOfShape remaining;
+        add_faces(remaining,candidate.value);
+        for(const auto& group:result.named_faces){
+            auto& mapped=candidate.named_faces.emplace_back();
+            for(const auto& original:group){
+                if(remaining.Contains(original))mapped.Add(original);
+                else {
+                    bool found=false;
+                    for(const auto& f:unify.History()->Modified(original))
+                        if(remaining.Contains(f)){mapped.Add(f);found=true;}
+                    if(!found)return;
+                }
+            }
+        }
+    }
+    TopTools_IndexedMapOfShape faces,named;
+    add_faces(faces,candidate.value);
+    for(const auto& group:candidate.named_faces)for(const auto& f:group){
+        if(!faces.Contains(f))return;
+        named.Add(f);
+    }
+    if(named.Extent()!=faces.Extent())return;
+    validate(candidate.value);
+    double before,after;
+    char error[512];
+    if(pamat_volume(&result,&before,error,sizeof(error)) || pamat_volume(&candidate,&after,error,sizeof(error))
+       || std::abs(before-after)>1e-8*before)return;
+    result.value=candidate.value;
+    result.named_faces=std::move(candidate.named_faces);
+    result.verified_volume=after;
+}
 }
 extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots,const double* percentages,size_t profile_count,
     const PamatShape* const* curves,const char* const* curve_keys,size_t curve_count,const PamatShape* const* guides,size_t guide_count,
     const PamatShape* const* supports,const size_t* support_slots,size_t support_count,const SweepOptions* options,
     PamatShape** output,char* error,size_t error_size) {
     if(output)*output=nullptr;
-    return checked([&]{
+    const auto build=[&](int segments){
         if(!profile_count)throw std::invalid_argument("Select a Sweep profile");
         const auto& o=*options;
         std::vector<TopoDS_Vertex> stations;double length;bool closed;
         std::vector<std::pair<TopoDS_Edge,std::string>> spine_parts;
-        auto spine=path(curves,curve_count,o.reverse,percentages,profile_count,stations,length,closed,curve_keys,&spine_parts);
+        // On retry separate curvature breaks too. A C1 intersection spline
+        // can have abrupt changes in the derivative of the moving frame.
+        const auto continuity=segments==100 ? GeomAbs_C1 : GeomAbs_C2;
+        auto spine=path(curves,curve_count,o.reverse,percentages,profile_count,stations,length,closed,curve_keys,&spine_parts,continuity);
         if(closed && std::abs(o.end_scale-1.)>1e-10)throw std::invalid_argument("A closed Sweep path requires matching start and end size (100%)");
         TopoDS_Wire guide;
         if(o.orientation==5){std::vector<TopoDS_Vertex> unused;double size;bool loop;guide=path(guides,guide_count,o.guide_reverse,nullptr,0,unused,size,loop);}
@@ -260,8 +415,10 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
             }
         }
         auto result=std::make_unique<PamatShape>();result->named_faces.resize(2+original_edges.size());
+        bool trimmed=false;
         for(size_t boundary=0;boundary<loops[0].size();++boundary){
             BRepOffsetAPI_MakePipeShell sweep(spine);
+            sweep.SetMaxSegments(segments);
             sweep.SetTolerance(tolerance,tolerance,1e-6);
             switch(o.orientation){
                 case 0:sweep.SetMode(false);break;case 1:sweep.SetMode(true);break;
@@ -286,7 +443,9 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 throw std::invalid_argument("Sweep could not build consistent topology; check the profile placement and tight bends");
             }
             if(!sweep.IsDone())throw std::invalid_argument("Sweep failed: incompatible path, section or guide contact");
-            if(!std::isfinite(sweep.ErrorOnSurface()) || sweep.ErrorOnSurface()>tolerance*10)throw std::invalid_argument("Sweep approximation exceeds tolerance; change the profile or guide contact");
+            const double deviation=sweep.ErrorOnSurface();
+            if(!std::isfinite(deviation))throw std::invalid_argument("Sweep approximation exceeds tolerance; change the profile or guide contact");
+            if(deviation>tolerance*10)return false;
             if(!sweep.MakeSolid())throw std::invalid_argument("Sweep sections did not enclose a solid");
             auto swept=solid(sweep.Shape());BRepLib::OrientClosedSolid(swept);
             std::vector<TopTools_IndexedMapOfShape> names(result->named_faces.size());
@@ -311,6 +470,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 }
             }
             if(!validate(swept,true)){
+                trimmed=true;
                 const SweepPhase cleanup("overlap-cleanup");
                 pamat::SweepValidationBudget budget;
                 BOPAlgo_MakerVolume volumes;volumes.SetIntersect(true);volumes.SetNonDestructive(true);volumes.SetAvoidInternalShapes(true);
@@ -452,6 +612,22 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
             }
         }
         if(loops[0].size()>1){validate(result->value);positive_volume(result->value);}
+        try {
+            const bool joinWall=segments>100 && !trimmed && original_edges.size()==1 && curve_count==1 && !closed &&
+                profile_count==1 && o.orientation<=1 && o.correction &&
+                BRepAdaptor_Curve(TopoDS::Edge(curves[0]->value)).NbIntervals(GeomAbs_C1)==1 &&
+                result->named_faces[2].Extent()==static_cast<int>(spine_parts.size());
+            simplify_sweep(*result,joinWall);
+        } catch(const Standard_Failure&) { /* OCCT could not simplify this shape. */ }
+          catch(const std::invalid_argument&) { /* Keep the original validated solid. */ }
+          catch(const std::runtime_error&) { /* Candidate validation could not finish. */ }
         result->index_faces();*output=result.release();
+        return true;
+    };
+    return checked([&]{
+        // Rebuild all profile loops together so their path spans and face
+        // identities agree. Only a finite surface fit error triggers a retry.
+        for(int segments : {100,200,400,800})if(build(segments))return;
+        throw std::invalid_argument("Sweep approximation exceeds tolerance; change the profile or guide contact");
     },error,error_size);
 }

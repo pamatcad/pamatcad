@@ -339,6 +339,7 @@ fn joined_pattern(
         return Ok(None);
     }
     let mut changes = ProposedChanges {
+        intersection: None,
         operation: pattern.clone().operation(),
         pattern_tools: vec![],
         created: vec![],
@@ -479,7 +480,7 @@ fn move_bodies(scene: &Scene, bodies: &[BodyRef], placement: &CopyTransform, ope
         }
         updated.push(BodyUpdate { body, material_changed: true });
     }
-    Ok(ProposedChanges { operation, updated, created: vec![], removed: vec![], pattern_tools: vec![] })
+    Ok(ProposedChanges { intersection: None, operation, updated, created: vec![], removed: vec![], pattern_tools: vec![] })
 }
 
 fn evaluate_copies(scene: &Scene, source: &SolidPatternSources, placements: &[Placement], operation: Operation) -> Result<ProposedChanges> {
@@ -550,6 +551,7 @@ fn evaluate_copies(scene: &Scene, source: &SolidPatternSources, placements: &[Pl
     }
     let mut working = scene.clone();
     let mut changes = ProposedChanges {
+        intersection: None,
         operation,
         pattern_tools: vec![],
         created: vec![],
