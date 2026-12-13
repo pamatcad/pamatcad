@@ -170,6 +170,7 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::TimelineMutation(input) if input.apply => {
             (&*input.scene_id, "Change timeline", true)
         }
+        Request::BodySetMaterial(input) => (&*input.body.scene_id, "Change material", true),
         Request::FeatureMetadataUpdate(input) => {
             (&*input.scene_id, "Change feature properties", true)
         }

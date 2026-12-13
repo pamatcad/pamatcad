@@ -13,6 +13,7 @@ mod mesh;
 mod remove;
 mod parts;
 mod measure;
+mod materials;
 
 use crate::{
     error::{CoreError, ErrorCode, Result},
@@ -24,6 +25,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Engine {
+    materials: materials::PersonalLibrary,
     active_parts: BTreeMap<(u64,String),String>,
     scenes: BTreeMap<String, Scene>,
     timelines: BTreeMap<String, branches::DocumentTimeline>,
@@ -156,13 +158,20 @@ impl Engine {
                 self.scene(&input.scene_id)?.capture(&input)?,
             )),
             Request::SceneCreate(input) => {
+                if let Some(material) = &input.default_material {
+                    material.validate()?;
+                }
                 let scene = Scene::new(
                     self.id("scene"),
                     input.name,
                     input.units.unwrap_or_default(),
                 );
                 let data = scene.data.clone();
-                self.timelines.insert(data.id.clone(), branches::DocumentTimeline::new(scene.clone()));
+                let mut timeline = branches::DocumentTimeline::new(scene.clone());
+                if let Some(material) = input.default_material {
+                    timeline.default_material = material;
+                }
+                self.timelines.insert(data.id.clone(), timeline);
                 self.scenes.insert(data.id.clone(), scene);
                 Ok(Response::SceneCreate(data))
             }
@@ -623,16 +632,28 @@ impl Engine {
                     Ok(Response::BodyGet(input.body))
                 }else{Ok(Response::BodyGet(self.body(&input.body)?.reference.clone()))}
             }
-            Request::BodyRevisions(query) => Ok(Response::BodyRevisions(
-                self.scene(&query.scene_id)?
-                    .bodies
+            Request::MaterialsCollections(_) => Ok(Response::MaterialsCollections(self.materials.library())),
+            Request::MaterialsEdit(input) => self.materials.edit(input).map(Response::MaterialsEdit),
+            Request::MaterialsList(query) => {
+                self.scene(&query.scene_id)?;
+                Ok(Response::MaterialsList(materials::catalog()))
+            }
+            Request::BodySetMaterial(input) => self.set_material(input).map(Response::BodySetMaterial),
+            Request::BodyPhysicalProperties(query) => self.physical_properties(query).map(Response::BodyPhysicalProperties),
+            Request::BodyRevisions(query) => {
+                let scene = self.scene(&query.scene_id)?;
+                let materials = self.material_map(scene);
+                let default = &self.timelines[&query.scene_id].default_material;
+                Ok(Response::BodyRevisions(scene.bodies
                     .values()
                     .map(|b| BodyRevision {
+                        material: Some(materials.get(&b.reference.id).copied().unwrap_or(default).clone()),
                         body: b.reference.clone(),
                         revision: b.revision.to_string(),
-                    }).chain(self.scene(&query.scene_id)?.mesh_bodies().into_iter().map(|(id,m)|BodyRevision{body:BodyRef{id,scene_id:query.scene_id.clone()},revision:m.revision}))
+                    }).chain(self.scene(&query.scene_id)?.mesh_bodies().into_iter().map(|(id,m)|BodyRevision{material:None,body:BodyRef{id,scene_id:query.scene_id.clone()},revision:m.revision}))
                     .collect(),
-            )),
+                ))
+            }
             Request::SceneGetProxyFor(query) => {
                 let result = self.proxy_for(session, query);
                 self.trim_cache();

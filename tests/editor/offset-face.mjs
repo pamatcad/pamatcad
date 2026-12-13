@@ -72,7 +72,8 @@ export async function testOffsetFaceEditor(browser) {
     });
     const tool=page.locator("#offsetFace");
     assert.equal(await tool.evaluate(b=>b.nextElementSibling.id),"splitBody");
-    assert.equal(await tool.evaluate(b=>b.nextElementSibling.nextElementSibling.id),"pattern-move");
+    assert.equal(await tool.evaluate(b=>b.nextElementSibling.nextElementSibling.id),"boolean");
+    assert.equal(await tool.evaluate(b=>b.nextElementSibling.nextElementSibling.nextElementSibling.id),"pattern-move");
     await tool.hover();
     await page.waitForFunction(()=>{
       const image=document.querySelector("#ui-tooltip img");

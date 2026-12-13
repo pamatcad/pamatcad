@@ -1,6 +1,8 @@
 import type { CamMachine, CamPreset, CamTool } from "@pamatcad/sdk";
 import { node, button, field, select, choices, strip, Panel, download, report } from "./panel";
 import illustration from "../icons/cam-machine.svg?url";
+import machineSvg from "../icons/cam-machine.svg?raw";
+import { ribbonImage } from "../theme";
 import grbl from "../../../../src/core/src/cam/grbl.js?raw";
 
 export const uid = () => crypto.randomUUID();
@@ -103,6 +105,7 @@ export function manager(
       const m = item;
       const img = node("img", form);
       img.src = illustration;
+      img.srcset = ribbonImage(machineSvg, "machine");
       img.alt = "Flat-bed XYZ router";
       const note = node("small", form);
       const dimensions = () =>

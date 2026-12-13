@@ -1,3 +1,4 @@
+import { bindRibbonPaints } from "./theme";
 import axisIcon from "./icons/axis.svg?raw";
 import type { Scene, DependencyGraph, DependencyNode } from "@pamatcad/sdk";
 import { featureIcons, branchLabels } from "./timeline";
@@ -236,6 +237,7 @@ export function initInspectors(current: () => Scene | undefined, select: (id: st
             if (icon) {
                 const span = document.createElement("span");
                 span.innerHTML = icon;
+                bindRibbonPaints(span);
                 span.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
                 span.querySelector("svg")!.removeAttribute("aria-labelledby");
                 span.querySelector("svg")!.setAttribute("aria-hidden", "true");

@@ -120,7 +120,18 @@ export function choosePart(title: string, choices: { id: string; name: string }[
     event.preventDefault();
     dialog.close("apply");
   };
-  form.append(select, cancel, apply);
+  const label = document.createElement("label");
+  label.append(title === "Move to Part" ? "Destination Part" : "Part", select);
+  const fullName = document.createElement("small");
+  const showName = () => {
+    fullName.textContent = select.selectedOptions[0]?.text ?? "";
+    fullName.hidden = false;
+    fullName.hidden = fullName.offsetHeight <= parseFloat(getComputedStyle(fullName).lineHeight);
+  };
+  select.onchange = showName;
+  const footer = document.createElement("footer");
+  footer.append(cancel, apply);
+  form.append(label, fullName, footer);
   dialog.append(heading, form);
   document.body.append(dialog);
   return new Promise(resolve => {
@@ -129,6 +140,7 @@ export function choosePart(title: string, choices: { id: string; name: string }[
       resolve(dialog.returnValue === "apply" ? select.value : null);
     };
     dialog.showModal();
+    showName();
     select.focus();
   });
 }

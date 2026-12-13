@@ -1,11 +1,12 @@
 import "./menu.css";
+import type { Core } from "@pamatcad/sdk";
 import type { ScreenshotMode } from "./screenshot";
 import { initSettings, type ViewportSettings } from "./settings";
 
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { undo: () => void; redo: () => void; open: () => void; importSolid: () => void; exportSolid: () => void; exportMesh: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
+export function initMenu(actions: { materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; exportSolid: () => void; exportMesh: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -69,19 +70,21 @@ export function initMenu(actions: { undo: () => void; redo: () => void; open: ()
   const importSolid = nav.querySelector<HTMLButtonElement>("#menu-import-solid")!;
   const resetUi = nav.querySelector<HTMLButtonElement>("#menu-reset-ui")!;
   const settings = nav.querySelector<HTMLButtonElement>("#menu-settings")!;
-  const showSettings = initSettings(actions.evaluateLength, actions.applyViewport);
+  const showSettings = initSettings(actions.materials, actions.evaluateLength, actions.applyViewport);
   const about = document.createElement("dialog");
   about.id = "about";
   about.setAttribute("aria-labelledby", "about-title");
   about.innerHTML = `
     <h2 id="about-title">About PamatCAD</h2>
-    <p id="about-versions"></p>
+    <div id="about-versions">
+      <div>PamatCAD <strong>${__PAMATCAD_VERSION__}</strong></div>
+      <div>OCCT <strong>${__OCCT_VERSION__}</strong></div>
+    </div>
     <p><a href="https://github.com/pamatcad/pamatcad" target="_blank" rel="noopener noreferrer">PamatCAD on GitHub</a></p>
     <p class="error" id="about-error" role="status" hidden></p>
     <div class="about-actions">
       <form method="dialog"><button autofocus>Close</button></form>
     </div>`;
-  about.querySelector("#about-versions")!.textContent = `PamatCAD ${__PAMATCAD_VERSION__} · OCCT ${__OCCT_VERSION__}`;
   document.body.append(about);
   about.addEventListener("keydown", (event) => {
     if (event.key === "Escape") event.stopPropagation();

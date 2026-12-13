@@ -1,22 +1,60 @@
-#document-home-panel { position: absolute; inset: 0; z-index: 12; padding: 24px; overflow: auto; background: var(--background); color: var(--foreground); }
+#document-home-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  padding: clamp(18px, 3vw, 40px) max(24px, (100% - 1220px) / 2);
+  background: var(--home-background);
+  color: var(--foreground);
+}
 #document-home-panel:not([hidden]) { display: flex; flex-direction: column; }
-.home-store { flex: 1; min-height: 0; overflow: hidden; }
-.home-heading { flex-shrink: 0; }
-.home-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
-.home-heading h1 { font-size: 22px; margin: 0 0 8px; }
-.home-heading p { margin: 0; color: var(--foreground-muted); }
-.home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.home-heading button { padding: 6px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
-.recent-documents { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
-.recent-document { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-background); overflow: hidden; }
-.recent-open { display: flex; flex-direction: column; align-items: stretch; width: 100%; padding: 0 0 12px; text-align: left; gap: 8px; border: 0; }
-.recent-open img { width: 100%; height: 165px; object-fit: contain; background: #f6f8fa; }
-.recent-preview { height: 165px; background: var(--field-background); }
-.recent-open strong, .recent-open span, .recent-open time { margin: 0 12px; }
-.recent-open strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-kind { align-self: flex-start; font-size: 11px; padding: 2px 6px; border-radius: 3px; background: var(--active-background); }
-.recent-document[data-kind="autosave"] .recent-kind { color: var(--on-accent); }
-.recent-open time { font-size: 11px; color: var(--foreground-muted); margin-right: 46px; min-height: 20px; overflow-wrap: anywhere; }
-.recent-remove { display: block; margin: 0 8px 8px auto; color: var(--foreground-muted); font-size: 12px; }
+body:has(#document-home[aria-pressed="true"]) > main { grid-row: 3 / 5; grid-column: 1; }
+body:has(#document-home[aria-pressed="true"]) > .timeline { display: none; }
+.home-heading, .home-actions { display: flex; align-items: center; gap: 10px; }
+.home-heading { justify-content: space-between; margin-bottom: 20px; }
+.home-heading h1 { margin: 0; font-size: 23px; line-height: 32px; font-weight: 600; letter-spacing: -.5px; }
+.home-heading button { padding: 7px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-background); }
+.home-heading [data-home="open"]::before, .home-heading [data-home="new"]::before {
+  content: ""; display: inline-block; vertical-align: -3px;
+  width: 16px; height: 16px; margin-right: 8px; background: currentColor;
+  mask: url("../icons/folder.svg") center / contain no-repeat;
+}
+.home-heading [data-home="new"]::before {
+  mask: none;
+  background: linear-gradient(currentColor 0 0) center / 14px 2px no-repeat,
+              linear-gradient(currentColor 0 0) center / 2px 14px no-repeat;
+}
+.home-heading [data-home="new"] { color: var(--on-primary); background: var(--primary); border-color: var(--primary); }
+.home-heading [data-home="new"]:hover { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
+.home-store.store-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  flex: 1; gap: 0;
+}
+.home-store .store-tabs { grid-area: 1 / 1; padding-bottom: 0; gap: 6px 12px; }
+.home-store .store-tab [role="tab"] { padding: 8px 10px; color: var(--foreground-muted); border-radius: 0; border-bottom: 2px solid transparent; }
+.home-store .store-tab [aria-selected="true"] { color: var(--primary); background: transparent; border-bottom-color: currentColor; font-weight: 600; }
+.home-store .store-action-button { margin-left: 6px; }
+.home-store [data-home="close"] { grid-area: 1 / 2; border-radius: 0; border-bottom: 1px solid var(--border); color: var(--foreground-muted); }
+.home-store .home-error { grid-area: 2 / 1 / 3 / -1; margin: 10px 0 0; }
+.home-store .store-content { grid-area: 3 / 1 / 4 / -1; margin-top: 18px; }
+.home-store .store-location { grid-area: 4 / 1 / 5 / -1; }
+.home-store .store-content > .store-toolbar { justify-content: flex-end; }
+.home-store .store-content > .store-toolbar button { color: var(--error); }
+.recent-documents { display: grid; grid-auto-rows: max-content; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 16px; align-content: start; }
+.home-store .recent-documents { grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); }
+.recent-document { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-background); overflow: hidden; }
+.recent-document:is(:hover, :focus-within) { border-color: var(--accent-border); }
+.recent-open {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  width: 100%; padding: 0 0 12px; border: 0; text-align: left; gap: 2px 6px;
+}
+.recent-preview { grid-column: 1 / -1; height: 165px; margin-bottom: 9px; background: var(--field-background); border-bottom: 1px solid var(--border); }
+.home-store .recent-preview { height: clamp(180px, 21vh, 232px); }
+.recent-preview img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.recent-open strong { grid-column: 1 / -1; margin: 0 42px 0 14px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-kind, .recent-open time { font-size: 12px; color: var(--foreground-muted); font-weight: 400; }
+.recent-kind { margin-left: 14px; }
+.recent-kind::after { content: "·"; margin-left: 6px; }
+.recent-open time { margin-right: 40px; overflow-wrap: anywhere; }
 .home-error { color: var(--error); }
-.recent-empty { color: var(--foreground-muted); }

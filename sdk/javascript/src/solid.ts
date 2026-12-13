@@ -1,4 +1,4 @@
-import type { BodyRef, FaceOrigin, FaceRef } from "./generated/protocol.js";
+import type { SolidMaterial, PhysicalQuery, BodyRef, FaceOrigin, FaceRef } from "./generated/protocol.js";
 import type { Transport } from "./transport.js";
 
 export class Body {
@@ -25,6 +25,14 @@ export class Body {
   /** Tessellate the current body in world coordinates (millimetres). */
   mesh() {
     return this.transport.request("body.mesh", { body: this.reference });
+  }
+
+  setMaterial(material: SolidMaterial) {
+    return this.transport.request("body.setMaterial", { body: this.reference, material });
+  }
+
+  physicalProperties(placement?: PhysicalQuery["placement"]) {
+    return this.transport.request("body.physicalProperties", { body: this.reference, placement });
   }
 
   properties() {

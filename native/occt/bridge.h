@@ -73,6 +73,7 @@ int pamat_face_ids(const PamatShape* shape, size_t first, size_t count, void (*s
 int pamat_face_frame(const PamatShape* shape, size_t face_id, double* frame, char* error, size_t error_size);
 int pamat_face_by_normal(const PamatShape* shape, const double* normal, size_t* count, size_t* face_id,
                          char* error, size_t error_size);
+int pamat_physical_properties(const PamatShape* shape, double* output, char* error, size_t error_size);
 int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size);
 typedef void (*PamatBytes)(void* context, const unsigned char* data, size_t length);
 int pamat_read_solid(const unsigned char* data, size_t length, int step, double scale,

@@ -49,7 +49,7 @@
   display: flex;
   flex-direction: column;
   z-index: 7;
-  box-shadow: 0 6px 26px #162a391f;
+  box-shadow: var(--floating-shadow);
 }
 #cam-panel header,
 #cam-panel footer,
@@ -126,7 +126,7 @@
 }
 #cam-error:not(:empty),
 #cam-tree .warning {
-  color: #b86b16;
+  color: var(--warning);
 }
 #cam-panel small,
 #cam-tree small {
@@ -151,9 +151,9 @@
 #cam-panel .cam-anchor {
   position: fixed;
   transform: translate(-50%, -50%);
-  border: 2px solid white;
-  box-shadow: 0 0 0 1px #186d85;
-  background: #208aa4;
+  border: 2px solid var(--panel-background);
+  box-shadow: 0 0 0 1px var(--accent-border);
+  background: var(--primary);
   width: 12px;
   height: 12px;
   min-height: 0;
@@ -162,8 +162,8 @@
 }
 #cam-panel .cam-anchor:hover,
 #cam-panel .cam-anchor[aria-pressed="true"] {
-  background: #e18b22;
-  box-shadow: 0 0 0 2px #bd6a06;
+  background: var(--handle);
+  box-shadow: 0 0 0 2px var(--handle-edge);
 }
 .cam-body fieldset {
   border: none;

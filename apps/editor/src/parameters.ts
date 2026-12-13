@@ -11,11 +11,12 @@ export function initParameters(options: {
   const dialog = document.createElement("dialog");
   dialog.id = "parameters-dialog";
   dialog.setAttribute("aria-labelledby","parameters-title");
-  dialog.innerHTML = `<header><h2 id="parameters-title">Parameters</h2><button type="button" data-action="close" data-tooltip="Close parameters" aria-label="Close parameters">×</button></header>
+  dialog.innerHTML = `<header><h2 id="parameters-title">Parameters</h2>
+    <button type="button" data-action="add" aria-label="Add parameter" data-tooltip="Add parameter">Add parameter</button>
+    <button type="button" data-action="close" data-tooltip="Close parameters" aria-label="Close parameters">×</button></header>
     <p class="parameter-help">Use names directly in formulas, for example <code>wall_thickness * 2</code>. Names start with a lowercase letter or underscore and contain only lowercase letters, digits and underscores.</p>
     <p class="parameter-lock" hidden>Finish or cancel the open tool before changing parameters.</p>
     <div class="parameter-table-scroll"><table><thead><tr><th>Name</th><th>Unit</th><th>Formula</th><th>Computed value</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
-    <button type="button" data-action="add" data-tooltip="Add parameter">Add parameter</button>
     <p class="parameter-error" role="alert" hidden></p><p class="parameter-status" role="status"></p>
     <section class="parameter-removals" hidden><h3>Replace parameter references</h3><div></div><label><input type="checkbox" /> Replace these references with their current values</label></section>
     <footer><button type="button" data-action="cancel">Cancel</button><button type="button" data-action="apply">Apply</button></footer>`;

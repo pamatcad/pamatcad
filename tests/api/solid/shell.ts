@@ -220,6 +220,92 @@ test("Shell rounds the inner walls behind Face 7 of the three-fillet box",async 
   });
   assert.equal(edges.length,3);
   await core.solid.fillet(edges.map(e=>e.edge),{radius:1});
+  await t.test("Face 5 alone and with Face 2 opens without trimming the exterior fillets",async()=>{
+    const copy=(await core.scene.open((await scene.save()).file.base64)).scene;
+    const target=await copy.bodies.get(ref.id);
+    const source={sceneId:copy.id,id:ref.id};
+    const before=(await copy.getProxyFor(source)).faces;
+    const top=before[4]!.face;
+    near((await target.faces.properties(top)).centroid[2],8);
+    const rounds=before.filter((_,i)=>[2,5,8].includes(i)).map(f=>f.face);
+    const original=await Promise.all(rounds.map(f=>target.faces.properties(f)));
+    const open={body:source,faces:[top],direction:"inside" as const,thickness:0.1};
+    const initial=await volume(target);
+    await core.solid.shell(open,{preview:true});
+    near(await volume(target),initial);
+    const shell=await core.solid.shell(open);
+    near(await volume(target),51.11214936556);
+    const rim=await target.faces.properties(top);
+    near(rim.centroid[2],8);
+    near(rim.areaMm2,(x1-x0)*(y1-y0-1)-(x1-x0-0.2)*(y1-y0-1.1));
+    for (const [i,f] of rounds.entries()) {
+      assert.equal(original[i]!.surface,"cylinder");
+      near((await target.faces.properties(f)).areaMm2,original[i]!.areaMm2);
+    }
+    const faces=await target.faces.all();
+    assert.equal(faces.length,18);
+    await assert.rejects(core.solid.shell({...open,thickness:1},{editFeature:shell.id}),/collapse/);
+    near(await volume(target),51.11214936556);
+    const restored=(await core.scene.open((await copy.save()).file.base64)).scene;
+    const saved=await restored.bodies.get(ref.id);
+    near(await volume(saved),51.11214936556);
+    assert.ok((await restored.timeline.replay({branch:"main",after:null})).success);
+    near(await volume(saved),51.11214936556);
+    assert.deepEqual((await saved.faces.all()).map(f=>({...f,sceneId:copy.id})),faces);
+    await restored.close();
+
+    const bottom=before[1]!.face;
+    const through={...open,faces:[top,bottom]};
+    const edit={editFeature:shell.id};
+    await core.solid.shell(through,{...edit,preview:true});
+    near(await volume(target),51.11214936556);
+    await core.solid.shell(through,edit);
+    const throughFaces=await target.faces.all();
+    assert.equal(throughFaces.length,18);
+    const expected=51.11214936556-open.thickness*(x1-x0-0.2)*(y1-y0-1.1);
+    near(await volume(target),expected);
+    for (const [i,f] of through.faces.entries()) {
+      const edge=await target.faces.properties(f);
+      near(edge.centroid[2],i===0?8:0);
+      near(edge.areaMm2,rim.areaMm2);
+    }
+    for (const [i,f] of rounds.entries())
+      near((await target.faces.properties(f)).areaMm2,original[i]!.areaMm2);
+    await core.solid.shell({...through,faces:[bottom,top]},edit);
+    near(await volume(target),expected);
+    assert.deepEqual(await target.faces.all(),throughFaces);
+    const reopened=(await core.scene.open((await copy.save()).file.base64)).scene;
+    const tube=await reopened.bodies.get(ref.id);
+    near(await volume(tube),expected);
+    assert.ok((await reopened.timeline.replay({branch:"main",after:null})).success);
+    near(await volume(tube),expected);
+    assert.deepEqual((await tube.faces.all()).map(f=>({...f,sceneId:copy.id})),throughFaces);
+    await reopened.close();
+
+    // Opening the back removes a full-height strip between the side walls.
+    // Removing a side as well must clear their shared edges and corners.
+    const left=before[0]!.face, back=before[3]!.face, right=before[6]!.face;
+    for (const [extra,remaining,count] of [
+      [[back],expected-8*open.thickness*(x1-x0-2*open.thickness),20],
+      [[back,right],19.69164598063,16],
+      [[back,right,left],10.15258348078,10],
+    ] as const) {
+      await core.solid.shell({...open,faces:[top,bottom,...extra]},edit);
+      near(await volume(target),remaining);
+      const current=await target.faces.all();
+      assert.equal(current.length,count);
+      assert.ok((await copy.timeline.replay({branch:"main",after:null})).success);
+      near(await volume(target),remaining);
+      assert.deepEqual(await target.faces.all(),current);
+    }
+    const connected=await target.faces.all();
+    for (const extra of [[],[before[7]!.face]]) {
+      await assert.rejects(core.solid.shell({...open,faces:[top,bottom,left,right,...extra]},edit),/one valid solid/);
+      near(await volume(target),10.15258348078);
+      assert.deepEqual(await target.faces.all(),connected);
+    }
+    await copy.close();
+  });
   const end=(await scene.getProxyFor(ref)).faces[6]!.face;
   near((await body.faces.properties(end)).centroid[0],x1);
   const input={body:ref,faces:[end],thickness:0.2,internalFillet:0.01};

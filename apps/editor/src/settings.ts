@@ -1,10 +1,126 @@
-import type { SceneUnits } from "@pamatcad/sdk";
+import type { Core, Currency, SceneUnits } from "@pamatcad/sdk";
+import { automaticTheme, systemAppearance, hexColor, readThemes, themesKey, builtInThemes, editorTheme, ribbonKeys, ribbonRoles, type RibbonTheme } from "./theme";
 import "./settings.css";
 
 type DefaultUnits = Required<SceneUnits>;
 
 const storageKey = "pamatcad.settings.defaultUnits";
+const materialKey = "pamatcad.settings.defaultMaterial";
+const satinId = "system/Stainless steel/Stainless steel 304 · Satin";
 const viewportStorageKey = "pamatcad.settings.viewport";
+
+function initThemeSettings(panel: HTMLElement) {
+  const picker = panel.querySelector<HTMLSelectElement>('[name="theme"]')!;
+  const name = panel.querySelector<HTMLInputElement>('[name="theme-name"]')!;
+  const remove = panel.querySelector<HTMLButtonElement>(".theme-delete")!;
+  const duplicate = panel.querySelector<HTMLButtonElement>(".theme-duplicate")!;
+  const autoLabel = "Auto (follow system)";
+  const groups = new Map<string, HTMLFieldSetElement>();
+  let { themes, active } = readThemes();
+  let saved = active;
+
+  const rows = ribbonKeys.map(key => {
+    const [group, label] = ribbonRoles[key];
+    let fields = groups.get(group);
+    if (!fields) {
+      const details = document.createElement("details");
+      details.className = "settings-section";
+      details.open = group === "Ribbon";
+      const summary = document.createElement("summary");
+      summary.textContent = group;
+      fields = document.createElement("fieldset");
+      fields.setAttribute("aria-label", group);
+      details.append(summary, fields);
+      panel.append(details);
+      groups.set(group, fields);
+    }
+    const row = document.createElement("div");
+    row.className = "theme-color";
+    row.innerHTML = `<span>${label}</span><input type="color" aria-label="${group} ${label}"><input type="text" aria-label="${group} ${label} hex" maxlength="7" spellcheck="false">`;
+    const [swatch, hex] = row.querySelectorAll("input");
+    const preview = (color: string) => {
+      if (builtInThemes.includes(active)) return;
+      // The saved palette stays intact for Cancel and Escape.
+      active.colors = { ...active.colors, [key]: color };
+      editorTheme.setPalette(active.colors);
+    };
+    swatch.oninput = () => {
+      hex.value = swatch.value;
+      preview(swatch.value);
+    };
+    hex.oninput = () => {
+      const value = hex.value.startsWith("#") ? hex.value : "#" + hex.value;
+      if (!hexColor.test(value)) return;
+      swatch.value = value;
+      preview(swatch.value);
+    };
+    hex.onchange = () => { hex.value = swatch.value; };
+    fields.append(row);
+    return { key, swatch, hex };
+  });
+
+  function select(theme: RibbonTheme) {
+    active = theme;
+    const builtIn = builtInThemes.includes(active);
+    picker.replaceChildren(...themes.map(t => new Option(t === automaticTheme ? autoLabel : t.name, t.name, false, t === active)));
+    name.value = picker.selectedOptions[0].text;
+    name.disabled = remove.disabled = builtIn;
+    duplicate.disabled = active === automaticTheme;
+    name.setCustomValidity("");
+    for (const { key, swatch, hex } of rows) {
+      swatch.value = hex.value = active.colors[key];
+      swatch.disabled = hex.disabled = builtIn;
+    }
+    editorTheme.setPalette(active.colors);
+  }
+  systemAppearance?.addEventListener("change", () => {
+    if (active === automaticTheme) select(automaticTheme);
+  });
+  picker.onchange = () => select(themes[picker.selectedIndex]);
+  duplicate.onclick = () => {
+    if (active === automaticTheme) return;
+    const base = active.name + " copy";
+    let next = base;
+    for (let i = 2; themes.some(t => t.name.toLowerCase() === next.toLowerCase()); i++) next = base + " " + i;
+    const copy = { name: next, colors: { ...active.colors } };
+    themes.push(copy);
+    select(copy);
+    name.focus();
+    name.select();
+  };
+  name.oninput = () => {
+    const next = name.value.trim();
+    const taken = next.toLowerCase() === autoLabel.toLowerCase() ||
+      themes.some(t => t !== active && t.name.toLowerCase() === next.toLowerCase());
+    name.setCustomValidity(!next ? "Enter a theme name." : taken ? "This theme name is already in use." : "");
+    if (name.validity.valid && !builtInThemes.includes(active)) {
+      active.name = next;
+      const option = picker.options[picker.selectedIndex];
+      option.text = next;
+      option.value = next;
+    }
+  };
+  remove.onclick = () => {
+    if (builtInThemes.includes(active)) return;
+    themes.splice(themes.indexOf(active), 1);
+    select(themes[0]);
+  };
+  select(active);
+  return {
+    open() {
+      const stored = readThemes();
+      themes = stored.themes;
+      saved = builtInThemes.includes(stored.active) ? stored.active : { ...stored.active };
+      select(stored.active);
+    },
+    reset() { select(themes[0]); },
+    save() {
+      localStorage.setItem(themesKey, JSON.stringify({ active: active.name, custom: themes.slice(builtInThemes.length) }));
+      saved = active;
+    },
+    close() { active = saved; editorTheme.setPalette(saved.colors); },
+  };
+}
 export type ViewportSettings = { expression: string; size: number; gridBase: "metric" | "imperial" };
 const viewportDefaults: ViewportSettings = { expression: "10 m", size: 10000, gridBase: "metric" };
 
@@ -16,8 +132,11 @@ export function readViewportSettings(): ViewportSettings {
   } catch { /* Use defaults for unavailable or malformed settings. */ }
   return { ...viewportDefaults };
 }
-const defaults: DefaultUnits = { length: "mm", angle: "deg", weight: "g" };
+const defaults: DefaultUnits = { length: "mm", angle: "deg", weight: "g", currency: "EUR" };
+export const currencies = ["EUR","USD","GBP","CHF","CAD","AUD","NZD","JPY","CNY","INR","SEK","NOK","DKK","PLN","CZK","HUF","RON","UAH","TRY","BRL","MXN","ZAR","KRW","SGD"] satisfies Currency[];
+const names = new Intl.DisplayNames(["en"], { type: "currency" });
 const choices = {
+  currency: Object.fromEntries(currencies.map(code => [code, code + " · " + names.of(code)])),
   length: { mm: "Millimeters (mm)", m: "Meters (m)", in: "Inches (in)", ft: "Feet (ft)" },
   angle: { deg: "Degrees (°)", rad: "Radians (rad)" },
   weight: { g: "Grams (g)", kg: "Kilograms (kg)", lb: "Pounds (lb)" },
@@ -53,10 +172,11 @@ function searchableLabel(element: HTMLElement) {
 }
 
 function validUnits(candidate: Partial<DefaultUnits> | null): DefaultUnits {
-  const { length, angle, weight } = candidate ?? {};
+  const { length, angle, weight, currency } = candidate ?? {};
   return {
     length: typeof length === "string" && Object.hasOwn(choices.length, length) ? length : defaults.length,
     angle: typeof angle === "string" && Object.hasOwn(choices.angle, angle) ? angle : defaults.angle,
+    currency: currency && currencies.includes(currency) ? currency : defaults.currency,
     weight: typeof weight === "string" && Object.hasOwn(choices.weight, weight) ? weight : defaults.weight,
   };
 }
@@ -69,7 +189,18 @@ export function readDefaultUnits(): DefaultUnits {
   }
 }
 
-export function initSettings(evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void) {
+export async function readDefaultMaterial(materials: Core["materials"]) {
+  let id: string | null;
+  try { id = localStorage.getItem(materialKey); }
+  catch { return undefined; }
+  if (!id || id === satinId) return undefined;
+  const {system, user} = await materials.collections();
+  // A deleted personal material falls back to the core's satin default.
+  return [...system, ...user].flatMap(group => group.sections).flatMap(section => section.materials)
+    .find(material => material.id === id);
+}
+
+export function initSettings(materials: Core["materials"], evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void) {
   const dialog = document.createElement("dialog");
   dialog.className = "settings-dialog";
   dialog.setAttribute("aria-labelledby", "settings-title");
@@ -85,6 +216,11 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
             <summary>General</summary>
             <button type="button" class="settings-page" aria-current="page" aria-controls="settings-units">Units</button>
             <button type="button" class="settings-page" aria-controls="settings-viewport">Viewport</button>
+            <button type="button" class="settings-page" aria-controls="settings-themes">Themes</button>
+          </details>
+          <details open>
+            <summary>Modeling</summary>
+            <button type="button" class="settings-page" aria-controls="settings-solid">Solid</button>
           </details>
         </nav>
         <div class="settings-content">
@@ -96,6 +232,7 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
                 <label><span>Length</span><select name="length"></select></label>
                 <label><span>Angle</span><select name="angle"></select></label>
                 <label><span>Weight</span><select name="weight"></select></label>
+                <label><span>Currency</span><select name="currency"></select></label>
               </fieldset>
             </details>
           </section>
@@ -106,6 +243,31 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
               <fieldset aria-labelledby="settings-viewport-display">
                 <label><span>Viewport size</span><input name="viewport-size" type="text" spellcheck="false"></label>
                 <label><span>Grid base</span><select name="grid-base"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label>
+              </fieldset>
+            </details>
+          </section>
+          <section id="settings-themes" aria-labelledby="settings-themes-title" hidden>
+            <h3 id="settings-themes-title">Themes</h3>
+            <details class="settings-section" open>
+              <summary>Editor theme</summary>
+              <fieldset>
+                <label><span>Theme</span><select name="theme"></select></label>
+                <label><span>Name</span><input name="theme-name" maxlength="80" autocomplete="off"></label>
+                <div class="theme-actions">
+                  <button type="button" class="theme-duplicate">Duplicate</button>
+                  <button type="button" class="theme-delete">Delete</button>
+                </div>
+                <small>Duplicate Slate Light or Slate Dark to edit its colors.</small>
+              </fieldset>
+            </details>
+          </section>
+          <section id="settings-solid" aria-labelledby="settings-solid-title" hidden>
+            <h3 id="settings-solid-title">Solid</h3>
+            <details class="settings-section" open>
+              <summary id="settings-new-documents">New documents</summary>
+              <fieldset aria-labelledby="settings-new-documents">
+                <label><span>Default material</span><select name="default-material"></select></label>
+                <small>Existing documents keep their saved material.</small>
               </fieldset>
             </details>
           </section>
@@ -121,12 +283,14 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
       </footer>
     </form>`;
   const form = dialog.querySelector("form")!;
+  const theme = initThemeSettings(form.querySelector("#settings-themes")!);
   const fields = {
     length: form.querySelector<HTMLSelectElement>('[name="length"]')!,
     angle: form.querySelector<HTMLSelectElement>('[name="angle"]')!,
+    currency: form.querySelector<HTMLSelectElement>('[name="currency"]')!,
     weight: form.querySelector<HTMLSelectElement>('[name="weight"]')!,
   };
-  const keys = ["length", "angle", "weight"] as const;
+  const keys = ["length", "angle", "weight", "currency"] as const;
   for (const key of keys) {
     for (const [value, label] of Object.entries(choices[key])) {
       fields[key].add(new Option(label, value));
@@ -135,6 +299,7 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
   const setDraft = (units: DefaultUnits) => {
     for (const key of keys) fields[key].value = units[key];
   };
+  const material = form.querySelector<HTMLSelectElement>('[name="default-material"]')!;
   const viewportSize = form.querySelector<HTMLInputElement>('[name="viewport-size"]')!;
   viewportSize.addEventListener("focus", () => viewportSize.select());
   const gridBase = form.querySelector<HTMLSelectElement>('[name="grid-base"]')!;
@@ -153,10 +318,9 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
       const sections = [...panel.querySelectorAll<HTMLDetailsElement>(".settings-section")].map(details => {
         const summary = searchableLabel(details.querySelector("summary")!);
         const sectionWords = [...title.words, ...label.words, ...heading.words, ...summary.words];
-        const controls = [...details.querySelectorAll<HTMLLabelElement>("label")].map(row => {
+        const controls = [...details.querySelectorAll<HTMLElement>("label, .theme-color")].map(row => {
           const label = searchableLabel(row.querySelector("span")!);
-          const options = [...row.querySelectorAll("option")].flatMap(option => words(option.label));
-          return {row, label, words: [...sectionWords, ...label.words, ...options]};
+          return {row, label, words: [...sectionWords, ...label.words]};
         });
         return {details, summary, words: sectionWords, controls};
       });
@@ -187,7 +351,7 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
         for (const section of page.sections) {
           let sectionMatch = matches(section.words);
           for (const control of section.controls) {
-            const hit = matches(control.words);
+            const hit = searching && matches([...control.words, ...[...control.row.querySelectorAll("option")].flatMap(option => words(option.label))]);
             control.row.toggleAttribute("data-search-match", hit);
             control.label.highlight(hit ? terms : []);
             sectionMatch ||= hit;
@@ -229,10 +393,12 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
   const error = form.querySelector<HTMLParagraphElement>(".settings-error")!;
   const notice = form.querySelector<HTMLParagraphElement>(".settings-notice")!;
   let revision = 0;
-  dialog.addEventListener("close", () => { revision++; });
+  dialog.addEventListener("close", () => { revision++; theme.close(); });
   form.querySelector<HTMLButtonElement>(".settings-reset")!.onclick = () => {
     setDraft(defaults);
+    material.value = satinId;
     setViewportDraft(viewportDefaults);
+    theme.reset();
     error.hidden = true;
     notice.textContent = "Defaults restored. Save to apply.";
     notice.hidden = false;
@@ -244,6 +410,7 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
     const units = validUnits({
       length: fields.length.value as DefaultUnits["length"],
       angle: fields.angle.value as DefaultUnits["angle"],
+      currency: fields.currency.value as Currency,
       weight: fields.weight.value as DefaultUnits["weight"],
     });
     const save = form.querySelector<HTMLButtonElement>(".settings-save")!;
@@ -257,6 +424,9 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
       const viewport: ViewportSettings = { expression, size, gridBase: gridBase.value === "imperial" ? "imperial" : "metric" };
       localStorage.setItem(storageKey, JSON.stringify(units));
       localStorage.setItem(viewportStorageKey, JSON.stringify(viewport));
+      if (material.value === satinId) localStorage.removeItem(materialKey);
+      else if (material.value) localStorage.setItem(materialKey, material.value);
+      theme.save();
       applyViewport(viewport);
       dialog.close();
     } catch (failure) {
@@ -272,11 +442,39 @@ export function initSettings(evaluateLength: (expression: string) => Promise<num
     if (dialog.open) return;
     setDraft(readDefaultUnits());
     setViewportDraft(readViewportSettings());
+    theme.open();
     search.value = "";
     updateSearch();
     expandables.forEach((details, index) => { details.open = initialExpansion[index]; });
     error.hidden = true;
     notice.hidden = true;
+    const request = ++revision;
+    let saved = satinId;
+    try { saved = localStorage.getItem(materialKey) || satinId; }
+    catch { /* The preset is still available with storage disabled. */ }
+    material.replaceChildren(new Option("Stainless steel 304 · Satin", satinId));
+    if (saved !== satinId) material.add(new Option("Loading material…", saved));
+    material.value = saved;
+    material.disabled = true;
     dialog.showModal();
+    void materials.collections().then(({system, user}) => {
+      if (!dialog.open || request !== revision) return;
+      const selected = material.value;
+      material.replaceChildren();
+      for (const group of [...system, ...user]) for (const section of group.sections) {
+        const options = document.createElement("optgroup");
+        options.label = group.name + " / " + section.name;
+        for (const item of section.materials) options.append(new Option(item.name, item.id));
+        material.append(options);
+      }
+      material.value = selected;
+      if (!material.value) material.value = satinId;
+      material.disabled = false;
+      if (search.value) updateSearch();
+    }).catch(() => {
+      if (!dialog.open || request !== revision) return;
+      error.textContent = "Could not load the material library.";
+      error.hidden = false;
+    });
   };
 }

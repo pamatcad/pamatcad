@@ -107,8 +107,8 @@ fn close_output(app: tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[tauri::command]
-async fn execute(host: State<'_, Host>, request: Request) -> Result<Response, CoreError> {
-    host.execute(request)
+async fn execute(host: State<'_, Host>, request: Request, legacy_materials: Option<String>) -> Result<Response, CoreError> {
+    host.execute_with_legacy_materials(request, legacy_materials)
         .await
         .map_err(|message| CoreError::new(ErrorCode::InvalidState, message))?
 }
@@ -145,7 +145,7 @@ async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, st
     }).await.map_err(|error| error.to_string())?;
     let Some(path) = path else { return Ok(false); };
     let path = path.into_path().map_err(|error| error.to_string())?;
-    let Response::SceneExport(file) = execute(host, Request::SceneExport(request)).await.map_err(|error| error.to_string())? else {
+    let Response::SceneExport(file) = execute(host, Request::SceneExport(request), None).await.map_err(|error| error.to_string())? else {
         return Err("Unexpected export response".into());
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -378,13 +378,17 @@ fn main() {
         update_file_menu
     ]);
     builder
-        .manage(Host::default())
         .manage(fonts::Fonts::default())
         .setup(|app| {
             #[cfg(not(feature = "editor-smoke"))]
             let document_root = app.path().app_data_dir()?.join("documents");
             #[cfg(feature = "editor-smoke")]
             let document_root = std::env::temp_dir().join(format!("pamatcad-editor-smoke-{}", std::process::id()));
+            #[cfg(not(feature = "editor-smoke"))]
+            let materials = app.path().app_data_dir()?.join("materials.json");
+            #[cfg(feature = "editor-smoke")]
+            let materials = document_root.join("materials.json");
+            app.manage(Host::with_material_file(Some(materials)));
             app.manage(std::sync::Arc::new(documents::Storage::new(document_root)));
             let handle = app.handle().clone();
             let config = app

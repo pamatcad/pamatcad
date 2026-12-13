@@ -1,3 +1,4 @@
+import type { MaterialChange, MaterialEdits, SolidMaterial } from "./generated/protocol.js";
 import type { Loft, LoftFeature, LoftPreview } from "./generated/protocol.js";
 import type { SweepParameters, SweepFeature as WireSweepFeature, SweepPreview, ConstructionPath } from "./generated/protocol.js";
 import type { RevolveAxis, RevolveParameters, RevolveProfiles, RevolveFeature as WireRevolveFeature, RevolvePreview } from "./generated/protocol.js";
@@ -53,18 +54,24 @@ function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, 
 }
 
 export class Core {
+  readonly materials;
   readonly scene;
   readonly mesh;
   readonly solid;
 
   constructor(private readonly transport: Transport) {
+    this.materials = {
+      collections: () => transport.request("materials.collections", {}),
+      edit: (changes: MaterialChange[], options: Partial<Pick<MaterialEdits,"preview"|"revision">> = {}) =>
+        transport.request("materials.edit", { changes, revision: options.revision, preview: options.preview ?? false }),
+    };
     this.scene = {
       open: async (base64: string) => {
         const opened = await transport.request("scene.open", { base64 });
         return { ...opened, scene: new Scene(transport, opened.scene) };
       },
-      create: async (name: string | null = null, units?: SceneUnits): Promise<Scene> =>
-        new Scene(transport, await transport.request("scene.create", { name, units })),
+      create: async (name: string | null = null, units?: SceneUnits, defaultMaterial?: SolidMaterial): Promise<Scene> =>
+        new Scene(transport, await transport.request("scene.create", { name, units, defaultMaterial })),
     };
     function extrude<P extends Profiles, O extends ExtrudeOptions>(
       profile: P, options: O & Record<Exclude<keyof O, keyof ExtrudeOptions>, never>, execution?: { preview?: false; editFeature?: string },

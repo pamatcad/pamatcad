@@ -84,7 +84,7 @@ export async function testParameterAutocomplete(page) {
   await formula.fill("wa");await suggestions.waitFor();
   assert.deepEqual(await suggestions.getByRole("option").allTextContents(),["wall2 mm","wall_width3 mm"]);
   const popup=await suggestions.evaluate(e=>({width:e.getBoundingClientRect().width,font:getComputedStyle(e).fontSize,shadow:getComputedStyle(e).boxShadow,row:e.firstElementChild.getBoundingClientRect().height}));
-  assert.ok(popup.width<280);assert.equal(popup.font,"12px");assert.equal(popup.shadow,"none");assert.equal(popup.row,24);
+  assert.ok(popup.width<280);assert.equal(popup.font,"12px");assert.notEqual(popup.shadow,"none");assert.equal(popup.shadow,await page.locator(".ribbon").first().evaluate(e=>getComputedStyle(e).boxShadow));assert.equal(popup.row,24);
   await page.screenshot({path:join(tmpdir(),"pamatcad-parameter-autocomplete.png")});
   await formula.press("ArrowDown");await formula.press("Tab");assert.equal(await formula.inputValue(),"wall_width");
   assert.equal(await formula.evaluate(e=>document.activeElement===e),true);

@@ -15,7 +15,8 @@ export async function testSceneBrowser(browser, url) {
     const canvas = page.locator("#model-canvas");
     const tree = page.locator("#object-list");
     const row = (name) => tree.getByRole("button", { name, exact: true });
-    const rootVisibility = () => tree.locator(":scope > li > .scene-tree-row > .tree-visibility");
+    const caption = page.locator("#browser-caption");
+    const roots = tree.locator(":scope > li[role=treeitem]");
     const clickCenter = async () => {
       const bounds = await canvas.boundingBox();
       await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -23,6 +24,15 @@ export async function testSceneBrowser(browser, url) {
     const tab = async (name) => page.locator("#browser-tabs").getByRole("tab", { name, exact: true }).click();
 
     // Context actions reveal geometry and identify its producing feature.
+    assert.equal(await caption.locator("h3").textContent(), "Bodies");
+    assert.equal(await caption.locator("[aria-expanded]").count(), 0);
+    assert.equal(await roots.getAttribute("aria-label"), "Body 1");
+    assert.equal(await roots.getAttribute("aria-expanded"), null);
+    await tab("Parts");
+    assert.equal(await roots.count(), 0);
+    assert.equal(await caption.locator(".browser-count").textContent(), "0");
+    assert.ok(await caption.getByRole("button").isDisabled());
+    await tab("Bodies");
     await row("Hide Body 1").click();
     await row("Body 1").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Find in viewport" }).click();
@@ -58,11 +68,11 @@ export async function testSceneBrowser(browser, url) {
     assert.match(await page.locator("#status").textContent(), /^(Face|Edge) selected$/);
     assert.ok(!(await canvas.screenshot()).equals(hidden), "Showing a body must restore its rendering");
 
-    await rootVisibility().click();
-    assert.equal(await row("Show Body 1").getAttribute("aria-pressed"), "false", "Scene visibility propagates to bodies");
+    await caption.getByRole("button", { name: "Hide all bodies" }).click();
+    assert.equal(await row("Show Body 1").getAttribute("aria-pressed"), "false", "Caption visibility propagates to bodies");
     await clickCenter();
     assert.equal(await page.locator("#status").textContent(), "Ready");
-    await rootVisibility().click();
+    await caption.getByRole("button", { name: "Show all bodies" }).click();
     assert.equal(await row("Hide Body 1").getAttribute("aria-pressed"), "true");
     await clickCenter();
     assert.match(await page.locator("#status").textContent(), /^(Face|Edge) selected$/);
@@ -70,10 +80,16 @@ export async function testSceneBrowser(browser, url) {
 
     await tab("Construction");
     const origin = tree.getByRole("treeitem", { name: "Origin", exact: true });
+    assert.equal(await roots.getAttribute("aria-label"), "Origin");
+    await row("Origin").focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(":focus").getAttribute("title"), "XY plane");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await page.locator(":focus").getAttribute("title"), "Origin");
     assert.equal(await origin.locator(":scope > ul[role=group] > li").count(), 6);
     const originBounds = await row("Origin").boundingBox();
     const planeBounds = await row("XY plane").boundingBox();
-    assert.ok(planeBounds.x > originBounds.x, "Construction planes must be visibly nested under Origin");
+    assert.equal(planeBounds.x - originBounds.x, 11, "Each Navigator level indents by 11px");
     // Origin now includes individually visible scene axes as well as planes.
     await row("Hide Origin").click();
     const withoutPlanes = await canvas.screenshot();
@@ -123,6 +139,7 @@ export async function testSceneBrowser(browser, url) {
     await page.locator("#toggle-browser").click();
     assert.equal(await page.locator("#construction-tab").getAttribute("aria-selected"), "true", "Active browser tab must survive reload");
     assert.equal(await origin.getAttribute("aria-expanded"), "false", "Origin expansion must survive reload");
+    assert.equal(await row("Origin").getAttribute("tabindex"), "0", "Restored tree is keyboard accessible");
 
     // Recreate geometry after reload; Reset UI must only affect its presentation.
     await page.addScriptTag({ path: "tests/editor/rectangle.js" });
@@ -164,8 +181,15 @@ export async function testSceneBrowser(browser, url) {
     await page.locator("#toggle-output").click();
     const content = page.locator("#browser-content");
     await tab("Bodies");
+    assert.equal(await roots.count(), 25);
+    assert.equal(await caption.locator(".browser-count").textContent(), "25");
+    assert.equal(await tree.locator("ul").count(), 0, "Ungrouped bodies form a flat list");
+    const captionPosition = await caption.boundingBox();
     await content.evaluate(element => { element.scrollTop = 140; });
+    assert.deepEqual(await caption.boundingBox(), captionPosition);
     await tab("Sketches");
+    assert.equal(await roots.count(), 25, "Sketch regions do not count as separate sketches");
+    assert.equal(await roots.first().locator("ul[role=group]").count(), 1);
     assert.equal(await content.evaluate(element => element.scrollTop), 0, "An unscrolled tab starts at the top");
     await content.evaluate(element => { element.scrollTop = 280; });
     await tab("Construction");
@@ -183,17 +207,18 @@ export async function testSceneBrowser(browser, url) {
     const workArea = await page.locator("main").boundingBox();
     const viewport = await page.locator("#viewport").boundingBox();
     assert.ok(card.x >= workArea.x && card.y > workArea.y && card.y + card.height <= workArea.y + workArea.height);
+    assert.ok(card.y + card.height <= (await page.locator("#grid-scale").boundingBox()).y, "Scale stays clear of the list");
     assert.equal(viewport.x, workArea.x, "Viewport starts at the working area's left edge");
     assert.equal(viewport.width, workArea.width, "Viewport extends beneath the Navigator");
     assert.ok(await page.locator("#scene-browser").evaluate(element => {
       const bounds = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + 20));
     }), "Navigator remains interactive above the viewport");
-    for (const name of ["Parts", "Construction", "Bodies", "Sketches"]) {
-      const label = page.locator("#" + name.toLowerCase() + "-tab span");
-      assert.ok(await label.isVisible(), `${name} label remains visible`);
-      assert.ok(await label.evaluate(element => element.scrollWidth <= element.parentElement.clientWidth), `${name} label fits its tab`);
-    }
+    const tabs = page.locator("#browser-tabs [role=tab]");
+    assert.deepEqual(await tabs.evaluateAll(items => items.map(tab => tab.ariaLabel)), ["Parts", "Construction", "Bodies", "Sketches"]);
+    assert.equal(new Set(await tabs.evaluateAll(items => items.map(tab => tab.offsetTop))).size, 1);
+    assert.equal(await tabs.locator("img:visible").count(), 4);
+    assert.equal(await caption.locator("h3").textContent(), "Sketches");
     assert.ok(await content.evaluate(element => element.scrollHeight > element.clientHeight), "Long trees scroll inside the card");
     await row("Sketch 25").focus();
     await page.keyboard.press("Home");

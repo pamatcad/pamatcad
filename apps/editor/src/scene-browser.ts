@@ -1,19 +1,12 @@
 import "./scene-browser.css";
-import meshIcon from "./icons/mesh-body.svg?url";
-import sceneIcon from "./icons/scene.svg?url";
-import groundIcon from "./icons/part-ground.svg?url";
-import groupIcon from "./icons/components.svg?url";
-import sketchIcon from "./icons/sketch.svg?url";
-import axisIcon from "./icons/axis.svg?url";
-import pointIcon from "./icons/construction-point.svg?url";
-import planeIcon from "./icons/construction-plane.svg?url";
+import { editorTheme, ribbonImage } from "./theme";
 import { readUiSetting, writeUiSetting } from "./ui-settings";
 
 export type BrowserTab = "Parts" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "part" | "scene" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
+  kind: "part" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -23,25 +16,34 @@ export type TreeNode = {
   stateKey?: string;
 };
 type Callbacks = {
+  properties?(key:string): (()=>void) | undefined;
   removeAction?(id: string): (() => void) | undefined;
   partActions?(id:string):{label:string;run:()=>void}[];
   exportActions?(id:string):{label:string;run:()=>void}[];
   onTab(tab: BrowserTab): void;
   onSelect(id: string, additive: boolean): void;
   onActivate?(id: string): void;
-  onVisibility(id: string, visible: boolean): void;
+  onVisibility(id: string | undefined, visible: boolean): void;
   onFind(id: string): void;
   onHighlightTimeline(id: string): void;
   canHighlightTimeline(id: string): boolean;
 };
 const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
-const icons = { part: groupIcon, scene: sceneIcon, group: groupIcon, body: sceneIcon, sketch: sketchIcon, region: sketchIcon, plane: planeIcon, axis: axisIcon, point:pointIcon };
+const icons = { part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
+const artwork = import.meta.glob<string>("./icons/{components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+  { query: "?raw", import: "default", eager: true });
+const sources = import.meta.glob<string>("./icons/{components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+  { query: "?url", import: "default", eager: true });
 
 export function initSceneBrowser(callbacks: Callbacks) {
   const browser = document.querySelector<HTMLElement>("#scene-browser")!;
   const layout = browser.parentElement!;
   const toggle = browser.querySelector<HTMLButtonElement>("#toggle-browser")!;
   const tabs = browser.querySelector<HTMLElement>("#browser-tabs")!;
+  const caption = browser.querySelector<HTMLElement>("#browser-caption")!;
+  const category = caption.querySelector("h3")!;
+  const count = caption.querySelector(".browser-count")!;
+  const categoryVisibility = caption.querySelector<HTMLButtonElement>(".tree-visibility")!;
   const content = browser.querySelector<HTMLElement>("#browser-content")!;
   const resize = browser.querySelector<HTMLElement>("#browser-resize")!;
   const tree = document.createElement("ul");
@@ -50,6 +52,20 @@ export function initSceneBrowser(callbacks: Callbacks) {
   tree.setAttribute("role", "tree");
   tree.setAttribute("aria-multiselectable", "true");
   content.replaceChildren(tree);
+  const themed = new Map<string, string>();
+  editorTheme.onRibbonChange(() => {
+    // Recolor each asset once, even when hundreds of rows share the same icon.
+    for (const [file, svg] of Object.entries(artwork)) {
+      const name = file.slice("./icons/".length, -4);
+      themed.set(name, ribbonImage(svg, name === "mesh-body" ? "mesh" : name === "construction" ? "axes" : "icon"));
+    }
+    for (const img of browser.querySelectorAll<HTMLImageElement>("img[data-icon]")) {
+      const url = themed.get(img.dataset.icon!)!;
+      // The screenshot renderer reads src directly, including in WKWebView.
+      if (img.closest('[role="tab"]')) img.src = url;
+      else img.srcset = url;
+    }
+  });
 
   const savedTab = readUiSetting<unknown>("browser.tab", "Bodies");
   let initialTab: BrowserTab = savedTab === "Components" ? "Parts" : tabNames.includes(savedTab as BrowserTab) ? savedTab as BrowserTab : "Bodies";
@@ -58,6 +74,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
   let width = requestedWidth;
   let activeTab: BrowserTab = initialTab;
   let nodes: TreeNode[] = [];
+  categoryVisibility.onclick = () => callbacks.onVisibility(undefined, !nodes.some(node => node.visible));
   let disabled = false;
   let selectionDisabled = false;
   let documentKey = "default";
@@ -72,6 +89,29 @@ export function initSceneBrowser(callbacks: Callbacks) {
   const closeMenu = () => { menu?.remove(); menu = undefined; };
   document.addEventListener("pointerdown", event => { if (menu && !menu.contains(event.target as Node)) closeMenu(); });
   document.addEventListener("keydown", event => { if (event.key === "Escape" && menu) { closeMenu(); } });
+  function openMenu(event:MouseEvent, rows:readonly (readonly [string,()=>void,boolean])[]) {
+    closeMenu();
+    menu = document.createElement("div");
+    menu.className = browser.contains(event.target as Node) ? "timeline-menu browser-menu" : "timeline-menu";
+    menu.setAttribute("role", "menu");
+    for (const [label,action,enabled] of rows) {
+      const button = document.createElement("button"); button.type = "button"; button.textContent = label;
+      button.setAttribute("role", "menuitem"); button.disabled = !enabled;
+      button.onclick = () => { closeMenu(); action(); };
+      menu.append(button);
+    }
+    document.body.append(menu);
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(event.clientX, window.innerWidth - rect.width)) + "px";
+    menu.style.top = Math.max(0, Math.min(event.clientY, window.innerHeight - rect.height)) + "px";
+    menu.querySelector<HTMLButtonElement>("button")?.focus();
+  }
+  function showPropertiesMenu(event:MouseEvent,key:string) {
+    const run=callbacks.properties?.(key);
+    if(!run) return;
+    event.preventDefault();
+    openMenu(event,[["Properties",run,true]]);
+  }
   browser.addEventListener("contextmenu", event => {
     event.preventDefault();
     closeMenu();
@@ -83,9 +123,6 @@ export function initSceneBrowser(callbacks: Callbacks) {
     };
     const node = findNode(nodes);
     if (!node || !["part","body", "sketch", "region", "plane", "axis", "point"].includes(node.kind)) return;
-    menu = document.createElement("div");
-    menu.className = "timeline-menu";
-    menu.setAttribute("role", "menu");
     const genericActions = [
       ["Find in viewport", () => callbacks.onFind(node.id), true],
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
@@ -93,24 +130,16 @@ export function initSceneBrowser(callbacks: Callbacks) {
     const actions = [...callbacks.partActions?.(node.id) ?? [], ...callbacks.exportActions?.(node.id) ?? []];
     const remove = callbacks.removeAction?.(node.id);
     if (remove) actions.push({ label: "Remove", run: remove });
-    for (const [label,action,enabled] of [...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]) {
-      const button = document.createElement("button"); button.type = "button"; button.textContent = label;
-      button.setAttribute("role", "menuitem"); button.disabled = !enabled;
-      button.onclick = () => { closeMenu(); action(); };
-      menu.append(button);
-    }
-    document.body.append(menu);
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = Math.max(0, Math.min(event.clientX, window.innerWidth - rect.width)) + "px";
-    menu.style.top = Math.max(0, Math.min(event.clientY, window.innerHeight - rect.height)) + "px";
-    menu.querySelector<HTMLButtonElement>("button")?.focus();
+    const properties = node.kind==="body" && !node.mesh && callbacks.properties?.(node.id);
+    if(properties) actions.unshift({label:"Properties",run:properties});
+    openMenu(event,[...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]);
   });
 
   const setCollapsed = (collapsed: boolean) => {
     const key = documentKey + "/" + activeTab;
     if (!content.hidden) scrollByDocument.set(key, content.scrollTop);
     layout.classList.toggle("browser-collapsed", collapsed);
-    tabs.hidden = content.hidden = resize.hidden = collapsed;
+    tabs.hidden = caption.hidden = content.hidden = resize.hidden = collapsed;
     if (!collapsed) content.scrollTop = scrollByDocument.get(key) ?? 0;
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.title = collapsed ? "Expand scene browser" : "Collapse scene browser";
@@ -186,7 +215,10 @@ export function initSceneBrowser(callbacks: Callbacks) {
       const stored = readUiSetting<unknown>("browser.tree." + documentKey, {});
       state = Object.create(null) as Record<string, boolean>;
       if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-        for (const [key, value] of Object.entries(stored)) if (typeof value === "boolean") state[key] = value;
+        // Earlier versions stored real branches under a synthetic document row.
+        for (const [key, value] of Object.entries(stored)) {
+          if (typeof value === "boolean") state[key.replace(/^(\w+)\/\1\/root\//, "$1/")] = value;
+        }
       }
       expandedByDocument.set(documentKey, state);
     }
@@ -224,7 +256,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       item.dataset.nodeId = node.id;
       item.className = "scene-tree-item";
       const children = node.children ?? [];
-      const isObject = node.kind === "part" || node.kind === "point" || node.kind === "body" || node.kind === "sketch" || node.kind === "region" || node.kind === "plane" || node.kind === "axis";
+      const isObject = node.kind !== "group";
       if (isObject) item.setAttribute("aria-selected", String(!!node.selected));
       const open = state[key] !== false;
       if (children.length) item.setAttribute("aria-expanded", String(open));
@@ -267,7 +299,10 @@ export function initSceneBrowser(callbacks: Callbacks) {
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
-      icon.src = node.mesh ? meshIcon : node.grounded ? groundIcon : icons[node.kind];
+      const name = node.mesh ? "mesh-body" : node.grounded ? "part-ground" : icons[node.kind];
+      icon.dataset.icon = name;
+      icon.srcset = themed.get(name)!;
+      icon.src = sources[`./icons/${name}.svg`];
       if (node.grounded) icon.title = "Grounded";
       icon.setAttribute("aria-hidden", "true");
       icon.alt = "";
@@ -305,7 +340,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
       empty.textContent = "No " + activeTab.toLowerCase();
       tree.append(empty);
     }
-    const visible = [...buttons].filter(([, button]) => !button.closest("[hidden]"));
+    // Keep a keyboard entry point when a document is loaded with the card collapsed.
+    const visible = [...buttons].filter(([, button]) => !button.closest("ul[hidden]"));
     const selected = selectedByDocument.get(documentKey + "/" + activeTab);
     const focusId = [focusedId, selected, visible[0]?.[0]].find((id) => visible.some(([key]) => key === id));
     if (focusId) buttons.get(focusId)!.tabIndex = 0;
@@ -348,6 +384,13 @@ export function initSceneBrowser(callbacks: Callbacks) {
     if (activeTab !== tab || documentKey !== nextDocumentKey) closeMenu();
     activeTab = tab;
     nodes = nextNodes;
+    category.textContent = tab;
+    count.textContent = String(nodes.length);
+    const anyVisible = nodes.some(node => node.visible);
+    categoryVisibility.disabled = nextDisabled || !nodes.length;
+    categoryVisibility.title = (anyVisible ? "Hide all " : "Show all ") + tab.toLowerCase();
+    categoryVisibility.setAttribute("aria-label", categoryVisibility.title);
+    categoryVisibility.setAttribute("aria-pressed", String(anyVisible));
     disabled = nextDisabled;
     selectionDisabled = nextSelectionDisabled;
     if (documentKey !== nextDocumentKey) focusedId = undefined;
@@ -395,5 +438,5 @@ export function initSceneBrowser(callbacks: Callbacks) {
     callbacks.onTab("Bodies");
   }
   window.addEventListener("pamatcad:reset-ui", reset);
-  return { get initialTab() { return initialTab; }, get activeTab() { return activeTab; }, render, reset };
+  return { showPropertiesMenu, get initialTab() { return initialTab; }, get activeTab() { return activeTab; }, render, reset };
 }

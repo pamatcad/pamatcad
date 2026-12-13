@@ -14,7 +14,7 @@ async function testPersistenceEditor() {
   const native=!!window.__TAURI_INTERNALS__;
   const nativeInvoke=native?window.__TAURI_INTERNALS__.invoke:undefined;
   const closeState=accept=>nativeInvoke("close_test_state",{accept});
-  const savedConfirm=window.confirm,savedFileMode=localStorage.getItem("pamatcad.ui.store-file-mode");window.confirm=()=>true;
+  const savedFileMode=localStorage.getItem("pamatcad.ui.store-file-mode");
   try {
     await wait(()=>find("menu-new")&&!find("menu-new").disabled,"New document enabled");find("menu-new").click();
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"Empty document");
@@ -59,18 +59,16 @@ async function testPersistenceEditor() {
     await wait(()=>find("status").textContent==="Document saved"&&!find("menu-new").disabled,"Manual save");
     check(find("menu-save").textContent==="Save","Saved file menu state");
     check(document.title===`PamatCAD · ${savedName}`,"Window title uses the saved filename");
-    const prompts=[];window.confirm=message=>{prompts.push(message);return false;};
     const savedTab=find("document-tabs").querySelector('[aria-selected="true"]');
     const savedId=savedTab.dataset.document;
     savedTab.closest('.document-tab-group').querySelector('.close-document').click();
     await wait(()=>!find("document-tabs").querySelector(`[data-document="${savedId}"]`),"Close unchanged saved file");
-    check(prompts.length===0,"No discard prompt after saving");
+    check(native ? (await closeState(null))[0].length===0 : !document.querySelector(".confirmation[open]"),"No discard prompt after saving");
     await openHome();
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
     await wait(()=>[...document.querySelectorAll('.recent-document[data-kind="manual"]')].some(card=>card.querySelector('strong').textContent===savedName),"Saved file available");
     [...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector('strong').textContent===savedName).querySelector('.recent-open').click();
     await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Reopen saved file");
-    window.confirm=()=>true;
     await openHome();
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
     await wait(()=>document.querySelector('.recent-document[data-kind="manual"]')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Recents saved file");
@@ -135,15 +133,17 @@ async function testPersistenceEditor() {
     find("document-home-panel").querySelector('[data-home="close"]').click();
     // Editing a saved file remains dirty but must not create another recovery.
     await run(`await scene.parameters.update(${JSON.stringify(created.parameter)},{formula:"13"});return {ok:true};`);
-    window.confirm=message=>{prompts.push(message);return false;};
     find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
     if(native){
       await wait(async()=>(await closeState(null))[0].length===1,"Unsaved document confirmation");
       check((await closeState(null))[0][0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
-      prompts.push((await closeState(null))[0][0]);
     } else {
-      await wait(()=>prompts.length===1,"Unsaved document confirmation");
-      check(prompts[0]===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
+      await wait(()=>document.querySelector(".confirmation[open]"),"Unsaved document confirmation");
+      const dialog=document.querySelector(".confirmation[open]");
+      const prompt=dialog.querySelector("p").textContent;
+      dialog.querySelector('[value="cancel"]').click();
+      await wait(()=>!dialog.isConnected,"Close discard confirmation");
+      check(prompt===`Discard unsaved changes to "${savedName}"?`,"Changed file prompt uses the saved filename");
     }
     if(native){
       find("menu-new").click();
@@ -158,9 +158,7 @@ async function testPersistenceEditor() {
       check((await closeState(null))[0][2].includes(savedName),"Confirming app close proceeds once");
       find("document-tabs").querySelector(`[data-document="${cleanId}"]`).closest('.document-tab-group').querySelector('.close-document').click();
       await wait(()=>!find("document-tabs").querySelector(`[data-document="${cleanId}"]`)&&!find("menu-new").disabled,"Close clean tab");
-      prompts.length=1;
     }
-    window.confirm=()=>true;
     await openHome();
     await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"Saved edit storage settled");
     check(![...document.querySelectorAll('.recent-document[data-kind="autosave"]')].some(card=>card.querySelector("strong").textContent===savedName),"Saved document edits do not create autosaves");
@@ -168,10 +166,9 @@ async function testPersistenceEditor() {
     find("menu-save").click();
     await wait(()=>find("status").textContent==="Document saved"&&!find("menu-new").disabled,"Save subsequent edits");
     const reopenedId=find("document-tabs").querySelector('[aria-selected="true"]').dataset.document;
-    window.confirm=message=>{prompts.push(message);return false;};
     find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
     await wait(()=>!find("document-tabs").querySelector(`[data-document="${reopenedId}"]`)&&!find("menu-new").disabled,"Close saved edits");
-    check(prompts.length===1,"Manual Save clears the dirty state");window.confirm=()=>true;
+    check(native ? (await closeState(null))[0].length===3 : !document.querySelector(".confirmation[open]"),"Manual Save clears the dirty state");
     // Create a separate autosave to exercise restart recovery.
     find("menu-new").click();
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"New recovery document");
@@ -185,7 +182,7 @@ async function testPersistenceEditor() {
     return {persistence:"passed",recovery:latest.dataset.fileId,manual:manualId,body:draft.body,sketch:draft.sketch,parameter:draft.parameter,expectedVolume:300,
       savedBody:created.body,savedParameter:created.parameter};
   } finally {
-    window.confirm=savedConfirm;if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
+    if(savedFileMode===null)localStorage.removeItem("pamatcad.ui.store-file-mode");else localStorage.setItem("pamatcad.ui.store-file-mode",savedFileMode);}
 }
 function persistenceStoredFile(id) {
   return new Promise((resolve,reject)=>{const open=indexedDB.open("pamatcad-documents");open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,request=db.transaction("files").objectStore("files").get(id);request.onsuccess=()=>{resolve(request.result);db.close();};request.onerror=()=>reject(request.error);};});

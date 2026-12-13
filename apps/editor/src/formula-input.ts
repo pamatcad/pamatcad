@@ -149,7 +149,7 @@ export class FormulaInput {
 
   invalidate() { this.version++; this.finishResize?.(); }
 
-  private setError(message: string) {
+  setError(message: string) {
     for (const field of this.fields.keys()) {
       field.setCustomValidity(message);
       field.setAttribute("aria-invalid", String(!!message));

@@ -36,6 +36,8 @@ Preview leaves the input unchanged. Apply updates the selected body in one edita
 
 Keep the body identity, surviving wall references and opening rims. Name new walls from their source faces and rounded transitions from adjacent faces. Publish one repaired, validated solid with redundant boundaries merged.
 
+For uniform inward shells at tangent fillets, planar openings can extend from the matching inner faces. Shared edges and corners in this fallback require perpendicular opening planes. The retained walls must form a single solid.
+
 # Errors
 
 InvalidParameter for inconsistent selections, nonpositive dimensions, collapsed offsets, or a requested fillet with no eligible edges. Missing references and kernel failures report a feature error without publishing partial output. Replay continues past failed features.
@@ -49,6 +51,9 @@ InvalidParameter for inconsistent selections, nonpositive dimensions, collapsed 
 
 - Measure internal, external and combined fillets on a box with a side opening. Check planar rim area, rounded corners on the opposite side, through openings and sealed cavities. Verify measured volumes for independent radii, preview isolation, failed edits, formula updates, face identity and replay.
 - On the three-fillet box, remove the positive X end (Face 7), offset inward by 0.2 mm and round the cleaned inner wall intersections. Verify small radii, the rim and replay.
+- On the same box, remove only the top plane (Face 5) at 0.1 mm inward. Preserve all three exterior fillets, verify the opening, volume and references after save and replay, and reject a collapsed radius without changing the solid.
+- Remove the top and bottom planes (Faces 5 and 2) together in either order. Verify both rims, the through volume, unchanged exterior fillets and stable face references on edit, save and replay.
+- Add one, two and three adjacent side openings to the through shell. Verify the shared edges and corners leave no strips, replay preserves the faces, and disconnected edits fail without changing the solid.
 - On a cylindrical cup, fillet the circular base intersections and verify the opening area. Removing both ends leaves only seams and rims, so a fillet must report no eligible edges.
 - Open both caps of the merged circular Sweep along the intersected fit splines. Reject a collapsed bore. At 0.2 mm inward, verify preview isolation, two continuous walls and two rims, their areas, volume and stable references after replay and reopening.
 - In the editor, toggle each radius, check the open preview, apply a sealed two-sided shell and reopen it with both radii intact.

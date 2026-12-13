@@ -182,6 +182,8 @@ export async function testSketchDrawingStages(page) {
   try {
     await page.evaluate(() => chooseSketchPlane("XY")); await idle();
     await page.getByRole("button", { name: "Snap to geometry", exact: true }).click();
+    // Keep the 20 mm arc endpoint below the floating two-row ribbon.
+    await page.evaluate(() => { const v = window.geometryCheck.viewport; v.span = document.querySelector("#model-canvas").clientHeight / 12; v.resize(); });
     await choose("arc", "Center, point and angle");
     const iconColors = () => page.evaluate(() => {
       const style = (selector, property) => getComputedStyle(document.querySelector(selector))[property];
@@ -190,10 +192,10 @@ export async function testSketchDrawingStages(page) {
         extrude: style("#extrude .icon-surface-fill","fill") };
     });
     const originalColors=await iconColors();assert.notEqual(originalColors.point,originalColors.edge);
-    assert.equal(originalColors.point, "rgb(213, 94, 0)");
+    assert.equal(originalColors.point, "rgb(140, 89, 45)");
     assert.ok(await page.locator(".ribbon .icon-point, .sketch-variants .icon-point").evaluateAll(points => points.every(e => e.getAttribute("fill") === "#d55e00")));
     assert.ok(await page.locator(".ribbon svg, .sketch-variants svg").evaluateAll(icons=>icons.length>25&&icons.every(svg=>[svg,...svg.querySelectorAll("[fill], [stroke]")].every(e=>!["fill","stroke"].some(a=>/^#/.test(e.getAttribute(a)||""))||e.classList.length))));
-    await page.evaluate(async()=>{const {editorTheme}=await import("/src/theme.ts");window.geometryTheme=editorTheme.definition;editorTheme.set({...editorTheme.definition,colors:{...editorTheme.definition.colors,geometrySelected:"#bb3300",sketchEdge:"#123456",sketch:"#ccddee",surface:"#aabbcc"}});});
+    await page.evaluate(async()=>{const {editorTheme}=await import("/src/theme.ts");window.geometryTheme=editorTheme.definition;editorTheme.set({...editorTheme.definition,colors:{...editorTheme.definition.colors,handleEdge:"#bb3300",sketchEdge:"#123456",sketch:"#ccddee",surface:"#aabbcc"}});});
     assert.deepEqual(await iconColors(),{point:"rgb(187, 51, 0)",edge:"rgb(18, 52, 86)",toolbarPoint:"rgb(18, 52, 86)",toolbarFill:"rgb(204, 221, 238)",extrude:"rgb(170, 187, 204)"});
     await page.evaluate(async()=>{(await import("/src/theme.ts")).editorTheme.set(window.geometryTheme);delete window.geometryTheme;});
     assert.deepEqual(await iconColors(),originalColors);
@@ -210,7 +212,7 @@ export async function testSketchDrawingStages(page) {
     assert.equal(await page.locator("#sketch-angle").inputValue(), "90 deg");
     assert.deepEqual(await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.map(f => f.id).sort()), ["sketch-angle", "sketch-radius"]);
     assert.ok(await page.locator(".sketch-live-dimensions > textarea:visible").evaluateAll(fields => fields.every(f =>
-      f.getAttribute("aria-label") && !f.hasAttribute("title") && getComputedStyle(f).fontSize === "12px" && getComputedStyle(f).height === "24px")));
+      f.getAttribute("aria-label") && !f.hasAttribute("title") && getComputedStyle(f).fontSize === "12px" && getComputedStyle(f).height === "20px")));
     assert.equal(await page.locator(".sketch-live-dimensions label:visible, .sketch-live-dimensions span:visible").count(), 0);
     assert.equal((await state()).valid, true);
     // The final click differs from the last completed preview.
@@ -335,8 +337,8 @@ export async function testSketchDrawingStages(page) {
         height: f.getBoundingClientRect().height, character: context.measureText("0").width, rows: f.rows };
     }));
     assert.deepEqual(compactFields.map(f => f.name), ["Width", "Height"]);
-    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 24 && f.rows === 1 &&
-      Math.abs(f.width - (12 * f.character + 18)) < 1), JSON.stringify(compactFields));
+    assert.ok(compactFields.every(f => / mm$/.test(f.value) && f.height === 20 && f.rows === 1 &&
+      Math.abs(f.width - (Math.max(7, f.value.length + 1) * f.character + 29)) < 1), JSON.stringify(compactFields));
     await page.screenshot({ path: "/private/tmp/pamatcad-compact-drawing-inputs.png" });
     await page.keyboard.press("Escape"); await idle();
 

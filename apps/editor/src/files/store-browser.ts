@@ -1,3 +1,4 @@
+import { confirmAction } from "../confirmation";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
 import { documentFormat, documentName, type DocumentStorage, type RecentDocument, type StorageDirectory, type StorageFolder } from "./storage";
 import folderIcon from "../icons/folder.svg";
@@ -23,12 +24,17 @@ export function storeColor(id:string):string {
 export function promptName(title:string, initial="", stripExtension=true):Promise<string|null> {
   return new Promise(resolve=>{
     const dialog=document.createElement("dialog");dialog.className="store-name-dialog";
-    const heading=document.createElement("h2");heading.textContent=title;
+    const heading=document.createElement("h2");
+    const creating=title==="Folder name" && !initial;
+    heading.textContent=creating?"New folder":title==="Folder name"?"Rename folder":title;
+    dialog.setAttribute("aria-label",heading.textContent);
     const form=document.createElement("form");form.method="dialog";
     const input=document.createElement("input");input.value=initial;input.required=true;input.setAttribute("aria-label",title);
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.onclick=()=>dialog.close();
-    const accept=document.createElement("button");accept.textContent="OK";accept.type="submit";
-    form.append(input,cancel,accept);dialog.append(heading,form);document.body.append(dialog);
+    const accept=document.createElement("button");accept.textContent=creating?"Create folder":"Rename";accept.type="submit";
+    const label=document.createElement("label");label.append(title==="Folder name"?title:"Name",input);
+    const footer=document.createElement("footer");footer.append(cancel,accept);
+    form.append(label,footer);dialog.append(heading,form);document.body.append(dialog);
     let value:string|null=null;form.onsubmit=e=>{e.preventDefault();try{value=documentName(input.value,stripExtension);dialog.close();}catch(error){input.setCustomValidity(String(error));input.reportValidity();}};
     input.oninput=()=>input.setCustomValidity("");dialog.onclose=()=>{dialog.remove();resolve(value);};dialog.showModal();input.focus();input.select();
   });
@@ -143,7 +149,7 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       wrapper.append(tab,color);tabs.append(wrapper);
       if(clouds.some(cloud=>cloud.id===store.id))attachMenu(tab,`${store.name} actions`,()=>[{label:"Remove",run:async()=>{writeUiSetting("cloud-stores",readUiSetting<Cloud[]>("cloud-stores",[]).filter(cloud=>cloud.id!==store.id));if(selected===store.id)selected="local";renderTabs();await refresh();}}],false);
     }
-    if(options.mode==="home"){const add=button("Add a cloud store",()=>window.alert("not implemented"));add.className="store-action-button";tabs.append(add);}
+    if(options.mode==="home"){const add=button("Add a cloud store",()=>{error.textContent="Cloud storage is not available yet.";error.hidden=false;});add.className="store-action-button";tabs.append(add);}
   }
   tabs.onkeydown=e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)||!(e.target instanceof Element)||e.target.getAttribute("role")!=="tab")return;e.preventDefault();const buttons=[...tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')],i=buttons.indexOf(e.target as HTMLButtonElement);const next=e.key==="Home"?0:e.key==="End"?buttons.length-1:(i+(e.key==="ArrowLeft"?-1:1)+buttons.length)%buttons.length;buttons[next].click();tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();};
   function card(entry:RecentDocument){
@@ -151,13 +157,13 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
     const open=button("",async()=>{if(options.mode==="save"){filename.value=entry.name;filename.focus();}else await actions.open(entry);});open.className="recent-open";open.setAttribute("aria-label",`Open ${entry.name} (${entry.kind==="autosave"?"Autosave":"Saved"})`);
     const supported=!!documentFormat(entry);
     if(!supported){open.disabled=true;open.title="This file type cannot be opened in PamatCAD yet.";}
-    if(entry.thumbnail||desktop&&supported){
+    if(entry.thumbnail||desktop&&supported||options.mode==="home"){
       const preview=document.createElement("div");preview.className="recent-preview";
       if(entry.thumbnail){const image=document.createElement("img");image.src=entry.thumbnail;image.alt="";image.width=256;image.height=192;preview.append(image);}open.append(preview);
     }
     const name=document.createElement("strong");name.textContent=entry.name;
     const kind=document.createElement("span");kind.className="recent-kind";kind.textContent=supported?(entry.kind==="autosave"?"Autosave":"Saved"):"File";
-    const date=document.createElement("time");date.dateTime=new Date(entry.modifiedAt).toISOString();date.textContent="Modified "+new Date(entry.modifiedAt).toLocaleString();open.append(name,kind,date);item.append(open);
+    const date=document.createElement("time");date.dateTime=new Date(entry.modifiedAt).toISOString();date.textContent=new Date(entry.modifiedAt).toLocaleString();open.append(name,kind,date);item.append(open);
     if(options.mode!=="save"){
       attachMenu(item,`${entry.name} actions`,()=>[
         {label:"Download",run:()=>storage.download(entry)},
@@ -255,7 +261,7 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       await tree(folders,root);if(current===generation)folders.scrollTop=treeScroll;
     }catch(failure){if(current===generation){report(failure);if(selected==="local")content.append(button("Back to Local",async()=>{folder=undefined;root=undefined;await refresh();}));}}
   }
-  footer.onsubmit=e=>{e.preventDefault();void run(async()=>{if(selected!=="local"||!directory)return;const name=documentName(filename.value);const destination=await storage.destination(directory.id,name);if(destination.exists&&!window.confirm(`Replace "${name}.pamatcad"?`))return;options.choose?.({destination:destination.id,preserve:!!options.saved&&preserve.checked});});};
+  footer.onsubmit=e=>{e.preventDefault();void run(async()=>{if(selected!=="local"||!directory)return;const name=documentName(filename.value);const destination=await storage.destination(directory.id,name);if(destination.exists&&!await confirmAction(`Replace "${name}.pamatcad"?`, "Replace", "Replace document"))return;options.choose?.({destination:destination.id,preserve:!!options.saved&&preserve.checked});});};
   const reset=()=>{showHidden=false;fileMode="3d";filterValue="";sortValue="name";selected=options.mode==="save"?"local":options.mode==="home"?"recents":"autosave";renderTabs();void refresh();};window.addEventListener("pamatcad:reset-ui",reset);
   renderTabs();
   return {refresh,suspend(){generation++;thumbnailGeneration++;thumbnailQueue=[];closeMenu();},dispose(){disposed=true;generation++;thumbnailGeneration++;thumbnailQueue=[];closeMenu();menu.remove();window.removeEventListener("pamatcad:reset-ui",reset);},report};

@@ -95,19 +95,22 @@ export function inferDimension(state: SketchState, ids: Set<string>, position?: 
   return { kind, parameters, value };
 }
 
-export type DimensionLayout = { segments: [Point, Point][]; arrows: { tip: Point; direction: Point }[]; label: Point; prefix: string };
+export type DimensionLayout = { segments: [Point, Point][]; extensions: Set<number>; arrows: { tip: Point; direction: Point }[]; label: Point; prefix: string };
 /** Layout uses sketch millimetres; the renderer supplies screen-scaled arrowheads. */
 export function dimensionLayout(state: SketchState, dimension: Pick<SketchDimension, "kind" | "parameters">): DimensionLayout | undefined {
   const { kind, parameters: p } = dimension;
-  const result: DimensionLayout = { segments: [], arrows: [], label: [0, 0], prefix: "" };
-  const segment = (a: Point, b: Point) => result.segments.push([a, b]);
+  const result: DimensionLayout = { segments: [], extensions: new Set(), arrows: [], label: [0, 0], prefix: "" };
+  const segment = (a: Point, b: Point, extension = false) => {
+    if (extension) result.extensions.add(result.segments.length);
+    result.segments.push([a, b]);
+  };
   const arrow = (tip: Point, direction: Point) => result.arrows.push({ tip, direction: unit(direction) });
   const linear = (a: Point, b: Point, direction = unit(sub(b, a))) => {
     if (Math.hypot(...direction) < 1e-9) direction = [1, 0];
     const n = normal(direction), mid = mul(add(a, b), 0.5);
     result.label = p.annotation?.position ?? add(mid, mul(n, 1.5));
     const at = add(a, mul(n, dot(sub(result.label, a), n))), bt = add(b, mul(n, dot(sub(result.label, b), n)));
-    segment(a, at); segment(b, bt); segment(at, bt);
+    segment(a, at, true); segment(b, bt, true); segment(at, bt);
     const t = dot(sub(result.label, at), direction), extent = dot(sub(bt, at), direction);
     if (t < Math.min(0, extent)) segment(at, result.label);
     else if (t > Math.max(0, extent)) segment(bt, result.label);
@@ -119,7 +122,7 @@ export function dimensionLayout(state: SketchState, dimension: Pick<SketchDimens
     const at = (angle: number): Point => add(center, [Math.cos(angle) * radius, Math.sin(angle) * radius]);
     const count = Math.max(8, Math.ceil(Math.abs(span) * 20));
     for (let i = 0; i < count; i++) segment(at(start + span * i / count), at(start + span * (i + 1) / count));
-    segment(center, at(start)); segment(center, at(start + span));
+    segment(center, at(start), true); segment(center, at(start + span), true);
     arrow(at(start), mul([-Math.sin(start), Math.cos(start)], Math.sign(span)));
     arrow(at(start + span), mul([Math.sin(start + span), -Math.cos(start + span)], Math.sign(span)));
   };
@@ -168,14 +171,14 @@ export function dimensionLayout(state: SketchState, dimension: Pick<SketchDimens
     const point = pointOf(state, p.points[0].id), u = unit(sub(a[1], a[0]));
     const projection = dot(sub(point, a[0]), u), foot = add(a[0], mul(u, projection));
     linear(foot, point);
-    if (projection < 0) segment(a[0], foot);
-    else if (projection > distance(...a)) segment(a[1], foot);
+    if (projection < 0) segment(a[0], foot, true);
+    else if (projection > distance(...a)) segment(a[1], foot, true);
   } else if (a && p.curves?.length === 2) {
     const b = line(state, p.curves[1]); if (!b) return;
     const u = unit(sub(a[1], a[0])), n = normal(u), origin = p.annotation?.position ?? mul(add(a[0], b[0]), 0.5);
     const start = add(a[0], mul(u, dot(sub(origin, a[0]), u))), end = add(start, mul(n, dot(sub(b[0], a[0]), n)));
     linear(start, end);
-    segment(a[0], start); segment(b[0], end);
+    segment(a[0], start, true); segment(b[0], end, true);
   } else if (a) linear(...a);
   else return;
   return result;

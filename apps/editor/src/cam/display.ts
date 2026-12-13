@@ -1,4 +1,5 @@
 import * as T from "three";
+import { editorTheme, type ThemeDefinition } from "../theme";
 import type { CamProgram, CamSetup, CamFrame, BodyProxy } from "@pamatcad/sdk";
 import type { DocumentView } from "./forms";
 import { node, Panel, button, select, strip } from "./panel";
@@ -91,19 +92,14 @@ function cuboid(a: T.Vector3, b: T.Vector3) {
     center = a.clone().lerp(b, 0.5);
   return new T.BoxGeometry(size.x, size.y, size.z).translate(...center.toArray());
 }
-function translucent(layer: T.Group, g: T.BufferGeometry, color: number, opacity: number) {
-  layer.add(
-    new T.Mesh(
-      g,
-      new T.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, side: T.DoubleSide }),
-    ),
-  );
-  layer.add(
-    new T.LineSegments(
-      new T.EdgesGeometry(g),
-      new T.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }),
-    ),
-  );
+function translucent(layer: T.Group, g: T.BufferGeometry, role: keyof ThemeDefinition["colors"], opacity: number) {
+  const color = editorTheme.definition.colors[role];
+  const faces = new T.Mesh(g,
+    new T.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, side: T.DoubleSide }));
+  const edges = new T.LineSegments(new T.EdgesGeometry(g),
+    new T.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }));
+  faces.userData.camColor = edges.userData.camColor = role;
+  layer.add(faces, edges);
 }
 export function display(
   viewport: Viewport,
@@ -127,58 +123,66 @@ export function display(
     to = vec(f.max);
   const stockBody = s.stock ? doc.proxies.get(s.stock) : undefined;
   if (stock && !simulation)
-    translucent(layer, stockBody ? mesh(stockBody, inv) : cuboid(from, to), 0x52a594, 0.18);
+    translucent(layer, stockBody ? mesh(stockBody, inv) : cuboid(from, to), "camStock", 0.18);
   const hide = s.stock ? [s.stock] : [];
   for (const fix of s.fixtures) {
     const b = doc.proxies.get(fix.body);
     if (!b) continue;
     hide.push(fix.body);
-    translucent(layer, mesh(b, inv), 0xffcf00, 0.55);
+    translucent(layer, mesh(b, inv), "camFixture", 0.55);
     if (fix.axial || fix.radial) {
       const ext = box(b, inv).expandByVector(new T.Vector3(fix.radial, fix.radial, fix.axial));
-      translucent(layer, cuboid(ext.min, ext.max), 0xf0b800, 0.08);
+      translucent(layer, cuboid(ext.min, ext.max), "camClearance", 0.08);
     }
   }
   const axes = new T.AxesHelper(Math.max(2, from.distanceTo(to) * 0.18));
   layer.add(axes);
   if (simulation) hide.push(...s.models);
-  const colors = {
-    rapid: 0xe89327,
-    retract: 0xe89327,
-    plunge: 0x932bbc,
-    ramp: 0x199053,
-    cut: 0x0075db,
-    lead: 0x139792,
-  };
+  // Keep the path geometry and the simulation cursor intact on palette changes.
+  const roles = {
+    rapid: "camRapid", retract: "camRetract", plunge: "camPlunge",
+    ramp: "camRamp", cut: "camCut", lead: "camLead",
+  } as const;
+  const purposes: (keyof typeof roles)[] = [];
+  let ink: T.Float32BufferAttribute | undefined;
   if (program) {
-    const points: number[] = [],
-      rgb: number[] = [];
+    const points: number[] = [];
     for (const path of program.paths) {
       if (hidden.has(path.id)) continue;
       path.moves.forEach((m, i) => {
         if (!i) return;
-        const c = new T.Color(colors[m.purpose]).toArray();
         points.push(...path.moves[i - 1].to, ...m.to);
-        rgb.push(...c, ...c);
+        purposes.push(m.purpose);
       });
     }
     if (points.length) {
       const g = new T.BufferGeometry();
       g.setAttribute("position", new T.Float32BufferAttribute(points, 3));
-      g.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
-      const lines = new T.LineSegments(
-        g,
-        new T.LineBasicMaterial({
-          vertexColors: true,
-          transparent: true,
-          depthTest: false,
-          opacity: simulation ? 0.22 : 0.9,
-        }),
-      );
+      ink = new T.Float32BufferAttribute(points.length, 3);
+      g.setAttribute("color", ink);
+      const lines = new T.LineSegments(g, new T.LineBasicMaterial({
+        vertexColors: true, transparent: true, depthTest: false, opacity: simulation ? 0.22 : 0.9,
+      }));
       lines.renderOrder = 10;
       layer.add(lines);
     }
   }
+  const paint = ({colors}: ThemeDefinition) => {
+    for (const item of layer.children) {
+      const role = item.userData.camColor as keyof typeof colors | undefined;
+      if (role && (item instanceof T.Mesh || item instanceof T.Line)) item.material.color.set(colors[role]);
+    }
+    if (!ink) return;
+    const palette = Object.fromEntries(Object.entries(roles).map(([purpose, role]) => [purpose, new T.Color(colors[role])]));
+    for (const [i, purpose] of purposes.entries()) {
+      const {r,g,b} = palette[purpose];
+      ink.setXYZ(i*2, r,g,b);
+      ink.setXYZ(i*2+1, r,g,b);
+    }
+    ink.needsUpdate = true;
+  };
+  paint(editorTheme.definition);
+  layer.addEventListener("removed", editorTheme.subscribe(paint));
   viewport.setCam(layer, hide);
   return layer;
 }
@@ -222,9 +226,10 @@ function columns(frame: CamFrame, body: BodyProxy | undefined, res: number) {
   solid?.material.dispose();
   const blocks = new T.InstancedMesh(
     new T.BoxGeometry(1, 1, 1),
-    new T.MeshStandardMaterial({ color: 0xb8c9c4, roughness: 0.8 }),
+    new T.MeshStandardMaterial({ color: editorTheme.definition.colors.camSimulation, roughness: 0.8 }),
     count,
   );
+  blocks.userData.camColor = "camSimulation";
   blocks.frustumCulled = false;
   const matrix = new T.Matrix4(),
     heights = new Float64Array(nx * ny);
@@ -277,8 +282,9 @@ export function simulate(panel: Panel, view: Viewport, doc: DocumentView, s: Cam
   let stock = columns(program.frame, stockBody, 128);
   const tool = new T.Mesh(
     new T.CylinderGeometry(0.5, 0.5, 1, 32).rotateX(Math.PI / 2),
-    new T.MeshStandardMaterial({ color: 0x1870a8 }),
+    new T.MeshStandardMaterial({ color: editorTheme.definition.colors.camTool }),
   );
+  tool.userData.camColor = "camTool";
   layer.add(stock.blocks, tool);
   let total = 0;
   const starts: number[] = [];

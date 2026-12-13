@@ -240,6 +240,29 @@ extern "C" int pamat_face_frame(const PamatShape* shape, size_t face_id, double*
     }, error, error_size);
 }
 
+// Only compute these integrals for an explicit properties query, never for a preview.
+extern "C" int pamat_physical_properties(const PamatShape* shape, double* output, char* error, size_t error_size) {
+    return checked([&] {
+        if (!shape || !output) throw std::runtime_error("Invalid shape handle");
+        Bnd_Box bounds;
+        BRepBndLib::AddOptimal(shape->value, bounds, false, false);
+        const gp_Vec extent(bounds.CornerMin(), bounds.CornerMax());
+        GProp_GProps volume, surface;
+        BRepGProp::VolumeProperties(shape->value, volume, 1e-9, true);
+        BRepGProp::SurfaceProperties(shape->value, surface, 1e-9);
+        if (!(volume.Mass() > 0) || !(surface.Mass() > 0))
+            throw std::runtime_error("Could not measure solid properties");
+        const gp_Pnt center = volume.CentreOfMass();
+        for (int i = 0; i < 3; ++i) {
+            output[i] = extent.Coord(i + 1);
+            output[3 + i] = center.Coord(i + 1);
+        }
+        output[6] = surface.Mass();
+        for (int i = 0; i < 7; ++i)
+            if (!std::isfinite(output[i])) throw std::runtime_error("Non-finite solid property");
+    }, error, error_size);
+}
+
 extern "C" int pamat_volume(const PamatShape* shape, double* output, char* error, size_t error_size) {
     return checked([&] {
         if (!shape || !output) throw std::runtime_error("Invalid shape handle");

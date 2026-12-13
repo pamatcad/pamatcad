@@ -16,19 +16,22 @@ export async function captureScreenshot(viewport: Viewport, mode: ScreenshotMode
       : host.getBoundingClientRect();
     const bottom = mode === "app" ? document.querySelector("footer")!.getBoundingClientRect().bottom : bounds.bottom;
     const width = bounds.width, height = bottom - bounds.top;
+    // Closed dialogs include hundreds of theme controls. Keep the cloned inputs
+    // and their source checkboxes in the same order when skipping those trees.
+    const closedDialog = "dialog:not([open])";
     const svgUrl = await toSvg(document.body, {
       filter: node => {
         // Empty image placeholders make html-to-image fetch the page as an image.
         if (node instanceof HTMLImageElement && !node.currentSrc &&
           !node.getAttribute("src")?.trim() && !node.getAttribute("srcset")?.trim()) return false;
-        return !(node instanceof Element) || !node.matches("#model-canvas, script, template, .sketch-cursor-symbol");
+        return !(node instanceof Element) || !node.matches(`#model-canvas, script, template, .sketch-cursor-symbol, ${closedDialog}`);
       },
     });
     const svg = new DOMParser().parseFromString(decodeURIComponent(svgUrl.slice(svgUrl.indexOf(",") + 1)), "image/svg+xml");
     // Composite WebGL directly at native resolution, underneath the cloned HTML controls.
     // Sending it through SVG would resample the pixels in WebKit.
     for (const selector of ["body", "#viewport"]) svg.querySelector<HTMLElement>(selector)!.style.background = "transparent";
-    const inputs = [...document.querySelectorAll("input")];
+    const inputs = [...document.querySelectorAll("input")].filter(input => !input.closest(closedDialog));
     svg.querySelectorAll("input").forEach((copy, index) => {
       copy.toggleAttribute("checked", inputs[index].checked);
     });

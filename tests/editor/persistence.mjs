@@ -14,6 +14,15 @@ export async function testPersistence(browser,url) {
     await page.getByRole("button",{name:"Home",exact:true}).click();
     await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Autosave$/}).click();
     const card=page.locator(`[data-file-id="${result.recovery}"]`);
+    const preview=await card.locator(".recent-preview img").evaluate(async image=>{
+      await image.decode();
+      const canvas=document.createElement("canvas");
+      canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+      const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
+      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      return [canvas.width,canvas.height,pixels[3],pixels.some((v,i)=>i%4===3&&v===255)];
+    });
+    assert.deepEqual(preview,[512,384,0,true],"Saved thumbnail has visible geometry and a transparent background");
     await card.locator(".recent-open").click();
     await page.waitForFunction(()=>document.getElementById("document-home-panel").hidden&&!document.getElementById("js").disabled);
     if (!await page.locator("#js").isVisible()) await page.locator("#toggle-output").click();
@@ -103,7 +112,7 @@ export async function testPersistence(browser,url) {
     await saveDialog("Stored model");
     await page.locator('.store-dialog').getByRole('button',{name:'Local browser actions',exact:true}).click();
     await page.locator('.store-dialog').getByRole('menuitem',{name:'New folder',exact:true}).click();
-    await page.locator('.store-name-dialog input').fill('Projects');await page.locator('.store-name-dialog').getByRole('button',{name:'OK',exact:true}).click();
+    await page.locator('.store-name-dialog input').fill('Projects');await page.locator('.store-name-dialog').getByRole('button',{name:'Create folder',exact:true}).click();
     await page.locator('.store-dialog .store-folder').getByRole('button',{name:'Projects',exact:true}).click();
     await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
@@ -126,8 +135,9 @@ export async function testPersistence(browser,url) {
     await page.waitForFunction(()=>document.querySelector('#document-tabs [aria-selected="true"]').textContent==='Renamed');
     assert.equal((await storedByName('Moved')).length,0);assert.equal((await storedByName('Renamed')).length,1);
     const renamedId=(await storedByName('Renamed'))[0].id;
-    await saveDialog('Renamed',{copy:true,preserve:false});page.once('dialog',dialog=>dialog.accept());
-    await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
+    await saveDialog('Renamed',{copy:true,preserve:false});
+    await page.locator('.store-dialog .store-save button[type="submit"]').click();
+    await page.locator('.confirmation .destructive').click();await page.locator('.store-dialog').waitFor({state:'detached'});
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
     assert.equal((await storedByName('Renamed'))[0].id,renamedId);
     const savedTab=await activeTab(),savedTabs=await tabCount();
@@ -145,8 +155,8 @@ export async function testPersistence(browser,url) {
     await page.locator('#document-home-panel .store-location').waitFor();
     await page.locator('input[aria-label="Local color"]').fill('#218744');await page.locator('input[aria-label="Local color"]').dispatchEvent('change');
     assert.equal(await page.locator('#document-tabs [aria-selected="true"] .store-dot').evaluate(e=>e.style.background),'rgb(33, 135, 68)');
-    page.once('dialog',dialog=>{assert.equal(dialog.message(),'not implemented');void dialog.accept();});
     await page.getByRole('button',{name:'Add a cloud store',exact:true}).click();
+    await page.getByText('Cloud storage is not available yet.').waitFor();
     assert.equal(await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Cloud/}).count(),0);
     // Existing placeholders from older versions remain removable.
     await page.evaluate(()=>localStorage.setItem('pamatcad.ui.cloud-stores',JSON.stringify([{id:'cloud-test',name:'Cloud 1'}])));
@@ -159,8 +169,8 @@ export async function testPersistence(browser,url) {
     await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Remove',exact:true}).click();
     assert.equal(await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Cloud 1$/}).count(),0);
     await page.getByRole('button',{name:'Back to editor',exact:true}).click();
-    page.once('dialog',dialog=>dialog.dismiss());await action('menu-delete');assert.equal((await storedByName('Renamed')).length,1);
-    page.once('dialog',dialog=>dialog.accept());await action('menu-delete');await page.waitForFunction(()=>!document.getElementById('menu-new').disabled);
+    await action('menu-delete');await page.locator('.confirmation [value="cancel"]').click();assert.equal((await storedByName('Renamed')).length,1);
+    await action('menu-delete');await page.locator('.confirmation .destructive').click();await page.waitForFunction(()=>!document.getElementById('menu-new').disabled);
     assert.equal((await storedByName('Renamed')).length,0);
     await page.reload();await page.waitForFunction(()=>document.getElementById('loading-screen').hidden);await page.getByRole('button',{name:'Home',exact:true}).click();
     assert.equal(await page.locator('input[aria-label="Local color"]').inputValue(),'#218744');
@@ -196,7 +206,8 @@ export async function testPersistence(browser,url) {
     assert.equal((await storedByName('Blank'))[0].parent,original.parent,'Folder rename preserves browser IDs');
     assert.equal(await page.getByRole('button',{name:'Delete folder',exact:true}).count(),0);
     await page.locator('.store-folder').filter({hasText:'Models'}).click({button:'right'});
-    page.once('dialog',dialog=>dialog.accept());await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Remove',exact:true}).click();
+    await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Remove',exact:true}).click();
+    await page.locator('.confirmation .destructive').click();
     await page.waitForFunction(()=>!document.querySelector('.store-browser[aria-busy="true"]'));
     assert.equal((await storedByName('Stored model')).length,0);assert.equal((await storedByName('Blank')).length,0);
     assert.equal(await page.locator('#document-tabs [role="tab"]').filter({hasText:/^Blank$/}).count(),0);
@@ -228,7 +239,8 @@ export async function testPersistence(browser,url) {
     }));
     try {
       await run('await scene.parameters.add({name:"pendingSave",unit:"mm",formula:"1"});return "Pending recovery";');
-      const count=await page.locator('#document-tabs [role="tab"]').count();page.once('dialog',dialog=>dialog.accept());await action('menu-close');
+      const count=await page.locator('#document-tabs [role="tab"]').count();await action('menu-close');
+      await page.locator('.confirmation .destructive').click();
       await page.evaluate(()=>{window.releaseStoreLock=true;});
       await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length===count-1&&!document.getElementById('menu-new').disabled,count);
       assert.equal(await page.evaluate(name=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result,all=db.transaction('files').objectStore('files').getAll();all.onsuccess=()=>{resolve(all.result.filter(f=>f.kind==='autosave'&&f.name===name).length);db.close();};};}),closingName),0);
@@ -262,6 +274,11 @@ export async function testPersistence(browser,url) {
       await legacy.getByRole("button", {name:"Home", exact:true}).click();
       await home.getByRole("tab", {name:"Autosave", exact:true}).click();
       await home.locator(autosaveCards).nth(1).waitFor();
+      await page.setViewportSize({ width: 800, height: 600 });
+      assert.ok(await home.locator(autosaveCards).evaluateAll(cards => cards.every(card =>
+        card.querySelector("time").getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom
+      )), "Home scrolls tall grids without clipping document names and timestamps");
+      await page.setViewportSize({ width: 1280, height: 840 });
       const ids = await home.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId));
       assert.equal(ids.length, 2);
       const [openRecovery, closedRecovery] = ids;
@@ -278,8 +295,8 @@ export async function testPersistence(browser,url) {
       await legacy.getByRole("button", {name:"Home", exact:true}).click();
       await home.getByRole("tab", {name:"Autosave", exact:true}).click();
       const discard = home.getByRole("button", {name:discardLabel, exact:true});
-      legacy.once("dialog", dialog => dialog.dismiss());
       await discard.click();
+      await legacy.locator(".confirmation").press("Escape");
       await home.locator('.store-browser[aria-busy="true"]').waitFor({state:"hidden"});
       const afterCancel = await home.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId));
       assert.deepEqual(new Set(afterCancel), new Set(ids));
@@ -290,8 +307,8 @@ export async function testPersistence(browser,url) {
       const discardInDialog = openDialog.getByRole("button", {name:discardLabel, exact:true});
       const closedCard = openDialog.locator(`[data-file-id="${closedRecovery}"]`);
       await closedCard.waitFor();
-      legacy.once("dialog", dialog => dialog.accept());
       await discardInDialog.click();
+      await legacy.locator(".confirmation .destructive").click();
       await closedCard.waitFor({state:"detached"});
       assert.deepEqual(await openDialog.locator(autosaveCards).evaluateAll(cards => cards.map(card => card.dataset.fileId)), [openRecovery]);
       await openDialog.getByRole("tab", {name:"Recents", exact:true}).click();

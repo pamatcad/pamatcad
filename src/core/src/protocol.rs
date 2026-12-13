@@ -1,3 +1,5 @@
+mod material;
+pub use material::*;
 mod cam;
 pub use cam::*;
 mod mesh;
@@ -351,6 +353,9 @@ pub enum FormulaUnit {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(default, deny_unknown_fields)]
 pub struct SceneUnits {
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub currency: Option<Currency>,
     pub length: LengthUnit,
     pub angle: AngleUnit,
     #[ts(optional, as = "Option<_>")]
@@ -1002,11 +1007,13 @@ pub enum SurfaceType {
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CreateScene {
     pub name: Option<String>,
     #[ts(optional)]
     pub units: Option<SceneUnits>,
+    #[ts(optional)]
+    pub default_material: Option<SolidMaterial>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -1108,6 +1115,9 @@ pub struct ProxyEdge {
 
 #[derive(Debug, Serialize, TS)]
 pub struct BodyRevision {
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub material: Option<SolidMaterial>,
     pub body: BodyRef,
     pub revision: String,
 }
@@ -1476,6 +1486,11 @@ api! {
     SceneDiscardPreview(SceneQuery) -> () = "scene.discardPreview",
     BodyVertices(BodyQuery) -> Vec<BodyVertex> = "body.vertices.all",
     BodyMesh(BodyQuery) -> TriangleMesh = "body.mesh",
+    MaterialsCollections(MaterialQuery) -> MaterialLibrary = "materials.collections",
+    MaterialsEdit(MaterialEdits) -> MaterialLibrary = "materials.edit",
+    MaterialsList(SceneQuery) -> Vec<SolidMaterial> = "scene.materials.list",
+    BodySetMaterial(MaterialAssignment) -> SolidMaterial = "body.setMaterial",
+    BodyPhysicalProperties(PhysicalQuery) -> PhysicalProperties = "body.physicalProperties",
     BodyProperties(BodyQuery) -> BodyProperties = "body.properties",
 }
 
@@ -1513,6 +1528,18 @@ pub fn typescript() -> String {
         AngleUnit::decl(),
         WeightUnit::decl(),
         FormulaUnit::decl(),
+        Currency::decl(),
+        MaterialAppearance::decl(),
+        SolidMaterial::decl(),
+        MaterialCollection::decl(),
+        MaterialSection::decl(),
+        MaterialQuery::decl(),
+        MaterialLibrary::decl(),
+        MaterialChange::decl(),
+        MaterialEdits::decl(),
+        MaterialAssignment::decl(),
+        PhysicalQuery::decl(),
+        PhysicalProperties::decl(),
         SceneUnits::decl(),
         FormulaQuantity::<FormulaUnit>::decl(),
         EvaluatedFormula::<FormulaUnit>::decl(),

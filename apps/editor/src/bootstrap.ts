@@ -1,6 +1,6 @@
 import "./loading.css";
 import logoUrl from "../../../doc/media/logo-letters.svg?url";
-import { editorTheme } from "./theme";
+import { editorTheme, readThemes } from "./theme";
 
 const screen = document.getElementById("loading-screen")!;
 const message = document.getElementById("loading-message")!;
@@ -8,6 +8,7 @@ const progress = document.getElementById("loading-progress")!;
 const errorMessage = document.getElementById("loading-error")!;
 const reload = document.getElementById("reload-editor")!;
 
+editorTheme.setPalette(readThemes().active.colors);
 editorTheme.apply(document);
 screen.querySelector<HTMLImageElement>(".loading-logo")!.src = logoUrl;
 reload.onclick = () => window.location.reload();

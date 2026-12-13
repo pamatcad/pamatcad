@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PamatCAD · Untitled</title>
-    <link rel="icon" type="image/svg+xml" />
+    <link rel="icon" type="image/svg+xml" href="../../doc/media/logo.svg" />
     <link rel="stylesheet" href="./src/loading.css" />
   </head>
   <body data-loading>
@@ -141,28 +141,31 @@
         <div class="browser-header">
           <h2>Navigator</h2>
           <button id="toggle-browser" type="button" title="Collapse scene browser"
-            aria-label="Collapse scene browser" aria-expanded="true" aria-controls="browser-tabs browser-content">
-            <img src="./src/icons/collapse-left.svg" alt="" />
+            aria-label="Collapse scene browser" aria-expanded="true" aria-controls="browser-tabs browser-caption browser-content">
           </button>
         </div>
         <section id="cam-tree" hidden aria-label="Manufacturing"></section>
         <div class="tabs" id="browser-tabs" role="tablist" aria-label="Scene objects">
           <button id="parts-tab" role="tab" aria-label="Parts" title="Parts"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
-            <img src="./src/icons/components.svg" alt="" /><span>Parts</span>
+            <img data-icon="components" alt="" />
           </button>
           <button id="construction-tab" role="tab" aria-label="Construction" title="Construction"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
-            <img src="./src/icons/construction.svg" alt="" /><span>Construction</span>
+            <img data-icon="construction" alt="" />
           </button>
           <button id="bodies-tab" role="tab" aria-label="Bodies" title="Bodies"
             aria-selected="true" aria-controls="browser-content">
-            <img src="./src/icons/scene.svg" alt="" /><span>Bodies</span>
+            <img data-icon="scene" alt="" />
           </button>
           <button id="sketches-tab" role="tab" aria-label="Sketches" title="Sketches"
             aria-selected="false" aria-controls="browser-content" tabindex="-1">
-            <img src="./src/icons/sketch.svg" alt="" /><span>Sketches</span>
+            <img data-icon="sketch" alt="" />
           </button>
+        </div>
+        <div id="browser-caption">
+          <h3>Bodies</h3><span class="browser-count"></span>
+          <button type="button" class="tree-visibility" aria-controls="object-list"></button>
         </div>
         <div id="browser-content" role="tabpanel" aria-labelledby="bodies-tab"></div>
         <div id="browser-resize" role="separator" tabindex="0" aria-label="Resize scene browser"
@@ -244,7 +247,7 @@
     </footer>
 
 <template id="part-fields">
-<h2 class="extrude-heading" tabindex="0"><img src="./src/icons/part-create.svg" width="24" height="24" alt="" />New Part</h2>
+<h2 class="extrude-heading" tabindex="0"><img class="new-part-icon" src="./src/icons/part-create.svg" width="24" height="24" alt="" />New Part</h2>
 <div class="tool-fields extrude-fields">
 <label class="extrude-row"><span>Name</span><input id="part-name" type="text" /></label>
 <section class="extrude-section"><h3>Objects</h3><div id="part-members"></div><p id="part-hint">Select bodies, sketches or construction geometry.</p></section>

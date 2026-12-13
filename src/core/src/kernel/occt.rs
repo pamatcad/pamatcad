@@ -201,6 +201,7 @@ extern "C" {
         error: *mut c_char,
         error_size: usize,
     ) -> i32;
+    fn pamat_physical_properties(shape: *const c_void, output: *mut f64, error: *mut c_char, size: usize) -> i32;
     fn pamat_volume(
         shape: *const c_void,
         output: *mut f64,
@@ -738,6 +739,16 @@ impl Shape {
             return Err(failure(&error));
         }
         Ok(())
+    }
+
+    pub(crate) fn physical_properties(&self) -> Result<[f64; 7]> {
+        let mut output = [0.; 7];
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_physical_properties(self.raw.as_ptr(), output.as_mut_ptr(), error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(failure(&error)); }
+        Ok(output)
     }
 
     pub fn volume(&self) -> Result<f64> {

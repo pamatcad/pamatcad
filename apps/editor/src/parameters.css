@@ -2,11 +2,13 @@
 #parameters-dialog header, #parameters-dialog footer { display: flex; align-items: center; gap: 10px; }
 #parameters-dialog h2 { flex: 1; margin: 0; }
 #parameters-dialog h3 { font-size: 14px; }
-#parameters-dialog footer { justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
-#parameters-dialog button, #parameters-dialog input, #parameters-dialog textarea, #parameters-dialog select { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 4px; background: var(--background); padding: 6px 8px; box-sizing: border-box; }
-#parameters-dialog button { cursor: pointer; }
+#parameters-dialog footer { justify-content: flex-end; margin: 16px -18px -18px; padding: 12px 18px; flex-wrap: wrap; border-top: 1px solid var(--border); }
+#parameters-dialog button, #parameters-dialog input, #parameters-dialog textarea, #parameters-dialog select { font: inherit; color: inherit; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); padding: 6px 8px; box-sizing: border-box; }
+#parameters-dialog button { cursor: pointer; border-color: var(--border); background: transparent; }
+#parameters-dialog button:enabled:hover { background: var(--hover-background); }
+#parameters-dialog header [data-action="close"] { border-color: transparent; }
+#parameters-dialog [data-action="add"]::before { content: "+ "; }
 #parameters-dialog button:disabled, #parameters-dialog input:disabled, #parameters-dialog textarea:disabled, #parameters-dialog select:disabled { opacity: .55; cursor: default; }
-#parameters-dialog [data-action="apply"] { background: var(--selection-fill, #c5ddf0); }
 #parameters-dialog .parameter-table-scroll { max-height: 42vh; overflow: auto; margin: 16px 0 10px; }
 #parameters-dialog table { border-collapse: collapse; width: 100%; font-size: 13px; }
 #parameters-dialog th { text-align: left; font-weight: 600; }
@@ -22,7 +24,7 @@
 #parameters-dialog .parameter-row-actions { display: flex; gap: 5px; }
 #parameters-dialog p { font-size: 13px; line-height: 1.5; }
 #parameters-dialog .parameter-help { color: var(--foreground-muted); }
-#parameters-dialog .parameter-error { color: var(--error, #a53a30); }
-#parameters-dialog .parameter-lock, #parameters-dialog .parameter-removals { background: var(--warning-fill, #fff1d2); padding: 10px 12px; border-radius: 4px; }
+#parameters-dialog .parameter-error { color: var(--error); }
+#parameters-dialog .parameter-lock, #parameters-dialog .parameter-removals { background: var(--warning-fill); padding: 10px 12px; border-radius: 4px; }
 #parameters-dialog .parameter-removals p { overflow-wrap: anywhere; }
 #parameters-dialog .parameter-removals label { font-size: 13px; }

@@ -38,6 +38,7 @@ export async function testEditorTheme(browser) {
     const view = await page.locator("#model-canvas").boundingBox();
     const modelClip = { x: view.x + view.width / 2 - 80, y: view.y + view.height / 2 - 80, width: 160, height: 160 };
     const gizmoClip = { x: view.x + view.width - 120, y: view.y, width: 120, height: 120 };
+    await page.mouse.move(2, 2);
     const model = await page.screenshot({ clip: modelClip });
     const gizmo = await page.screenshot({ clip: gizmoClip });
     const setTheme = (alternate) => page.evaluate(async (alternate) => {
@@ -48,7 +49,7 @@ export async function testEditorTheme(browser) {
           ...lightTheme.colors,
           foreground: "#eeeeee", panelBackground: "#222222", background: "#111111",
           surface: "#995533", selection: "#ff8844", preview: "#cc4488", edge: "#eeeeee",
-          sketch: "#bb7799", sketchEdge: "#dd99bb", sketchHighlight: "#ffccdd",
+          sketch: "#bb7799", sketchEdge: "#dd99bb", highlight: "#ffccdd",
           grid: "#333333", gridMajor: "#666666", axisX: "#ff0000", axisY: "#00ff00", axisZ: "#0088ff",
         },
         opacity: { ...lightTheme.opacity, preview: 0.5, disabled: 0.6, occluded: 0.15 },
@@ -56,7 +57,7 @@ export async function testEditorTheme(browser) {
     }, alternate);
     await setTheme(true);
     for (const selector of ["#home", "#camera-mode", "#scene-browser", ".ribbon"]) {
-      assert.equal(await page.locator(selector).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(34, 34, 34)");
+      assert.equal(await page.locator(selector).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(34, 34, 34)", selector);
     }
     assert.equal(await panel.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(34, 34, 34)");
     assert.equal(await panel.evaluate((el) => getComputedStyle(el).color), "rgb(238, 238, 238)");

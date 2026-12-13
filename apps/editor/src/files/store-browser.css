@@ -35,12 +35,11 @@
 .store-filter { margin-left: auto; width: 210px; min-width: 80px; resize: none; overflow: hidden; font: inherit; line-height: 20px; height: 32px; }
 .store-save { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px; }
 .store-save input:not([type="checkbox"]) { flex: 1; }
-.store-dialog { box-sizing: border-box; width: min(1050px, 92vw); max-width: 92vw; height: min(720px, 88vh); max-height: 88vh; overflow: hidden; padding: 24px; color: var(--foreground); background: var(--background); border: 1px solid var(--border); border-radius: 8px; }
-.store-dialog::backdrop, .store-name-dialog::backdrop { background: #0006; }
+.store-dialog { box-sizing: border-box; width: min(1050px, 92vw); max-width: 92vw; height: min(720px, 88vh); max-height: 88vh; overflow: hidden; padding: 24px; color: var(--foreground); background: var(--panel-background); border: 1px solid var(--border); border-radius: 10px; }
 .store-dialog h2 { margin: 0 0 20px; }
 .store-dialog-close { position: absolute; top: 20px; right: 24px; }
-.store-name-dialog { color: var(--foreground); background: var(--background); border: 1px solid var(--border); border-radius: 6px; }
-.store-name-dialog form { display: flex; gap: 8px; }
+.store-name-dialog select { text-overflow: ellipsis; }
+.store-name-dialog small { display: block; max-width: calc(100% - 44px); font: inherit; overflow-wrap: anywhere; color: var(--foreground-muted); margin-top: 6px; }
 #document-home[aria-pressed="true"] { background: var(--active-background); border-bottom: 2px solid var(--accent-border); }
 .store-browser[aria-busy="true"] { cursor: progress; }
 
@@ -52,10 +51,10 @@
 .store-dialog button:hover:not(:disabled) { background: var(--hover-background); }
 .store-dialog .recent-open { border: 0; }
 .store-dialog :is([aria-selected="true"], .selected) { background: var(--active-background); color: var(--on-accent); }
-.store-dialog .store-save button { background: var(--accent); color: var(--on-accent); border-color: var(--accent-border); }
-.store-dialog .store-save button:hover:not(:disabled) { background: var(--accent-hover); }
-.store-browser input:not([type="color"]):not([type="checkbox"]), .store-browser select, .store-browser textarea, .store-name-dialog input { color: var(--foreground); background: var(--field-background); border: 1px solid var(--field-border); border-radius: 3px; padding: 5px 8px; min-height: 30px; box-sizing: border-box; }
-.store-name-dialog button[type="button"] { background: transparent; color: var(--foreground); }
+.store-dialog .store-save button { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.store-dialog .store-save button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
+.store-browser input:not([type="color"]):not([type="checkbox"]), .store-browser select, .store-browser textarea { color: var(--foreground); background: var(--field-background); border: 1px solid var(--field-border); border-radius: 3px; padding: 5px 8px; min-height: 30px; box-sizing: border-box; }
+
 
 .store-dialog .store-content { display: flex; flex-direction: column; }
 .store-dialog .store-toolbar { flex-shrink: 0; }

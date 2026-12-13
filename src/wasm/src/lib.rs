@@ -30,3 +30,35 @@ pub unsafe extern "C" fn pamatcad_execute(input: *const c_char) -> *mut c_char {
 pub unsafe extern "C" fn pamatcad_release(result: *mut c_char) {
     drop(CString::from_raw(result));
 }
+
+/// Dispatch a library command with browser storage supplied by the runtime.
+/// # Safety
+/// Both pointers must reference live NUL-terminated strings. A null storage
+/// pointer means that the store is empty. Release the result with pamatcad_release.
+#[no_mangle]
+pub unsafe extern "C" fn pamatcad_execute_with_library(
+    input: *const c_char,
+    storage: *const c_char,
+) -> *mut c_char {
+    let result = serde_json::from_slice(CStr::from_ptr(input).to_bytes())
+        .map_err(|e| CoreError::new(ErrorCode::InvalidParameter, e.to_string()))
+        .and_then(|request| {
+            let bytes = if storage.is_null() {
+                None
+            } else {
+                Some(
+                    CStr::from_ptr(storage)
+                        .to_str()
+                        .map_err(|e| CoreError::new(ErrorCode::InvalidParameter, e.to_string()))?,
+                )
+            };
+            ENGINE.with(|engine| {
+                engine
+                    .borrow_mut()
+                    .execute_with_material_storage(request, bytes)
+            })
+        });
+    CString::new(serde_json::to_vec(&result).unwrap())
+        .unwrap()
+        .into_raw()
+}

@@ -158,29 +158,29 @@ export async function testInteractiveUpdates(page, sdk) {
       const regionPick=pick([5,5,0]);viewport.setSelection([regionPick]);frame();
       check(profile.material.opacity===.55 && boundary.material.linewidth===2,"Selected region must win over hover");
       viewport.setTheme(alternateTheme);frame();
-      check(profile.material.opacity===.55 && boundary.material.color.getHexString()==="294f6d","Theme changes must preserve the selected region");
+      check(profile.material.opacity===.55 && boundary.material.color.getHexString()==="315e8b","Theme changes must preserve the selected region");
       viewport.setSelection([]);move([35,20,0]);frame();
       check(!boundary.visible && profile.material.color.getHex()===baseFill,"Leaving and deselecting restores the ordinary region");
       move([5,5,0]);frame();viewport.setSelection([],"axis");frame();
       check(!profile.userData.hovered && !boundary.visible,"Axis-only picking must clear region hover");
       const axis=viewport.axes.children[1],stroke=axis.children[0],label=axis.children[1];
-      check(stroke.material.linewidth===2 && label.userData.axisLabel==="Y axis","Axes need a readable default stroke and name");
+      check(stroke.material.linewidth===1.5 && label.userData.axisLabel==="Y axis","Axes need a readable default stroke and name");
       move([0,12,0]);frame();
-      check(viewport.hover?.kind==="axis" && stroke.material.linewidth===3,"Actual axis hover must widen its stroke");
+      check(viewport.hover?.kind==="axis" && stroke.material.linewidth===2,"Actual axis hover must widen its stroke");
       const axisPick=pick([0,12,0]);viewport.setSelection([axisPick]);frame();
-      check(stroke.material.linewidth===4 && stroke.material.color.getHexString()==="487561","Selected axis wins over hover");
+      check(stroke.material.linewidth===2.5 && stroke.material.color.getHexString()==="315e8b","Selected axis wins over hover");
       const geometry=stroke.geometry,material=stroke.material;
       for(const zoom of [.75,2]){
         viewport.restoreView({...viewport.captureView(),zoom});frame();
-        check(stroke.material.linewidth===4 && !stroke.material.worldUnits && !boundary.material.worldUnits,"Emphasis widths must stay in pixels while zooming");
+        check(stroke.material.linewidth===2.5 && !stroke.material.worldUnits && !boundary.material.worldUnits,"Emphasis widths must stay in pixels while zooming");
         check(Math.abs(label.scale.y/viewport.pixelLength-20)<1e-6,"Axis labels must retain their pixel height");
       }
       viewport.restoreView({...viewport.captureView(),zoom:1});viewport.setSelection([]);move([0,12,0]);frame();
       viewport.setVisibility(new Set([axis.userData.axis.id,sketch.id]));frame();
       check(!viewport.hover && !axis.visible && !profile.visible,"Hidden geometry must clear hover");
-      viewport.setVisibility(new Set());frame();check(stroke.material.linewidth===3,"Showing an axis under the pointer restores hover");
+      viewport.setVisibility(new Set());frame();check(stroke.material.linewidth===2,"Showing an axis under the pointer restores hover");
       canvas.dispatchEvent(new PointerEvent("pointerleave"));frame();
-      check(stroke.material.linewidth===2 && stroke.geometry===geometry && stroke.material===material,"Clearing hover must reuse stroke resources");
+      check(stroke.material.linewidth===1.5 && stroke.geometry===geometry && stroke.material===material,"Clearing hover must reuse stroke resources");
       viewport.setSelection([regionPick],"regions");move([25,5,0]);frame();
       window.selectionComparison=viewport.captureScreenshot({includeUi:false}).toDataURL();
       canvas.dispatchEvent(new PointerEvent("pointerleave"));viewport.setConstruction([]);viewport.setSelection([],"all");
@@ -189,11 +189,11 @@ export async function testInteractiveUpdates(page, sdk) {
       check(viewport.hover?.kind==="sketchCurve","Normal 3D hovering must recognize a sketch boundary curve");
       const curvePick=pick([5,0,0]);viewport.setSelection([curvePick]);move([5,0,0]);frame();
       const curve=viewport.sketchCurves.children.find(line=>line.userData.entity.id===curvePick.ref.id),curveStroke=curve.children[0];
-      check(curveStroke.visible && curveStroke.material.linewidth===3 && !curve.material.visible,"A selected sketch curve must replace its thin display with a wide stroke");
-      check(curveStroke.material.color.getHexString()==="294f6d","Curve selection must win over hover");
+      check(curveStroke.visible && curveStroke.material.linewidth===2 && !curve.material.visible,"A selected sketch curve must replace its thin display with a wide stroke");
+      check(curveStroke.material.color.getHexString()==="315e8b","Curve selection must win over hover");
       const curveGeometry=curveStroke.geometry,curveMaterial=curveStroke.material;
       viewport.setSelection([]);move([5,0,0]);frame();
-      check(curveStroke.visible && !curveStroke.material.color.equals(curve.material.color) && curveStroke.material.color.getHexString()!=="294f6d","Curve hover must use the intermediate blue");
+      check(curveStroke.visible && !curveStroke.material.color.equals(curve.material.color) && curveStroke.material.color.getHexString()!=="315e8b","Curve hover must use the intermediate blue");
       for(const filter of ["profiles","regions"]){
         viewport.setSelection([],filter);move([5,.1,0]);frame();
         check(viewport.hover?.kind==="region" && !curveStroke.visible,"Profile pickers must advertise regions instead of sketch curves");
@@ -201,18 +201,18 @@ export async function testInteractiveUpdates(page, sdk) {
       viewport.setSelection([],"axis");move([5,0,0]);frame();
       check(viewport.hover?.kind==="sketchCurve" && curveStroke.visible,"Axis picking keeps the same curve highlight");
       viewport.setSelection([curvePick],"all");
-      viewport.setTheme({...lightTheme,colors:{...lightTheme.colors,sketchHighlight:"#102030"}});frame();
+      viewport.setTheme({...lightTheme,colors:{...lightTheme.colors,highlight:"#102030"}});frame();
       check(curveStroke.material.color.getHexString()==="102030","Curve selection must follow theme changes");
       for(const mode of ["orthographic","perspective"])for(const zoom of [.75,2]){
         viewport.restoreView({...viewport.captureView(),mode,zoom});frame();
-        check(curveStroke.visible && curveStroke.material.linewidth===3 && !curveStroke.material.worldUnits,"Selected curves retain their pixel width in both camera modes");
+        check(curveStroke.visible && curveStroke.material.linewidth===2 && !curveStroke.material.worldUnits,"Selected curves retain their pixel width in both camera modes");
       }
       viewport.restoreView({mode:"orthographic",position:[40,-35,40],target:[15,5,0],span:45,zoom:1});
       viewport.setTheme(lightTheme);viewport.setSelection([],"curves");move([5,15,0]);frame();
       const constructionLine=viewport.sketchCurves.children.find(line=>line.userData.entity.id===construction.curves[0].id),constructionStroke=constructionLine.children[0];
       check(viewport.hover?.kind==="sketchCurve" && viewport.hover.ref.id===construction.curves[0].id && constructionStroke?.visible && constructionStroke.material.dashed,"Open construction lines must highlight without losing their dashes");
       const constructionPick=pick([5,15,0]);viewport.setSelection([constructionPick]);frame();
-      check(constructionStroke.material.dashed && constructionStroke.material.color.getHexString()==="294f6d","Selected construction lines stay dashed");
+      check(constructionStroke.material.dashed && constructionStroke.material.color.getHexString()==="315e8b","Selected construction lines stay dashed");
       viewport.setSelection([]);move([5,15,0]);frame();viewport.setVisibility(new Set([sketch.id]));frame();
       check(!viewport.hover && !constructionLine.visible,"Hidden sketch curves must stop receiving hover");
       viewport.setVisibility(new Set());frame();check(constructionStroke.visible,"Visibility changes must refresh hover beneath a stationary pointer");

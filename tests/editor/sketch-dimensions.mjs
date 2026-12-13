@@ -92,7 +92,16 @@ export async function testSketchDimensions(page) {
     assert.ok(await formula.evaluate(input => input.parentElement === document.querySelector("#model-canvas").parentElement));
     let bounds = await formula.boundingBox();
     near([bounds.x + bounds.width / 2, bounds.y + bounds.height / 2], await screen([-28, 13]), 1);
-    await formula.fill("20 / 2"); await formula.press("Enter"); await idle();
+    await formula.fill("20 / 2");
+    const compact = await formula.boundingBox();
+    assert.ok(compact.width >= 72 && compact.width <= 87 && compact.height === 20, JSON.stringify(compact));
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".sketch-dimension-input")).color === "rgb(240, 245, 250)");
+    assert.equal(await formula.inputValue(), "20 / 2");
+    assert.ok(await formula.evaluate(input => input === document.activeElement));
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-dark"));
+    await formula.press("Enter"); await idle();
     const original = await page.evaluate(() => {
       const t = window.dimensionCheck.tool, d = t.state.dimensions[0];
       return { id: d.id, position: d.parameters.annotation.position, entities: t.state.entities, revision: String(t.state.revision), status: t.state.status };
@@ -137,7 +146,7 @@ export async function testSketchDimensions(page) {
     assert.equal(await formula.inputValue(), "12.345678901 mm");
     assert.equal(await formula.evaluate(e => e.value.slice(e.selectionStart, e.selectionEnd)), "12.345678901 mm");
     const fieldStyle = await formula.evaluate(input => ({ height: input.getBoundingClientRect().height, width: input.getBoundingClientRect().width, fontSize: getComputedStyle(input).fontSize, outline: getComputedStyle(input).outlineStyle, color: getComputedStyle(input).color }));
-    assert.equal(fieldStyle.height, 22); assert.ok(fieldStyle.width < 240); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(17, 17, 17)");
+    assert.equal(fieldStyle.height, 20); assert.ok(fieldStyle.width < 240); assert.equal(fieldStyle.fontSize, "12px"); assert.equal(fieldStyle.outline, "none"); assert.equal(fieldStyle.color, "rgb(25, 41, 52)");
     assert.equal(await page.locator(".sketch-popup").count(), 0, "Dimension editing has no popup shell");
     await idle();
     bounds = await formula.boundingBox();
@@ -168,6 +177,9 @@ export async function testSketchDimensions(page) {
     await page.mouse.dblclick(...await screen(after.position));
     await formula.fill("2 deg"); await formula.press("Enter"); await idle();
     assert.ok(await formula.isVisible(), "Invalid formulas remain editable");
+    assert.equal(await formula.getAttribute("aria-invalid"), "true");
+    await page.locator(".sketch-dimension-error").waitFor();
+    assert.equal(await page.locator(".sketch-dimension-error").textContent(), await page.locator("#sketch-error").textContent());
     assert.ok(await page.locator("#sketch-error").textContent());
     assert.deepEqual(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions[0]), precise.dimension);
     for (const value of ["5e23 mm", "-5e23 mm"]) {
@@ -182,6 +194,7 @@ export async function testSketchDimensions(page) {
     await formula.press("Escape");
     await page.mouse.dblclick(...await screen(after.position));
     await formula.fill("12 mm"); await formula.press("Enter"); await idle();
+    assert.equal(await page.locator(".sketch-dimension-error").count(), 0);
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions[0].computed.value), 12);
 
     // Tool-first workflow accumulates selections; a length dimension uses a single line.
@@ -225,6 +238,9 @@ export async function testSketchDimensions(page) {
     await page.mouse.click(...await screen([16, -2])); await formula.press("Enter"); await idle();
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).kind), "angle");
     await page.keyboard.press("Escape"); await page.keyboard.press("d");
+    // The upper reference must be clear of the two-row floating ribbon.
+    await page.evaluate(() => { const v = window.dimensionCheck.viewport; v.span = 72; v.resize(); });
+    await idle();
     await page.mouse.click(...await screen([-8, 18])); await page.mouse.click(...await screen([8, 12]));
     await page.mouse.click(...await screen([-3, 16])); await formula.press("Enter"); await idle();
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).parameters.points.length), 1);

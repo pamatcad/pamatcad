@@ -136,7 +136,7 @@ function layout(p) {
 <title>${escape(p.name)} · PamatCAD SDK</title><link rel="stylesheet" href="reference.css">
 <script defer src="search-index.js"></script><script defer src="search.js"></script></head>
 <body><a class="skip" href="#content">Skip to reference</a>
-<header class="mast"><a href="index.html" class="brand"><img src="logo-letters.svg" alt="PamatCAD" width="162" height="54"></a><span class="product">SDK reference</span>
+<header class="mast"><a href="index.html" class="brand"><img src="logo-letters.svg" alt="PamatCAD" width="162" height="40"></a><span class="product">SDK reference</span>
 <div class="preferences"><span class="version">v${escape(version)}</span><label>Language <select id="language" aria-label="SDK language">${options}</select></label></div></header>
 <div class="workspace"><aside><div class="find"><label for="search">Search reference</label>
 <div class="search-box"><input type="search" id="search" placeholder="Command, type, or field…" autocomplete="off" aria-controls="entries"><kbd>/</kbd></div></div>

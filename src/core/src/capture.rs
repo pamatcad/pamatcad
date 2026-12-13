@@ -13,9 +13,12 @@ type Triangle = [Point; 3];
 pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
     let mut triangles = Vec::new();
     for body in scene.bodies.values() { body.shape.mesh(&mut triangles)?; }
+    let solid_count = triangles.len();
     for mesh in scene.mesh_bodies().values(){triangles.extend(mesh.triangles().triangles);}
+    // Fit finished bodies without drawing their source profiles over them.
+    let sketch_only = triangles.is_empty();
     let mut lines = Vec::new();
-    for sketch in scene.sketches.values().filter(|s| s.data.completed) {
+    for sketch in scene.sketches.values().filter(|s| sketch_only && s.data.completed) {
         for curve in sketch.proxy(false)?.curves {
             for pair in curve.points.windows(2) { lines.push([pair[0], pair[1]]); }
         }
@@ -30,6 +33,7 @@ pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
         for i in 0..2 { bounds[0][i] = bounds[0][i].min(p[i]); bounds[1][i] = bounds[1][i].max(p[i]); }
     }
     let mut raster = Raster::new(512, 384);
+    raster.rgb.fill(0);
     if bounds[0][0].is_finite() {
         let center: [f64; 2] = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) / 2.);
         let scale = (464. / (bounds[1][0] - bounds[0][0]).max(1e-9))
@@ -37,18 +41,31 @@ pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
         for p in triangles.iter_mut().flatten().chain(lines.iter_mut().flatten()) {
             p[0] -= center[0]; p[1] -= center[1];
         }
-        for triangle in triangles { raster.draw(triangle, scale); }
+        for (index, triangle) in triangles.into_iter().enumerate() {
+            let base = if index < solid_count { [208., 219., 229.] } else { [155., 166., 211.] };
+            raster.draw(triangle, scale, base);
+        }
         for [a, b] in lines {
-            raster.stroke(raster.screen(a[0], a[1], scale), raster.screen(b[0], b[1], scale), 0.7, [66, 86, 100]);
+            raster.stroke(raster.screen(a[0], a[1], scale), raster.screen(b[0], b[1], scale), 1.15, [255; 3]);
         }
     }
     let mut bytes = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut bytes, 512, 384);
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(|e| invalid(&e.to_string()))?;
-        writer.write_image_data(&raster.rgb).map_err(|e| invalid(&e.to_string()))?;
+        // The archive is independent of the editor theme. Preserve antialiased
+        // sketch coverage so strokes have no light fringe on dark backgrounds.
+        let mut pixels = Vec::with_capacity(raster.depth.len() * 4);
+        for (rgb, depth) in raster.rgb.chunks_exact(3).zip(raster.depth) {
+            if sketch_only {
+                pixels.extend_from_slice(&[94, 132, 168, rgb[0]]);
+            } else {
+                pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], if depth.is_finite() { 255 } else { 0 }]);
+            }
+        }
+        writer.write_image_data(&pixels).map_err(|e| invalid(&e.to_string()))?;
     }
     Ok(bytes)
 }
@@ -121,7 +138,7 @@ pub fn jpeg(bodies: &[&Shape], request: &CaptureScene) -> Result<Vec<u8>> {
 
     let mut image = Raster::new(width as usize, height as usize);
     for triangle in triangles {
-        image.draw(triangle, scale);
+        image.draw(triangle, scale, [115., 161., 188.]);
     }
     if request.show_axes.unwrap_or(false) {
         let origin = image.screen(-dot(target, right), -dot(target, vertical), scale);
@@ -249,7 +266,7 @@ impl Raster {
         }
     }
 
-    fn draw(&mut self, tri: Triangle, scale: f64) {
+    fn draw(&mut self, tri: Triangle, scale: f64, base: [f64; 3]) {
         let [a, b, c] = tri;
         let normal = cross(minus(b, a), minus(c, a));
         if normal[2] <= 0. {
@@ -260,7 +277,7 @@ impl Raster {
             None => return,
         };
         let light = 0.51 + 0.49 * dot(normal, [-0.44, 0.69, 0.57]).max(0.);
-        let color = [115., 161., 188.].map(|v| (v * light).round() as u8);
+        let color = base.map(|v| (v * light).round() as u8);
         let points = tri.map(|[x, y, z]| {
             let [px, py] = self.screen(x, y, scale);
             [px, py, z]

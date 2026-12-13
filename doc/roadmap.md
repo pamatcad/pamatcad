@@ -27,6 +27,7 @@ Goal: user should be able to take a save file and product a web app to configure
 
 - spline to cut surface
 - joints
+- new mcp
 
 - object properties
 - timeline improvements with lost geometry, branched timelines with lost geometry

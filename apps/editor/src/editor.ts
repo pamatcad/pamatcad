@@ -3,7 +3,8 @@ let cam: CamWorkspace | undefined;
 import { MeasureTool } from "./tools/measure";
 import {NewPartTool} from "./tools/new-part";
 import {choosePart,partOccurrences,previewOccurrences,previewSketches,type PartOccurrence} from "./parts";
-import type {Parts,PartAction,RemoveTarget} from "@pamatcad/sdk";
+import { showProperties } from "./materials";
+import type {SolidMaterial,PhysicalQuery,Parts,PartAction,RemoveTarget} from "@pamatcad/sdk";
 import { ConstructionTool, initConstructionRibbon, constructionTools } from "./tools/construction";
 import type { ConstructionDefinition } from "@pamatcad/sdk";
 import "./style.css";
@@ -41,6 +42,7 @@ import { appendOutput, appendTimelineLog, initOutputDock, logCommand, setConsole
 import { Viewport, type Point, type Rectangle, type ViewState } from "./viewport";
 import { initSceneBrowser, type BrowserTab, type TreeNode } from "./scene-browser";
 import { editorTheme } from "./theme";
+import { confirmAction } from "./confirmation";
 import { initStatusLine } from "./status-line";
 import { initMenu } from "./menu";
 import { captureScreenshot, saveScreenshot } from "./screenshot";
@@ -50,7 +52,7 @@ import { chooseBrowserFile, fileBase64 } from "./files/browser-file";
 import { initHome } from "./files/home";
 import { storeDialog, storeColor, promptName, type StoreActions, type SaveChoice } from "./files/store-browser";
 import { resetUiSettings } from "./ui-settings";
-import { readDefaultUnits } from "./settings";
+import { readDefaultMaterial, readDefaultUnits } from "./settings";
 import { unitScale } from "./formula-input";
 import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
@@ -100,6 +102,7 @@ type EditorDocument = {
   logSequence?: number;
   sketches: Map<string, SketchProxy>;
   proxies: Map<string, BodyProxy>;
+  materials?: Map<string,SolidMaterial>;
   selection: SelectionItem[];
   solidTool?: NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab; activePartPath?:string};
@@ -146,22 +149,22 @@ const transport = editorTransport((method, params) => {
     : method === "solid.import" || method==="mesh.import" && !!(params as {base64?:string})?.base64 ? { ...(params as object), base64: "<import file>" } : params;
   return logCommand(method, logged);
 }, (method, input, result) => {
-  const params = input as {sceneId?:string;sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId?:string;edge?:{sceneId:string}}[];preview?:boolean;apply?:boolean};
+  const params = input as {sceneId?:string;body?:{sceneId:string};sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId?:string;edge?:{sceneId:string}}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
   if (/^sketch\.(create|cancel|complete|intersect|gesture\.(finish|cancel)|settings|recompute|remove|construction|project|transform|primitives\.add|patterns\.(add|update)|texts\.(update|explode)|constraints\.add|dimensions\.(add|update)|curves\.modify|splines\.(join|setHandleMode)|support\.update)$/.test(method)
       || /^cam\.(setup|edit|pocket|contour)$/.test(method)
-      || method==="mesh.import" || method==="mesh.move" || method==="mesh.simplify" || method==="mesh.tessellate" || method==="scene.remove"
+      || method==="body.setMaterial" || method==="mesh.import" || method==="mesh.move" || method==="mesh.simplify" || method==="mesh.tessellate" || method==="scene.remove"
       || /^solid\.(import|extrude|fillet|chamfer|shell|offsetFace|splitBody|boolean|loft|sweep|revolve|pattern)$/.test(method)
       || /^scene\.(construction\.(create|resizePlane)|parameters\.change|features\.metadata|timeline\.(mutate|branches\.create))$/.test(method)) {
-    const changed = documents.get(params.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
+    const changed = documents.get(params.sceneId ?? params.body?.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
     if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
   }
 
-  if (!["cam.setup", "cam.edit", "cam.pocket", "cam.contour", "sketch.complete", "sketch.intersect", "scene.remove", "mesh.import", "mesh.move", "mesh.simplify", "mesh.tessellate", "scene.parts.apply", "solid.import", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.move", "solid.mirror", "solid.fillet", "solid.chamfer", "solid.shell", "solid.offsetFace", "solid.splitBody", "solid.boolean", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["body.setMaterial", "cam.setup", "cam.edit", "cam.pocket", "cam.contour", "sketch.complete", "sketch.intersect", "scene.remove", "mesh.import", "mesh.move", "mesh.simplify", "mesh.tessellate", "scene.parts.apply", "solid.import", "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.pattern", "solid.move", "solid.mirror", "solid.fillet", "solid.chamfer", "solid.shell", "solid.offsetFace", "solid.splitBody", "solid.boolean", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
-  const sceneId = params.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? params.edges?.[0]?.sceneId ?? params.edges?.[0]?.edge?.sceneId ?? activeDocument?.scene.id;
+  const sceneId = params.sceneId ?? params.body?.sceneId ?? params.sketch?.sceneId ?? (profile as {sceneId?:string}|undefined)?.sceneId ?? params.edges?.[0]?.sceneId ?? params.edges?.[0]?.edge?.sceneId ?? activeDocument?.scene.id;
   const doc = sceneId ? documents.get(sceneId) : undefined;
   if (doc) { doc.modified = true; queueAutosave(doc); controls(); }
 }, count => {
@@ -185,7 +188,6 @@ function controls() {
   const doc = activeDocument;
   cam?.activate(doc?.workbench==="cam" && !doc.tool ? doc : undefined);
   const unavailable = !doc?.timelineStatus?.canCreate;
-  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, (unavailable && !doc?.sketchTool) || busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
   button("parameters").disabled = busy || !doc || !!doc.sketchTool?.blocking;
   button("new-sketch").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("extrude").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
@@ -197,13 +199,18 @@ function controls() {
   }
   button("pattern-meshImport").disabled=button("extrude").disabled;
   button("pattern-meshMove").disabled=button("extrude").disabled || ![...doc?.proxies.values() ?? []].some(p=>p.meshName!==undefined);
+  const pattern = doc?.solidTool instanceof SolidPatternTool ? doc.solidTool.kind : undefined;
+  button("pattern-meshImport").setAttribute("aria-pressed", String(pattern === "meshImport"));
+  button("pattern-meshMove").setAttribute("aria-pressed", String(pattern === "meshMove"));
   const hasPatternSources = !!doc && (doc.proxies.size > 0 || doc.entries.slice(0,doc.timelineStatus?.cursor).some(e=>patternSources.has(e.type)));
   for (const command of document.querySelectorAll<HTMLButtonElement>("[data-solid-pattern]")) {
     const kind=command.dataset.solidPattern;
+    command.setAttribute("aria-pressed", String(pattern === kind));
     const available=hasPatternSources || (kind==="move" || kind==="mirror") && !!doc?.occurrences?.length || kind==="move" && !!doc?.sketches.size;
     command.disabled=button("extrude").disabled || !available;
   }
   for (const command of document.querySelectorAll<HTMLButtonElement>("[data-part-command]")) {
+    if (command.dataset.partCommand === "create") command.setAttribute("aria-pressed", String(doc?.tool === "part"));
     command.disabled = button("extrude").disabled || command.dataset.partCommand !== "create" && !doc?.occurrences?.length;
   }
   button("loft").disabled = button("extrude").disabled;
@@ -220,13 +227,18 @@ function controls() {
     [...doc?.proxies.values() ?? []].filter(p => p.meshName === undefined).length < 2;
   button("splitBody").disabled = button("fillet").disabled;
   button("chamfer").disabled = button("fillet").disabled;
-  for(const command of document.querySelectorAll<HTMLButtonElement>("#construction-ribbon [data-construction]"))command.disabled=button("extrude").disabled;
+  for (const command of document.querySelectorAll<HTMLButtonElement>(".ribbon [data-construction]")) {
+    command.disabled = button("extrude").disabled;
+    command.setAttribute("aria-pressed", String(doc?.solidTool instanceof ConstructionTool && doc.solidTool.kind === command.dataset.construction));
+  }
   for (const [id, name] of [
     ["new-sketch", "sketch"],
     ["extrude", "extrude"], ["revolve", "revolve"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["meshTessellate", "meshTessellate"], ["meshSimplify", "meshSimplify"], ["shell", "shell"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"], ["boolean", "boolean"], ["measure", "measure"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
+  // Overflow indicators read the current pressed state, including hidden commands.
+  ribbon?.render(doc?.workbench ?? "solid", doc?.sketchTool, (unavailable && !doc?.sketchTool) || busy || (doc?.sketchTool ? doc.sketchTool.blocking : pendingPreview), !!doc);
   el("progress").hidden = !busy && !pendingPreview;
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
@@ -511,10 +523,7 @@ function treeNodes(): TreeNode[] {
       ...doc.scene.construction.points.map(p=>leaf(p.reference.id,doc.timelineStatus?.metadata[p.reference.id]?.name ?? p.name,"point"))];
   }
   if (doc.objectTab !== "Parts") children = children.filter(node => !doc.parts?.owners[node.id]);
-  const active = doc.occurrences?.find(item=>item.path===doc.activePartPath);
-  const title = [doc.scene.name ?? "Untitled",active?.label].filter(Boolean).join(" / ");
-  return [{ id: "scene-root", stateKey: doc.objectTab + "/root", label: title, kind: "scene", children,
-    visible: children.some((child) => child.visible) }];
+  return children;
 }
 
 function drawTimeline() {
@@ -656,7 +665,7 @@ async function changeHistory(redo: boolean) {
 
 function displayObjects(doc?:EditorDocument, occurrences=doc?.occurrences) {
   viewport.setPartContext(doc?.parts?.owners,occurrences,doc?.activePartPath);
-  viewport.setBodies(doc?.proxies ?? new Map());
+  viewport.setBodies(doc?.proxies ?? new Map(),doc?.materials);
   viewport.setConstruction(doc?.scene.construction.planes ?? [],doc?.scene.construction.axes ?? [],doc?.scene.construction.points ?? []);
   viewport.setSketches(doc?.sketches ?? new Map());
 }
@@ -685,7 +694,9 @@ async function refresh(showExternalDraft = false) {
     }
   }
   const nextProxies = new Map<string, BodyProxy>();
-  for (const { body, revision } of bodies) {
+  doc.materials = new Map();
+  for (const { body, revision, material } of bodies) {
+    if (material) doc.materials.set(body.id,material);
     const cached = doc.proxies.get(body.id);
     nextProxies.set(
       body.id,
@@ -816,7 +827,7 @@ const storeActions: StoreActions = {
   delete: deleteStored,
   discardAutosaves: async () => {
     if (busy || pendingPreview) throw new Error("Wait for the current operation to finish.");
-    if (!window.confirm("Discard autosaves for closed documents? Autosaves for open documents will be kept.")) return;
+    if (!await confirmAction("Discard autosaves for closed documents? Autosaves for open documents will be kept.", "Discard", "Discard autosaves")) return;
     await work(async () => {
       const openDocuments = [...documents.values()];
       await Promise.all(openDocuments.map(doc => doc.saveQueue));
@@ -859,7 +870,7 @@ const storeActions: StoreActions = {
   },
   deleteFolder: async id => {
     if(busy||pendingPreview)return;
-    if (!window.confirm("Delete this folder and all files and folders inside it?")) return;
+    if (!await confirmAction("Delete this folder and all files and folders inside it?", "Delete", "Delete folder")) return;
     const ids = new Set<string>();
     const collect = async (folder:string) => {const dir=await documentStorage.browse(folder,{showHidden:true});for(const file of dir.files)ids.add(file.id);for(const child of dir.folders)await collect(child.id);};
     await collect(id);
@@ -869,7 +880,7 @@ const storeActions: StoreActions = {
   },
 };
 async function deleteStored(entry:RecentDocument) {
-  if (busy || pendingPreview || !window.confirm(`Delete "${entry.name}"?`)) return;
+  if (busy || pendingPreview || !await confirmAction(`Delete "${entry.name}"?`, "Delete", "Delete document")) return;
   const affected=[...documents.values()].filter(doc=>doc.savedFile?.id===entry.id||doc.recoveryId===entry.id);
   await work(async()=>{
     await Promise.all(affected.map(doc=>doc.saveQueue));
@@ -1080,7 +1091,7 @@ async function newScene() {
   activeDocument?.solidTool?.suspend();
   activeDocument?.sketchTool?.suspend();
   await work(async () => {
-    const created = await core.scene.create("Untitled " + (++nextDocument), readDefaultUnits());
+    const created = await core.scene.create("Untitled " + (++nextDocument), readDefaultUnits(), await readDefaultMaterial(core.materials));
     saveDocument();
     const doc = emptyEditorDocument(created, await created.timeline.status());
     documents.set(created.id, doc);
@@ -1095,7 +1106,7 @@ function hasUnsavedChanges(doc: EditorDocument) {
 }
 
 async function confirmDiscard(text: string) {
-  if (!desktop) return window.confirm(text);
+  if (!desktop) return confirmAction(text, "Discard", "Close document");
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<boolean>("confirm_discard", { message: text });
 }
@@ -1131,12 +1142,16 @@ function removeDocument(id: string) {
   }
 }
 
-function changeVisibility(id: string, visible: boolean) {
+function changeVisibility(id: string | undefined, visible: boolean) {
   const doc = activeDocument;
   if (!doc || busy) return;
   const regions = [...doc.sketches.values()].flatMap((s) => s.regions ?? []);
-  if(doc.occurrences?.some(o=>o.path===id)) {
-    if(visible) doc.hiddenObjects.delete(id); else doc.hiddenObjects.add(id);
+  if (id === undefined ? doc.objectTab === "Parts" : doc.occurrences?.some(o => o.path === id)) {
+    // Hide instances by path, preserving nested visibility and shared geometry.
+    for (const item of doc.occurrences ?? []) {
+      if (id === undefined ? item.parentPath : item.path !== id) continue;
+      if (visible) doc.hiddenObjects.delete(item.path); else doc.hiddenObjects.add(item.path);
+    }
     if (doc.solidTool instanceof ExtrudeTool) doc.solidTool.visibilityChanged();
     viewport.setVisibility(doc.hiddenObjects); drawSelection(); return;
   }
@@ -1158,7 +1173,7 @@ function changeVisibility(id: string, visible: boolean) {
     }
     node.children?.forEach((child) => visit(child, change));
   };
-  treeNodes().forEach((node) => visit(node));
+  treeNodes().forEach((node) => visit(node, id === undefined));
   if (bodiesChanged && doc.solidTool instanceof ExtrudeTool) doc.solidTool.visibilityChanged();
   const hidden = new Set(doc.hiddenObjects);
   if (doc.sketchTool?.sketch) hidden.delete(doc.sketchTool.sketch.id);
@@ -1634,6 +1649,11 @@ export async function startEditor() {
     (point) => { activeDocument?.sketchTool?.move(point); },
     editorTheme.definition,
   );
+  el("model-canvas").addEventListener("contextmenu",event=>{
+    if(!activeDocument || activeDocument.tool || busy || pendingPreview) return;
+    const key=viewport.solidAt(event);
+    if(key) browser.showPropertiesMenu(event,key);
+  });
   viewport.onPickPart=(path,additive)=>{
     const doc=activeDocument;
     const occurrence=doc?.occurrences?.find(item=>item.path===path || path.startsWith(item.path+"|") && item.parentPath===doc.activePartPath);
@@ -1719,6 +1739,22 @@ export async function startEditor() {
   document.addEventListener("focusin", closeCameraMenuOutside);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-part-command]")) b.onclick=()=>void partCommand(b.dataset.partCommand!);
   browser = initSceneBrowser({
+    properties(key) {
+      const doc=activeDocument;
+      const [path,member]=key.split("#"), id=member??path;
+      const proxy=doc?.proxies.get(id);
+      if(!doc || !proxy || proxy.meshName!==undefined || busy || pendingPreview || doc.tool) return;
+      const world=member ? doc.occurrences?.find(o=>o.path===path)?.world.elements : undefined;
+      const placement:PhysicalQuery["placement"]=world ? [
+        [world[0],world[4],world[8],world[12]], [world[1],world[5],world[9],world[13]],
+        [world[2],world[6],world[10],world[14]],
+      ] : undefined;
+      const label=doc.timelineStatus?.metadata[id]?.name??"Body "+([...doc.proxies.keys()].indexOf(id)+1);
+      return ()=>void work(async()=>{
+        const body=await doc.scene.bodies.get(id);
+        await showProperties(core,doc.scene,body,label,placement,p=>viewport.markCenter(p),()=>refresh());
+      },false,"Could not measure solid");
+    },
     removeAction(key) {
       const doc = activeDocument;
       if (!doc || busy || pendingPreview || doc.tool || !doc.timelineStatus?.canCreate || !removalTarget(doc, key)) return;
@@ -1789,7 +1825,7 @@ export async function startEditor() {
       while(doc.parts?.linkedSketches[id]) id=doc.parts.linkedSketches[id]!;
       void beginSketch(id);
     },
-    onVisibility:(key,visible)=>changeVisibility(key.split("#").at(-1)!,visible),
+    onVisibility: (key, visible) => changeVisibility(key?.split("#").at(-1), visible),
     onFind(key) {
       const id=key.split("#").at(-1)!;
       changeVisibility(id, true);
@@ -1906,7 +1942,7 @@ export async function startEditor() {
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
     void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();selectTimelineFeature(feature);});
   });
-  menu = initMenu({ evaluateLength: async expression => {
+  menu = initMenu({ materials: core.materials, evaluateLength: async expression => {
     const scene = await core.scene.create(null, { length: "mm", angle: "deg", weight: "g" });
     try {
       const result = await scene.evaluateFormula(expression, { expectedDimension: "length" });

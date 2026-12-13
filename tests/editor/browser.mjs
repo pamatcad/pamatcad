@@ -26,6 +26,7 @@ import { testChamferEditor } from "./chamfer.mjs";
 import { testExtrudeEditor } from "./extrude.mjs";
 import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
+import { testMaterials, testMaterialLighting } from "./materials.mjs";
 import { testSettings } from "./settings.mjs";
 import { testMeasure } from "./measure.mjs";
 import { testIntersectSketch } from "./intersect-sketch.mjs";
@@ -83,6 +84,10 @@ try {
     await testToolInputs(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "persistence") {
     await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "lighting") {
+    await testMaterialLighting(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "materials") {
+    await testMaterials(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "settings") {
     await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "measure") {
@@ -185,7 +190,7 @@ try {
   await clickAt(secondX, 0.6);
   assert.ok(Math.abs(width * height) > 1);
   await page.getByRole("button", { name: "Finish sketch" }).click();
-  await page.waitForFunction(() => document.querySelector("#features").children.length === 1);
+  await page.waitForFunction(() => document.querySelector("#features").children.length === 1 && document.getElementById("progress").hidden);
   await clickAt(0.93, 0.85);
   assert.ok(await page.getByRole("button", { name: "Extrude", exact: true }).isEnabled(), "Extrude can start before selecting a profile");
   // Finish restores the pre-sketch camera; select the sketch through its stable tree entry.
@@ -319,6 +324,8 @@ try {
   }
   if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMeasure(browser);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterialLighting(browser);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterials(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);

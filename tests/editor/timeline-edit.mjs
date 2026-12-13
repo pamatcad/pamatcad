@@ -49,7 +49,7 @@ export async function testTimelineEditing(page) {
     await page.locator(".timeline-feature").first().click();
     const highlight = await page.locator('.timeline-feature[aria-pressed="true"]').evaluate(el => ({border:getComputedStyle(el).borderTopWidth, background:getComputedStyle(el).backgroundColor}));
     assert.equal(highlight.border,"0px");
-    assert.equal(highlight.background,"rgb(197, 221, 240)");
+    assert.equal(highlight.background,"rgb(210, 227, 243)");
     await open(0);
     assert.equal(await cursor(),"1");
     assert.equal(await page.evaluate(() => window.timelineEditCheck.viewport.bodies.children.length),0);
@@ -225,7 +225,9 @@ export async function testTimelineEditing(page) {
     const chooser = page.waitForEvent("filechooser");
     await page.evaluate(() => document.querySelector("#menu-upload").click());
     await (await chooser).setFiles({name:"timeline-recovery.pamatcad",mimeType:"application/octet-stream",buffer:Buffer.from(recovery,"base64")});
-    await page.waitForFunction(()=>document.querySelector('.timeline-boundary[aria-current="true"]')?.dataset.after==="6"&&document.querySelector("#progress").hidden);
+    // Both documents have a cursor at 6. Wait for the uploaded tab to take over.
+    await page.waitForFunction(previous=>document.querySelector('#document-tabs [aria-selected="true"]')?.dataset.document!==previous &&
+      document.querySelector('.timeline-boundary[aria-current="true"]')?.dataset.after==="6"&&document.querySelector("#progress").hidden, mountedDocId);
     await open(2);
     await page.evaluate(async () => {
       const t = window.timelineEditCheck.sketchTool;

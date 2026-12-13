@@ -66,6 +66,9 @@ export async function testLoadingScreen(browser, url) {
     assert.equal(await page.locator(".menubar").isVisible(), false);
     assert.equal(await page.locator(".ribbon").isVisible(), false);
 
+    await page.emulateMedia({ colorScheme: "dark" });
+    assert.equal(await page.locator("#loading-screen").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(25, 31, 38)");
+    await page.emulateMedia({ colorScheme: "light" });
     releaseBootstrap();
     await page.locator("#loading-error").waitFor({ state: "visible", timeout: 60000 });
     assert.equal(failedWasmRequests, 1, "Exercise an actual geometry-runtime load failure");

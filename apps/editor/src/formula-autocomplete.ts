@@ -12,9 +12,10 @@ export function resizeFormulaField(input: HTMLElement) {
   const references = new Set([...text.matchAll(/(?:^|[+*/(-])\s*([a-z_][a-z0-9_]*)\b(?!\s*\[)/g)].map(match => match[1]));
   for (const match of text.matchAll(/\bparameters\[([a-z_][a-z0-9_]*)\]/g)) references.add(match[1]);
   const longest = Math.max(0, ...(fieldParameters.get(input) ?? []).filter(p => references.has(p.name)).map(p => p.name.length));
-  const columns = Math.max(12, longest * 3, Math.min(text.length + 2, 40));
+  const compact = input.matches(".sketch-dimension-input, .sketch-live-dimensions > textarea");
+  const columns = Math.max(compact ? 7 : 12, longest * 3, Math.min(text.length + (compact ? 1 : 2), 40));
   input.style.setProperty("--formula-columns", String(columns));
-  input.style.width = `calc(${columns}ch + 18px)`;
+  input.style.width = `calc(${columns}ch + ${compact ? 29 : 18}px)`;
   const panel = input.closest<HTMLElement>("#tool-panel");
   if (panel) {
     const widths = [...panel.querySelectorAll<HTMLElement>("textarea.formula-editor")]
@@ -42,6 +43,7 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
   const list = document.createElement("div");
   list.id = `parameter-completions-${++nextList}`;
   list.className = "formula-completions";
+  if (input.matches(".sketch-dimension-input, .sketch-live-dimensions > textarea")) list.classList.add("sketch-completions");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Parameter suggestions");
   input.autocomplete = "off";

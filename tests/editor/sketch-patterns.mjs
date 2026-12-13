@@ -80,7 +80,7 @@ export async function testSketchPatterns(page) {
       const input=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.id===window.patternCheck.seed.id);
       const output=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.kind==="patternOutput");
       return {input:input.material.color.getHexString(),output:output.material.color.getHexString(),highlight:t.options.patternHighlight};
-    });assert.equal(colors.highlight,selected.id);assert.equal(colors.input,"d55e00");assert.equal(colors.output,"0072b2");
+    });assert.equal(colors.highlight,selected.id);assert.equal(colors.input,"315e8b");assert.equal(colors.output,"45678b");
     const hidden=await page.evaluate(()=>{
       const t=window.patternCheck.tool;t.options.lines=false;t.options.points=false;t.options.constraints=false;t.display();
       const children=t.viewport.sketchDisplay.children;

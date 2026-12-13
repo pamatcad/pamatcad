@@ -57,6 +57,13 @@ export async function testParts(browser) {
     await page.locator("#bodies-tab").click();
     await tree.getByRole("button",{name:"Body 1",exact:true}).click();
     await page.locator("#pattern-move").click();
+    const header = page.locator("#tool-panel .tool-window-header h2 img");
+    const initialIcon = await header.getAttribute("srcset");
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(src => document.querySelector("#pattern-move img").srcset !== src, initialIcon);
+    assert.equal(await header.getAttribute("srcset"), await page.locator("#pattern-move img").getAttribute("srcset"));
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(src => document.querySelector("#tool-panel h2 img").srcset === src, initialIcon);
     await page.locator("#pattern-translateZ").fill("10 mm");
     await ready();
     await page.evaluate(() => {
@@ -80,6 +87,10 @@ export async function testParts(browser) {
     await finish();
     const source=tree.getByRole("button",{name:"Bracket · 1",exact:true});
     await source.waitFor();
+    const roots = tree.locator(":scope > li[role=treeitem]");
+    assert.equal(await roots.getAttribute("aria-label"), "Bracket · 1");
+    assert.equal(await roots.getAttribute("aria-expanded"), "true");
+    assert.equal(await roots.locator(":scope > ul > li").getAttribute("aria-label"), "Body 1");
     assert.equal(await source.getAttribute("aria-pressed"), "true");
     await page.locator("#bodies-tab").click();
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);
@@ -114,6 +125,11 @@ export async function testParts(browser) {
     await finish();
     const second=tree.getByRole("button",{name:"Bracket · 2",exact:true});
     await second.waitFor();
+    assert.equal(await roots.count(), 2, "Linked instances are sibling roots");
+    await page.getByRole("button",{name:"Hide all parts",exact:true}).click();
+    assert.equal(await roots.locator(":scope > .scene-tree-row .tree-visibility[aria-pressed=false]").count(), 2);
+    assert.equal(await tree.getByRole("button",{name:"Hide Body 1",exact:true}).count(), 2, "Instance visibility preserves shared body visibility");
+    await page.getByRole("button",{name:"Show all parts",exact:true}).click();
     await edit(move.last());
     assert.match(await page.locator("#pattern-translateZ").inputValue(),/2/);
     assert.equal(await page.locator("#pattern-copy").inputValue(),"instances");
@@ -156,6 +172,17 @@ export async function testParts(browser) {
     await tree.getByRole("button", {name: "Body 1", exact: true}).click({button: "right"});
     await page.getByRole("menuitem", {name: "Move to Part"}).click();
     const destination = page.getByRole("combobox", {name: "Move to Part"});
+    assert.ok(await destination.evaluate(select => {
+      const option = select.selectedOptions[0], original = option.text;
+      option.text = "Long part name ".repeat(20);
+      select.dispatchEvent(new Event("change"));
+      const dialog = select.closest("dialog");
+      const fits = dialog.scrollWidth <= dialog.clientWidth && select.clientWidth > 0 &&
+        dialog.querySelector("small").getBoundingClientRect().height > 0;
+      option.text = original;
+      select.dispatchEvent(new Event("change"));
+      return fits;
+    }), "Long names must leave room for both actions");
     const [instancePath] = await destination.selectOption({label: "Bracket · 2"});
     await page.getByRole("dialog").getByRole("button", {name: "Apply"}).click();
     await page.waitForFunction(() => document.querySelectorAll('.timeline-feature[data-icon*="transfer"]').length === 2);

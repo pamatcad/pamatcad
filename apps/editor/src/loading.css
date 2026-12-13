@@ -28,6 +28,7 @@ body[data-loading] > :not(#loading-screen) {
   height: 64px;
   object-fit: contain;
 }
+:root { color-scheme: light dark; }
 #loading-screen p {
   margin: 0;
   max-width: 480px;

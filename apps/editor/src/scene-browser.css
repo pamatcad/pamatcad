@@ -1,3 +1,21 @@
+#browser-caption {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  margin: 5px 13px 0 15px;
+}
+#browser-caption h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.browser-count {
+  margin-right: auto;
+  color: var(--foreground-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 #browser-content .scene-tree,
 .scene-tree ul {
   list-style: none;
@@ -5,12 +23,11 @@
   padding: 0;
 }
 #browser-content .scene-tree {
-  padding: 5px 0 7px;
+  padding: 2px 0;
 }
 .scene-tree ul {
-  margin-left: 13px;
+  margin-left: 10px;
   border-left: 1px solid var(--border);
-  padding-left: 8px;
 }
 .scene-tree-item {
   min-width: 0;
@@ -19,7 +36,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 29px;
+  position: relative;
+  min-height: 31px;
   padding: 0 3px;
   border-radius: 5px;
 }
@@ -30,13 +48,24 @@
   background: var(--selection-background);
   color: var(--selection-foreground);
 }
-.scene-tree-row.is-hidden .tree-label {
-  opacity: var(--disabled-opacity);
+.scene-tree-row.is-selected::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 0;
+  width: 3px;
+  border-radius: 4px;
+  background: var(--navigator-accent);
+}
+.scene-tree-row.is-hidden:not(.is-selected) .tree-label {
+  color: var(--foreground-muted);
+}
+.scene-tree-row.is-hidden .tree-label img {
+  opacity: 0.6;
 }
 .scene-tree .tree-label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex: 1;
   min-width: 0;
   width: auto;
@@ -56,28 +85,31 @@
   white-space: nowrap;
 }
 .scene-tree .tree-label img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
 }
-.scene-tree > .scene-tree-item > .scene-tree-row > .tree-label {
+.scene-tree-item[aria-expanded] > .scene-tree-row > .tree-label,
+.scene-tree-row.is-selected .tree-label {
   font-weight: 600;
 }
 .scene-tree .tree-expand,
-.scene-tree .tree-visibility {
-  width: 24px;
-  height: 24px;
+.browser .tree-visibility {
+  width: 29px;
+  height: 29px;
   flex-shrink: 0;
   padding: 2px;
   display: grid;
   place-items: center;
-  color: var(--foreground-muted);
+  color: var(--navigator-controls);
 }
 .scene-tree .tree-expand {
   width: 18px;
+  padding: 0;
+  justify-items: start;
 }
 .scene-tree .tree-expand::before,
-.scene-tree .tree-visibility::before {
+.browser .tree-visibility::before {
   content: "";
   display: block;
   width: 14px;
@@ -93,10 +125,15 @@
 .scene-tree .tree-expand.is-empty {
   visibility: hidden;
 }
-.scene-tree .tree-visibility::before {
+.scene-tree:not(:has(> li[aria-expanded])) > li > .scene-tree-row > .tree-expand.is-empty {
+  display: none;
+}
+.browser .tree-visibility::before {
+  width: 16px;
+  height: 16px;
   mask: url("./icons/eye.svg") center / contain no-repeat;
 }
-.scene-tree .tree-visibility[aria-pressed="false"]::before {
+.browser .tree-visibility[aria-pressed="false"]::before {
   mask-image: url("./icons/eye-off.svg");
 }
 .scene-tree .empty {

@@ -1,4 +1,6 @@
-import collapseIcon from "./icons/collapse-left.svg?url";
+import { bindRibbonPaints } from "./theme";
+import partIcon from "./icons/part-create.svg?raw";
+import measureIcon from "./icons/measure.svg?raw";
 
 export type ToolWindowState = {
   position?: { x: number; y: number };
@@ -105,10 +107,14 @@ export function initToolWindow(panel: HTMLElement, changed: (state: ToolWindowSt
         toggle.type = "button";
         toggle.className = "tool-window-toggle";
         toggle.setAttribute("aria-controls", "tool-window-fields tool-window-actions");
-        const icon = document.createElement("img");
-        icon.src = collapseIcon;
-        icon.alt = "";
-        toggle.append(icon);
+        const image = heading.querySelector("img");
+        if (image?.matches(".measure-icon, .new-part-icon")) {
+          image.insertAdjacentHTML("beforebegin", image.matches(".measure-icon") ? measureIcon : partIcon);
+          image.previousElementSibling?.setAttribute("aria-hidden", "true");
+          image.previousElementSibling?.querySelector("title")?.remove();
+          image.remove();
+        }
+        bindRibbonPaints(heading);
         heading.before(header);
         header.append(heading, toggle);
         panel.querySelector<HTMLElement>(":scope > .tool-fields")!.id = "tool-window-fields";

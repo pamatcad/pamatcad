@@ -14,11 +14,13 @@ export async function testSettings(browser, url) {
     const selected = async () => ({
       length: await unitField("Length").inputValue(),
       angle: await unitField("Angle").inputValue(),
+      currency: await unitField("Currency").inputValue(),
       weight: await unitField("Weight").inputValue(),
     });
-    const select = async ({length, angle, weight}) => {
+    const select = async ({length, angle, weight, currency}) => {
       await unitField("Length").selectOption(length);
       await unitField("Angle").selectOption(angle);
+      await unitField("Currency").selectOption(currency);
       await unitField("Weight").selectOption(weight);
     };
     let serial = 0;
@@ -32,8 +34,8 @@ export async function testSettings(browser, url) {
         document.querySelector("#console-output > :last-child")?.textContent.includes(value), marker);
       return JSON.parse(await page.locator("#console-output > :last-child").textContent()).units;
     };
-    const defaults = {length: "mm", angle: "deg", weight: "g"};
-    const saved = {length: "ft", angle: "rad", weight: "lb"};
+    const defaults = {length: "mm", angle: "deg", weight: "g", currency: "EUR"};
+    const saved = {length: "ft", angle: "rad", weight: "lb", currency: "USD"};
     await page.goto(url);
     await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
     assert.deepEqual(await documentUnits(), defaults);
@@ -42,7 +44,7 @@ export async function testSettings(browser, url) {
     const inactivePage = dialog.getByRole("button", {name: "Viewport", exact: true});
     assert.equal(await inactivePage.evaluate(element => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", "Inactive page has no highlight");
     const unitsPage = dialog.getByRole("button", {name: "Units", exact: true});
-    const category = dialog.locator("nav > details");
+    const category = dialog.locator('nav > details:has([aria-controls="settings-units"])');
     const general = category.locator("summary");
     const section = dialog.locator("#settings-units .settings-section");
     const sectionTitle = section.locator("summary");
@@ -59,7 +61,7 @@ export async function testSettings(browser, url) {
     assert.deepEqual(await unitField("Angle").locator("option").evaluateAll(options => options.map(o => o.value)), ["deg", "rad"]);
     assert.deepEqual(await unitField("Weight").locator("option").evaluateAll(options => options.map(o => o.value)), ["g", "kg", "lb"]);
 
-    const draft = {length: "m", angle: "rad", weight: "kg"};
+    const draft = {length: "m", angle: "rad", weight: "kg", currency: "GBP"};
     await select(draft);
     await sectionTitle.click();
     await general.click();
@@ -146,6 +148,197 @@ export async function testSettings(browser, url) {
     await page.reload();
     await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
     assert.deepEqual(await documentUnits(), defaults);
+
+    const themes = async () => {
+      await openSettings();
+      await dialog.getByRole("button", { name: "Themes", exact: true }).click();
+    };
+    const picker = unitField("Theme");
+    const duplicate = dialog.locator(".theme-duplicate");
+    const remove = dialog.locator(".theme-delete");
+    const swatch = dialog.getByLabel("Ribbon Background", {exact: true});
+    const hex = dialog.getByLabel("Ribbon Background hex", {exact: true});
+    const background = selector => page.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor);
+    const ribbonColor = () => background(".ribbon");
+    const saveThemes = async () => {
+      await dialog.locator(".settings-save").click();
+      await dialog.waitFor({state: "hidden"});
+    };
+    const lightIcon = await page.locator("#pattern-move img").evaluate(image => image.currentSrc);
+    const partTops = page.locator(".ribbon [data-part-command] svg g:first-child path:first-child");
+    const construction = page.locator(".ribbon [data-construction] svg");
+    assert.deepEqual(await partTops.evaluateAll(paths => paths.map(path => getComputedStyle(path).fill)), Array(2).fill("rgb(238, 242, 246)"));
+    assert.deepEqual(await construction.evaluateAll(icons => icons.map(icon => getComputedStyle(icon).stroke)), Array(11).fill("rgb(56, 94, 136)"));
+    const navigatorColor = await background("#scene-browser");
+    const navigatorIcon = () => page.locator("#bodies-tab img").evaluate(async img => { await img.decode(); return img.currentSrc; });
+    const lightBody = await navigatorIcon();
+    await themes();
+    assert.deepEqual(await picker.locator("option").allTextContents(), ["Auto (follow system)", "Slate Light", "Slate Dark"]);
+    assert.equal(await picker.inputValue(), "Auto");
+    assert.ok(await duplicate.isDisabled() && await remove.isDisabled());
+    assert.ok(await swatch.isDisabled());
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".ribbon")).backgroundColor === "rgb(37, 44, 52)");
+    assert.equal(await background("#viewport"), "rgb(25, 31, 38)");
+    assert.ok(await duplicate.isDisabled() && await remove.isDisabled());
+    for (const slate of ["Slate Light", "Slate Dark"]) {
+      await picker.selectOption(slate);
+      assert.ok(await duplicate.isEnabled() && await remove.isDisabled());
+      const save = dialog.locator(".settings-save");
+      const fill = await background(".settings-save");
+      await dialog.locator(".settings-cancel").focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await save.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "solid"));
+      assert.equal(await background(".settings-save"), fill, slate + " keeps the primary fill during keyboard focus");
+    }
+    await duplicate.click();
+    assert.ok(await duplicate.isEnabled() && await remove.isEnabled());
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(() => !matchMedia("(prefers-color-scheme: dark)").matches);
+    assert.equal(await ribbonColor(), "rgb(37, 44, 52)", "A copy freezes the resolved colors");
+    await dialog.locator(".settings-cancel").click();
+    await themes();
+    assert.equal(await picker.inputValue(), "Auto");
+    assert.equal(await background("#scene-browser"), navigatorColor);
+    await picker.selectOption("Slate Dark");
+    assert.ok(await hex.isDisabled());
+    assert.equal(await ribbonColor(), "rgb(37, 44, 52)");
+    for (const selector of [".menubar", ".settings-dialog", "#tool-panel", ".timeline"]) {
+      assert.equal(await background(selector), "rgb(37, 44, 52)", selector + " previews Slate Dark");
+    }
+    assert.equal(await background("#viewport"), "rgb(25, 31, 38)");
+    assert.equal(await background("#document-home-panel"), "rgb(25, 31, 38)");
+    assert.equal(await page.locator(".menubar [name=theme]").count(), 0);
+    assert.deepEqual(await partTops.evaluateAll(paths => paths.map(path => getComputedStyle(path).fill)), Array(2).fill("rgb(131, 153, 174)"));
+    assert.deepEqual(await construction.evaluateAll(icons => icons.map(icon => getComputedStyle(icon).stroke)), Array(11).fill("rgb(185, 218, 254)"));
+    await duplicate.click();
+    await dialog.locator('[name="theme-name"]').fill("Midnight");
+    await hex.fill("#102030");
+    assert.equal(await swatch.inputValue(), "#102030");
+    assert.equal(await ribbonColor(), "rgb(16, 32, 48)");
+    assert.equal(await background("#scene-browser"), "rgb(37, 44, 52)");
+    assert.notEqual(await navigatorIcon(), lightBody);
+    await search.fill("timeline background");
+    await dialog.getByLabel("Timeline Background hex", {exact:true}).fill("#223344");
+    assert.equal(await background(".timeline"), "rgb(34, 51, 68)");
+    await search.fill("nav back");
+    const navigatorHex = dialog.getByLabel("Navigator Background hex", {exact: true});
+    await navigatorHex.fill("#233445");
+    assert.equal(await background("#scene-browser"), "rgb(35, 52, 69)");
+    assert.equal(await ribbonColor(), "rgb(16, 32, 48)", "Navigator colors can be edited independently");
+    await search.fill("camera outline");
+    await dialog.getByLabel("Icons Camera outline hex", {exact:true}).fill("#315274");
+    for (const image of await page.locator("#camera-mode img, #camera-modes img").all()) {
+      assert.match(decodeURIComponent(await image.getAttribute("srcset")), /stroke="#315274"/);
+    }
+    await search.fill("formula symbol");
+    await dialog.getByLabel("Controls Formula symbol hex", {exact:true}).fill("#536475");
+    assert.match(decodeURIComponent(await page.evaluate(() => document.documentElement.style.getPropertyValue("--formula-icon"))), /#536475/);
+    await search.fill("ico top");
+    const top = dialog.getByLabel("Icons Top face", {exact:true});
+    assert.ok(await top.isVisible());
+    await top.fill("#aa33ff");
+    assert.equal(await dialog.getByLabel("Icons Top face hex", {exact:true}).inputValue(), "#aa33ff");
+    assert.equal(await page.locator("#fillet .icon-surface-fill").first().evaluate(path => getComputedStyle(path).fill), "rgb(170, 51, 255)");
+    assert.deepEqual(await partTops.evaluateAll(paths => paths.map(path => getComputedStyle(path).fill)), Array(2).fill("rgb(170, 51, 255)"));
+    await search.fill("ico high ed");
+    await dialog.getByLabel("Icons Highlighted edge", {exact:true}).fill("#123456");
+    await search.clear();
+    await picker.selectOption("Slate Dark");
+    assert.equal(await swatch.inputValue(), "#252c34", "Editing a copy does not change its source");
+    await picker.selectOption("Midnight");
+    await saveThemes();
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
+    assert.equal(await ribbonColor(), "rgb(16, 32, 48)");
+    assert.equal(await background("#scene-browser"), "rgb(35, 52, 69)");
+    assert.equal(await background(".timeline"), "rgb(34, 51, 68)", "Custom timeline survives reload");
+    const darkIcon = await page.locator("#pattern-move img").evaluate(async image => {await image.decode(); return image.currentSrc;});
+    assert.notEqual(darkIcon, lightIcon, "Image icons use the saved theme");
+    await page.setViewportSize({width:760, height:840});
+    await page.locator("#ribbon-more").click();
+    assert.equal(await page.locator("#ribbon-overflow-menu [data-construction]").count(), 11);
+    assert.deepEqual(await construction.evaluateAll(icons => icons.map(icon => getComputedStyle(icon).stroke)), Array(11).fill("rgb(18, 52, 86)"));
+    await page.setViewportSize({width:1280, height:840});
+    await page.locator("#ribbon-overflow-menu").waitFor({state:"hidden"});
+    assert.deepEqual(await partTops.evaluateAll(paths => paths.map(path => getComputedStyle(path).fill)), Array(2).fill("rgb(170, 51, 255)"));
+    await page.locator("#sweep").hover();
+    const tip = page.locator("#ui-tooltip.ribbon-tooltip");
+    const art = tip.locator("img");
+    await art.waitFor();
+    assert.equal(await background("#ui-tooltip"), "rgb(38, 46, 55)");
+    const darkArt = await art.evaluate(async image => {await image.decode();return image.currentSrc;});
+    await themes();
+    assert.equal(await picker.inputValue(), "Midnight");
+    await hex.fill("#345678");
+    await picker.selectOption("Slate Light");
+    assert.equal(await background("#scene-browser"), navigatorColor);
+    await dialog.locator(".settings-cancel").click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".ribbon")).backgroundColor === "rgb(16, 32, 48)");
+    assert.equal(await background("#scene-browser"), "rgb(35, 52, 69)");
+    await themes();
+    await remove.click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+    await themes();
+    assert.equal(await picker.inputValue(), "Midnight", "Escape discards deletions");
+    await reset.click();
+    assert.equal(await picker.inputValue(), "Auto");
+    assert.ok(await duplicate.isDisabled() && await remove.isDisabled());
+    assert.equal(await picker.locator("option").count(), 4, "Reset preserves custom themes");
+    await saveThemes();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pamatcad.settings.themes")).active), "Auto");
+    await page.locator("#sweep").hover();
+    await art.waitFor();
+    assert.notEqual(await art.evaluate(async image => {await image.decode();return image.currentSrc;}), darkArt);
+    await themes();
+    await picker.selectOption("Midnight");
+    await remove.click();
+    await saveThemes();
+    await themes();
+    assert.equal(await picker.locator("option").count(), 3);
+    await dialog.locator(".settings-cancel").click();
+    await openSettings();
+    await search.fill("def mat");
+    const material = unitField("Default material");
+    await material.locator("option", {hasText:"Aluminum 6061"}).waitFor({state:"attached"});
+    assert.equal(await material.locator("option:checked").textContent(), "Stainless steel 304 · Satin");
+    await material.selectOption({label:"Aluminum 6061"});
+    await saveThemes();
+    await openSettings();
+    await dialog.getByRole("button", {name:"Solid",exact:true}).click();
+    await material.locator("option", {hasText:"Aluminum 6061"}).waitFor({state:"attached"});
+    assert.equal(await material.locator("option:checked").textContent(),"Aluminum 6061");
+    await reset.click();
+    assert.equal(await material.locator("option:checked").textContent(),"Stainless steel 304 · Satin");
+    await dialog.locator(".settings-cancel").click();
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
+    if(await page.locator("#output-dock").isHidden()) await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});
+      await s.complete();
+      await core.solid.extrude(await s.regions.only(),{length1:10});
+      const body=await scene.bodies.get((await scene.bodies.all())[0].id);
+      return "Default="+(await body.physicalProperties()).material.name;`);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>document.querySelector("#console-output > :last-child")?.textContent==="Default=Aluminum 6061");
+    await openSettings();
+    await reset.click();
+    await saveThemes();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("pamatcad.settings.defaultMaterial")),null);
+    // Copies saved before Navigator settings existed should retain their base palette.
+    await page.evaluate(() => {
+      const key = "pamatcad.settings.themes";
+      const legacy = { name: "Old copy", colors: { background: "#252c34", border: "#414c58", text: "#fffabc" } };
+      localStorage.setItem(key, JSON.stringify({ active: legacy.name, custom: [legacy] }));
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
+    assert.equal(await background("#scene-browser"), "rgb(37, 44, 52)");
+    assert.equal(await page.locator(".ribbon").evaluate(el => getComputedStyle(el).color), "rgb(255, 250, 188)");
+    console.log("Settings: theme preview, color search, custom copies, persistence, SVG artwork, cancel, reset and deletion passed");
   } finally {
     await page.close();
   }

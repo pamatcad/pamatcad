@@ -45,7 +45,7 @@ export async function testScreenshots(browser, url) {
       await page.getByText("Help", { exact: true }).click();
       await page.getByRole("button", { name: "About", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: "Editor controls" }).count(), 0);
-      assert.match(await page.locator('#about-versions').textContent(), /PamatCAD .*OCCT/);
+      assert.match(await page.locator('#about-versions').textContent(), /PamatCAD .*OCCT/s);
     } catch (error) {
       const images = await page.evaluate(() => window.screenshotTestImages);
       for (const [mode, image] of Object.entries(images ?? {})) {

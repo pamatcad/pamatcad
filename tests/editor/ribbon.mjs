@@ -24,9 +24,11 @@ export async function testFloatingRibbon(browser, url) {
       await page.addScriptTag({ path: "tests/editor/rectangle.js" });
       await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
       await page.locator("#loading-screen").waitFor({ state: "hidden" });
-      await page.locator("#new-sketch").click();
-      await page.evaluate(() => chooseSketchPlane("XY"));
-      await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+      const ribbon = page.locator(".ribbon");
+      const bounds = await ribbon.boundingBox();
+      const main = await page.locator("main").boundingBox();
+      assert.deepEqual([bounds.x - main.x, bounds.y - main.y], [12, 12], "Ribbon is inset over the scene");
+      assert.equal(bounds.x, (await page.locator("#scene-browser").boundingBox()).x);
       const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
       const resize = async (width, height = 840) => { await page.setViewportSize({ width, height }); await settle(); };
       const snapshot = () => page.evaluate(() => {
@@ -37,11 +39,17 @@ export async function testFloatingRibbon(browser, url) {
         const safeRight = Math.min(view.getBoundingClientRect().right - size, controls.left) - 32;
         const sections = [...ribbon.querySelectorAll(".tool-group")].filter(group => !group.parentElement.hidden).map(group => ({
           name: group.querySelector(".section-caption").textContent,
+          captionTop: group.querySelector(".section-caption").getBoundingClientRect().top,
           hidden: group.hidden,
-          commands: [...group.querySelectorAll(".tools button")].map(button => ({
-            name: button.dataset.tooltip, visible: !button.hidden, disabled: button.disabled,
-            left: button.getBoundingClientRect().left, right: button.getBoundingClientRect().right,
-          })),
+          commands: [...group.querySelectorAll(".tools button")].map(button => {
+            const { top, bottom, left, right } = button.getBoundingClientRect();
+            const { width, height } = button.querySelector("img, svg").getBoundingClientRect();
+            return {
+              name: button.dataset.tooltip, visible: !button.hidden, disabled: button.disabled,
+              top, bottom, left, right, icon: [width, height],
+              label: !!button.querySelector(".ribbon-command-label")?.getClientRects().length,
+            };
+          }),
         }));
         return { right: ribbon.getBoundingClientRect().right, safeRight, sections,
           more: !document.querySelector("#ribbon-more").hidden,
@@ -51,10 +59,16 @@ export async function testFloatingRibbon(browser, url) {
       const checkLayout = async () => {
         const state = await snapshot();
         assert.ok(state.right <= state.safeRight + 0.5, "Ribbon keeps 32px clear of the cube and both view controls");
-        assert.ok(state.navigatorTop >= state.bottom + 12, "Navigator starts below the floating ribbon");
+        assert.ok(state.navigatorTop >= state.bottom + 12, "Navigator starts below the ribbon");
         for (const section of state.sections.filter(section => !section.hidden)) {
           const visible = section.commands.filter(command => command.visible);
-          if (["Geometry", "Constraints", "Tools"].includes(section.name)) {
+          assert.equal(new Set(visible.map(command => command.top)).size, Math.min(2, visible.length), section.name + " uses both rows when possible");
+          for (const command of visible) {
+            assert.deepEqual(command.icon, [32, 32], command.name);
+            assert.equal(command.label, false, "No label below " + command.name);
+            assert.ok(section.captionTop >= command.bottom + 6, section.name + " leaves space above its caption");
+          }
+          if (["Geometry", "Constraints", "Tools"].includes(section.name) && section.commands.length > 1) {
             assert.ok(new Set(visible.map(command => command.left)).size >= 3, section.name + " keeps at least three columns");
           }
           assert.ok(visible.every(command => command.right <= state.right), "Commands fit inside the card");
@@ -62,6 +76,10 @@ export async function testFloatingRibbon(browser, url) {
         return state;
       };
       const checkPopup = async () => {
+        assert.ok(await page.locator("#ribbon-overflow-menu button").evaluateAll(buttons => buttons.every(button => {
+          const icon = button.querySelector("img, svg").getBoundingClientRect();
+          return icon.width === 32 && icon.height === 32 && button.innerText.trim();
+        })), "Overflow retains full-size icons and readable command names");
         const bounds = await page.locator("#ribbon-overflow-menu").boundingBox();
         const safe = await page.evaluate(() => {
           const view = document.querySelector("#viewport").getBoundingClientRect();
@@ -78,6 +96,45 @@ export async function testFloatingRibbon(browser, url) {
           return menu.contains(document.elementFromPoint(b.left + 10, b.top + 10));
         }), "Popup is visible outside the clipped ribbon card");
       };
+      for (const workbench of ["mesh", "cam", "solid"]) {
+        await page.locator("#workbench").click();
+        await page.locator('#workbench-menu button[value="' + workbench + '"]').click();
+        for (const width of [1600, 1280, 960, 760]) {
+          await resize(width);
+          const state = await checkLayout();
+          if (width >= 1280) {
+            assert.ok(state.sections.every(s => !s.hidden && s.commands.every(c => c.visible)), workbench + " fits all commands");
+          }
+        }
+      }
+      await resize(760, 530);
+      const tip = page.locator("#ui-tooltip");
+      const header = () => tip.evaluate(card => {
+        const title = card.querySelector(".ui-tooltip-name");
+        const { x, y, width, height } = title.getBoundingClientRect();
+        return { x, y, width, height, font: getComputedStyle(title).font, cardWidth: card.offsetWidth };
+      });
+      for (const command of ["#sweep", "#ribbon-overflow-menu [data-construction=anglePlane]"]) {
+        if (command !== "#sweep") {
+          await page.locator("#ribbon-more").click();
+          await checkPopup();
+          assert.equal(await page.locator("#ribbon-overflow-menu [data-construction]").count(), 11);
+        }
+        await page.locator(command).hover();
+        await tip.locator(".ui-tooltip-description").waitFor({ state: "hidden" });
+        await page.locator(".ribbon-tooltip-caption").waitFor();
+        const caption = await header();
+        await tip.locator(".ui-tooltip-description").waitFor();
+        await tip.locator("img").evaluate(image => image.decode());
+        assert.deepEqual(await header(), caption, command + " keeps its caption still as help expands");
+        await page.mouse.move(8, 50);
+        await tip.waitFor({ state: "hidden" });
+      }
+      await page.keyboard.press("Escape");
+      await resize(1600);
+      await page.locator("#new-sketch").click();
+      await page.evaluate(() => chooseSketchPlane("XY"));
+      await page.waitForFunction(() => !document.querySelector("#apply").disabled);
       await settle();
       const full = await checkLayout();
       assert.equal(full.more, false);
@@ -144,6 +201,8 @@ export async function testFloatingRibbon(browser, url) {
       await checkPopup();
       assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Construction", "Configuration"]);
       assert.equal(await popup.locator("button").count(), 24);
+      assert.deepEqual(await popup.locator(".icon-geometry-highlight").evaluateAll(paths => paths.map(path => getComputedStyle(path).stroke)),
+        Array(3).fill("rgb(56, 94, 136)"), "Sketch pattern icons retain the highlighted edge color in More");
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-overflow-${deviceScaleFactor}x.png` });
       await popup.getByRole("button", { name: "Move", exact: true }).click();
       assert.equal(await page.locator('[data-tool="move"]').getAttribute("aria-pressed"), "true");
@@ -178,7 +237,7 @@ export async function testFloatingRibbon(browser, url) {
       assert.ok(await page.evaluate(() => window.ribbonCommands.every(button => document.querySelector(".tool-group .tools").closest(".ribbon").contains(button))), "All original command nodes return after growing");
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-wide-${deviceScaleFactor}x.png` });
       assert.deepEqual(errors, []);
-      console.log(`Floating ribbon: two-stage overflow, 3-column minimum, boundaries, gizmo clearance, original actions, keyboard, navigator changes and restoration passed at ${deviceScaleFactor}x`);
+      console.log(`Ribbon: placement, icon sizes, two-stage overflow, 3-column minimum, boundaries, gizmo clearance, original actions, keyboard, navigator changes and restoration passed at ${deviceScaleFactor}x`);
     } finally { await context.close(); }
   }
 }

@@ -50,6 +50,11 @@ export async function testCam(browser) {
     const click = (name) => panel.getByRole("button", { name, exact: true }).click();
     await action("Machines");
     await panel.locator("img").waitFor();
+    const machineImage = await panel.locator("img").getAttribute("srcset");
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(src => document.querySelector("#cam-panel img").srcset !== src, machineImage);
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(src => document.querySelector("#cam-panel img").srcset === src, machineImage);
     await click("Duplicate");
     assert.equal(await panel.getByLabel("Name",{exact:true}).isEnabled(),true);
     await click("Close");
@@ -102,6 +107,20 @@ export async function testCam(browser) {
       return Array.from(stock.instanceMatrix.array).filter((_, i) => i % 16 === 10);
     });
     assert.equal(Math.min(...heights), 9);
+    const time = await panel.getByLabel("Simulation time").inputValue();
+    assert.deepEqual(await page.evaluate(async () => {
+      const {editorTheme,lightTheme} = await import("/src/theme.ts");
+      const layer=window.camView.camLayer.children[0];
+      const stock=layer.children.find(o=>o.isInstancedMesh);
+      const path=layer.children.find(o=>o.renderOrder===10);
+      const colors=path.geometry.attributes.color;
+      const before=colors.version;
+      editorTheme.set({...lightTheme,colors:{...lightTheme.colors,camSimulation:"#a12345",camCut:"#123443"}});
+      const result=[layer===window.camView.camLayer.children[0],stock.material.color.getHexString(),colors.version>before];
+      editorTheme.set(lightTheme);
+      return result;
+    }),[true,"a12345",true]);
+    assert.equal(await panel.getByLabel("Simulation time").inputValue(),time);
     if (process.env.PAMATCAD_TEST_REPORT_DIR)
       await page.screenshot({ path: resolve(process.env.PAMATCAD_TEST_REPORT_DIR, "cam-simulation.png") });
     await click("Close");

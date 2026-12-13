@@ -1,4 +1,6 @@
 import * as T from "three";
+import type { SolidMaterial } from "@pamatcad/sdk";
+import { studioMap, shadeSolid } from "./solid-shading";
 import type { MoveDisplay } from "./tools/solid-pattern";
 import type {PartOccurrence} from "./parts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -55,12 +57,12 @@ function styleProfile(profile: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>, th
   for (const edge of profile.children) {
     if (edge instanceof LineSegments2 && region) {
       edge.visible = !!emphasized;
-      edge.material.color.set(selected ? theme.colors.sketchHighlight : theme.colors.sketchEdge);
+      edge.material.color.set(selected ? theme.colors.highlight : theme.colors.sketchEdge);
       edge.material.linewidth = selected ? 2 : 1.5;
     }
     if (edge instanceof T.Line) edge.material.color.set(construction
       ? (emphasized ? theme.colors.highlight : theme.colors.constructionEdge)
-      : (selected ? theme.colors.sketchHighlight : theme.colors.sketchEdge));
+      : (selected ? theme.colors.highlight : theme.colors.sketchEdge));
     if (edge instanceof T.Sprite) edge.material.color.set(emphasized ? theme.colors.highlight : theme.colors.foreground);
   }
 }
@@ -121,6 +123,7 @@ function shadeMeshFacets(material: T.MeshStandardMaterial, ink: T.Color, pixelRa
 
 class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
   private readonly meshInk?: T.Color;
+  finish?: SolidMaterial;
   private throughEdges = false;
   private replacedByPreview = false;
   private picks: SelectionItem[] = [];
@@ -144,7 +147,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     if (isMesh) geometry = geometry.toNonIndexed();
     else geometry.setAttribute("normal", new T.BufferAttribute(proxy.normals, 3));
     geometry.addGroup(0, proxy.triangles.length, 0);
-    const material = new T.MeshStandardMaterial({
+    const material = new (isMesh || preview ? T.MeshStandardMaterial : T.MeshPhysicalMaterial)({
       flatShading: isMesh,
       side: T.DoubleSide,
       roughness: isMesh ? 0.94 : 0.82,
@@ -175,21 +178,20 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.setTheme(theme);
   }
 
-  private measureSelection = false;
-
   setTheme(theme: ThemeDefinition) {
     this.theme = theme;
-    const surface = this.meshInk ? theme.colors.meshSurface : theme.colors.surface;
+    const surface = this.meshInk ? theme.colors.meshSurface : this.finish?.appearance.color ?? theme.colors.surface;
     this.meshInk?.set(this.preview ? theme.colors.previewEdge : theme.colors.meshEdge);
     this.material[0].color.set(this.preview ? theme.colors.preview : surface);
-    const selectedEdge = this.userData.booleanTool ? theme.colors.onAccent : this.measureSelection ? theme.colors.geometrySelected : theme.colors.highlight;
-    this.material[1].color.set(this.userData.booleanTool ? theme.colors.accent : theme.colors.selection);
-    this.material[2].color.copy(this.material[0].color).lerp(this.material[1].color, 0.5);
-    if (this.userData.activePart) this.material[0].color.lerp(this.material[1].color, 0.22);
-    if (this.measureSelection) {
-      this.material[1].color.copy(this.material[0].color)
-        .lerp(new T.Color(theme.colors.geometrySelected), theme.opacity.selectedFill);
-    }
+    const selectedEdge = this.userData.booleanTool ? theme.colors.onAccent :
+      this.userData.measureSelection ? theme.colors.measureSelection : theme.colors.highlight;
+    const [base, selected, hover] = this.material;
+    if (this.userData.sketchContext) base.color.lerp(new T.Color(theme.colors.sketchBackground), 0.8);
+    selected.color.set(this.userData.booleanTool ? theme.colors.accent :
+      this.userData.measureSelection ? theme.colors.measureSelection : theme.colors.selection);
+    if (!this.userData.booleanTool) selected.color.lerp(base.color, 1 - theme.opacity.selectedFill);
+    hover.color.copy(base.color).lerp(selected.color, 0.5);
+    if (this.userData.activePart) base.color.lerp(selected.color, 0.22);
     const opacity = this.userData.dimmed ? 0.22 : this.userData.booleanTool ? 0.45 : this.preview ? theme.opacity.preview : 1;
     for (const material of this.material) {
       material.visible = !this.replacedByPreview;
@@ -226,8 +228,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     return !replaced || this.throughEdges;
   }
 
-  highlight(selection: SelectionItem[], hover?: SelectionItem, measureSelection = false) {
-    this.measureSelection = measureSelection;
+  highlight(selection: SelectionItem[], hover?: SelectionItem) {
     this.hover = hover && selectionOwner(hover) === this.proxy.body.id ? hover : undefined;
     this.picks = selection.filter((item) => {
       if (item.kind === "face" && "faceKey" in item.ref) {
@@ -276,7 +277,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
         if (positions.length) {
           if (!stroke) {
             stroke = new LineSegments2(new LineSegmentsGeometry(), new LineMaterial({
-              linewidth: 3, worldUnits: false, depthTest: true, depthWrite: false,
+              linewidth: hovering ? 1.5 : 2, worldUnits: false, depthTest: true, depthWrite: false,
               polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
             }));
             stroke.renderOrder = 1;
@@ -314,14 +315,13 @@ function cubeFace(label: string, theme: ThemeDefinition, material = new T.MeshLa
   const canvas = (material.map?.image as HTMLCanvasElement | undefined) ?? document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const c = canvas.getContext("2d")!;
-  c.fillStyle = theme.colors.panelBackground;
+  c.fillStyle = theme.colors.gizmoFace;
   c.fillRect(0, 0, 128, 128);
   c.fillStyle = theme.colors.foreground;
   c.font = `500 24px ${theme.typography.fontFamily}`;
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillText(label, 64, 64);
-  material.color.set(theme.colors.gizmoFace);
   material.map ??= new T.CanvasTexture(canvas);
   material.map.colorSpace = T.SRGBColorSpace;
   material.map.needsUpdate = true;
@@ -378,7 +378,7 @@ export class Viewport {
   private camera: T.OrthographicCamera | T.PerspectiveCamera = this.orthographic;
   private orbit: OrbitControls;
   private grid = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({
-    uniforms: { spacing: { value: 1 }, extent: { value: 1 }, offset: { value: new T.Vector2() }, ink: { value: new T.Color() } },
+    uniforms: { spacing: { value: 1 }, extent: { value: 1 }, offset: { value: new T.Vector2() }, ink: { value: new T.Color() }, majorInk: { value: new T.Color() } },
     vertexShader: `varying vec2 gridPoint;
       uniform float extent; uniform vec2 offset;
       void main() {
@@ -386,12 +386,14 @@ export class Viewport {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `varying vec2 gridPoint;
-      uniform float spacing; uniform vec3 ink;
+      uniform float spacing; uniform vec3 ink; uniform vec3 majorInk;
       void main() {
         vec2 coordinate = gridPoint / spacing;
         vec2 distanceToLine = abs(fract(coordinate + 0.5) - 0.5) / max(fwidth(coordinate), vec2(0.00001));
         float alpha = 1.0 - min(min(distanceToLine.x, distanceToLine.y), 1.0);
-        gl_FragColor = vec4(ink, alpha);
+        float nearest = distanceToLine.x < distanceToLine.y ? coordinate.x : coordinate.y;
+        float major = 1.0 - step(0.5, mod(floor(nearest + 0.5), 5.0));
+        gl_FragColor = vec4(mix(ink, majorInk, major), alpha);
         #include <colorspace_fragment>
       }`,
     transparent: true, depthWrite: false, side: T.DoubleSide,
@@ -809,10 +811,10 @@ export class Viewport {
       const selected = this.partSelected(node) || input || id==="construction-preview" || selection.some(item => item.kind === "axis" && item.ref.id === id);
       node.visible = this.occurrenceVisible(node) && (input || this.referenceVisible(id));
       const hovered = this.hover?.kind === "axis" && this.hover.ref.id === id;
-      const color = input ? this.theme.colors.geometrySelected : selected ? this.theme.colors.highlight : this.theme.colors[node.userData.color as keyof ThemeDefinition["colors"]];
+      const color = selected ? this.theme.colors.highlight : this.theme.colors[node.userData.color as keyof ThemeDefinition["colors"]];
       node.material.color.set(color);
       for (const child of node.children) {
-        if (child instanceof LineSegments2) { child.material.color.set(color); child.material.linewidth = selected ? 4 : hovered ? 3 : 2; }
+        if (child instanceof LineSegments2) { child.material.color.set(color); child.material.linewidth = selected ? 2.5 : hovered ? 2 : 1.5; }
         if (child instanceof T.Sprite) child.material.color.set(color);
       }
     }
@@ -831,7 +833,7 @@ export class Viewport {
         for (let i = 1; i < points.count; i++) positions.push(points.getX(i-1), points.getY(i-1), points.getZ(i-1), points.getX(i), points.getY(i), points.getZ(i));
         if (positions.length) {
           stroke = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), new LineMaterial({
-            linewidth: 3, worldUnits: false, depthTest: true, depthWrite: false,
+            linewidth: 2, worldUnits: false, depthTest: true, depthWrite: false,
             polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
             dashed: material instanceof T.LineDashedMaterial, dashSize: 1, gapSize: .7,
           }));
@@ -844,7 +846,7 @@ export class Viewport {
       material.color.set(this.theme.colors.sketchEdge);
       if (stroke) {
         stroke.visible = !!(selected || hovered);
-        stroke.material.color.set(this.theme.colors.sketchEdge).lerp(new T.Color(this.theme.colors.sketchHighlight), selected ? 1 : .5);
+        stroke.material.color.set(this.theme.colors.sketchEdge).lerp(new T.Color(this.theme.colors.highlight), selected ? 1 : .5);
       }
       // The original line stays pickable; only its thin rendering is replaced.
       material.visible = !stroke?.visible;
@@ -854,6 +856,7 @@ export class Viewport {
   setTheme(theme: ThemeDefinition) {
     this.theme = theme;
     if (this.sketchDisplayState) { const [state, proxy, selected, options, hover] = this.sketchDisplayState; this.sketchDisplay.set(state, proxy, selected, options, theme, hover); }
+    this.commandCursor.setTheme();
     this.handles.color = theme.colors.handle;
     this.handles.edgeColor = theme.colors.handleEdge;
     this.hemisphere.color.set(theme.colors.light);
@@ -865,6 +868,7 @@ export class Viewport {
       cubeFace(label, theme, this.cube.material[i]);
     });
     this.grid.material.uniforms.ink.value.set(theme.colors.grid);
+    this.grid.material.uniforms.majorInk.value.set(theme.colors.gridMajor);
     for (const group of [this.sketches, this.draft, this.construction]) {
       for (const profile of group.children) {
         if (profile instanceof T.Mesh) styleProfile(profile, theme);
@@ -1078,7 +1082,13 @@ export class Viewport {
   }
 
   sketching(enabled: boolean) {
-    this.sketchMode = enabled;
+    if (this.sketchMode !== enabled) {
+      this.sketchMode = enabled;
+      for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) {
+        solid.userData.sketchContext = enabled;
+        solid.setTheme(this.theme);
+      }
+    }
     this.orbit.enableRotate = true;
     if (!enabled) { this.sketchFrame = undefined; this.sketchDisplay.clearDisplay(); this.sketchDisplayState = undefined; }
     if (!enabled) { this.commandCursor.set(); this.setVisibility(this.hidden); this.highlightAxes(); }
@@ -1311,9 +1321,8 @@ export class Viewport {
       const overlay=item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay || !!point.userData.dimmed;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
-      const measured = this.filter === "measure" && this.selection.some(pick => selectionKey(pick) === key);
-      point.material.color.set(measured ? this.theme.colors.geometrySelected
-        : selected || hover || item.kind === "point" && item.ref.sceneId === "preview"
+      point.material.color.set(selected && this.filter === "measure" ? this.theme.colors.measureSelection :
+        selected || hover || item.kind === "point" && item.ref.sceneId === "preview"
           ? this.theme.colors.highlight : this.theme.colors.constructionEdge);
     }
   }
@@ -1475,16 +1484,44 @@ export class Viewport {
   }
 
   private highlightBody(solid:SolidDisplay,selection:SelectionItem[],hover?:SelectionItem) {
+    solid.userData.measureSelection = this.filter === "measure";
+    solid.userData.sketchContext = this.sketchMode;
     if (this.partSelected(solid)) {
       solid.highlight([{kind:"body",id:solid.proxy.body.id}],hover);
     } else {
       const picks = this.filter === "shellFaces" ? selection.filter(item => item.kind === "face") : selection;
       solid.highlight(solid.userData.contextOnly ? [] : picks,
-        solid.userData.contextOnly ? undefined : hover, this.filter === "measure");
+        solid.userData.contextOnly ? undefined : hover);
     }
   }
 
-  setBodies(records: Map<string, BodyProxy>) {
+  private studio?: T.WebGLRenderTarget;
+  private massMarker?: HTMLElement;
+
+  markCenter(center?: [number,number,number]) {
+    this.massMarker?.remove();
+    this.massMarker = undefined;
+    if (!center) return;
+    const local = new T.Vector3(...center).applyMatrix4(this.assemblyToLocal);
+    const [x,y] = this.projectToClient(local.toArray());
+    const marker = document.createElement("div");
+    marker.className = "mass-marker";
+    marker.style.left = x + "px";
+    marker.style.top = y + "px";
+    document.body.append(marker);
+    this.massMarker = marker;
+  }
+
+  solidAt(event: MouseEvent) {
+    if (this.inGizmo(event)) return;
+    this.point(event);
+    const hit = this.ray.intersectObjects(this.bodies.children.filter(node => node.visible),false)[0]?.object;
+    if (!(hit instanceof SolidDisplay) || hit.proxy.meshName !== undefined) return;
+    const path = hit.userData.partPath;
+    return path ? path + "#" + hit.proxy.body.id : hit.proxy.body.id;
+  }
+
+  setBodies(records: Map<string, BodyProxy>, materials?: Map<string,SolidMaterial>) {
     this.setHover();
     const existing = new Map(this.bodies.children.filter((node): node is SolidDisplay => node instanceof SolidDisplay)
       .map(node => [node.userData.key as string, node]));
@@ -1497,6 +1534,11 @@ export class Viewport {
         this.bodies.add(solid);
       }
       solid.userData.key = key;
+      solid.finish = materials?.get(id);
+      if (solid.finish && solid.material[0] instanceof T.MeshPhysicalMaterial) {
+        this.studio ??= studioMap(this.renderer);
+        shadeSolid(solid.material[0], solid.geometry, this.studio.texture, solid.finish.appearance);
+      }
       solid.position.set(0,0,0);
       solid.quaternion.identity();
       solid.scale.setScalar(1);
@@ -1512,7 +1554,7 @@ export class Viewport {
       const positions: number[] = [];
       for (let i = 1; i < curve.points.length; i++) positions.push(...curve.points[i-1], ...curve.points[i]);
       const line = new LineSegments2(new LineSegmentsGeometry().setPositions(positions),
-        new LineMaterial({ color: this.theme.colors.geometrySelected, linewidth: 3, depthTest: false }));
+        new LineMaterial({ color: this.theme.colors.highlight, linewidth: 2, depthTest: false }));
       line.renderOrder = 2;
       this.place(line, this.occurrences.find(item => item.path === this.activePath));
       this.draft.add(line);

@@ -90,12 +90,19 @@ export async function testMeasure(browser) {
         face: solid.geometry.groups.some(group => group.materialIndex === 1)
           ? solid.material[1].color.getHexString() : null,
         faceTint: solid.material[0].color.clone().lerp(
-          solid.material[0].color.clone().set("#d55e00"), viewport.theme.opacity.selectedFill,
+          solid.material[0].color.clone().set(viewport.theme.colors.measureSelection), viewport.theme.opacity.selectedFill,
         ).getHexString(),
       };
     });
     const selected = await highlights();
     assert.deepEqual([selected.edge, selected.vertex, selected.face], ["d55e00", "d55e00", selected.faceTint]);
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(() => window.measureViewport.theme.colors.measureSelection === "#ffae6b");
+    const dark = await highlights();
+    assert.deepEqual([dark.edge, dark.vertex, dark.face], ["ffae6b", "ffae6b", dark.faceTint]);
+    assert.equal(await page.locator(".measure-overlay polyline").first().evaluate(el => getComputedStyle(el).stroke), "rgb(255, 174, 107)");
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(() => window.measureViewport.theme.colors.measureSelection === "#d55e00");
     await panel.getByRole("button", { name: "Remove selection 3" }).click();
     const remaining = await highlights();
     assert.deepEqual([remaining.edge, remaining.vertex, remaining.face], ["d55e00", "d55e00", null]);

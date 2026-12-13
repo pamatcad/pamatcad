@@ -1656,7 +1656,13 @@ export class SketchTool {
       e.stopPropagation();
       if (e.repeat || this.pending || !value.value.trim()) return;
       void this.run(async () => {
-        await save(changed ? field.expression : formula, changed);
+        try {
+          await save(changed ? field.expression : formula, changed);
+        } catch (error) {
+          field.setError(errorText(error));
+          place();
+          throw error;
+        }
         field.invalidate();
         value.remove();
         if (this.active) { this.updateDimensions(); canvas.focus(); }
@@ -1665,6 +1671,7 @@ export class SketchTool {
     this.popup = value;
     this.liveDimensions.hidden = true;
     resizeFormulaField(value); place();
+    this.display();
     value.focus(); value.select();
   }
   private editDimension(id: string, client: Point, context = false) {

@@ -1,4 +1,6 @@
+import formulaIcon from "./icons/formula.svg?raw";
 import parametersIcon from "./icons/parameters.svg?raw";
+import { bindRibbonPaints, editorTheme, ribbonImage } from "./theme";
 import solidIcon from "./icons/scene.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
 import type { ConstraintKind } from "@pamatcad/sdk";
@@ -8,6 +10,11 @@ import type { SketchToolName } from "./tools/sketch-geometry";
 import meshIcon from "./icons/mesh-body.svg?url";
 import camIcon from "./icons/cam.svg?url";
 const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon, cam:camIcon };
+// Keep image-based commands isolated (pattern icons reuse local SVG IDs).
+const images = import.meta.glob<string>("./icons/{cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+  { query: "?raw", import: "default", eager: true });
+const urls = import.meta.glob<string>("./icons/{cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+  { query: "?url", import: "default", eager: true });
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
@@ -48,8 +55,14 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     menu.style.top = top + "px";
     menu.style.maxHeight = Math.max(0, innerHeight - top - 8) + "px";
   };
-  root.querySelector<HTMLImageElement>("#parameters img")!.outerHTML = parametersIcon;
-  root.querySelector("#parameters svg")!.setAttribute("aria-hidden", "true");
+  for (const [command, svg] of [
+    ["#parameters", parametersIcon],
+    ['[data-part-command="create"]', images["./icons/part-create.svg"]],
+    ['[data-part-command="ground"]', images["./icons/part-ground.svg"]],
+  ]) {
+    root.querySelector(command + " img")!.outerHTML = svg;
+    root.querySelector(command + " svg")!.setAttribute("aria-hidden", "true");
+  }
   const closeWorkbenchMenu = (restoreFocus = false) => {
     if (workbenchMenu.hidden) return;
     workbenchMenu.hidden = true;
@@ -136,6 +149,10 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       const iconName = label === "Constraints" ? "constraint-" + name.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
       button.innerHTML = icons[`./icons/sketch-${iconName}.svg`];
       button.querySelector("svg")!.setAttribute("aria-hidden", "true");
+      const commandLabel = document.createElement("span");
+      commandLabel.className = "ribbon-command-label";
+      commandLabel.textContent = button.dataset.tooltip;
+      button.append(commandLabel);
       if (name === "intersectSketch") {
         button.id = name;
         button.dataset.tooltipCommand = "sketch.intersect";
@@ -162,6 +179,30 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     sketch.append(group);
   }
 
+  bindRibbonPaints(root);
+  const imageSources = new Map(Object.entries(urls).map(([file, url]) => [new URL(url, document.baseURI).href, file]));
+  // In dev, HTML <img> tags use source paths even when ?url imports are inlined.
+  if (import.meta.env.DEV) for (const file of Object.keys(images)) {
+    imageSources.set(new URL(file, import.meta.url).href, file);
+  }
+  const imageElements = [...root.querySelectorAll<HTMLImageElement>("img"),
+    ...document.querySelectorAll<HTMLImageElement>("#camera-mode img, #camera-modes img")];
+  const paintImage = (image: HTMLImageElement) => {
+    const file = imageSources.get(image.src);
+    if (!file) return;
+    const kind = file.endsWith("cam-machine.svg") ? "machine" : image.closest("#camera-mode, #camera-modes") ? "camera"
+      : file.includes("mesh-") ? "mesh" : "icon";
+    const src = ribbonImage(images[file], kind);
+    if (image.srcset !== src) image.srcset = src;
+  };
+  editorTheme.onRibbonChange(colors => {
+    const formula = formulaIcon.replace("#798fa5", colors.formulaSymbol);
+    document.documentElement.style.setProperty("--formula-icon", `url("data:image/svg+xml,${encodeURIComponent(formula)}")`);
+    imageElements.forEach(paintImage);
+    // Tool headers clone ribbon images after the ribbon is initialized.
+    document.querySelectorAll<HTMLImageElement>("#tool-panel .tool-window-header h2 img, .cam-body img").forEach(paintImage);
+  });
+
   const sections = Array.from(root.querySelectorAll<HTMLElement>(".tool-group"), element => {
     const tools = element.querySelector<HTMLElement>(".tools")!;
     const commands = Array.from(tools.querySelectorAll<HTMLButtonElement>("button"));
@@ -174,13 +215,6 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     caption.setAttribute("aria-controls", popup.id);
     caption.setAttribute("aria-expanded", "false");
     oldCaption.replaceWith(caption);
-    for (const command of commands) {
-      if (!command.dataset.tool && !command.dataset.constraint) continue;
-      const label = document.createElement("span");
-      label.className = "ribbon-command-label";
-      label.textContent = command.dataset.tooltip!;
-      command.append(label);
-    }
     return { element, host: element.parentElement!, tools, commands, caption,
       columns: tools.classList.contains("ribbon-icon-tools") ? Math.ceil(commands.length / 2) : 0,
       visibleCount: commands.length };
@@ -338,7 +372,10 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       selector.value = workbench;
       selector.disabled = busy || !hasDocument;
       selector.setAttribute("aria-label", "Workbench: " + title(workbench));
-      workbenchIcon.src = workbenches[workbench];
+      if (changed || workbenchIcon.getAttribute("src") !== workbenches[workbench]) {
+        workbenchIcon.src = workbenches[workbench];
+        paintImage(workbenchIcon);
+      }
       workbenchName.textContent = title(workbench);
       for (const button of workbenchButtons) {
         const selected = button.value === workbench;

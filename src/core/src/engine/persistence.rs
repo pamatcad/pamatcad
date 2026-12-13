@@ -47,6 +47,10 @@ struct Document {
     parameters: BTreeMap<String, DocumentParameter>,
     features: BTreeMap<String, Feature>,
     branches: BTreeMap<String, BranchInfo>,
+    #[serde(default = "materials::original_304")]
+    default_material: SolidMaterial,
+    #[serde(default)]
+    materials: BTreeMap<String, SolidMaterial>,
     metadata: BTreeMap<String, FeatureMetadata>,
     active_branch: String,
     cursors: BTreeMap<String, usize>,
@@ -432,6 +436,8 @@ impl Engine {
                 .iter()
                 .map(|(id, b)| (id.clone(), b.info.clone()))
                 .collect(),
+            default_material: doc.default_material.clone(),
+            materials: doc.materials.clone(),
             metadata: doc.metadata.clone(),
             active_branch: doc.active.clone(),
             cursors,
@@ -633,6 +639,10 @@ impl Engine {
             .iter()
             .map(|(key, f)| (key.clone(), f.operation.clone()))
             .collect();
+        document.default_material.validate()?;
+        for material in document.materials.values() { material.validate()?; }
+        timeline.default_material = document.default_material;
+        timeline.materials = document.materials;
         timeline.metadata = document.metadata;
         timeline.cam = std::rc::Rc::new(document.cam);
         timeline.branches.clear();
@@ -934,6 +944,15 @@ impl Engine {
             let view = staged.checkpoint_scene(&id, cursor)?;
             staged.timeline_views.insert(id.clone(), view);
         }
+        // Earlier previews were RGB PNGs with a baked-in background. Refresh
+        // Home from the restored scene without rewriting the source archive.
+        // Preview failures must never prevent an otherwise valid open.
+        let embedded = &files["thumbnail.png"];
+        let refreshed = if embedded.get(25) == Some(&2) { // IHDR color type: truecolor
+            staged.scene(&id).and_then(crate::capture::thumbnail).ok()
+        } else {
+            None
+        };
         self.next_id = staged.next_id;
         self.next_revision = staged.next_revision;
         self.scenes.extend(std::mem::take(&mut staged.scenes));
@@ -948,7 +967,7 @@ impl Engine {
             rebuilt: !restored,
             thumbnail: EncodedFile {
                 media_type: "image/png".into(),
-                base64: STANDARD.encode(&files["thumbnail.png"]),
+                base64: STANDARD.encode(refreshed.as_ref().unwrap_or(embedded)),
             },
         })
     }

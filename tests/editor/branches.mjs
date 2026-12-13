@@ -78,6 +78,13 @@ export async function testBranches(page) {
         const nodeId = await attached.getAttribute("data-source");
         assert.ok(nodeId, "The graph edge must identify its source node");
         const first = page.locator(`.graph-node[data-node="${nodeId}"]`);
+        await first.click();
+        assert.ok(await attached.evaluate(path => {
+            const style = getComputedStyle(path);
+            const paint = document.createElement("canvas").getContext("2d");
+            paint.strokeStyle = style.stroke;
+            return path.classList.contains("related") && paint.strokeStyle === style.getPropertyValue("--accent-border").trim();
+        }), "Related paths use the selected node outline");
         const original = await first.evaluate(el => [el.style.left, el.style.top]);
         const edge = await attached.getAttribute("d"), box = await first.boundingBox();
         await page.mouse.move(box.x + 30, box.y + 20);

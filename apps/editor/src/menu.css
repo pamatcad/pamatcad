@@ -36,9 +36,6 @@
 #about a {
   color: var(--on-accent);
 }
-#about .about-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 16px;
-  margin-top: 18px;
-}
+#about-versions > div { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; }
+#about-versions > div + div { border-top: 1px solid var(--border); }
+#about-error { color: var(--error); }

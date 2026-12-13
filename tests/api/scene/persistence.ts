@@ -179,7 +179,9 @@ test("pamatcad archives restore and rebuild multiple extrusions, revolves, param
   for (const file of ["document.json","sketches.json","scene.json","references.json","thumbnail.png"]) assert.ok(members[file],file);
   assert.ok(Object.keys(members).some(key=>key.startsWith("brep/")&&key.endsWith(".brep")));
   assert.equal(Buffer.from(members["thumbnail.png"]!).subarray(0,8).toString("hex"),"89504e470d0a1a0a");
-  assert.equal(Buffer.from(saved.thumbnail.base64,"base64").compare(Buffer.from(members["thumbnail.png"]!)),0);
+  const thumbnail = Buffer.from(saved.thumbnail.base64,"base64");
+  assert.equal(thumbnail.compare(Buffer.from(members["thumbnail.png"]!)),0);
+  assert.deepEqual([thumbnail.readUInt32BE(16),thumbnail.readUInt32BE(20),thumbnail[25]],[512,384,6],"Archive previews retain their size and RGBA transparency");
   for (const mismatch of [null,"editorVersion","engineFingerprint","sourceHash","brep"] as const) {
     const archive=mismatch ? editArchive(saved.file.base64, files=>{
       if(mismatch==="brep"){delete files[Object.keys(files).find(key=>key.startsWith("brep/"))!];return;}
@@ -219,6 +221,13 @@ test("archives retain branch states, committed heads, empty previews and validat
   const emptyCopy=await core.scene.open(empty.file.base64);assert.equal((await emptyCopy.scene.timeline.list()).length,0);await emptyCopy.scene.close();
   const {profile}=await rectangle(scene);
   const sketchOnly=await scene.save();assert.notEqual(sketchOnly.thumbnail.base64,empty.thumbnail.base64);
+  const legacy=editArchive(sketchOnly.file.base64,files=>{
+    // A one-pixel opaque RGB PNG stands in for the previous preview format.
+    files["thumbnail.png"]=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC","base64");
+  });
+  const refreshed=await core.scene.open(legacy);
+  assert.equal(refreshed.thumbnail.base64,sketchOnly.thumbnail.base64,"Opening older documents regenerates the Home thumbnail from geometry");
+  await refreshed.scene.close();
   const f=await core.solid.extrude(profile,{length1:4});
   const branch=await scene.timeline.branches.create({after:f.id,name:"Alternative"});
   await core.solid.extrude(profile,{length1:1,mode:"cut"});

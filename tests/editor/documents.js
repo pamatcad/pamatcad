@@ -44,11 +44,11 @@ async function testDocumentEditor() {
   const close = async (id) => {
     await wait(() => tabFor(id) && !tabFor(id).disabled, "Enable document close");
     tabFor(id).parentElement.querySelector(".close-document").click();
+    if (!native) document.querySelector(".confirmation[open] .destructive")?.click();
     await wait(() => !tabFor(id) && !find("menu-new").disabled, "Close document");
   };
   const native = !!window.__TAURI_INTERNALS__;
   const closeState = (accept) => window.__TAURI_INTERNALS__.invoke("close_test_state", {accept});
-  const originalConfirm = window.confirm;
   const originalAlert = window.alert;
   try {
     await wait(() => find("loading-screen").hidden && !find("new-sketch").disabled, "Ready for document checks");
@@ -180,18 +180,22 @@ async function testDocumentEditor() {
     check(firstGeometry.scene === first && firstGeometry.bodies === 1 &&
       Math.abs(firstGeometry.volume - 384) < 1e-7, "First document should retain its own extrusion");
 
-    let confirmations = 0;
-    window.confirm = () => { confirmations++; return false; };
     tabFor(first).parentElement.querySelector(".close-document").click();
     if (native) {
       await wait(async () => (await closeState(null))[0].length === 1, "Confirm closing a populated document");
       check((await closeState(null))[0][0].includes(tabFor(first).textContent.replace(/\*$/, "")), "Confirmation names the document");
-    } else await wait(() => confirmations === 1, "Confirm closing a populated document");
+    } else {
+      await wait(() => document.querySelector(".confirmation[open]"), "Confirm closing a populated document");
+      const dialog = document.querySelector(".confirmation[open]");
+      check(dialog.querySelector("p").textContent.includes(tabFor(first).textContent.replace(/\*$/, "")), "Confirmation names the document");
+      check(document.activeElement.value === "cancel", "Cancel is the safe default");
+      dialog.querySelector('[value="cancel"]').click();
+      await wait(() => !dialog.isConnected, "Close prompt after cancel");
+    }
     check(tabFor(first) && active() === first && find("features").children.length === 2,
       "Canceling close should preserve the document");
 
     // All documents in this fixture are disposable test scenes.
-    window.confirm = () => true;
     if (native) await closeState(true);
     await close(second);
     check(active() === first && find("features").children.length === 2,
@@ -206,7 +210,6 @@ async function testDocumentEditor() {
       "Create a fresh scene after closing every tab");
     return { documents: "passed", volumes: [firstGeometry.volume, secondGeometry.volume] };
   } finally {
-    window.confirm = originalConfirm;
     window.alert = originalAlert;
   }
 }

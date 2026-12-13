@@ -9,6 +9,8 @@ export async function startCore(t: TestContext, sceneName: string, profile: "deb
   if (process.env.PAMATCAD_TEST_RUNTIME === "wasm") return (await import("./wasm.js")).startWasmCore(t, sceneName, profile === "release");
   const executable = resolve("target", profile, process.platform === "win32" ? "pamatcad.exe" : "pamatcad");
   const child = spawn(executable, ["serve", "--transport", "ws", "--listen", "127.0.0.1:0"], {
+    // Test edits must never reach the user's configured headless library.
+    env: { ...process.env, PAMATCAD_MATERIALS_FILE: undefined },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let diagnostics = "";

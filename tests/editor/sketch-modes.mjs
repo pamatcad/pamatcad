@@ -382,11 +382,16 @@ export async function testSketchModes(page) {
       } finally { await sample.close(); }
     }
     await page.locator('[data-tool="rectangle"]').click();
-    await page.mouse.move(...await screen([-30, 20]));
+    await page.mouse.move(...await screen([-30, 16]));
     const drawing = await cursor(); assert.equal(drawing.hidden, false); assert.equal(drawing.width, 16); assert.ok(drawing.loaded);
     assert.match(drawing.cursor, /8 8, crosshair$/);
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(()=>decodeURIComponent(document.querySelector(".sketch-cursor-symbol").src).includes("#f0f5fa"));
+    assert.match(decodeURIComponent((await cursor()).cursor), /#192934/);
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(src=>document.querySelector(".sketch-cursor-symbol").getAttribute("src")===src,drawing.src);
     await page.getByRole("button", { name: "Three points", exact: true }).click();
-    await page.mouse.move(...await screen([-30, 20])); assert.equal((await cursor()).src, drawing.src);
+    await page.mouse.move(...await screen([-30, 16])); assert.equal((await cursor()).src, drawing.src);
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-command-cursor.png" });
     await page.evaluate(() => {
       const c = window.modeCheck, transport = c.tool.sketch.transport, request = transport.request;
@@ -401,10 +406,10 @@ export async function testSketchModes(page) {
     await page.mouse.move(bounds.x + bounds.width - 60, bounds.y + 60); assert.equal((await cursor()).hidden, true);
     await page.locator("#tool-panel").hover(); assert.equal((await cursor()).hidden, true);
     await page.keyboard.press("Escape"); await button("fix").click();
-    await page.mouse.move(...await screen([-30, 20]));
+    await page.mouse.move(...await screen([-30, 16]));
     assert.equal((await cursor()).hidden, false); assert.equal((await cursor()).cursor, "default");
     assert.match(decodeURIComponent((await cursor()).src), /<title>Fix<\/title>/);
-    await page.locator('[data-tool="move"]').click(); await page.mouse.move(...await screen([-30, 20]));
+    await page.locator('[data-tool="move"]').click(); await page.mouse.move(...await screen([-30, 16]));
     assert.equal((await cursor()).cursor, "default"); assert.match(decodeURIComponent((await cursor()).src), /<title>Move<\/title>/);
     await page.locator("#sketch-pivot").hover(); assert.equal((await cursor()).hidden, true);
     await page.evaluate(() => window.modeCheck.restoreTransport());
@@ -413,9 +418,9 @@ export async function testSketchModes(page) {
     await page.keyboard.press("Escape"); await button("parallel").click(); await pick(refs.d.curves[0]);
     await page.getByText("File", { exact: true }).click(); await page.locator("#menu-new").click();
     await page.waitForFunction(id => document.querySelector('#document-tabs [aria-selected="true"]').dataset.document !== id, id);
-    await page.mouse.move(...await screen([-30, 20])); assert.equal((await cursor()).hidden, true);
+    await page.mouse.move(...await screen([-30, 16])); assert.equal((await cursor()).hidden, true);
     await page.locator(`#document-tabs [data-document="${id}"]`).click(); await idle();
-    await page.mouse.move(...await screen([-30, 20]));
+    await page.mouse.move(...await screen([-30, 16]));
     assert.match(decodeURIComponent((await cursor()).src), /<title>Parallel<\/title>/); assert.equal((await cursor()).hidden, false);
     assert.deepEqual(await selected(), [refs.d.curves[0].id]);
     await page.keyboard.press("Escape");

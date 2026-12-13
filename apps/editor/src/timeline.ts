@@ -1,3 +1,4 @@
+import { bindRibbonPaints, editorTheme } from "./theme";
 import createPartIcon from "./icons/part-create.svg?raw";
 import insertPartIcon from "./icons/part-instance.svg?raw";
 import groundPartIcon from "./icons/part-ground.svg?raw";
@@ -89,10 +90,12 @@ export function initTimeline(actions: Actions) {
     edges.classList.add("timeline-edges"); edges.setAttribute("aria-hidden", "true");
     const boundaries = document.createElement("div"); boundaries.className = "timeline-boundaries";
     content.append(edges, list, boundaries); track.append(content);
-    const scrollbar = document.createElement("input");
-    scrollbar.type = "range"; scrollbar.min = "0"; scrollbar.step = "1";
-    scrollbar.className = "timeline-scrollbar"; scrollbar.setAttribute("aria-label", "Scroll timeline history");
-    viewport.append(track, scrollbar); row.append(branchList, viewport); root.replaceChildren(toolbar, row);
+    const left = makeButton("◀", "Scroll timeline left"), right = makeButton("▶", "Scroll timeline right");
+    for (const control of [left, right]) {
+        control.className = "timeline-scroll";
+        control.setAttribute("aria-label", control.dataset.tooltip!);
+    }
+    viewport.append(left, track, right); row.append(branchList, viewport); root.replaceChildren(toolbar, row);
     const notice = document.createElement("div"); notice.className = "branch-notice";
     notice.hidden = true; notice.setAttribute("role", "status"); document.querySelector("main")!.append(notice);
     const menu = document.createElement("div"); menu.className = "timeline-menu";
@@ -208,11 +211,12 @@ export function initTimeline(actions: Actions) {
             if (branch.state === "stale") for (const id of branch.changed) changed.add(id);
         }
     }
-    function dialog(title: string, build: (body: HTMLElement) => (() => Promise<unknown>) | undefined, action = "Apply") {
+    function dialog(title: string, build: (body: HTMLElement) => (() => Promise<unknown>) | undefined, action = "Apply", destructive = false) {
         const d = document.createElement("dialog");
         d.className = "timeline-dialog";
         const heading = document.createElement("h2");
         heading.textContent = title;
+        if (title === "Create branch") heading.insertAdjacentHTML("afterbegin", branchIcon);
         d.setAttribute("aria-label", title);
         const form = document.createElement("form"), body = document.createElement("div"), error = document.createElement("p");
         error.className = "error";
@@ -223,6 +227,10 @@ export function initTimeline(actions: Actions) {
         cancel.onclick = () => d.close();
         const submit = makeButton(action);
         submit.type = "submit";
+        if (destructive) {
+            submit.className = "destructive";
+            cancel.autofocus = true;
+        }
         const run = build(body);
         submit.hidden = !run;
         buttons.append(cancel, submit);
@@ -290,7 +298,7 @@ export function initTimeline(actions: Actions) {
                     if (switching) { const note = document.createElement("p"); note.textContent = `Switch to ${fallback?.name ?? "the surviving parent"} before deleting.`; body.append(note); }
                     for (const conflict of impact.conflicts) { const error = document.createElement("p"); error.textContent = conflict; body.append(error); }
                     return impact.allowed ? () => actions.apply(id, action, impact.revision) : undefined;
-                }, switching ? "Switch and delete" : "Delete subtree");
+                }, switching ? "Switch and delete" : "Delete subtree", true);
                 return;
             }
             dialog(action.type === "delete" ? "Delete feature and dependents" : "Move feature", body => {
@@ -316,7 +324,7 @@ export function initTimeline(actions: Actions) {
                     body.append(section);
                 }
                 return impact.allowed ? () => actions.apply(id, action, impact.revision) : undefined;
-            }, action.type === "delete" ? "Delete listed features" : "Move");
+            }, action.type === "delete" ? "Delete listed features" : "Move", action.type === "delete");
         }
         catch (error) {
             dialog("Timeline change", body => { body.textContent = String(error); return undefined; });
@@ -334,7 +342,7 @@ export function initTimeline(actions: Actions) {
             colorLabel.textContent = "Color ";
             const color = document.createElement("input");
             color.type = "color";
-            color.value = status?.metadata[id]?.color ?? "#c5ddf0";
+            color.value = status?.metadata[id]?.color ?? editorTheme.definition.colors.timelineSelected;
             colorLabel.append(color);
             const useLabel = document.createElement("label"), use = document.createElement("input");
             use.type = "checkbox";
@@ -440,6 +448,7 @@ export function initTimeline(actions: Actions) {
         if (button.dataset.icon !== iconKey) {
             button.innerHTML = entry.type === "construction" ? { plane: constructionIcon, axis: constructionAxisIcon, point: constructionPointIcon }[entry.kind]
                 : patternKind==="create" ? createPartIcon : patternKind==="instance" ? insertPartIcon : patternKind==="ground" ? groundPartIcon : patternKind==="edit" ? editPartIcon : patternKind==="transfer" ? moveIcon : patternKind === "move" ? moveIcon : patternKind === "mirror" ? mirrorIcon : patternKind === "circular" ? circularPatternIcon : patternKind === "line" ? linePatternIcon : featureIcons[entry.type];
+            bindRibbonPaints(button);
             button.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
@@ -558,6 +567,9 @@ export function initTimeline(actions: Actions) {
         else if (point.top + laneHeight > track.scrollTop + track.clientHeight) track.scrollTop = point.top + laneHeight - track.clientHeight;
     }
     function paint() {
+        left.hidden = right.hidden = columns * cellWidth + 12 <= viewport.clientWidth;
+        left.setAttribute("aria-disabled", String(track.scrollLeft <= 0));
+        right.setAttribute("aria-disabled", String(track.scrollLeft + track.clientWidth >= track.scrollWidth - 1));
         const first = Math.max(0, Math.floor(track.scrollLeft / cellWidth) - 2), last = Math.ceil((track.scrollLeft + track.clientWidth) / cellWidth) + 2;
         const firstRow = isExpanded() ? Math.max(0, Math.floor(track.scrollTop / laneHeight) - 1) : 0;
         const lastRow = isExpanded() ? Math.ceil((track.scrollTop + track.clientHeight) / laneHeight) + 1 : 1;
@@ -604,10 +616,6 @@ export function initTimeline(actions: Actions) {
             path.setAttribute("d", `M${x1} ${y1} C${x2} ${y1} ${x1} ${y2} ${x2} ${y2}`);
             path.setAttribute("data-branch", branch.id); edges.append(path);
         }
-        scrollbar.max = String(Math.max(0, track.scrollWidth - track.clientWidth)); scrollbar.value = String(track.scrollLeft);
-        scrollbar.disabled = track.scrollWidth <= track.clientWidth;
-        scrollbar.style.setProperty("--scroll-thumb", `${Math.max(32, track.clientWidth * track.clientWidth / Math.max(1, track.scrollWidth))}px`);
-        scrollbar.setAttribute("aria-valuetext", track.scrollLeft === 0 ? "Start of history" : track.scrollLeft >= Number(scrollbar.max) - 1 ? "End of history" : "Earlier history");
     }
     function render() {
         if (layoutEntries !== entries || layoutStatus !== status || layoutExpanded !== isExpanded()) {
@@ -618,7 +626,7 @@ export function initTimeline(actions: Actions) {
         const height = isExpanded() ? Math.max(1, ordered.length) * laneHeight : 34;
         content.style.width = `${Math.max(12, columns * cellWidth + 12)}px`; content.style.height = `${height}px`;
         edges.setAttribute("width", String(columns * cellWidth + 12)); edges.setAttribute("height", String(height));
-        document.body.style.setProperty("--timeline-height", `min(${26 + (isExpanded() ? Math.max(1, Math.min(7, ordered.length)) * laneHeight : 34) + 10 + 2}px, max(74px, calc(100vh - 300px - var(--output-height, 0px))))`);
+        document.body.style.setProperty("--timeline-height", `min(${34 + (isExpanded() ? Math.max(1, Math.min(7, ordered.length)) * laneHeight : 34) + (isExpanded() ? 3 : 2)}px, max(73px, calc(100vh - 310px - var(--output-height, 0px))))`);
         paint();
     }
     current.onclick = () => { if (status) { const rect = current.getBoundingClientRect(); openBranchMenu(status.branch, rect.left, rect.top); } };
@@ -638,10 +646,13 @@ export function initTimeline(actions: Actions) {
         if (!scrollFrame) scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; paint(); });
     };
     branchList.onscroll = () => { if (track.scrollTop !== branchList.scrollTop) track.scrollTop = branchList.scrollTop; };
-    track.addEventListener("wheel", event => { if (!isExpanded() && event.deltaY && !event.deltaX) { event.preventDefault(); track.scrollLeft += event.deltaY; } }, { passive: false });
+    track.addEventListener("wheel", event => { if ((!isExpanded() || event.shiftKey) && event.deltaY && !event.deltaX) { event.preventDefault(); track.scrollLeft += event.deltaY; } }, { passive: false });
     track.oncontextmenu = event => { if (!(event.target as Element).closest(".timeline-feature")) { event.preventDefault(); openMenu(undefined, event.clientX, event.clientY); } };
-    scrollbar.oninput = () => { track.scrollLeft = Number(scrollbar.value); paint(); };
-    scrollbar.onkeydown = event => {
+    for (const control of [left, right]) control.onclick = () => {
+        track.scrollLeft += (control === left ? -1 : 1) * Math.max(cellWidth, track.clientWidth - cellWidth);
+        paint();
+    };
+    left.onkeydown = right.onkeydown = event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
         event.preventDefault();
         track.scrollLeft = event.key === "Home" ? 0 : event.key === "End" ? track.scrollWidth : track.scrollLeft + (event.key === "ArrowLeft" ? -cellWidth : event.key === "ArrowRight" ? cellWidth : event.key === "PageUp" ? -track.clientWidth : track.clientWidth);

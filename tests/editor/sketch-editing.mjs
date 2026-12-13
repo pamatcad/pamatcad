@@ -107,7 +107,7 @@ export async function testConnectedSelection(page) {
     await double([-21,-20]);assert.equal(await page.evaluate(id=>{const s=window.connectedCheck.tool.state;return s.splines.filter(c=>c.fitPoints.some(n=>n.point.id===id&&n.mode==="independent")).length;},f.b.points[0].id),2,"A shared fit knot changes both owning splines");
     await double([-27,-12]);
     await page.evaluate(async()=>{
-      const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set({...lightTheme,colors:{...lightTheme.colors,geometrySelected:"#123456"}});
+      const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set({...lightTheme,colors:{...lightTheme.colors,highlight:"#123456"}});
       const v=window.connectedCheck.tool.viewport;window.connectedCheck.view=v.captureView();v.renderer.setPixelRatio(2);v.restoreView({...window.connectedCheck.view,mode:"perspective",position:[30,45,120],target:[0,0,0],up:[0,1,0],zoom:1.4});
     });await idle();assert.equal((await marker()).corner,255);assert.equal((await marker()).color,0x123456);assert.equal((await marker()).size,squareMarker.size);
     await page.evaluate(async()=>{const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set(lightTheme);window.connectedCheck.tool.viewport.restoreView(window.connectedCheck.view);});await idle();
@@ -580,6 +580,9 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     assert.ok(committedPosition.every((value, i) => Math.abs(value - finalPosition[i]) < 1e-8));
     await page.keyboard.press("Escape");await idle();await page.mouse.dblclick(...await screen(committedPosition));await field.waitFor({state:"visible"});await idle();
     assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),committedPosition);
+    // Zoom back out so the relocated offset handle clears the floating ribbon.
+    await page.evaluate(()=>{const v=window.placementCheck.tool.viewport;v.restoreView({...v.captureView(),zoom:1});});
+    await idle();
     const saved=await state(),cancelTip=await screen(await arrow());await page.keyboard.down("Alt");await page.mouse.move(...cancelTip);await page.mouse.down();await page.mouse.move(cancelTip[0]+25,cancelTip[1]-25,{steps:4});
     await page.evaluate(()=>{const t=window.placementCheck.tool,pointerId=t.viewport.handles.drag.pointer;document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId,button:0,bubbles:true}));});
     await page.mouse.up();await page.keyboard.up("Alt");await idle();assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),committedPosition);assert.deepEqual((await state()).entities,saved.entities);

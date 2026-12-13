@@ -3,7 +3,6 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -461,28 +460,7 @@ fn modified(m: &std::fs::Metadata) -> u64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as u64)
 }
-pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temporary = path.with_file_name(format!(
-        ".pamatcad-{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, path)
-    })()
-    .map_err(|e: std::io::Error| e.to_string());
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
-}
+pub(super) use pamatcad_host::atomic_write;
 #[tauri::command]
 pub async fn document_storage(
     storage: State<'_, std::sync::Arc<Storage>>,

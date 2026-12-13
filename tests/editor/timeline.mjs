@@ -28,6 +28,10 @@ export async function testTimeline(page) {
   });
   await page.waitForFunction(() => document.querySelectorAll("#features li").length === 6 && document.querySelector("#progress").hidden);
   assert.equal(await page.locator("#features .timeline-feature svg").count(), 6);
+  assert.equal(await page.evaluate(() => {
+    const next = document.body.classList.contains("output-open") ? "#output-dock" : "body > footer";
+    return document.querySelector(next).getBoundingClientRect().top - document.querySelector(".timeline").getBoundingClientRect().bottom;
+  }), 6, "The timeline leaves only the footer gap, including with the console open");
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6");
   assert.equal(await page.locator("#features .timeline-feature").first().getAttribute("data-tooltip").then(Boolean), true);
   // The cut creates the bottom face, so look at the body from below.
@@ -128,7 +132,7 @@ export async function testTimeline(page) {
 async function testTimelineRendering(page) {
   const fixture = await page.context().browser().newPage(), errors = [];
   fixture.on("pageerror", error => errors.push(error.message));
-  await fixture.route("**/timeline-render-fixture", route => route.fulfill({contentType:"text/html",body:`<!doctype html><link rel="stylesheet" href="/src/style.css"><style>body{min-width:0;min-height:0;height:500px;grid-template-rows:1fr var(--timeline-height)}main{background:white}</style><main></main><section class="timeline" aria-label="Timeline"><h2>Timeline</h2><ol id="features"></ol></section>`}));
+  await fixture.route("**/timeline-render-fixture", route => route.fulfill({contentType:"text/html",body:`<!doctype html><link rel="stylesheet" href="/src/style.css"><style>body{min-width:0;min-height:0;height:500px;grid-template-rows:1fr calc(var(--timeline-height) + 6px)}main{background:white}</style><main></main><section class="timeline" aria-label="Timeline"><h2>Timeline</h2><ol id="features"></ol></section>`}));
   try {
     await fixture.setViewportSize({width:1100,height:550});
     await fixture.goto(new URL("/timeline-render-fixture", page.url()).href);
@@ -172,9 +176,13 @@ async function testTimelineRendering(page) {
     const selected=await warning.evaluate(el=>({line:getComputedStyle(el,'::after').backgroundColor,fill:getComputedStyle(el).backgroundColor}));
     assert.equal(selected.line,before.line);assert.notEqual(selected.fill,before.fill);
     assert.match(await warning.getAttribute('aria-label'),/Check placement/);
-    await fixture.locator('.timeline-scrollbar').press('Home');
+    const earlier = fixture.getByRole("button", {name: "Scroll timeline left"});
+    const later = fixture.getByRole("button", {name: "Scroll timeline right"});
+    await earlier.press('Home');
     await fixture.locator('.timeline-feature[data-feature="operation-1"]').waitFor();
-    await fixture.locator('.timeline-scrollbar').press('End');
+    await later.click();
+    assert.ok(await fixture.locator(".timeline-track").evaluate(el => el.scrollLeft > 0));
+    await later.press('End');
     await fixture.locator('.timeline-feature[data-feature="operation-5000"]').waitFor();
     await fixture.locator('.timeline-boundary[aria-current="true"]').focus();await fixture.keyboard.press('Home');
     assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute('data-after'),'0');
@@ -209,9 +217,14 @@ async function testTimelineRendering(page) {
     assert.deepEqual(await fixture.evaluate(()=>window.timelineFixture.calls.recompute),[null]);
     await fixture.evaluate(()=>window.timelineFixture.resolveRecompute());
     await fixture.getByRole('button',{name:'Recalculate all',exact:true}).waitFor();
-    await fixture.locator('.timeline-scrollbar').evaluate(el=>{el.value=String(Number(el.max)/2);el.dispatchEvent(new Event('input',{bubbles:true}));});
+    await fixture.locator(".timeline-track").evaluate(el => {
+      el.scrollLeft = 0;
+      el.dispatchEvent(new WheelEvent("wheel", {shiftKey:true, deltaY:el.scrollWidth / 2, cancelable:true}));
+    });
     const scroll=await fixture.locator('.timeline-track').evaluate(el=>el.scrollLeft);
+    assert.ok(scroll > 0, "Shift+wheel scrolls expanded history horizontally");
     await fixture.evaluate(()=>window.timelineFixture.empty());
+    assert.ok(await earlier.isHidden() && await later.isHidden());
     assert.equal(await fixture.locator('.timeline-feature').count(),0);
     assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute('data-after'),'0');
     await fixture.evaluate(()=>window.timelineFixture.render());

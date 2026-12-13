@@ -1,3 +1,4 @@
+import { confirmAction } from "../confirmation";
 import type { CamProgram, CamState, CamSetup, CamStep, CamAction, CamKind } from "@pamatcad/sdk";
 import type { Viewport } from "../viewport";
 import { node, button, input, Panel, report, strip, download, select, choices } from "./panel";
@@ -195,8 +196,8 @@ export class CamWorkspace {
         node("small", p, "⚠ " + warning(step.operation.tool) + " · Saved values are still in use.");
       }
     }
-    button(bar, "Delete", () => {
-      if (confirm("Delete " + name.value + "?")) return this.edit("remove", "", id);
+    button(bar, "Delete", async () => {
+      if (await confirmAction("Delete " + name.value + "?", "Delete", "Delete " + (step ? "operation" : "setup"))) return this.edit("remove", "", id);
     });
     const index = step ? group.steps.indexOf(step) : this.state.groups.indexOf(group);
     button(bar, "Up", () => this.edit("move", String(Math.max(0, index - 1)), id));

@@ -1,4 +1,7 @@
 #include "bridge_internal.hxx"
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <TopExp_Explorer.hxx>
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -29,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 
 namespace {
 struct Wall {
@@ -82,13 +86,15 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
 
         // A closed cavity needs two complete bounding solids. With openings,
         // build wall solids capped at the removal faces, one per active side.
-        BRepOffset_MakeOffset offset[2];
+        std::optional<BRepOffset_MakeOffset> offset[2];
         TopoDS_Shape sides[2] = {source,source};
         const bool both = distances[0] && distances[1];
+        const bool canExtend = count && !distances[1] && !wallCount && !divided;
+        bool offsetFailed = false;
         for (int side=0; side<2; ++side) {
             if (!distances[side]) continue;
             const double sign = side ? 1. : -1.;
-            auto& op = offset[side];
+            auto& op = offset[side].emplace();
             const bool arc = rounded && !radii[side];
             op.Initialize(source,sign*distances[side],Precision::Confusion(),BRepOffset_Skin,
                 false,false,arc ? GeomAbs_Arc : GeomAbs_Intersection);
@@ -104,8 +110,11 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
                 if (!removed.Contains(faces(i))) check_offset_radius(TopoDS::Face(faces(i)),sign*thickness[i],"Shell");
             if (count) op.MakeThickSolid();
             else op.MakeOffsetShape();
-            if (!op.IsDone() || op.Shape().IsNull())
-                throw std::invalid_argument("Shell cannot offset these walls at this thickness");
+            if (!op.IsDone() || op.Shape().IsNull()) {
+                if (!canExtend) throw std::invalid_argument("Shell cannot offset these walls at this thickness");
+                offsetFailed = true;
+                break;
+            }
             sides[side] = single_solid(op.Shape(),"Shell");
             if (!wallCount) continue;
             TopoDS_Compound retained;
@@ -136,9 +145,101 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
                 }
             }
         }
+        // At a tangent opening the inward fillet ends below the opening
+        // plane. MakeThickSolid may report success without any inner walls.
+        std::vector<TopoDS_Shape> passages;
+        if (canExtend && (offsetFailed ||
+            std::all_of(faces.begin(),faces.end(),
+                [&](const auto& f) { return offset[0]->Generated(f).IsEmpty(); }))) {
+            // Use the solid's orientation and face order regardless of pick order.
+            std::vector<TopoDS_Face> caps;
+            for (const auto& part : faces) {
+                if (!removed.Contains(part)) continue;
+                const auto& cap = TopoDS::Face(part);
+                const BRepAdaptor_Surface plane(cap);
+                if (plane.GetType()!=GeomAbs_Plane) break;
+                caps.push_back(cap);
+            }
+            TopTools_IndexedDataMapOfShapeListOfShape neighbors;
+            TopExp::MapShapesAndUniqueAncestors(source,TopAbs_EDGE,TopAbs_FACE,neighbors);
+            bool tangent = false;
+            for (const auto& cap : caps) {
+                for (TopExp_Explorer it(cap,TopAbs_EDGE); it.More(); it.Next()) {
+                    const auto& edge = TopoDS::Edge(it.Current());
+                    const auto& owners = neighbors.FindFromKey(edge);
+                    if (owners.Extent()!=2 || BRep_Tool::Degenerated(edge)) continue;
+                    const auto& wall = TopoDS::Face(owners.First().IsSame(cap) ? owners.Last() : owners.First());
+                    if (BRepAdaptor_Surface(wall).GetType()!=GeomAbs_Plane &&
+                        BRepLib::ContinuityOfFaces(edge,cap,wall,Precision::Angular())!=GeomAbs_C0) {
+                        tangent = true;
+                        break;
+                    }
+                }
+            }
+            if (caps.size()==count && tangent) {
+                // Build one closed cavity with a fresh offset history, then
+                // extend each matched inner cap to its own opening plane.
+                auto& op = offset[0].emplace();
+                op.Initialize(source,-distances[0],Precision::Confusion(),BRepOffset_Skin,
+                    false,false,GeomAbs_Arc);
+                op.MakeOffsetShape();
+                if (!op.IsDone() || op.Shape().IsNull())
+                    throw std::invalid_argument("Shell cannot offset the tangent walls");
+                sides[0] = single_solid(op.Shape(),"Shell");
+                TopTools_IndexedMapOfShape innerFaces;
+                TopExp::MapShapes(sides[0],TopAbs_FACE,innerFaces);
+                if (innerFaces.Extent()!=faces.Extent() ||
+                    std::any_of(faces.begin(),faces.end(),
+                        [&](const auto& f) { return op.Generated(f).Size()!=1; }))
+                    throw std::invalid_argument("Shell would change the inner wall topology");
+                NCollection_IndexedDataMap<TopoDS_Shape,std::vector<gp_Dir>,TopTools_ShapeMapHasher> shared;
+                for (const auto& cap : caps) {
+                    const auto inner = TopoDS::Face(op.Generated(cap).First());
+                    const BRepAdaptor_Surface inset(inner);
+                    const auto plane = BRepAdaptor_Surface(cap).Plane();
+                    auto normal = plane.Axis().Direction();
+                    if (cap.Orientation()==TopAbs_REVERSED) normal.Reverse();
+                    const gp_Vec outward(normal);
+                    if (inset.GetType()!=GeomAbs_Plane ||
+                        !inset.Plane().Axis().IsParallel(plane.Axis(),Precision::Angular()) ||
+                        std::abs(gp_Vec(inset.Plane().Location(),plane.Location()).Dot(outward)
+                            -distances[0])>Precision::Confusion())
+                        throw std::invalid_argument("Shell cannot match the inner opening plane");
+                    passages.push_back(BRepPrimAPI_MakePrism(inner,outward*distances[0],true).Shape());
+                    if (count==1) continue;
+                    for (TopAbs_ShapeEnum kind : {TopAbs_EDGE,TopAbs_VERTEX}) {
+                        TopTools_IndexedMapOfShape parts;
+                        TopExp::MapShapes(inner,kind,parts);
+                        for (const auto& part : parts) {
+                            if (kind==TopAbs_EDGE && BRep_Tool::Degenerated(TopoDS::Edge(part))) continue;
+                            const int index = shared.Add(part,std::vector<gp_Dir>{});
+                            shared.ChangeFromIndex(index).push_back(normal);
+                        }
+                    }
+                }
+                // The cap prisms miss a strip along each shared edge and a
+                // block at each three-way corner. Sweep those boundaries once
+                // along each incident normal so the cuts meet without overlap.
+                for (int id=1; id<=shared.Extent(); ++id) {
+                    TopoDS_Shape prism = shared.FindKey(id);
+                    const auto& dirs = shared.FindFromIndex(id);
+                    const size_t required = prism.ShapeType()==TopAbs_EDGE ? 2 : 3;
+                    if (dirs.size()<required) continue;
+                    if (dirs.size()>required) throw std::invalid_argument("Shell has an ambiguous opening corner");
+                    for (size_t i=0; i<dirs.size(); ++i) {
+                        for (size_t j=0; j<i; ++j)
+                            if (!dirs[i].IsNormal(dirs[j],Precision::Angular()))
+                                throw std::invalid_argument("Shell needs perpendicular adjacent openings");
+                        prism = BRepPrimAPI_MakePrism(prism,gp_Vec(dirs[i])*distances[0],true).Shape();
+                    }
+                    passages.push_back(prism);
+                }
+            }
+        }
+        if (offsetFailed && passages.empty()) throw std::invalid_argument("Shell cannot offset these walls at this thickness");
         std::unique_ptr<BRepAlgoAPI_BooleanOperation> combine;
         TopoDS_Shape raw;
-        if (!count) {
+        if (!count || !passages.empty()) {
             combine = std::make_unique<BRepAlgoAPI_Cut>();
         } else if (both) {
             combine = std::make_unique<BRepAlgoAPI_Fuse>();
@@ -149,6 +250,7 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             NCollection_List<TopoDS_Shape> arguments,tools;
             arguments.Append(sides[1]);
             tools.Append(sides[0]);
+            for (const auto& passage : passages) tools.Append(passage);
             combine->SetArguments(arguments);
             combine->SetTools(tools);
             combine->SetNonDestructive(true);
@@ -198,11 +300,11 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
                     if (!both) follow(result->named_faces[slot],face);
                     for (int side=0; side<2; ++side) {
                         if (!distances[side]) continue;
-                        for (const auto& part : offset[side].Modified(face)) follow(result->named_faces[slot],part);
+                        for (const auto& part : offset[side]->Modified(face)) follow(result->named_faces[slot],part);
                         if (both && side) {
-                            for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[slot],part);
+                            for (const auto& part : offset[side]->Generated(face)) follow(result->named_faces[slot],part);
                         } else if (body->selectable_slots[index] == slot) {
-                            for (const auto& part : offset[side].Generated(face)) follow(result->named_faces[n+index-1],part);
+                            for (const auto& part : offset[side]->Generated(face)) follow(result->named_faces[n+index-1],part);
                         }
                     }
                 }
@@ -365,6 +467,15 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             if (shells.Extent()<2 || std::abs(volume-(outer-inner))>outer*1e-6)
                 throw std::invalid_argument("Shell could not form a completely enclosed cavity");
         }
+        if (!passages.empty()) {
+            const double outer = positive_volume(source);
+            double expected = outer-validated_volume(sides[0]);
+            for (const auto& passage : passages) expected -= positive_volume(passage);
+            TopTools_IndexedMapOfShape shells;
+            TopExp::MapShapes(result->value,TopAbs_SHELL,shells);
+            if (shells.Extent()!=1 || std::abs(volume-expected)>outer*1e-6)
+                throw std::invalid_argument("Shell could not open the tangent rim");
+        }
         result->index_faces();
         if (radii[0] || radii[1]) {
             // Map the two skins through the same cleanup as the named faces.
@@ -375,7 +486,7 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
                 for (int side=0; side<2; ++side) {
                     if (!radii[side]) continue;
                     if (!distances[side]) follow(skin[side],face);
-                    else for (const auto& part : offset[side].Generated(face)) follow(skin[side],part);
+                    else for (const auto& part : offset[side]->Generated(face)) follow(skin[side],part);
                 }
             }
             TopTools_IndexedDataMapOfShapeListOfShape adjacency;

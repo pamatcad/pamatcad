@@ -1,14 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
   <title id="title">PamatCAD symbol</title>
-  <desc id="desc">A blue-slate extruded P with a circular opening and teal facets.</desc>
+  <desc id="desc">An extruded P with a machined bore and a chamfered corner.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #top { fill: #e1e7ed; }
+      #chamfer { fill: #8399ae; }
+      #side { fill: #5a728b; }
+      #foot { fill: #6583a0; }
+      #face { fill: #a4caf0; }
+      #bore { fill: #4b6786; }
+    }
+  </style>
   <g id="p-symbol">
-    <path fill="#628e9c" fill-rule="evenodd"
-          d="M64 80.5 136 24.5H384.5L447.5 90.5V258.5L344.5 363.3H237.3V434.8L183.5 488H64Z
-             M231.7 151.4a67.4 66.8 0 1 0 0 133.6 67.4 66.8 0 1 0 0-133.6Z"/>
-    <path fill="#6e97a3" d="M64 80.5 136 24.5H384.5L447.5 90.5 393.5 146.3H329.7Z"/>
-    <path fill="#89b0b8" d="M64 80.5 136 24.5H384.5L329.7 80.5Z"/>
-    <path fill="#23434e" fill-rule="evenodd"
-          d="M64 80.5H329.7L393.5 146.3V312.5L344.5 363.3H183.5V488H64Z
-             M231.7 151.4a67.4 66.8 0 1 0 0 133.6 67.4 66.8 0 1 0 0-133.6Z"/>
+    <path id="top" fill="#9cb0c3" d="M56 84 120 20H378L314 84Z"/>
+    <path id="chamfer" fill="#7595b5" d="M314 84 378 20 456 98 392 162Z"/>
+    <path id="side" fill="#405f80" d="M392 162 456 98V230L392 294Z"/>
+    <path id="foot" fill="#54789b" d="M176 368H240V428L176 492Z"/>
+    <path id="face" fill="#293e54" fill-rule="evenodd"
+      d="M56 84H314L392 162V294L318 368H176V492H56Z
+         M224 143a83 83 0 1 0 0 166 83 83 0 1 0 0-166Z"/>
+    <path id="bore" fill="#82aeda" d="M152.5 268A83 83 0 0 1 266 154.5 96 96 0 0 0 152.5 268Z"/>
   </g>
 </svg>

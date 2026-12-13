@@ -1,9 +1,10 @@
-import rectangularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-rectangular.svg?url";
-import circularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-circular.svg?url";
-import linePatternIllustration from "../../../doc/api/command/solid/pattern/illustration-line.svg?url";
+import { editorTheme, ribbonImage } from "./theme";
+import rectangularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-rectangular.svg?raw";
+import circularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-circular.svg?raw";
+import linePatternIllustration from "../../../doc/api/command/solid/pattern/illustration-line.svg?raw";
 declare const __PAMATCAD_COMMAND_HELP__: Record<string, { name: string; shortDescription: string }>;
 const commandHelp = __PAMATCAD_COMMAND_HELP__;
-const illustrations = import.meta.glob<string>("../../../doc/api/command/**/illustration.svg", { query: "?url", import: "default", eager: true });
+const illustrations = import.meta.glob<string>("../../../doc/api/command/**/illustration.svg", { query: "?raw", import: "default", eager: true });
 
 /** One tooltip shared by the ribbon, tool window and canvas controls. */
 export function initTooltips(roots: HTMLElement[]) {
@@ -31,6 +32,7 @@ export function initTooltips(roots: HTMLElement[]) {
   let expanded = false;
   let warmUntil = 0;
   let pointerPressed = false;
+  const artwork = new Map<string, string>();
 
   const trigger = (target: EventTarget | null) => {
     const element = target instanceof Element ? target.closest<HTMLElement>("[data-tooltip]") : null;
@@ -56,6 +58,7 @@ export function initTooltips(roots: HTMLElement[]) {
   const position = () => {
     if (!valid()) { hide(); return; }
     if (tooltip.hidden) return;
+    tooltip.classList.add("ribbon-tooltip");
     const command = active!.dataset.tooltipCommand ?? "";
     const patternHelp: Record<string, {name:string; shortDescription:string; image:string}> = {
       rectangular: {name:"Rectangular Pattern", shortDescription:"Repeat bodies in one or two directions using a count and spacing.", image:rectangularPatternIllustration},
@@ -66,21 +69,28 @@ export function initTooltips(roots: HTMLElement[]) {
     const help = pattern || (Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined);
     const image = pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
     name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
-    description.hidden = !expanded || !help?.shortDescription;
+    // Measure both stages with the full ribbon card, including viewport clamping.
+    const caption = !expanded && !!(help?.shortDescription || image);
+    description.hidden = !(expanded || caption) || !help?.shortDescription;
     description.textContent = description.hidden ? "" : active!.dataset.tooltipDescription ?? help!.shortDescription;
-    illustration.hidden = !expanded || !image;
-    if (!illustration.hidden) {
+    illustration.hidden = !(expanded || caption) || !image;
+    if (!illustration.hidden && image) {
       illustration.alt = name.textContent + " illustration";
-      if (illustration.getAttribute("src") !== image) illustration.src = image!;
+      const key = image;
+      if (!artwork.has(key)) artwork.set(key, ribbonImage(image, "illustration"));
+      const src = artwork.get(key)!;
+      if (illustration.getAttribute("src") !== src) illustration.src = src;
     }
-    tooltip.classList.toggle("ui-tooltip-expanded", !description.hidden || !illustration.hidden);
+    tooltip.classList.toggle("ribbon-tooltip-caption", caption);
+    tooltip.classList.toggle("ui-tooltip-expanded", expanded && (!description.hidden || !illustration.hidden));
     const rect = active!.getBoundingClientRect();
     // Keep tooltips outside the command grid, including ribbon overflow menus.
     const menu = active!.closest(".ribbon-popup")?.getBoundingClientRect();
-    const anchor = menu ?? active!.closest(".ribbon .tools, #tool-panel")?.getBoundingClientRect() ?? rect;
+    const anchor = menu ?? active!.closest(".ribbon, #tool-panel, .timeline")?.getBoundingClientRect() ?? rect;
     const size = tooltip.getBoundingClientRect();
     const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
     const leftInset = description.hidden && illustration.hidden ? 8 : 20;
+    if (caption) description.hidden = illustration.hidden = true;
     let x = Math.max(leftInset, Math.min(rect.left + (rect.width - size.width) / 2, width - size.width - 8));
     const below = anchor.bottom + 6;
     let y = below + size.height <= height - 8 ? below : anchor.top - size.height - 6;
@@ -100,6 +110,10 @@ export function initTooltips(roots: HTMLElement[]) {
     }, Math.max(0, 500 - (performance.now() - started)));
   };
   illustration.addEventListener("load", position);
+  editorTheme.onRibbonChange(() => {
+    artwork.clear();
+    if (active && !tooltip.hidden) position();
+  });
   const show = (element: HTMLElement, immediate = false) => {
     clearTimeout(closeTimer);
     if (active === element && !tooltip.hidden) { expandLater(); return; }
