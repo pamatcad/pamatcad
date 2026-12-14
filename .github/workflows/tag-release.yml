@@ -1,0 +1,130 @@
+name: Draft a release on new tag
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    outputs:
+      installer: ${{ steps.release.outputs.installer }}
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Preserve LF for version checks and native patches
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm run version:check
+
+      - name: Read version and name the installer
+        id: release
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "installer=PamatCAD-$version-windows-x64-setup.exe" >> $env:GITHUB_OUTPUT
+
+      - name: Check release tag
+        if: github.event_name == 'push'
+        run: |
+          $expected = "v$env:RELEASE_VERSION"
+          if ($env:GITHUB_REF_NAME -cne $expected) {
+            throw "Expected tag $expected for this checkout, got $env:GITHUB_REF_NAME"
+          }
+
+      - run: npm ci
+
+      - name: Prepare Rust and share the OCCT build between Cargo workspaces
+        run: |
+          "PAMATCAD_NATIVE_DIR=$env:RUNNER_TEMP\pc-native" >> $env:GITHUB_ENV
+          rustup target add $env:TARGET
+
+      - name: Build release CLI
+        run: cargo build --locked --release --target $env:TARGET -p pamatcad-host --bin pamatcad
+
+      - name: Stage CLI and generate SDK bindings
+        run: |
+          $cli = "target/$env:TARGET/release/pamatcad.exe"
+          $bin = 'apps/editor/src-tauri/target/bin'
+          New-Item -ItemType Directory -Force $bin
+          Copy-Item $cli "$bin/pamatcad-$env:TARGET.exe"
+          & $cli bindings --output sdk/javascript/src/generated/protocol.ts
+
+      - run: npm run build --workspace @pamatcad/sdk
+
+      - name: Build editor and unsigned NSIS installer
+        run: |
+          npm run desktop -w @pamatcad/editor -- --target $env:TARGET --config src-tauri/windows/release.json --bundles nsis --no-sign -- --locked
+
+      - name: Verify installation, CLI on PATH and uninstall
+        timeout-minutes: 10
+        env:
+          INSTALLER: ${{ steps.release.outputs.installer }}
+        run: |
+          $bundle = "apps/editor/src-tauri/target/$env:TARGET/release/bundle/nsis"
+          $installers = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer in $bundle" }
+          $setup = Join-Path $PWD $env:INSTALLER
+          Copy-Item $installers[0].FullName $setup
+
+          $before = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installation failed with exit code $($install.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\PamatCAD"
+          if (!(Test-Path "$dir\pamatcad-editor.exe" -PathType Leaf)) { throw 'Editor missing' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (@($userPath.Split(';') -eq $dir).Count -ne 1) { throw 'Expected one PamatCAD PATH entry' }
+          $env:Path = "$env:Path;$userPath"
+          if ((Get-Command pamatcad.exe).Source -ne "$dir\pamatcad.exe") { throw 'Incorrect CLI on PATH' }
+          $version = pamatcad --version
+          if ($LASTEXITCODE -ne 0 -or $version -cne "pamatcad $env:RELEASE_VERSION") {
+            throw "Unexpected CLI version: $version"
+          }
+
+          $uninstall = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed with exit code $($uninstall.ExitCode)" }
+          if ((Test-Path "$dir\pamatcad.exe") -or (Test-Path "$dir\pamatcad-editor.exe")) {
+            throw 'Uninstall left binaries behind'
+          }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $before) {
+            throw 'Uninstall did not restore the user PATH'
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: ${{ steps.release.outputs.installer }}
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push'
+    needs: windows-x64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+
+      - name: Create draft with unsigned Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER: ${{ needs.windows-x64.outputs.installer }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$INSTALLER" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
+            --notes "Unsigned release of Windows x64 PamatCAD editor and CLI."
