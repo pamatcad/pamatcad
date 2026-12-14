@@ -4,7 +4,7 @@
 #include "quickjs.h"
 
 using Clock = std::chrono::steady_clock;
-static int expired(JSRuntime*, void* deadline) {
+static int expired(JSContext*, void* deadline) {
     return Clock::now() >= *static_cast<Clock::time_point*>(deadline);
 }
 

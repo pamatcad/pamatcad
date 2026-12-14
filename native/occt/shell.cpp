@@ -445,7 +445,8 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             return true;
         };
         TopoDS_Shape check = result->value;
-        if (join()) {
+        const bool joined = join();
+        if (joined) {
             // Validate the final skins at their joins as well as within each
             // span, without publishing temporary patch edges.
             ShapeUpgrade_ShapeDivideContinuity spans(result->value);
@@ -457,7 +458,13 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
             check = single_solid(spans.Result(),"Shell");
         }
         const double volume = validated_volume(result->value);
-        if (!BRepAlgoAPI_Check(check,false,true).IsValid() ||
+        BRepAlgoAPI_Check validation;
+        validation.SetData(check,false,true);
+#ifndef __EMSCRIPTEN__
+        if (joined) validation.SetRunParallel(true);
+#endif
+        validation.Perform();
+        if (!validation.IsValid() ||
             (!distances[1] && volume>=positive_volume(source)))
             throw std::invalid_argument("Shell would collapse or intersect the body");
         if (!count) {

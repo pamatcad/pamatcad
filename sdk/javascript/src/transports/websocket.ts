@@ -29,7 +29,7 @@ export class WebSocketTransport implements Transport {
   private nextId = 0;
   private readonly pending = new Map<number, Pending>();
 
-  private constructor(private readonly socket: WebSocket) {
+  private constructor(private readonly socket: WebSocket, private readonly requestTimeoutMs: number) {
     socket.addEventListener("message", (event: MessageEvent<unknown>) => {
       try {
         if (typeof event.data !== "string") throw new Error("Expected a JSON-RPC text response");
@@ -59,6 +59,11 @@ export class WebSocketTransport implements Transport {
 
   static connect(url: string): Promise<WebSocketTransport> {
     return new Promise((resolve, reject) => {
+      const { process } = globalThis as { process?: { env?: Record<string, string | undefined> } };
+      const requestTimeoutMs = Number(process?.env?.PAMATCAD_WS_REQUEST_TIMEOUT_MS ?? 30_000);
+      if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > 2_147_483_647) {
+        throw new RangeError("PAMATCAD_WS_REQUEST_TIMEOUT_MS must be an integer from 1 to 2147483647");
+      }
       const socket = new WebSocket(url);
       const cleanup = () => {
         clearTimeout(timer);
@@ -66,7 +71,7 @@ export class WebSocketTransport implements Transport {
         socket.removeEventListener("error", failed);
         socket.removeEventListener("close", failed);
       };
-      const opened = () => { cleanup(); resolve(new WebSocketTransport(socket)); };
+      const opened = () => { cleanup(); resolve(new WebSocketTransport(socket, requestTimeoutMs)); };
       const failed = () => { cleanup(); reject(new Error(`Could not connect to ${url}`)); };
       const timer = setTimeout(() => {
         cleanup();
@@ -82,11 +87,21 @@ export class WebSocketTransport implements Transport {
   request<M extends Method>(method: M, parameters: Parameters<M>): Promise<Result<M>> {
     if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Core is not connected"));
     const id = ++this.nextId;
+    const started = performance.now();
+    const preview = (parameters as { preview?: boolean })?.preview;
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`${method} timed out; its completion status is unknown`));
-      }, 30_000);
+        const elapsed = Math.round(performance.now() - started);
+        // Commits can omit preview. Read-only proxy and face queries are not commits.
+        const modeling = /^(solid|mesh)\.[^.]+$/.test(method) || [
+          "scene.parts.apply", "scene.construction.create", "scene.parameters.change", "materials.edit",
+          "sketch.intersect", "sketch.primitives.add", "sketch.texts.update", "sketch.patterns.add",
+          "sketch.patterns.update", "sketch.transform", "sketch.curves.modify",
+        ].includes(method);
+        const mode = preview ? ", preview" : modeling ? ", commit" : "";
+        reject(new Error(`${method} timed out after ${elapsed} ms (request ${id}${mode}); its completion status is unknown`));
+      }, this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params: parameters }));

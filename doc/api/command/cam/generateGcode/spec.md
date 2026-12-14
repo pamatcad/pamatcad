@@ -22,7 +22,7 @@ Use a committed scene. Provide setup and step IDs, or an empty list for all enab
 
 ## Parameters
 
-Use `scene.cam.generateGcode({ setup, steps, source, split })`. The built-in post uses millimetres and absolute coordinates. A custom JavaScript file defines `post(program)` and returns an array of unique `{ name, content }` text files. See [the motion program](../generate/spec.md) and [the bundled post](../../../../../src/core/src/cam/grbl.js). The v1 editor stores the post name and split flag in an optional leading JSON comment. QuickJS uses a fresh runtime with a 64 MiB heap limit, a 256 KiB stack limit and a two-second interrupt deadline. Limit source to 512 KiB and serialized output to 16 MiB.
+Use `scene.cam.generateGcode({ setup, steps, source, split })`. The built-in post uses millimetres and absolute coordinates. A custom JavaScript file defines `post(program)` and returns an array of unique `{ name, content }` text files. See [the motion program](../generate/spec.md) and [the bundled post](../../../../../src/core/src/cam/grbl.js). The v1 editor stores the post name and split flag in an optional leading JSON comment. QuickJS-NG uses a fresh runtime with a 64 MiB heap limit, a 256 KiB stack limit and a two-second interrupt deadline. Limit source to 512 KiB and serialized output to 16 MiB.
 
 ## Preview, results and effects
 
