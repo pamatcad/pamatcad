@@ -70,7 +70,7 @@ export class SweepTool {
     return this.slot==="profiles" || this.slot.startsWith("section-")?"profiles":this.slot==="path"||this.slot==="guide"?"curves":this.slot==="axis"?"axis":this.slot==="frame"?"support":this.slot==="support"?"faces":"bodies";
   }
   async seed(selection:SelectionItem[]){
-    for(const item of selection){this.slot=item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
+    for(const item of selection){this.slot=item.kind==="helix"||item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
     this.slot=this.inputs.profiles.length?"path":"profiles";this.change();
   }
   async select(item?:SelectionItem,additive=false,seed=false){
@@ -92,7 +92,7 @@ export class SweepTool {
     return (Array.isArray(profile)?profile:[profile]).map(p=>"sketchId"in p?{kind:"region",ref:p}:{kind:"face",ref:p,revision:this.bodies.get(p.bodyId)?.revision??""});
   }
   private loadPath(slot:string,path:ConstructionPath){
-    this.inputs[slot]=path.curves.map(c=>c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge});
+    this.inputs[slot]=path.curves.map(c=>c.type==="helix"?{kind:"helix",id:c.helix.id}:c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge});
     this.savedPaths.set(slot,path);this.field(slot+"-reverse").setAttribute("aria-pressed",String(!!path.reverse));
   }
   async load(feature:Feature){
@@ -129,7 +129,7 @@ export class SweepTool {
   private change(){this.version++;this.validVersion=-1;this.failure.textContent="";this.updateForm();this.callbacks.changed();this.previewTask=this.preview();}
   private path(slot:string):ConstructionPath {
     const saved=this.savedPaths.get(slot);
-    const curves:ConstructionCurve[]=saved?saved.curves:this.inputs[slot].map(i=>{if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
+    const curves:ConstructionCurve[]=saved?saved.curves:this.inputs[slot].map(i=>{if(i.kind==="helix")return{type:"helix",helix:{sceneId:this.scene.id,id:i.id}};if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
     if(!curves.length)throw new Error(`Select the ${slot} path.`);
     return{curves,reverse:this.field(slot+"-reverse").getAttribute("aria-pressed")==="true"};
   }

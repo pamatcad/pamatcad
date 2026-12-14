@@ -173,7 +173,18 @@ export class Core {
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
       tessellate:(command:import("./generated/protocol.js").MeshTessellate,execution?:Execution)=>transport.request("mesh.tessellate",{...command,...execution}),
     };
-    this.solid = { import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
+    function coil(input: import("./generated/protocol.js").Coil, execution?: {preview?:false; editFeature?:string}): Promise<Feature>;
+    function coil(input: import("./generated/protocol.js").Coil, execution: {preview:true; editFeature?:string}): Promise<FeaturePreview>;
+    function coil(input: import("./generated/protocol.js").Coil, execution?: {preview?:boolean; editFeature?:string}) {
+      return transport.request("solid.coil",{...input,...execution});
+    }
+    function thread(input: import("./generated/protocol.js").Thread, execution?: {preview?:false; editFeature?:string}): Promise<Feature>;
+    function thread(input: import("./generated/protocol.js").Thread, execution: {preview:true; editFeature?:string}): Promise<FeaturePreview>;
+    function thread(input: import("./generated/protocol.js").Thread, execution?: {preview?:boolean; editFeature?:string}) {
+      return transport.request("solid.thread",{...input,...execution});
+    }
+    const threadCatalog=()=>transport.request("solid.thread.catalog",{});
+    this.solid = { coil, thread, threadCatalog, import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }
 
   static async connect(url: string): Promise<Core> {

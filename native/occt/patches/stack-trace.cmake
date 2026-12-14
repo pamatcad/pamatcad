@@ -1,0 +1,15 @@
+# Alpine musl has no execinfo.h. Use OCCT's existing unsupported-platform
+# fallback for both the include and the implementation of Standard::StackTrace.
+set(source "${OCCT_SOURCE}/src/FoundationClasses/TKernel/Standard/Standard_StackTrace.cxx")
+file(READ "${source}" content)
+set(original "#elif defined(__QNX__)\n")
+set(replacement "#elif defined(__QNX__) || (defined(__linux__) && !__has_include(<execinfo.h>))\n")
+string(REPLACE "${original}" "${replacement}" patched "${content}")
+string(REGEX MATCHALL "!__has_include\\(<execinfo.h>\\)" guards "${patched}")
+list(LENGTH guards count)
+if(NOT count EQUAL 2)
+  message(FATAL_ERROR "OCCT source changed, review stack trace patch")
+endif()
+if(NOT patched STREQUAL content)
+  file(WRITE "${source}" "${patched}")
+endif()

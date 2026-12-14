@@ -294,13 +294,16 @@ impl Engine {
             }
             feature
         };
-        if let Operation::Construction { definition, .. } = &feature.operation {
+        let tool_name = |op:&Operation| match op {
+            Operation::Construction{definition,..}=>Some(definition.name()),Operation::Helix{..}=>Some("Helix"),
+            Operation::Coil{..}=>Some("Coil"),Operation::Thread{..}=>Some("Thread"),_=>None
+        };
+        if let Some(name)=tool_name(&feature.operation) {
             let doc = self.timelines.get_mut(&scene_id).unwrap();
-            let prefix = format!("{} ", definition.name());
+            let prefix = format!("{name} ");
             // Count shared feature IDs once across branches. Renaming a feature
             // must not make its number available to the next creation.
-            let count = doc.operations.values().filter(|operation| matches!(operation,
-                Operation::Construction { definition: other, .. } if other.name() == definition.name())).count();
+            let count = doc.operations.values().filter(|operation| tool_name(operation)==Some(name)).count();
             let next = doc.metadata.values().filter_map(|m| m.name.as_ref())
                 .filter_map(|name| name.strip_prefix(&prefix)?.parse::<usize>().ok())
                 .max().unwrap_or(0).saturating_add(1).max(count);

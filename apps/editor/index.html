@@ -44,6 +44,8 @@
               </button>
               <button id="revolve" aria-label="Revolve" data-tooltip="Revolve" data-tooltip-command="solid.revolve" disabled><img alt="" /><span class="ribbon-command-label">Revolve</span></button>
               <button id="sweep" aria-label="Sweep" data-tooltip="Sweep" data-tooltip-command="solid.sweep" disabled><img alt="" /><span class="ribbon-command-label">Sweep</span></button>
+              <button id="coil" aria-label="Coil" data-tooltip="Coil" data-tooltip-command="solid.coil" disabled><img alt="" /><span class="ribbon-command-label">Coil</span></button>
+              <button id="thread" aria-label="Thread" data-tooltip="Thread" data-tooltip-command="solid.thread" disabled><img alt="" /><span class="ribbon-command-label">Thread</span></button>
               <button id="loft" aria-label="Loft" data-tooltip="Loft" data-tooltip-command="solid.loft" disabled><img alt="" /><span class="ribbon-command-label">Loft</span></button>
             </div>
             <span>Create</span>
@@ -118,6 +120,7 @@
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Construction">
+            <button id="helix" aria-label="Helix" data-tooltip="Helix" data-tooltip-command="scene.construction.helix" disabled><img alt="" /><span class="ribbon-command-label">Helix</span></button>
           </div><span>Construction</span></div>
         </div>
         <div id="configuration-ribbon" class="workbench-tools">
@@ -275,6 +278,144 @@
 <section class="extrude-section"><h3>Result</h3><label class="extrude-row"><span>Operation</span><select id="loft-mode" aria-label="Operation" data-tooltip="Operation"><option value="auto">Auto</option><option value="newBody">New body</option><option value="join">Join</option><option value="cut">Cut</option><option value="intersect">Intersect</option></select></label><div id="targets-section"><label class="extrude-row"><span>Targets</span><select id="target-scope" aria-label="Targets" data-tooltip="Targets"><option value="all">All bodies</option><option value="selected">Selected bodies</option></select></label><div id="targets-selection" class="extrude-selection" hidden><div class="extrude-pick-group"><button id="pick-targets" class="extrude-pick" type="button" data-tooltip="Select target bodies" aria-label="Select target bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select target bodies…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-targets" class="extrude-clear" type="button" data-tooltip="Clear target bodies" aria-label="Clear target bodies">×</button></div></div></div></section>
 <p id="selection-hint" class="loft-hint"></p></div>
 <div class="actions"><p id="loft-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+</template>
+<template id="helix-fields">
+<h2 class="extrude-heading" tabindex="0">Helix</h2>
+<div class="tool-fields extrude-fields">
+<label class="extrude-row" data-row="shape"><span>Shape</span><select id="h-shape" aria-label="Shape" data-tooltip="Shape"><option value="circular">Circular</option><option value="conical">Conical</option><option value="round">From circle or cylinder</option><option value="profile">Sketch contour</option></select></label>
+<label class="extrude-row" data-row="axis"><span>Axis</span><select id="h-axis" aria-label="Axis" data-tooltip="Axis"><option value="z">Z axis</option><option value="x">X axis</option><option value="y">Y axis</option><option value="selected">Select axis</option></select></label>
+<section class="extrude-section" data-row="axisRef"><h3>Axis</h3>
+<div class="extrude-pick-group"><button id="pick-axisRef" type="button" class="extrude-pick" aria-label="Select axis"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select axis…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-axisRef" class="extrude-clear" aria-label="Clear axis">×</button></div></section>
+<section class="extrude-section" data-row="source"><h3>circle or wall</h3>
+<div class="extrude-pick-group"><button id="pick-source" type="button" class="extrude-pick" aria-label="Select circle or wall"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select circle or wall…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-source" class="extrude-clear" aria-label="Clear circle or wall">×</button></div></section>
+<section class="extrude-section" data-row="contour"><h3>closed contour</h3>
+<div class="extrude-pick-group"><button id="pick-contour" type="button" class="extrude-pick" aria-label="Select closed contour"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select closed contour…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-contour" class="extrude-clear" aria-label="Clear closed contour">×</button></div></section>
+<label class="extrude-row formula-field" data-row="diameter"><span>Diameter</span><textarea rows="1" id="h-diameter" data-dimension="length" aria-label="Diameter" data-tooltip="Diameter">20 mm</textarea></label>
+<label class="extrude-row" data-row="override"><span>Override diameter</span><input id="h-override" type="checkbox" aria-label="Override diameter"/></label>
+<label class="extrude-row" data-row="cone"><span>Taper by</span><select id="h-cone" aria-label="Taper by" data-tooltip="Taper by"><option value="endDiameter">End diameter</option><option value="taper">Angle</option></select></label>
+<label class="extrude-row formula-field" data-row="endDiameter"><span>End diameter</span><textarea rows="1" id="h-endDiameter" data-dimension="length" aria-label="End diameter" data-tooltip="End diameter">12 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="taper"><span>Taper angle</span><textarea rows="1" id="h-taper" data-dimension="angle" aria-label="Taper angle" data-tooltip="Taper angle">-5 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="pathScale"><span>End scale (%)</span><textarea rows="1" id="h-pathScale" data-dimension="scalar" aria-label="End scale (%)" data-tooltip="End scale (%)">100</textarea></label>
+<label class="extrude-row" data-row="extent"><span>Definition</span><select id="h-extent" aria-label="Definition" data-tooltip="Definition"><option value="pitchHeight">Pitch and height</option><option value="pitchTurns">Pitch and turns</option><option value="heightTurns">Height and turns</option><option value="toPlane">To plane</option><option value="variable">Variable pitch</option></select></label>
+<label class="extrude-row formula-field" data-row="pitch"><span>Pitch</span><textarea rows="1" id="h-pitch" data-dimension="length" aria-label="Pitch" data-tooltip="Pitch">3 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="height"><span>Height</span><textarea rows="1" id="h-height" data-dimension="length" aria-label="Height" data-tooltip="Height">15 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="turns"><span>Turns</span><textarea rows="1" id="h-turns" data-dimension="scalar" aria-label="Turns" data-tooltip="Turns">5</textarea></label>
+<section class="extrude-section" data-row="limit"><h3>End plane</h3>
+<div class="extrude-pick-group"><button id="pick-limit" type="button" class="extrude-pick" aria-label="Select end plane"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select end plane…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-limit" class="extrude-clear" aria-label="Clear end plane">×</button></div></section>
+<section data-row="stations" class="extrude-section"><h3>Pitch stations</h3><div id="h-stations"></div><button id="h-add" type="button">Add station</button></section>
+<label class="extrude-row" data-row="handedness"><span>Handedness</span><select id="h-handedness" aria-label="Handedness" data-tooltip="Handedness"><option value="right">Right</option><option value="left">Left</option></select></label>
+<label class="extrude-row" data-row="reverse"><span>Reverse axis</span><input id="h-reverse" type="checkbox" aria-label="Reverse axis"/></label>
+<label class="extrude-row formula-field" data-row="startAngle"><span>Start angle</span><textarea rows="1" id="h-startAngle" data-dimension="angle" aria-label="Start angle" data-tooltip="Start angle">0 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="startOffset"><span>Start offset</span><textarea rows="1" id="h-startOffset" data-dimension="length" aria-label="Start offset" data-tooltip="Start offset">0 mm</textarea></label>
+<section class="extrude-section" data-row="origin"><h3>Start point</h3>
+<div class="extrude-pick-group"><button id="pick-origin" type="button" class="extrude-pick" aria-label="Select start point"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select start point…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-origin" class="extrude-clear" aria-label="Clear start point">×</button></div></section>
+</div>
+<div class="actions"><p class="field-error" id="h-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+</template>
+<template id="coil-fields">
+<h2 class="extrude-heading" tabindex="0">Coil</h2>
+<div class="tool-fields extrude-fields">
+<label class="extrude-row" data-row="trajectory"><span>Path</span><select id="h-trajectory" aria-label="Path" data-tooltip="Path"><option value="inline">Define here</option><option value="helix">Existing helix</option></select></label>
+<section class="extrude-section" data-row="helix"><h3>Helix</h3>
+<div class="extrude-pick-group"><button id="pick-helix" type="button" class="extrude-pick" aria-label="Select helix"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select helix…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-helix" class="extrude-clear" aria-label="Clear helix">×</button></div></section>
+<div id="h-inline"><label class="extrude-row" data-row="shape"><span>Shape</span><select id="h-shape" aria-label="Shape" data-tooltip="Shape"><option value="circular">Circular</option><option value="conical">Conical</option><option value="round">From circle or cylinder</option><option value="profile">Sketch contour</option></select></label>
+<label class="extrude-row" data-row="axis"><span>Axis</span><select id="h-axis" aria-label="Axis" data-tooltip="Axis"><option value="z">Z axis</option><option value="x">X axis</option><option value="y">Y axis</option><option value="selected">Select axis</option></select></label>
+<section class="extrude-section" data-row="axisRef"><h3>Axis</h3>
+<div class="extrude-pick-group"><button id="pick-axisRef" type="button" class="extrude-pick" aria-label="Select axis"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select axis…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-axisRef" class="extrude-clear" aria-label="Clear axis">×</button></div></section>
+<section class="extrude-section" data-row="source"><h3>circle or wall</h3>
+<div class="extrude-pick-group"><button id="pick-source" type="button" class="extrude-pick" aria-label="Select circle or wall"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select circle or wall…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-source" class="extrude-clear" aria-label="Clear circle or wall">×</button></div></section>
+<section class="extrude-section" data-row="contour"><h3>closed contour</h3>
+<div class="extrude-pick-group"><button id="pick-contour" type="button" class="extrude-pick" aria-label="Select closed contour"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select closed contour…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-contour" class="extrude-clear" aria-label="Clear closed contour">×</button></div></section>
+<label class="extrude-row formula-field" data-row="diameter"><span>Diameter</span><textarea rows="1" id="h-diameter" data-dimension="length" aria-label="Diameter" data-tooltip="Diameter">20 mm</textarea></label>
+<label class="extrude-row" data-row="override"><span>Override diameter</span><input id="h-override" type="checkbox" aria-label="Override diameter"/></label>
+<label class="extrude-row" data-row="cone"><span>Taper by</span><select id="h-cone" aria-label="Taper by" data-tooltip="Taper by"><option value="endDiameter">End diameter</option><option value="taper">Angle</option></select></label>
+<label class="extrude-row formula-field" data-row="endDiameter"><span>End diameter</span><textarea rows="1" id="h-endDiameter" data-dimension="length" aria-label="End diameter" data-tooltip="End diameter">12 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="taper"><span>Taper angle</span><textarea rows="1" id="h-taper" data-dimension="angle" aria-label="Taper angle" data-tooltip="Taper angle">-5 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="pathScale"><span>End scale (%)</span><textarea rows="1" id="h-pathScale" data-dimension="scalar" aria-label="End scale (%)" data-tooltip="End scale (%)">100</textarea></label>
+<label class="extrude-row" data-row="extent"><span>Definition</span><select id="h-extent" aria-label="Definition" data-tooltip="Definition"><option value="pitchHeight">Pitch and height</option><option value="pitchTurns">Pitch and turns</option><option value="heightTurns">Height and turns</option><option value="toPlane">To plane</option><option value="variable">Variable pitch</option></select></label>
+<label class="extrude-row formula-field" data-row="pitch"><span>Pitch</span><textarea rows="1" id="h-pitch" data-dimension="length" aria-label="Pitch" data-tooltip="Pitch">3 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="height"><span>Height</span><textarea rows="1" id="h-height" data-dimension="length" aria-label="Height" data-tooltip="Height">15 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="turns"><span>Turns</span><textarea rows="1" id="h-turns" data-dimension="scalar" aria-label="Turns" data-tooltip="Turns">5</textarea></label>
+<section class="extrude-section" data-row="limit"><h3>End plane</h3>
+<div class="extrude-pick-group"><button id="pick-limit" type="button" class="extrude-pick" aria-label="Select end plane"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select end plane…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-limit" class="extrude-clear" aria-label="Clear end plane">×</button></div></section>
+<section data-row="stations" class="extrude-section"><h3>Pitch stations</h3><div id="h-stations"></div><button id="h-add" type="button">Add station</button></section>
+<label class="extrude-row" data-row="handedness"><span>Handedness</span><select id="h-handedness" aria-label="Handedness" data-tooltip="Handedness"><option value="right">Right</option><option value="left">Left</option></select></label>
+<label class="extrude-row" data-row="reverse"><span>Reverse axis</span><input id="h-reverse" type="checkbox" aria-label="Reverse axis"/></label>
+<label class="extrude-row formula-field" data-row="startAngle"><span>Start angle</span><textarea rows="1" id="h-startAngle" data-dimension="angle" aria-label="Start angle" data-tooltip="Start angle">0 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="startOffset"><span>Start offset</span><textarea rows="1" id="h-startOffset" data-dimension="length" aria-label="Start offset" data-tooltip="Start offset">0 mm</textarea></label>
+<section class="extrude-section" data-row="origin"><h3>Start point</h3>
+<div class="extrude-pick-group"><button id="pick-origin" type="button" class="extrude-pick" aria-label="Select start point"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select start point…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-origin" class="extrude-clear" aria-label="Clear start point">×</button></div></section></div>
+<label class="extrude-row" data-row="section"><span>Section</span><select id="h-section" aria-label="Section" data-tooltip="Section"><option value="circle">Circle</option><option value="square">Square</option><option value="rectangle">Rectangle</option><option value="triangle">Triangle</option><option value="trapezoid">Trapezoid</option><option value="profile">Sketch region</option></select></label>
+<section class="extrude-section" data-row="profile"><h3>wire section</h3>
+<div class="extrude-pick-group"><button id="pick-profile" type="button" class="extrude-pick" aria-label="Select wire section"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select wire section…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-profile" class="extrude-clear" aria-label="Clear wire section">×</button></div></section>
+<label class="extrude-row formula-field" data-row="wire"><span>Wire diameter</span><textarea rows="1" id="h-wire" data-dimension="length" aria-label="Wire diameter" data-tooltip="Wire diameter">1 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="size"><span>Side</span><textarea rows="1" id="h-size" data-dimension="length" aria-label="Side" data-tooltip="Side">1 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="width"><span>Width</span><textarea rows="1" id="h-width" data-dimension="length" aria-label="Width" data-tooltip="Width">1.5 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="wireHeight"><span>Section height</span><textarea rows="1" id="h-wireHeight" data-dimension="length" aria-label="Section height" data-tooltip="Section height">1 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="topWidth"><span>Top width</span><textarea rows="1" id="h-topWidth" data-dimension="length" aria-label="Top width" data-tooltip="Top width">1 mm</textarea></label>
+<label class="extrude-row" data-row="orientation"><span>Orientation</span><select id="h-orientation" aria-label="Orientation" data-tooltip="Orientation"><option value="normal">Normal to path</option><option value="axial">Axial</option></select></label>
+<label class="extrude-row" data-row="placement"><span>Placement</span><select id="h-placement" aria-label="Placement" data-tooltip="Placement"><option value="center">Centered</option><option value="inside">Inside</option><option value="outside">Outside</option></select></label>
+<label class="extrude-row formula-field" data-row="rotation"><span>Rotation</span><textarea rows="1" id="h-rotation" data-dimension="angle" aria-label="Rotation" data-tooltip="Rotation">0 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="endScale"><span>Section end (%)</span><textarea rows="1" id="h-endScale" data-dimension="scalar" aria-label="Section end (%)" data-tooltip="Section end (%)">100</textarea></label>
+<label class="extrude-row" data-row="mode"><span>Operation</span><select id="h-mode" aria-label="Operation" data-tooltip="Operation"><option value="newBody">New body</option><option value="auto">Auto</option><option value="join">Join</option><option value="cut">Cut</option><option value="intersect">Intersect</option></select></label>
+<section class="extrude-section" data-row="targets"><h3>target bodies</h3>
+<div class="extrude-pick-group"><button id="pick-targets" type="button" class="extrude-pick" aria-label="Select target bodies"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select target bodies…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-targets" class="extrude-clear" aria-label="Clear target bodies">×</button></div></section>
+</div>
+<div class="actions"><p class="field-error" id="h-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+</template>
+<template id="thread-fields">
+<h2 class="extrude-heading" tabindex="0">Thread</h2>
+<div class="tool-fields extrude-fields">
+<section class="extrude-section" data-row="face"><h3>Round face</h3>
+<div class="extrude-pick-group"><button id="pick-face" type="button" class="extrude-pick" aria-label="Select round face"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select round face…</span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" id="clear-face" class="extrude-clear" aria-label="Clear round face">×</button></div></section>
+<label class="extrude-row" data-row="family"><span>Family</span><select id="h-family" aria-label="Family" data-tooltip="Family"></select></label>
+<label class="extrude-row" data-row="size"><span>Size</span><select id="h-size" aria-label="Size" data-tooltip="Size"></select></label>
+<small id="h-source"></small><details id="h-notice" hidden><summary>Size table license</summary><small style="white-space:pre-wrap"></small></details>
+<label class="extrude-row formula-field" data-row="diameter"><span>Major diameter</span><textarea rows="1" id="h-diameter" data-dimension="length" aria-label="Major diameter" data-tooltip="Major diameter">8 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="pitch"><span>Pitch</span><textarea rows="1" id="h-pitch" data-dimension="length" aria-label="Pitch" data-tooltip="Pitch">1.25 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="starts"><span>Starts</span><textarea rows="1" id="h-starts" data-dimension="scalar" aria-label="Starts" data-tooltip="Starts">1</textarea></label>
+<label class="extrude-row" data-row="partial"><span>Partial length</span><input id="h-partial" type="checkbox" aria-label="Partial length"/></label>
+<label class="extrude-row formula-field" data-row="length"><span>Length</span><textarea rows="1" id="h-length" data-dimension="length" aria-label="Length" data-tooltip="Length">5 mm</textarea></label>
+<label class="extrude-row" data-row="handedness"><span>Handedness</span><select id="h-handedness" aria-label="Handedness" data-tooltip="Handedness"><option value="right">Right</option><option value="left">Left</option></select></label>
+<label class="extrude-row" data-row="reverse"><span>Reverse axis</span><input id="h-reverse" type="checkbox" aria-label="Reverse axis"/></label>
+<label class="extrude-row formula-field" data-row="startAngle"><span>Start angle</span><textarea rows="1" id="h-startAngle" data-dimension="angle" aria-label="Start angle" data-tooltip="Start angle">0 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="startOffset"><span>Start offset</span><textarea rows="1" id="h-startOffset" data-dimension="length" aria-label="Start offset" data-tooltip="Start offset">0 mm</textarea></label>
+<label class="extrude-row" data-row="fit"><span>Diameter</span><select id="h-fit" aria-label="Diameter" data-tooltip="Diameter"><option value="match">Match profile</option><option value="preserve">Keep selected</option><option value="reject">Require match</option></select></label>
+<label class="extrude-row" data-row="cosmetic"><span>Cosmetic only</span><input id="h-cosmetic" type="checkbox" aria-label="Cosmetic only"/></label>
+<label class="extrude-row formula-field" data-row="ballDiameter"><span>Ball diameter</span><textarea rows="1" id="h-ballDiameter" data-dimension="length" aria-label="Ball diameter" data-tooltip="Ball diameter">2 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="grooveRadius"><span>Groove radius</span><textarea rows="1" id="h-grooveRadius" data-dimension="length" aria-label="Groove radius" data-tooltip="Groove radius">1.04 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="contactAngle"><span>Contact angle</span><textarea rows="1" id="h-contactAngle" data-dimension="angle" aria-label="Contact angle" data-tooltip="Contact angle">45 deg</textarea></label>
+<label class="extrude-row formula-field" data-row="ballCenterDiameter"><span>Ball center Ø</span><textarea rows="1" id="h-ballCenterDiameter" data-dimension="length" aria-label="Ball center Ø" data-tooltip="Ball center Ø">8 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="clearance"><span>Print clearance</span><textarea rows="1" id="h-clearance" data-dimension="length" aria-label="Print clearance" data-tooltip="Print clearance">0 mm</textarea></label>
+<details class="extrude-section"><summary>Adjustments</summary>
+<label class="extrude-row formula-field" data-row="radialOffset"><span>Radial offset</span><textarea rows="1" id="h-radialOffset" data-dimension="length" aria-label="Radial offset" data-tooltip="Radial offset">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="leftOffset"><span>Left flank</span><textarea rows="1" id="h-leftOffset" data-dimension="length" aria-label="Left flank" data-tooltip="Left flank">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="rightOffset"><span>Right flank</span><textarea rows="1" id="h-rightOffset" data-dimension="length" aria-label="Right flank" data-tooltip="Right flank">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="crestOffset"><span>Crest offset</span><textarea rows="1" id="h-crestOffset" data-dimension="length" aria-label="Crest offset" data-tooltip="Crest offset">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="rootOffset"><span>Root offset</span><textarea rows="1" id="h-rootOffset" data-dimension="length" aria-label="Root offset" data-tooltip="Root offset">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="minimumCrest"><span>Minimum crest</span><textarea rows="1" id="h-minimumCrest" data-dimension="length" aria-label="Minimum crest" data-tooltip="Minimum crest">0 mm</textarea></label>
+</details>
+<details class="extrude-section"><summary>Rounding</summary>
+<label class="extrude-row" data-row="rounding"><span>Override radii</span><input id="h-rounding" type="checkbox" aria-label="Override radii"/></label>
+<label class="extrude-row formula-field" data-row="crestRadius"><span>Crest radius</span><textarea rows="1" id="h-crestRadius" data-dimension="length" aria-label="Crest radius" data-tooltip="Crest radius">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="rootRadius"><span>Root radius</span><textarea rows="1" id="h-rootRadius" data-dimension="length" aria-label="Root radius" data-tooltip="Root radius">0 mm</textarea></label>
+<label class="extrude-row" data-row="separate"><span>Individual corners</span><input id="h-separate" type="checkbox" aria-label="Individual corners"/></label>
+<label class="extrude-row formula-field" data-row="leftCrestRadius"><span>Left crest</span><textarea rows="1" id="h-leftCrestRadius" data-dimension="length" aria-label="Left crest" data-tooltip="Left crest">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="rightCrestRadius"><span>Right crest</span><textarea rows="1" id="h-rightCrestRadius" data-dimension="length" aria-label="Right crest" data-tooltip="Right crest">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="leftRootRadius"><span>Left root</span><textarea rows="1" id="h-leftRootRadius" data-dimension="length" aria-label="Left root" data-tooltip="Left root">0 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="rightRootRadius"><span>Right root</span><textarea rows="1" id="h-rightRootRadius" data-dimension="length" aria-label="Right root" data-tooltip="Right root">0 mm</textarea></label>
+</details>
+<details class="extrude-section"><summary>End treatments</summary>
+<label class="extrude-row" data-row="startEnd"><span>Start</span><select id="h-startEnd" aria-label="Start" data-tooltip="Start"><option value="straight">Straight</option><option value="auto">Auto chamfer</option><option value="chamfer">Chamfer</option><option value="rounded">Rounded</option><option value="runout">Runout</option><option value="relief">Relief groove</option></select></label>
+<label class="extrude-row formula-field" data-row="startDepth"><span>Start depth</span><textarea rows="1" id="h-startDepth" data-dimension="length" aria-label="Start depth" data-tooltip="Start depth">0.5 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="startChamferAngle"><span>Start angle</span><textarea rows="1" id="h-startChamferAngle" data-dimension="angle" aria-label="Start angle" data-tooltip="Start angle">45 deg</textarea></label>
+<label class="extrude-row" data-row="finishEnd"><span>Finish</span><select id="h-finishEnd" aria-label="Finish" data-tooltip="Finish"><option value="straight">Straight</option><option value="auto">Auto chamfer</option><option value="chamfer">Chamfer</option><option value="rounded">Rounded</option><option value="runout">Runout</option><option value="relief">Relief groove</option></select></label>
+<label class="extrude-row formula-field" data-row="finishDepth"><span>Finish depth</span><textarea rows="1" id="h-finishDepth" data-dimension="length" aria-label="Finish depth" data-tooltip="Finish depth">0.5 mm</textarea></label>
+<label class="extrude-row formula-field" data-row="finishChamferAngle"><span>Finish angle</span><textarea rows="1" id="h-finishChamferAngle" data-dimension="angle" aria-label="Finish angle" data-tooltip="Finish angle">45 deg</textarea></label>
+</details>
+<section class="extrude-section"><h3>Axial profile</h3><canvas width="500" height="210" style="width:100%" id="h-plot"></canvas><small>Teal · result &nbsp; Gray · nominal &nbsp; Orange · mate</small><br/><small id="h-info"></small></section>
+</div>
+<div class="actions"><p class="field-error" id="h-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
 </template>
 <template id="sweep-fields">
 <h2 class="extrude-heading" tabindex="0">Sweep</h2>

@@ -46,6 +46,13 @@ fn main() {
         native_output
     };
     let mut config = cmake::Config::new(source);
+    println!("cargo:rerun-if-env-changed=PAMATCAD_OCCT_DIR");
+    let occt = env::var_os("PAMATCAD_OCCT_DIR")
+        .filter(|_| {
+            target == env::var("HOST").unwrap() && env::var_os("PAMATCAD_OCCT_SOURCE").is_none()
+        })
+        .unwrap_or_default();
+    config.define("PAMATCAD_OCCT_DIR", occt);
     for (env_name, setting) in [
         ("PAMATCAD_OCCT_SOURCE", "FETCHCONTENT_SOURCE_DIR_OCCT"),
         ("PAMATCAD_BUILD_JOBS", "PAMATCAD_BUILD_JOBS"),
@@ -104,6 +111,8 @@ fn main() {
         println!("cargo:rustc-link-lib=c++");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=IOKit");
+    } else if target.contains("linux-musl") {
+        println!("cargo:rustc-link-lib=static=stdc++");
     } else if target.contains("linux") {
         println!("cargo:rustc-link-lib=stdc++");
     } else if target.contains("windows") {

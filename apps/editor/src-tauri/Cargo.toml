@@ -1,6 +1,7 @@
 [package]
 name = "pamatcad-editor"
 version = "0.0.0-preview"
+license = "Apache-2.0"
 edition = "2021"
 
 [build-dependencies]

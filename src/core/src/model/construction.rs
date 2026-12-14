@@ -9,20 +9,20 @@ use crate::{
 fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
 }
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn unit(v: [f64; 3]) -> Result<[f64; 3]> {
+pub(crate) fn unit(v: [f64; 3]) -> Result<[f64; 3]> {
     let n = dot(v, v).sqrt();
     if !n.is_finite() || n < 1e-10 {
         return Err(invalid(
@@ -31,7 +31,7 @@ fn unit(v: [f64; 3]) -> Result<[f64; 3]> {
     }
     Ok(v.map(|x| x / n))
 }
-fn plane(origin: [f64; 3], normal: [f64; 3], preferred: Option<[f64; 3]>) -> Result<PlaneFrame> {
+pub(crate) fn plane(origin: [f64; 3], normal: [f64; 3], preferred: Option<[f64; 3]>) -> Result<PlaneFrame> {
     let normal = unit(normal)?;
     let reference = preferred.unwrap_or(if normal[0].abs() < 0.8 {
         [1., 0., 0.]
@@ -48,7 +48,7 @@ fn plane(origin: [f64; 3], normal: [f64; 3], preferred: Option<[f64; 3]>) -> Res
         normal,
     })
 }
-fn rotate(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+pub(crate) fn rotate(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
     let (s, c) = angle.sin_cos();
     let w = cross(axis, v);
     let d = dot(axis, v);
@@ -162,6 +162,7 @@ impl Scene {
     }
     pub(crate) fn construction_curve(&self, input: &mut ConstructionCurve) -> Result<Shape> {
         match input {
+            ConstructionCurve::Helix {helix} => self.helix_curve(helix).map(|p|p.0),
             ConstructionCurve::Sketch { curve } => {
                 if curve.scene_id == self.data.id {
                     if let Some(geometry) = self.intersection(&curve.sketch_id) {

@@ -1,3 +1,5 @@
+mod helical;
+pub(crate) mod thread;
 mod pattern;
 pub mod fillet;
 pub mod chamfer;

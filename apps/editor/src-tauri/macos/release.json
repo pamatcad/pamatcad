@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "externalBin": ["target/bin/pamatcad"],
+    "resources": { "target/licenses/": "licenses/" },
+    "macOS": { "minimumSystemVersion": "11.0" }
+  }
+}

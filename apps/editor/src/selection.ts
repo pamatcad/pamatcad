@@ -1,6 +1,7 @@
 import type { PointRef, SketchEntityRef, AxisRef, EdgeRef, LineRef, FaceRef, RegionRef, VertexRef } from "@pamatcad/sdk";
 
 export type SelectionItem =
+  | { kind: "helix"; id:string }
   | { kind: "point"; ref: PointRef }
   | { kind: "sketchPoint"; ref: SketchEntityRef }
   | { kind: "axis"; ref: AxisRef }
@@ -35,7 +36,7 @@ export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
   return filter === "all" ||
     (filter === "planarSketches" && ["sketchCurve", "sketch"].includes(item.kind)) ||
     (filter === "measure" && ["point", "sketchPoint", "vertex", "edge", "face"].includes(item.kind)) ||
-    (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
+    (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge", "helix"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
     ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "shellFaces" || filter === "offsetFace") && item.kind === "face") || ((filter === "bodies" || filter === "solidBodies") && item.kind === "body");
 }
 

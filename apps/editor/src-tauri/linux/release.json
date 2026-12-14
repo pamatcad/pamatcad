@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm"],
+    "externalBin": ["target/bin/pamatcad"],
+    "resources": { "target/licenses/": "licenses/" },
+    "publisher": "PamatCAD contributors",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "PamatCAD CAD/CAM editor and command line tools",
+    "linux": {
+      "deb": { "section": "graphics" },
+      "rpm": { "depends": ["webkit2gtk4.1", "gtk3", "fontconfig", "freetype"] }
+    }
+  }
+}

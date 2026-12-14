@@ -293,11 +293,12 @@ impl Engine {
                         edge(&mut graph, &source.sketch.id, id, "sketch", name, &source.sketch.id);
                     }
                 }
-                TimelineEntry::Construction{id,..} => {
+                TimelineEntry::Construction{id,..} | TimelineEntry::Helix{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let operation = &stored.data.operation;
                     graph.nodes.push(DependencyNode{id:id.clone(),kind:"construction".into(),label:id.clone(),feature:Some(id.clone()),
                         definition_version:fingerprint(&serde_json::to_value(operation).unwrap()),outputs:vec![],diagnostics:vec![]});
+                    if let Operation::Helix{inputs,..}=operation { construction_inputs(&mut graph,&serde_json::to_value(&inputs.definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces); }
                     if let Operation::Construction{definition,..}=operation {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
                     }
@@ -569,7 +570,7 @@ impl Engine {
                     for body in &feature.removed_solids{writers.remove(&body.id);}
                     for body in feature.new_solids.iter().chain(&feature.affected_solids){writers.insert(body.id.clone(),id.clone());}
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } => {
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
@@ -593,6 +594,15 @@ impl Engine {
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.rails).unwrap(), id, "inputs.rails", &writers, &scene.face_topology, input_faces);
                             (Profiles::Multiple(vec![]), &inputs.targets, inputs.mode, false)
                         },
+                        Operation::Helix {..} => unreachable!(),
+                        Operation::Coil {inputs} => {
+                            construction_inputs(&mut graph,&serde_json::to_value(inputs).unwrap(),id,"inputs",&writers,&scene.face_topology,input_faces);
+                            (Profiles::Multiple(vec![]),&inputs.targets,inputs.mode,false)
+                        }
+                        Operation::Thread {inputs,..} => {
+                            construction_inputs(&mut graph,&serde_json::to_value(inputs).unwrap(),id,"inputs",&writers,&scene.face_topology,input_faces);
+                            (Profiles::Multiple(vec![]),&None,None,false)
+                        }
                         Operation::Sweep {inputs,parameters,..} => {
                             construction_inputs(&mut graph, &serde_json::to_value(&inputs.path).unwrap(), id, "inputs.path", &writers, &scene.face_topology, input_faces);
                             construction_inputs(&mut graph, &serde_json::to_value(parameters).unwrap(), id, "parameters", &writers, &scene.face_topology, input_faces);
@@ -632,7 +642,7 @@ impl Engine {
                     };
                     graph.nodes.push(DependencyNode {
                         id: id.clone(),
-                        kind: if matches!(feature.operation,Operation::Loft{..}) {"loft"} else if matches!(feature.operation,Operation::Sweep{..}) {"sweep"} else if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
+                        kind: if matches!(feature.operation,Operation::Coil{..}) {"coil"} else if matches!(feature.operation,Operation::Thread{..}) {"thread"} else if matches!(feature.operation,Operation::Loft{..}) {"loft"} else if matches!(feature.operation,Operation::Sweep{..}) {"sweep"} else if matches!(feature.operation,Operation::Revolve{..}) {"revolve"} else {"extrude"}.into(),
                         label: id.clone(),
                         feature: Some(id.clone()),
                         definition_version: fingerprint(
@@ -901,7 +911,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -942,6 +952,7 @@ pub(super) fn evaluation_key(
                 serde_json::to_value(construction.planes.iter().find(|p|p.reference.id==edge.reference).unwrap().frame).unwrap()
             },
             "construction" if construction.axes.iter().any(|a|a.reference.id==edge.reference) => serde_json::to_value(&construction.axes.iter().find(|a|a.reference.id==edge.reference).unwrap().geometry).unwrap(),
+            "construction" if construction.helices.iter().any(|h|h.reference.id==edge.reference) => serde_json::to_value(construction.helices.iter().find(|h|h.reference.id==edge.reference).unwrap()).unwrap(),
             "construction" if construction.points.iter().any(|p|p.reference.id==edge.reference) => serde_json::to_value(construction.points.iter().find(|p|p.reference.id==edge.reference).unwrap().position).unwrap(),
             "sketch" | "profile" | "axis" | "construction" | "projection" if sketches.contains_key(&edge.source) => {
                 Value::String(sketches[&edge.source].revision.to_string())

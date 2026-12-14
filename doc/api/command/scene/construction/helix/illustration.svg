@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Helix</title>
+  <desc id="desc">A cylindrical reference defines the axis and diameter of a helical curve.</desc>
+  <defs>
+    <linearGradient id="metal"><stop stop-color="#87a9b5"/><stop offset=".32" stop-color="#eaf4f5"/><stop offset=".65" stop-color="#c1d9df"/><stop offset="1" stop-color="#7395a1"/></linearGradient>
+    <path id="turn" d="M-78 0 C-78 31 78 7 78 -24 C78 -55 -78 -31 -78 -48"/>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g transform="translate(123 128)"><path d="M0 -107V107" stroke="#708c97" stroke-width="2" stroke-dasharray="8 6"/><path d="M-68 -72v144a68 19 0 0 0 136 0V-72Z" fill="url(#metal)" stroke="#476775" stroke-width="2"/><ellipse cy="-72" rx="68" ry="19" fill="#e0edf1" stroke="#476775" stroke-width="2"/><ellipse cy="72" rx="68" ry="19" stroke="#b4562b" stroke-width="3"/></g>
+    <path d="M233 128h46m-13-13 13 13-13 13" stroke="#738e98" stroke-width="4"/>
+    <g transform="translate(388 128)"><path d="M0 -107V107" stroke="#708c97" stroke-width="2" stroke-dasharray="8 6"/>    <g transform="translate(0 77)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g>
+    <g transform="translate(0 29)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g>
+    <g transform="translate(0 -19)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g><path d="M-88 77v-48m-5 5 5-5 5 5m-10 38 5 5 5-5" stroke="#456871" stroke-width="2"/><circle cx="-78" cy="77" r="5" fill="#b4562b"/></g>
+  </g>
+</svg>

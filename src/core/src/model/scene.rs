@@ -70,7 +70,7 @@ impl Scene {
                     builtin: BuiltinConstruction { planes, axes },
                     axes: objects,
                     planes: plane_objects,
-                    points: vec![],
+                    points: vec![], helices: vec![], thread_annotations:vec![],
                     plane_displays: BTreeMap::new(),
                 },
             },
@@ -103,6 +103,12 @@ impl Scene {
     }
 
     pub(crate) fn install_construction(&mut self, feature: &Feature) {
+        if let Operation::Helix { points, .. }=&feature.operation {
+            let objects=&mut self.data.construction.helices;
+            objects.retain(|p| p.reference.id!=feature.id);
+            objects.push(ConstructionHelix { reference:HelixRef {scene_id:self.data.id.clone(),id:feature.id.clone()},name:"Helix".into(),points:points.clone() });
+            return;
+        }
         let Operation::Construction { definition, resolved: Some(geometry), .. } = &feature.operation else { return; };
         let name=definition.name().to_owned();
         let id = feature.id.clone(); let scene_id = self.data.id.clone();

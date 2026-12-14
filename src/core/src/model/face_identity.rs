@@ -30,6 +30,7 @@ pub(crate) enum GeneratedFaceRole {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
+    Helical { feature: String, surface: String },
     Imported { feature: String, body: String, slot: usize },
     Loft { feature: String, first: FaceProfile, last: FaceProfile, panel: Option<usize>, panels: usize },
     Pattern { feature: String, origin: String },
@@ -57,7 +58,7 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
+            Self::Helical { feature, .. } | Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
             | Self::Shell { feature, .. } | Self::SplitBody { feature, .. } | Self::Boolean { feature, .. } | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
@@ -127,7 +128,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. } | FaceDefinition::Boolean { .. })
+                    Some(FaceDefinition::Helical { .. } | FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. } | FaceDefinition::Boolean { .. })
                 )
             })
             .collect()
@@ -267,6 +268,22 @@ impl FaceTopology {
                 continue;
             }
             let parts = body.shape.face_parts();
+            if matches!(feature.operation, Operation::Coil{..}|Operation::Thread{..}) {
+                let owner=&body.reference.id;
+                for (slot,_,key) in &parts {
+                    let locations=body.shape.face_ids(Some(*slot..slot+1))?.into_iter().map(|i|(owner.clone(),i)).collect::<Vec<_>>();
+                    if !locations.is_empty(){next.insert(FaceDefinition::Helical{feature:feature.id.clone(),surface:key.clone()},locations)?;}
+                }
+                for (_,slots) in &body.shape.profile_slots {
+                    for (i,slot) in slots.clone().enumerate(){
+                        let locations=body.shape.face_ids(Some(slot..slot+1))?.into_iter().map(|i|(owner.clone(),i)).collect::<Vec<_>>();
+                        if !locations.is_empty(){next.insert(FaceDefinition::Helical{feature:feature.id.clone(),surface:format!("section/{i}")},locations)?;}
+                    }
+                }
+                let missing=body.shape.face_ids(None)?.into_iter().filter(|i|next.aliases(&(owner.clone(),*i)).is_empty()).map(|i|(owner.clone(),i)).collect::<Vec<_>>();
+                if !missing.is_empty(){next.insert(FaceDefinition::Helical{feature:feature.id.clone(),surface:"termination".into()},missing)?;}
+                continue;
+            }
             for (index, slots) in &body.shape.profile_slots {
                 if let Operation::Boolean { inputs } = &feature.operation {
                     // A kept tool and its imprint on the result must be separately selectable.
@@ -559,7 +576,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
+            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

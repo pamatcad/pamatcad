@@ -45,6 +45,7 @@ impl ModelingCommand for Sweep {
         }
         let curves = self.path.curves.iter_mut().map(|c| scene.construction_curve(c)).collect::<Result<Vec<_>>>()?;
         let curve_keys = self.path.curves.iter().map(|c| match c {
+            ConstructionCurve::Helix { helix } => format!("helix/{}",helix.id),
             ConstructionCurve::Sketch { curve } => format!("sketch/{}/{}",curve.sketch_id,curve.id),
             ConstructionCurve::Edge { edge, .. } => format!("edge/{}/{}",edge.body_id,edge.edge_id),
         }).collect::<Vec<_>>();

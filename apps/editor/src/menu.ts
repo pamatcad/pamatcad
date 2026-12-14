@@ -80,6 +80,12 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
       <div>PamatCAD <strong>${__PAMATCAD_VERSION__}</strong></div>
       <div>OCCT <strong>${__OCCT_VERSION__}</strong></div>
     </div>
+    <p>Copyright 2026 PamatCAD contributors</p>
+    <p>Licensed under the Apache License, Version 2.0.</p>
+    <p>
+      <a href="https://github.com/pamatcad/pamatcad/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Full license</a> ·
+      <a href="https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">Third-party notices</a>
+    </p>
     <p><a href="https://github.com/pamatcad/pamatcad" target="_blank" rel="noopener noreferrer">PamatCAD on GitHub</a></p>
     <p class="error" id="about-error" role="status" hidden></p>
     <div class="about-actions">
@@ -91,16 +97,19 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
   });
   const error = about.querySelector<HTMLElement>("#about-error")!;
   if (native) {
-    about.querySelector<HTMLAnchorElement>("a")!.onclick = async (event) => {
+    about.addEventListener("click", async (event) => {
+      const link = (event.target as Element).closest("a");
+      if (!link) return;
       event.preventDefault();
+      error.hidden = true;
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("open_project");
+        await invoke("open_project", { url: link.href });
       } catch (failure) {
         error.textContent = "Could not open the project link: " + String(failure);
         error.hidden = false;
       }
-    };
+    });
   }
 
   const closeMenus = () => { for (const menu of menus) menu.open = false; };

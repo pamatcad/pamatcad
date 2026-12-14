@@ -4,75 +4,68 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Build artifacts only
+        type: choice
+        default: all
+        options: [all, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
 
 permissions:
   contents: read
 
 jobs:
-  windows-x64:
-    runs-on: windows-2025
+  validate:
+    runs-on: ubuntu-24.04
     outputs:
-      installer: ${{ steps.release.outputs.installer }}
-    env:
-      TARGET: x86_64-pc-windows-msvc
+      version: ${{ steps.release.outputs.version }}
+      macs: ${{ steps.release.outputs.macs }}
     steps:
-      - name: Preserve LF for version checks and native patches
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: npm
-
       - run: npm run version:check
-
-      - name: Read version and name the installer
+      - name: Check release tag and select macOS runners
         id: release
+        env:
+          PLATFORM: ${{ inputs.platform }}
         run: |
-          $version = (Get-Content VERSION -Raw).Trim()
-          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
-          "installer=PamatCAD-$version-windows-x64-setup.exe" >> $env:GITHUB_OUTPUT
+          version=$(cat VERSION)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected tag v$version for this checkout, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$PLATFORM" in
+            macos-arm64) echo 'macs=["arm64"]' ;;
+            macos-x64) echo 'macs=["x64"]' ;;
+            *) echo 'macs=["arm64","x64"]' ;;
+          esac >> "$GITHUB_OUTPUT"
 
-      - name: Check release tag
-        if: github.event_name == 'push'
-        run: |
-          $expected = "v$env:RELEASE_VERSION"
-          if ($env:GITHUB_REF_NAME -cne $expected) {
-            throw "Expected tag $expected for this checkout, got $env:GITHUB_REF_NAME"
-          }
-
-      - run: npm ci
-
-      - name: Prepare Rust and share the OCCT build between Cargo workspaces
-        run: |
-          "PAMATCAD_NATIVE_DIR=$env:RUNNER_TEMP\pc-native" >> $env:GITHUB_ENV
-          rustup target add $env:TARGET
-
-      - name: Build release CLI
-        run: cargo build --locked --release --target $env:TARGET -p pamatcad-host --bin pamatcad
-
-      - name: Stage CLI and generate SDK bindings
-        run: |
-          $cli = "target/$env:TARGET/release/pamatcad.exe"
-          $bin = 'apps/editor/src-tauri/target/bin'
-          New-Item -ItemType Directory -Force $bin
-          Copy-Item $cli "$bin/pamatcad-$env:TARGET.exe"
-          & $cli bindings --output sdk/javascript/src/generated/protocol.ts
-
-      - run: npm run build --workspace @pamatcad/sdk
-
-      - name: Build editor and unsigned NSIS installer
-        run: |
-          npm run desktop -w @pamatcad/editor -- --target $env:TARGET --config src-tauri/windows/release.json --bundles nsis --no-sign -- --locked
+  windows-x64:
+    needs: validate
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows-x64'
+    runs-on: windows-2025
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      INSTALLER: PamatCAD-${{ needs.validate.outputs.version }}-windows-x64-setup.exe
+    steps:
+      - name: Preserve LF for version checks and native patches
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-desktop
+        with:
+          target: ${{ env.TARGET }}
+          config: windows/release.json
 
       - name: Verify installation, CLI on PATH and uninstall
         timeout-minutes: 10
-        env:
-          INSTALLER: ${{ steps.release.outputs.installer }}
         run: |
           $bundle = "apps/editor/src-tauri/target/$env:TARGET/release/bundle/nsis"
           $installers = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File)
@@ -85,14 +78,37 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Installation failed with exit code $($install.ExitCode)" }
           $dir = "$env:LOCALAPPDATA\PamatCAD"
           if (!(Test-Path "$dir\pamatcad-editor.exe" -PathType Leaf)) { throw 'Editor missing' }
+          if (!(Test-Path "$dir\licenses\THIRD_PARTY_NOTICES.md")) { throw 'Licenses missing' }
+          foreach ($binary in @('pamatcad.exe', 'pamatcad-editor.exe')) {
+            $bytes = [IO.File]::ReadAllBytes("$dir\$binary")
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Expected x64 $binary" }
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (@($userPath.Split(';') -eq $dir).Count -ne 1) { throw 'Expected one PamatCAD PATH entry' }
           $env:Path = "$env:Path;$userPath"
           if ((Get-Command pamatcad.exe).Source -ne "$dir\pamatcad.exe") { throw 'Incorrect CLI on PATH' }
-          $version = pamatcad --version
-          if ($LASTEXITCODE -ne 0 -or $version -cne "pamatcad $env:RELEASE_VERSION") {
+          $expected = "pamatcad $env:RELEASE_VERSION"
+          $short = pamatcad -V
+          if ($LASTEXITCODE -ne 0 -or $short -is [array] -or $short -cne $expected) {
+            throw "Unexpected short CLI version: $short"
+          }
+          $license = @(pamatcad --license)
+          if ($LASTEXITCODE -ne 0 -or
+              $license -cnotcontains "Copyright 2026 PamatCAD contributors" -or
+              $license -cnotcontains "Licensed under the Apache License, Version 2.0." -or
+              $license -cnotcontains "Full license: https://github.com/pamatcad/pamatcad/blob/main/LICENSE" -or
+              $license -cnotcontains "Third-party notices: https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md") {
+            throw "Unexpected CLI license: $license"
+          }
+          $version = @(pamatcad --version)
+          if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -cne ((@($expected) + $license) -join "`n")) {
             throw "Unexpected CLI version: $version"
           }
+
+          $env:PAMATCAD_TEST_CLI = "$dir\pamatcad.exe"
+          node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed CLI failed headless MCP' }
 
           $uninstall = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed with exit code $($uninstall.ExitCode)" }
@@ -105,26 +121,211 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-x64
-          path: ${{ steps.release.outputs.installer }}
+          name: pamatcad-windows-x64
+          path: ${{ env.INSTALLER }}
+          if-no-files-found: error
+
+  macos:
+    needs: validate
+    if: github.event_name == 'push' || inputs.platform == 'all' || startsWith(inputs.platform, 'macos-')
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.validate.outputs.macs) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    env:
+      TARGET: ${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      DMG: PamatCAD-${{ needs.validate.outputs.version }}-macos-${{ matrix.arch }}.dmg
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-desktop
+        with:
+          target: ${{ env.TARGET }}
+          config: macos/release.json
+      - name: Verify both binaries from the mounted disk image
+        run: |
+          cp apps/editor/src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$DMG"
+          mount="$RUNNER_TEMP/pamatcad-dmg"
+          hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/PamatCAD.app"
+          codesign --verify --deep --strict "$app"
+          test -s "$app/Contents/Resources/licenses/THIRD_PARTY_NOTICES.md"
+          for binary in pamatcad pamatcad-editor; do
+            lipo "$app/Contents/MacOS/$binary" -verify_arch "$(uname -m)"
+          done
+          export PAMATCAD_TEST_CLI="$app/Contents/MacOS/pamatcad"
+          test "$("$PAMATCAD_TEST_CLI" -V)" = "pamatcad $RELEASE_VERSION"
+          node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pamatcad-macos-${{ matrix.arch }}
+          path: ${{ env.DMG }}
+          if-no-files-found: error
+
+  linux-occt:
+    needs: validate
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux-x64'
+    uses: ./.github/workflows/linux-occt.yml
+
+  linux-x64:
+    needs: [validate, linux-occt]
+    runs-on: ubuntu-22.04
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      BASE: PamatCAD-${{ needs.validate.outputs.version }}-linux-x64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libfontconfig1-dev libfreetype6-dev rpm
+      - uses: ./.github/actions/build-desktop
+        with:
+          target: ${{ env.TARGET }}
+          config: linux/release.json
+      - name: Package the same editor and CLI as DEB, RPM and tar.gz
+        run: |
+          set -euo pipefail
+          mkdir dist
+          release="apps/editor/src-tauri/target/$TARGET/release"
+          # Prereleases must sort before the final release on both package managers.
+          version=${RELEASE_VERSION%%+*}
+          deb_version=$version
+          rpm_release=1
+          if [[ "$version" == *-* ]]; then
+            pre=${version#*-}
+            deb_version="${version%%-*}~$pre"
+            rpm_release="0.${pre//-/.}"
+          fi
+          rpm_config=$(jq -cn --arg version "${version%%-*}" --arg rel "$rpm_release" \
+            '{version:$version,bundle:{linux:{rpm:{release:$rel}}}}')
+          (
+            cd apps/editor
+            bundle=(../../node_modules/.bin/tauri bundle --ci --target "$TARGET"
+                    --config src-tauri/linux/release.json --no-sign --no-binary-patching)
+            "${bundle[@]}" --bundles deb
+            "${bundle[@]}" --config "$rpm_config" --bundles rpm
+          )
+          dpkg-deb -R "$release"/bundle/deb/*.deb "$RUNNER_TEMP/deb"
+          sed -i -e 's/^Package:.*/Package: pamatcad/' -e "s/^Version:.*/Version: $deb_version/" \
+            "$RUNNER_TEMP/deb/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$RUNNER_TEMP/deb" "dist/$BASE.deb"
+          cp "$release"/bundle/rpm/*.rpm "dist/$BASE.rpm"
+          mkdir "$RUNNER_TEMP/$BASE"
+          cp "$release/pamatcad-editor" "target/$TARGET/release/pamatcad" "$RUNNER_TEMP/$BASE/"
+          cp -R apps/editor/src-tauri/target/licenses "$RUNNER_TEMP/$BASE/"
+          tar -C "$RUNNER_TEMP" -czf "dist/$BASE.tar.gz" "$BASE"
+      - name: Test extracted tarball and clean Ubuntu and Fedora installs
+        run: |
+          set -euo pipefail
+          tar -xzf "dist/$BASE.tar.gz"
+          export PAMATCAD_TEST_CLI="$PWD/$BASE/pamatcad"
+          test "$("$PAMATCAD_TEST_CLI" -V)" = "pamatcad $RELEASE_VERSION"
+          node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
+          for image in ubuntu:22.04 fedora:44; do
+            docker run --rm -v "$PWD/dist:/packages:ro" -e RELEASE_VERSION "$image" bash -ec '
+              if command -v apt-get >/dev/null; then
+                apt-get update
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /packages/*.deb
+              else
+                dnf install -y /packages/*.rpm
+              fi
+              test "$(command -v pamatcad)" = /usr/bin/pamatcad
+              test "$(pamatcad -V)" = "pamatcad $RELEASE_VERSION"
+              test -s /usr/lib/PamatCAD/licenses/THIRD_PARTY_NOTICES.md
+              test -x /usr/bin/pamatcad-editor
+              libs=$(ldd /usr/bin/pamatcad-editor)
+              if grep -F "not found" <<< "$libs"; then exit 1; fi
+            '
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pamatcad-linux-x64
+          path: dist/*
+          if-no-files-found: error
+
+  linux-musl:
+    needs: validate
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux-x64-musl'
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      BASE: PamatCAD-CLI-${{ needs.validate.outputs.version }}-linux-x64-musl
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/occt-cache
+        with:
+          target: ${{ env.TARGET }}
+      - name: Build static CLI in the Alpine kernel builder
+        run: |
+          docker exec -e RUSTUP_TOOLCHAIN=1.95.0 -e TARGET \
+            -e PAMATCAD_OCCT_DIR=/src/target/occt -e PAMATCAD_NATIVE_DIR=/src/target/pc-native \
+            musl sh -ec '
+              export RUSTFLAGS="-C target-feature=+crt-static -L native=$(dirname "$(g++ -print-file-name=libstdc++.a)")"
+              cargo build --locked --release --target "$TARGET" -p pamatcad-host --bin pamatcad
+            '
+      - name: Verify static linking, geometry and execution in an empty container
+        run: |
+          set -euo pipefail
+          mkdir "$BASE"
+          cp "target/$TARGET/release/pamatcad" "$BASE/"
+          PAMATCAD_NATIVE_DIR="$PWD/target/pc-native" bash tools/editor/stage-licenses.sh "$BASE/licenses"
+          export PAMATCAD_TEST_CLI="$PWD/$BASE/pamatcad"
+          file "$PAMATCAD_TEST_CLI" | grep 'x86-64'
+          readelf -ld "$PAMATCAD_TEST_CLI" > elf.txt
+          if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
+          node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
+          printf 'FROM scratch\nCOPY pamatcad /pamatcad\n' | docker build -t static-cli -f - "$BASE"
+          test "$(docker run --rm --network none static-cli /pamatcad -V)" = "pamatcad $RELEASE_VERSION"
+          tar -czf "$BASE.tar.gz" "$BASE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pamatcad-linux-x64-musl
+          path: ${{ env.BASE }}.tar.gz
           if-no-files-found: error
 
   draft:
     if: github.event_name == 'push'
-    needs: windows-x64
+    needs: [validate, windows-x64, macos, linux-x64, linux-musl]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows-x64
-
-      - name: Create draft with unsigned Windows installer
+          pattern: pamatcad-*
+          merge-multiple: true
+          path: packages
+      - name: Verify all seven assets and create a draft
+        working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
-          INSTALLER: ${{ needs.windows-x64.outputs.installer }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$INSTALLER" \
+          set -euo pipefail
+          files=(
+            "PamatCAD-$VERSION-windows-x64-setup.exe"
+            "PamatCAD-$VERSION-macos-"{arm64,x64}.dmg
+            "PamatCAD-$VERSION-linux-x64."{deb,rpm,tar.gz}
+            "PamatCAD-CLI-$VERSION-linux-x64-musl.tar.gz"
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
-            --notes "Unsigned release of Windows x64 PamatCAD editor and CLI."
+            --notes "Desktop packages include the CLI. The musl archive is CLI-only. Windows and Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized."

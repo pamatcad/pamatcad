@@ -1,6 +1,7 @@
 {
   "name": "@pamatcad/sdk",
   "version": "0.0.0-preview",
+  "license": "Apache-2.0",
   "type": "module",
   "private": true,
   "files": ["dist"],

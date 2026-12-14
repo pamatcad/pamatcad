@@ -216,6 +216,50 @@ fn rewrite_operation(
         }
         return;
     }
+    let rewrite_path = |d:&mut HelixDefinition|{
+        match &mut d.shape {
+            HelixShape::Circular{diameter,..}=>rewrite_formula(diameter,None,old,next),
+            HelixShape::Conical{diameter,end_diameter,taper,..}=>{
+                rewrite_formula(diameter,None,old,next);
+                if let Some(v)=end_diameter {rewrite_formula(v,None,old,next)}
+                if let Some(v)=taper {rewrite_formula(v,None,old,next)}
+            }
+            HelixShape::Round{diameter:Some(v),..}=>rewrite_formula(v,None,old,next),
+            _=>{}
+        }
+        match &mut d.extent{
+            HelixExtent::PitchHeight{pitch,height}=>{rewrite_formula(pitch,None,old,next);rewrite_formula(height,None,old,next);}
+            HelixExtent::PitchTurns{pitch,turns}|HelixExtent::HeightTurns{height:pitch,turns}=>{rewrite_formula(pitch,None,old,next);rewrite_formula(turns,None,old,next);}
+            HelixExtent::ToPlane{pitch,..}=>rewrite_formula(pitch,None,old,next),
+            HelixExtent::Variable{stations}=>for s in stations{rewrite_formula(&mut s.turn,None,old,next);rewrite_formula(&mut s.pitch,None,old,next);}
+        }
+        if let Some(v)=&mut d.start_offset{rewrite_formula(v,None,old,next)}
+        if let Some(v)=&mut d.start_angle{rewrite_formula(v,None,old,next)}
+        if let Some(v)=&mut d.end_scale{rewrite_formula(v,None,old,next)}
+    };
+    match operation {
+        Operation::Helix{inputs,..}=>{rewrite_path(&mut inputs.definition);return;}
+        Operation::Coil{inputs}=>{
+            if let CoilPath::Inline{definition}=&mut inputs.trajectory{rewrite_path(definition)}
+            if let Some(v)=&mut inputs.rotation{rewrite_formula(v,None,old,next)}
+            if let Some(v)=&mut inputs.end_scale{rewrite_formula(v,None,old,next)}
+            match &mut inputs.section{
+                CoilSection::Square{size:v}|CoilSection::Circle{diameter:v}=>rewrite_formula(v,None,old,next),
+                CoilSection::Triangle{width,height}|CoilSection::Rectangle{width,height}=>for v in [width,height]{rewrite_formula(v,None,old,next)},
+                CoilSection::Trapezoid{width,height,top_width}=>for v in [width,height,top_width]{rewrite_formula(v,None,old,next)},
+                _=>{}
+            }
+            return;
+        }
+        Operation::Thread{inputs:t,..}=>{
+            rewrite_formula(&mut t.diameter,None,old,next);rewrite_formula(&mut t.pitch,None,old,next);
+            if let Some(v)=&mut t.starts{rewrite_formula(v,None,old,next)}
+            for v in [&mut t.start_angle,&mut t.start_chamfer_angle,&mut t.finish_chamfer_angle,&mut t.contact_angle].into_iter().flatten(){rewrite_formula(v,None,old,next)}
+            for v in [&mut t.length,&mut t.start_offset,&mut t.clearance,&mut t.radial_offset,&mut t.left_offset,&mut t.right_offset,&mut t.crest_offset,&mut t.root_offset,&mut t.minimum_crest,&mut t.crest_radius,&mut t.root_radius,&mut t.left_crest_radius,&mut t.right_crest_radius,&mut t.left_root_radius,&mut t.right_root_radius,&mut t.start_depth,&mut t.finish_depth,&mut t.ball_diameter,&mut t.groove_radius,&mut t.ball_center_diameter].into_iter().flatten(){rewrite_formula(v,None,old,next)}
+            return;
+        }
+        _=>{}
+    }
     if let Operation::Construction { definition, .. } = operation {
         match definition.as_mut() {
             ConstructionDefinition::OffsetPlane{offset,..} => rewrite_formula(offset,None,old,next),

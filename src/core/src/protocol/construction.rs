@@ -57,6 +57,7 @@ pub struct ConstructionPoint {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConstructionCurve {
+    Helix { helix: HelixRef },
     Sketch {
         curve: LineRef,
     },
@@ -167,7 +168,7 @@ impl ConstructionDefinition {
             _ => ConstructionKind::Plane,
         }
     }
-    pub(crate) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
             Self::OffsetPlane { .. } => "Offset plane",
             Self::AnglePlane { .. } => "Plane at angle",

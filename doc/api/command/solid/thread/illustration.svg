@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Thread</title>
+  <desc id="desc">A repeated axial profile forms a thread on a shaft.</desc>
+  <defs>
+    <linearGradient id="metal"><stop stop-color="#87a9b5"/><stop offset=".32" stop-color="#eaf4f5"/><stop offset=".65" stop-color="#c1d9df"/><stop offset="1" stop-color="#7395a1"/></linearGradient>
+    <linearGradient id="wire"><stop stop-color="#4f9185"/><stop offset=".38" stop-color="#ade0d1"/><stop offset=".8" stop-color="#5ca597"/><stop offset="1" stop-color="#35776b"/></linearGradient>
+    <path id="ridge" d="M-68 0l-11 -7v-8l11 -6 C-65 3 66 -21 68 -45l11 6v8l-11 7 C66 0 -65 24 -68 0Z" fill="url(#wire)" stroke="#345965" stroke-width="2"/>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g transform="translate(123 128)"><path d="M-68 -72v144a68 19 0 0 0 136 0V-72Z" fill="url(#metal)" stroke="#476775" stroke-width="2"/><ellipse cy="-72" rx="68" ry="19" fill="#e0edf1" stroke="#476775" stroke-width="2"/><path d="M-68 -72v144a68 19 0 0 0 136 0V-72a68 19 0 0 1-136 0Z" fill="#d88a4d" fill-opacity=".29" stroke="#b4562b" stroke-width="2"/></g>
+    <path d="M233 128h46m-13-13 13 13-13 13" stroke="#738e98" stroke-width="4"/>
+    <g transform="translate(388 128)"><path d="M-68 -72v144a68 19 0 0 0 136 0V-72Z" fill="url(#metal)" stroke="#476775" stroke-width="2"/><ellipse cy="-72" rx="68" ry="19" fill="#e0edf1" stroke="#476775" stroke-width="2"/>
+    <use href="#ridge" y="76"/>
+    <use href="#ridge" y="52"/>
+    <use href="#ridge" y="28"/>
+    <use href="#ridge" y="4"/>
+    <use href="#ridge" y="-20"/><ellipse cy="-72" rx="68" ry="19" fill="#e0edf1" stroke="#476775" stroke-width="2"/></g>
+  </g>
+</svg>

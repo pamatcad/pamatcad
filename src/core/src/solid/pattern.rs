@@ -182,6 +182,7 @@ impl SolidPatternLayout {
                 let mut seen = BTreeSet::new();
                 for curve in &path.curves {
                     let distinct = match curve {
+                        ConstructionCurve::Helix { helix } => seen.insert(format!("helix/{}",helix.id)),
                         ConstructionCurve::Sketch { curve } => {
                             seen.insert(format!("sketch/{}/{}", curve.sketch_id, curve.id))
                         }

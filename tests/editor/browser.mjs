@@ -16,6 +16,7 @@ import { testDocumentTabs } from "./document-tabs.mjs";
 import {testParts} from "./parts.mjs";
 import { testSolidPatterns } from "./solid-pattern.mjs";
 import { testLoftEditor } from "./loft.mjs";
+import { testHelicalEditor } from "./helical.mjs";
 import { testSweepEditor } from "./sweep.mjs";
 import { testRevolveEditor } from "./revolve.mjs";
 import { testRevolvePicking } from "./revolve-picking.mjs";
@@ -102,6 +103,8 @@ try {
     await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "export") {
     await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "helical") {
+    await testHelicalEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "sweep") {
     await testSweepEditor(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "shell") {
@@ -315,6 +318,7 @@ try {
   await testShellEditor(browser);
   await testOffsetFaceEditor(browser);
   await testSweepEditor(browser);
+  await testHelicalEditor(browser);
   await testExtrudeEditor(browser, "http://127.0.0.1:" + server.address().port);
   await testCursorProfiles(browser, "http://127.0.0.1:" + server.address().port);
   await testActionHistory(browser, "http://127.0.0.1:" + server.address().port);

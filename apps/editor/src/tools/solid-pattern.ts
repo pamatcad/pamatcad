@@ -459,6 +459,7 @@ export class SolidPatternTool {
         this.savedPath ??
         this.items.path.map((i): ConstructionCurve => {
           if (i.kind === "edge") return { type: "edge", edge: i.ref };
+          if (i.kind==="helix")return {type:"helix",helix:{sceneId:this.scene.id,id:i.id}};
           if (i.kind === "sketchCurve") return { type: "sketch", curve: i.ref };
           throw Error("Select a path curve.");
         });
@@ -571,7 +572,7 @@ export class SolidPatternTool {
       } else {
         this.savedPath = layout.path.curves;
         this.items.path = layout.path.curves.map((c) =>
-          c.type === "edge" ? { kind: "edge", ref: c.edge } : { kind: "sketchCurve", ref: c.curve },
+          c.type==="helix"?{kind:"helix",id:c.helix.id}:c.type === "edge" ? { kind: "edge", ref: c.edge } : { kind: "sketchCurve", ref: c.curve },
         );
         this.input("reverse").checked = !!layout.path.reverse;
         this.input("orientation").value = layout.orientation;

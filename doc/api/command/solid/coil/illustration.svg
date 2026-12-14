@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Coil</title>
+  <desc id="desc">A round wire section follows a helical path.</desc>
+  <defs>
+    <linearGradient id="wire"><stop stop-color="#4f9185"/><stop offset=".38" stop-color="#ade0d1"/><stop offset=".8" stop-color="#5ca597"/><stop offset="1" stop-color="#35776b"/></linearGradient>
+    <path id="turn" d="M-78 0 C-78 31 78 7 78 -24 C78 -55 -78 -31 -78 -48"/>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g transform="translate(123 128)"><path d="M0 -107V107" stroke="#708c97" stroke-width="2" stroke-dasharray="8 6"/>    <g transform="translate(0 77)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g>
+    <g transform="translate(0 29)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g>
+    <g transform="translate(0 -19)"><use href="#turn" stroke="#b4562b" stroke-width="4"/></g><circle cx="-78" cy="77" r="11" fill="#c6e7dc" stroke="#35776b" stroke-width="2"/></g>
+    <path d="M233 128h46m-13-13 13 13-13 13" stroke="#738e98" stroke-width="4"/>
+    <g transform="translate(388 128)"><path d="M0 -107V107" stroke="#708c97" stroke-width="2" stroke-dasharray="8 6"/>    <g transform="translate(0 77)"><use href="#turn" stroke="#345965" stroke-width="23"/><use href="#turn" stroke="url(#wire)" stroke-width="19"/><use href="#turn" y="-4" stroke="#e0f6f2" stroke-opacity=".7" stroke-width="4"/></g>
+    <g transform="translate(0 29)"><use href="#turn" stroke="#345965" stroke-width="23"/><use href="#turn" stroke="url(#wire)" stroke-width="19"/><use href="#turn" y="-4" stroke="#e0f6f2" stroke-opacity=".7" stroke-width="4"/></g>
+    <g transform="translate(0 -19)"><use href="#turn" stroke="#345965" stroke-width="23"/><use href="#turn" stroke="url(#wire)" stroke-width="19"/><use href="#turn" y="-4" stroke="#e0f6f2" stroke-opacity=".7" stroke-width="4"/></g><ellipse cx="-78" cy="-67" rx="11" ry="7" stroke="#345965" stroke-width="2" fill="#c5eadd"/></g>
+  </g>
+</svg>

@@ -164,6 +164,7 @@ export function readModel(directory) {
   // Most wrapper paths follow the RPC name. These commands deliberately expose a
   // different JS owner or a query builder. Resolve and verify each path against the SDK.
   const wrappers = {
+    "solid.thread.catalog": "Core.solid.threadCatalog",
     "sketch.create": "Scene.sketches.create", "body.get": "Scene.bodies.get",
     "face.properties": "Body.faces.properties", "body.faces.only": "Body.faces.query().only",
     "solid.revolve.faces.all": "RevolveFeature.faces.endCap1().all",

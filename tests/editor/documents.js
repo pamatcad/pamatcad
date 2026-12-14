@@ -72,8 +72,14 @@ async function testDocumentEditor() {
     check(find("about").open, "About should open");
     check(find("about-versions").textContent.includes("PamatCAD") &&
       find("about-versions").textContent.includes("OCCT"), "About should include both versions");
-    check(find("about").querySelector("a").href === "https://github.com/pamatcad/pamatcad",
-      "About should link to the project");
+    check(find("about").textContent.includes("Copyright 2026 PamatCAD contributors") &&
+      find("about").textContent.includes("Licensed under the Apache License, Version 2.0."),
+      "About should show the contributor notice and Apache license");
+    for (const [label, path] of [["PamatCAD on GitHub", ""], ["Full license", "/blob/main/LICENSE"],
+      ["Third-party notices", "/blob/main/THIRD_PARTY_NOTICES.md"]]) {
+      const link = find("about").querySelector(`a[href="https://github.com/pamatcad/pamatcad${path}"]`);
+      check(link?.textContent === label && link.target === "_blank", `About should link to ${label}`);
+    }
     check(!find("about").textContent.includes("Editor controls") && !find("help"),
       "About should not contain navigation instructions");
     find("about").close();

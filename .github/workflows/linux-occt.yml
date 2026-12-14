@@ -1,0 +1,21 @@
+name: Prepare Linux OCCT
+on: workflow_call
+permissions:
+  contents: read
+
+# Serialize only cache preparation across API tests and Linux GNU releases.
+concurrency:
+  group: occt-linux-x64-gnu
+  queue: max
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/occt-cache
+        with:
+          target: x86_64-unknown-linux-gnu
+          warm: 'true'

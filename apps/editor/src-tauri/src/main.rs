@@ -81,8 +81,14 @@ fn show_main_window(app: tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[tauri::command]
-fn open_project() -> Result<(), String> {
-    let url = "https://github.com/pamatcad/pamatcad";
+fn open_project(url: &str) -> Result<(), String> {
+    if !matches!(url,
+        "https://github.com/pamatcad/pamatcad"
+        | "https://github.com/pamatcad/pamatcad/blob/main/LICENSE"
+        | "https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md"
+    ) {
+        return Err("Unknown project link".into());
+    }
     #[cfg(target_os = "macos")]
     let status = std::process::Command::new("open").arg(url).status();
     #[cfg(target_os = "windows")]
@@ -306,6 +312,36 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn install_cli() -> &'static str {
+    let cli = std::path::Path::new("/Applications/PamatCAD.app/Contents/MacOS/pamatcad");
+    let link = std::path::Path::new("/usr/local/bin/pamatcad");
+    if !cli.is_file() {
+        return "Move PamatCAD.app from the release DMG to Applications first.";
+    }
+    if link.read_link().as_deref().ok() == Some(cli) {
+        return "The pamatcad command is already installed.";
+    }
+    if link.symlink_metadata().is_ok() {
+        return "/usr/local/bin/pamatcad already exists. Move it before installing the CLI.";
+    }
+    // Both paths are fixed. Never replace another installation.
+    let script = format!(
+        r#"do shell script "/bin/mkdir -p /usr/local/bin && /bin/ln -sh {} {}" with administrator privileges"#,
+        cli.display(), link.display()
+    );
+    if std::os::unix::fs::symlink(cli, link).is_ok()
+        || std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .status()
+            .is_ok_and(|status| status.success())
+    {
+        "Installed /usr/local/bin/pamatcad. Try pamatcad -V in Terminal."
+    } else {
+        "Could not install /usr/local/bin/pamatcad."
+    }
+}
+
 fn main() {
     if thumbnails::run_worker() { return; }
     if let Some(path) = std::env::var_os("PAMATCAD_MCP_BOOTSTRAP_ACK") {
@@ -328,6 +364,7 @@ fn main() {
                     Ok("revolve") => ("Revolve", include_str!("../../../../tests/editor/revolve.js"), "testRevolveNative()"),
                     Ok("fillet") => ("Fillet", include_str!("../../../../tests/editor/fillet.js"), "testFilletNative()"),
                     Ok("chamfer") => ("Chamfer", include_str!("../../../../tests/editor/chamfer.js"), "testChamferNative()"),
+                    Ok("helical") => ("Helix, Coil and Thread", include_str!("../../../../tests/editor/helical.js"), "testHelicalNative()"),
                     Ok("sweep") => ("Sweep", include_str!("../../../../tests/editor/sweep.js"), "testSweepEditorControls()"),
                     Ok("construction") => ("Construction", include_str!("../../../../tests/editor/construction.js"), "testConstructionNative()"),
                     Ok("persistence") => ("Persistence", include_str!("../../../../tests/editor/persistence.js"), "testPersistenceEditor()"),
@@ -472,6 +509,7 @@ fn main() {
             let menu = {
                 let application = SubmenuBuilder::new(app, "PamatCAD")
                     .text("app-about", "About PamatCAD")
+                    .text("install-cli", "Install Command Line Tools…")
                     .separator()
                     .hide()
                     .quit()
@@ -492,6 +530,15 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            #[cfg(target_os = "macos")]
+            if id == "install-cli" {
+                use tauri_plugin_dialog::DialogExt;
+                let app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.dialog().message(install_cli()).show(|_| {});
+                });
+                return;
+            }
             if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "exportSolid" | "exportMesh" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });

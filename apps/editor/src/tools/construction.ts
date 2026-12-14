@@ -96,7 +96,7 @@ export class ConstructionTool {
     if(item?.kind==="face")return item.ref;throw Error("Select a plane or planar face.");
   }
   private curve(item?:SelectionItem):ConstructionCurve {
-    if(item?.kind==="sketchCurve")return {type:"sketch",curve:item.ref};if(item?.kind==="edge")return {type:"edge",edge:item.ref};throw Error("Select a curve.");
+    if(item?.kind==="helix")return {type:"helix",helix:{sceneId:this.scene.id,id:item.id}};if(item?.kind==="sketchCurve")return {type:"sketch",curve:item.ref};if(item?.kind==="edge")return {type:"edge",edge:item.ref};throw Error("Select a curve.");
   }
   private point(item?:SelectionItem):ConstructionPointInput {
     if(item?.kind==="point")return {type:"construction",point:item.ref};if(item?.kind==="sketchPoint")return {type:"sketch",point:item.ref};if(item?.kind==="vertex")return {type:"vertex",vertex:item.ref};throw Error("Select a point.");
@@ -128,7 +128,7 @@ export class ConstructionTool {
   async load(feature:Feature){
     if(feature.operation.type!=="construction")throw Error("Expected a construction feature");this.editFeature=feature.id;
     const d=feature.operation.definition;this.saved=d;
-    const curve=(c:ConstructionCurve):SelectionItem=>c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge};
+    const curve=(c:ConstructionCurve):SelectionItem=>c.type==="helix"?{kind:"helix",id:c.helix.id}:c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge};
     const point=(p:ConstructionPointInput):SelectionItem=>p.type==="construction"?{kind:"point",ref:p.point}:p.type==="sketch"?{kind:"sketchPoint",ref:p.point}:{kind:"vertex",ref:p.vertex};
     const support=(s:SketchSupport):SelectionItem=>"id" in s?{kind:"plane",id:s.id}:{kind:"face",ref:s,revision:""};
     if("support" in d)this.items[this.kind==="offsetPlane"?"source":"reference"]=[support(d.support)];

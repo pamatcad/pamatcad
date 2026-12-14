@@ -95,6 +95,7 @@ impl Scene {
                             || self.sketches.contains_key(*id)
                             || c.planes.iter().any(|p| &p.reference.id == *id)
                             || c.axes.iter().any(|a| &a.reference.id == *id)
+                            || c.helices.iter().any(|p| &p.reference.id == *id)
                             || c.points.iter().any(|p| &p.reference.id == *id)
                     })
                     .filter(|(_, owner)| !parts.definitions.contains_key(*owner))
@@ -118,14 +119,15 @@ impl Scene {
                 if !self
                     .features
                     .get(id)
-                    .is_some_and(|f| matches!(f.data.operation, Operation::Construction { .. }))
+                    .is_some_and(|f| matches!(f.data.operation, Operation::Construction { .. } | Operation::Helix {..}))
                     || !(c.planes.iter().any(|p| p.reference.id == *id)
                         || c.axes.iter().any(|a| a.reference.id == *id)
+                        || c.helices.iter().any(|p| p.reference.id == *id)
                         || c.points.iter().any(|p| p.reference.id == *id))
                 {
                     return Err(CoreError::new(
                         ErrorCode::InvalidParameter,
-                        "Select an existing custom plane, axis or point. The origin is permanent.",
+                        "Select an existing custom plane, axis, helix or point. The origin is permanent.",
                     ));
                 }
                 vec![id.clone()]
@@ -164,6 +166,7 @@ impl Scene {
             self.sketches.remove(id);
             c.planes.retain(|p| p.reference.id != *id);
             c.axes.retain(|a| a.reference.id != *id);
+            c.helices.retain(|p| p.reference.id != *id);
             c.points.retain(|p| p.reference.id != *id);
         }
     }

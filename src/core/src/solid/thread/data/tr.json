@@ -1,0 +1,14 @@
+[
+  {"name": "Tr 8×1.5", "diameter": 8, "pitch": 1.5},
+  {"name": "Tr 10×2", "diameter": 10, "pitch": 2},
+  {"name": "Tr 12×3", "diameter": 12, "pitch": 3},
+  {"name": "Tr 14×3", "diameter": 14, "pitch": 3},
+  {"name": "Tr 16×4", "diameter": 16, "pitch": 4},
+  {"name": "Tr 18×4", "diameter": 18, "pitch": 4},
+  {"name": "Tr 20×4", "diameter": 20, "pitch": 4},
+  {"name": "Tr 22×5", "diameter": 22, "pitch": 5},
+  {"name": "Tr 24×5", "diameter": 24, "pitch": 5},
+  {"name": "Tr 30×6", "diameter": 30, "pitch": 6},
+  {"name": "Tr 36×6", "diameter": 36, "pitch": 6},
+  {"name": "Tr 40×7", "diameter": 40, "pitch": 7}
+]

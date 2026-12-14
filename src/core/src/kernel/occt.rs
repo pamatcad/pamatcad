@@ -6,6 +6,7 @@ mod shell;
 mod split_body;
 pub(crate) use split_body::SplitTool;
 mod revolve;
+mod helical;
 mod sweep;
 mod loft;
 pub(crate) use sweep::SweepOptions;

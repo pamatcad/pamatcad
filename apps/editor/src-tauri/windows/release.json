@@ -1,6 +1,7 @@
 {
   "bundle": {
     "externalBin": ["target/bin/pamatcad"],
+    "resources": { "target/licenses/": "licenses/" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

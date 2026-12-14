@@ -194,10 +194,22 @@ impl Engine {
                 self.execute_modeling(session, input).map(Response::PartApply)
             }
             Request::ConstructionList(input) => {
-                let mut objects=self.scene(&input.scene_id)?.data.construction.clone();
+                let scene=self.scene(&input.scene_id)?;
+                let mut objects=scene.data.construction.clone();
+                // Reattach to the surviving wall after downstream rigid moves.
+                for feature in scene.features.values() {
+                    let Operation::Thread{inputs,section:Some(section)}=&feature.data.operation else {continue};
+                    let Some(mut annotation)=section.annotation.clone() else {continue};
+                    let Ok((body,slot))=scene.resolve_face(&inputs.face) else {continue};
+                    if let Ok(wall)=body.shape.thread_face(slot) {
+                        annotation.attach(&wall);
+                        objects.thread_annotations.push(annotation);
+                    }
+                }
                 if let Some(doc)=self.timelines.get(&input.scene_id){
                     for p in &mut objects.planes{if let Some(name)=doc.metadata.get(&p.reference.id).and_then(|m|m.name.as_ref()){p.name=name.clone();}}
                     for a in &mut objects.axes{if let Some(name)=doc.metadata.get(&a.reference.id).and_then(|m|m.name.as_ref()){a.name=name.clone();}}
+                    for p in &mut objects.helices{if let Some(name)=doc.metadata.get(&p.reference.id).and_then(|m|m.name.as_ref()){p.name=name.clone();}}
                     for p in &mut objects.points{if let Some(name)=doc.metadata.get(&p.reference.id).and_then(|m|m.name.as_ref()){p.name=name.clone();}}
                 }
                 Ok(Response::ConstructionList(objects))
@@ -534,6 +546,10 @@ impl Engine {
             Request::MeshTessellate(input) => self.execute_modeling(session,input).map(Response::MeshTessellate),
             Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),
             Request::SolidLoft(input) => self.execute_modeling(session, input).map(Response::SolidLoft),
+            Request::ConstructionHelix(input) => self.execute_modeling(session, input).map(Response::ConstructionHelix),
+            Request::SolidCoil(input) => self.execute_modeling(session, input).map(Response::SolidCoil),
+            Request::SolidThread(input) => self.execute_modeling(session, input).map(Response::SolidThread),
+            Request::ThreadCatalog(_) => Ok(Response::ThreadCatalog(crate::solid::thread::catalog())),
             Request::SolidSweep(input) => self.execute_modeling(session,input).map(Response::SolidSweep),
             Request::SolidRevolve(input) => self.execute_modeling(session,input).map(Response::SolidRevolve),
             Request::SolidExtrude(input) => self

@@ -34,6 +34,8 @@ pub struct OffsetFace {
     pub distance: Formula<LengthUnit>,
 }
 
+mod helical;
+pub use helical::*;
 mod sweep;
 pub use sweep::*;
 mod loft;
@@ -279,6 +281,10 @@ pub struct Construction {
     pub axes: Vec<ConstructionAxis>,
     pub planes: Vec<ConstructionPlane>,
     pub points: Vec<ConstructionPoint>,
+    #[serde(default)] pub helices: Vec<ConstructionHelix>,
+    #[serde(default,rename="threadAnnotations")]
+    #[ts(rename="threadAnnotations")]
+    pub thread_annotations: Vec<ThreadAnnotation>,
     #[serde(rename="planeDisplays", default)]
     #[ts(rename="planeDisplays")]
     pub plane_displays: std::collections::BTreeMap<String, PlaneDisplay>,
@@ -689,6 +695,9 @@ pub struct ExtrudeInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Helix { inputs: Box<Helix>, #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")] points: Vec<[f64;3]> },
+    Coil { inputs: Box<Coil> },
+    Thread { inputs: Box<Thread>, #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)] section:Option<ThreadSection> },
     #[serde(rename = "intersectSketch")]
     IntersectSketch {
         inputs: Box<IntersectSketch>,
@@ -888,6 +897,7 @@ impl ImportSolidInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEntry {
+    Helix { id:String }, Coil { id:String }, Thread { id:String },
     #[serde(rename = "intersectSketch")]
     IntersectSketch { id: String },
     Remove { id: String, target: RemoveTarget },
@@ -920,7 +930,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -946,6 +956,9 @@ impl Feature {
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
             Operation::Loft { .. } => TimelineEntry::Loft { id: self.id.clone() },
+            Operation::Helix { .. } => TimelineEntry::Helix { id: self.id.clone() },
+            Operation::Coil { .. } => TimelineEntry::Coil { id: self.id.clone() },
+            Operation::Thread { .. } => TimelineEntry::Thread { id: self.id.clone() },
             Operation::Sweep { .. } => TimelineEntry::Sweep { id: self.id.clone() },
             Operation::Revolve { .. } => TimelineEntry::Revolve { id: self.id.clone() },
             Operation::Extrude { .. } => TimelineEntry::Extrude {
@@ -1467,6 +1480,10 @@ api! {
     MeshTessellate(ModelingRequest<MeshTessellate>) -> FeatureResult = "mesh.tessellate",
     SolidImport(ImportSolid) -> Feature = "solid.import",
     SolidLoft(ModelingRequest<Loft>) -> LoftResult = "solid.loft" [supports_patterns(Loft)],
+    ConstructionHelix(ModelingRequest<Helix>) -> FeatureResult = "scene.construction.helix",
+    SolidCoil(ModelingRequest<Coil>) -> FeatureResult = "solid.coil",
+    SolidThread(ModelingRequest<Thread>) -> FeatureResult = "solid.thread",
+    ThreadCatalog(MaterialQuery) -> Vec<ThreadFamily> = "solid.thread.catalog",
     SolidSweep(ModelingRequest<Sweep>) -> SweepResult = "solid.sweep" [supports_patterns(Sweep)],
     SweepFacesAll(ExtrudeFaceQuery) -> Vec<FaceRef> = "solid.sweep.faces.all",
     SweepFaceOnly(ExtrudeFaceQuery) -> FaceRef = "solid.sweep.faces.only",
@@ -1573,6 +1590,7 @@ pub fn typescript() -> String {
         [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshSimplify::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
+        helical::helical_declarations().join("\nexport "),
         sweep::sweep_declarations().join("\nexport "),
         revolve::revolve_declarations().join("\nexport "),
         ExtrudeMode::decl(),

@@ -1,0 +1,71 @@
+name: Prepare the patched OCCT kernel
+description: Restore or build only the installed headers and static libraries
+inputs:
+  target:
+    description: Rust target triple
+    required: true
+  warm:
+    description: Skip downloading a hit when only priming the cache
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Identify the native toolchain
+      id: kernel
+      shell: bash
+      env:
+        TRIPLE: ${{ inputs.target }}
+        SOURCES: ${{ hashFiles('native/occt/dependencies.cmake', 'native/occt/patches/**', 'native/occt/sweep_validation.hxx', '.github/actions/occt-cache/action.yml') }}
+      run: |
+        set -euo pipefail
+        case "$TRIPLE" in
+          *musl)
+            docker run -d --name musl -v "$PWD:/src" -w /src \
+              rust:1.95.0-alpine3.23@sha256:606fd313a0f49743ee2a7bd49a0914bab7deedb12791f3a846a34a4711db7ed2 tail -f /dev/null
+            docker exec musl apk add --no-cache build-base cmake linux-headers
+            tools=$(docker exec musl sh -ec 'g++ --version && cmake --version && apk list --installed musl')
+            ;;
+          *windows*)
+            vswhere='/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe'
+            vs=$("$vswhere" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | tr -d '\r')
+            tools=$(cat "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt" && cmake --version)
+            ;;
+          *darwin*) tools=$(clang++ --version && xcrun --show-sdk-version && cmake --version && echo "$MACOSX_DEPLOYMENT_TARGET") ;;
+          *) tools=$(g++ --version && ldd --version && cmake --version) ;;
+        esac
+        echo "$tools"
+        fingerprint=$(node -p "require('crypto').createHash('sha256').update(process.argv[1]).digest('hex')" "$tools")
+        echo "key=occt-$TRIPLE-$fingerprint-$SOURCES" >> "$GITHUB_OUTPUT"
+        echo "PAMATCAD_OCCT_DIR=$GITHUB_WORKSPACE/target/occt" >> "$GITHUB_ENV"
+
+    - uses: actions/cache/restore@v6
+      id: restore
+      with:
+        path: target/occt
+        key: ${{ steps.kernel.outputs.key }}
+        lookup-only: ${{ inputs.warm == 'true' }}
+
+    - name: Compile OCCT on a cache miss
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TRIPLE: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        run=(env)
+        prefix="$PAMATCAD_OCCT_DIR"
+        if [[ "$TRIPLE" == *musl ]]; then
+          run=(docker exec musl)
+          prefix=/src/target/occt
+        fi
+        "${run[@]}" cmake -S native/occt -B target/occt-build \
+          -DPAMATCAD_OCCT_ONLY=ON -DCMAKE_INSTALL_PREFIX="$prefix"
+        "${run[@]}" cmake --build target/occt-build --target occt_build --config Release
+        test -f target/occt/include/opencascade/IntPatch_PamatSweepValidation.hxx
+        test -s target/occt/lib/libTKernel.a || test -s target/occt/lib/TKernel.lib
+
+    - uses: actions/cache/save@v6
+      if: steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: target/occt
+        key: ${{ steps.kernel.outputs.key }}

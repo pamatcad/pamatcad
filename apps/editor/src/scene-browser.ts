@@ -6,7 +6,7 @@ export type BrowserTab = "Parts" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "part" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point";
+  kind: "part" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point" | "helix";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -29,10 +29,10 @@ type Callbacks = {
   canHighlightTimeline(id: string): boolean;
 };
 const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
-const icons = { part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
-const artwork = import.meta.glob<string>("./icons/{components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+const icons = { helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
+const artwork = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
   { query: "?raw", import: "default", eager: true });
-const sources = import.meta.glob<string>("./icons/{components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+const sources = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
   { query: "?url", import: "default", eager: true });
 
 export function initSceneBrowser(callbacks: Callbacks) {
@@ -122,7 +122,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       for (const node of items) { if (node.id === id) return node; const found = findNode(node.children ?? []); if (found) return found; }
     };
     const node = findNode(nodes);
-    if (!node || !["part","body", "sketch", "region", "plane", "axis", "point"].includes(node.kind)) return;
+    if (!node || !["part","body", "sketch", "region", "plane", "axis", "point", "helix"].includes(node.kind)) return;
     const genericActions = [
       ["Find in viewport", () => callbacks.onFind(node.id), true],
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],

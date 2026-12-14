@@ -68,7 +68,7 @@ export class LoftTool {
     return "sketchId" in profile ? {kind:"region",ref:profile} : {kind:"face",ref:profile,revision:this.bodies.get(profile.bodyId)?.revision??""};
   }
   private curveItem(curve:ConstructionCurve):SelectionItem {
-    return curve.type==="sketch"?{kind:"sketchCurve",ref:curve.curve}:{kind:"edge",ref:curve.edge};
+    return curve.type==="helix"?{kind:"helix",id:curve.helix.id}:curve.type==="sketch"?{kind:"sketchCurve",ref:curve.curve}:{kind:"edge",ref:curve.edge};
   }
   get profiles() {return this.sections.map(section=>this.profileItem(section));}
   get selection() {
@@ -115,10 +115,10 @@ export class LoftTool {
       if(this.index<0){this.sections.push({profile:item.ref});this.index=this.sections.length-1;}
     } else if(this.slot==="curves"){
       const rail=this.rails[this.railIndex];
-      if(!rail || (item.kind!=="sketchCurve" && item.kind!=="edge"))return;
+      if(!rail || (item.kind!=="helix" && item.kind!=="sketchCurve" && item.kind!=="edge"))return;
       const key=selectionKey(item);
       const i=rail.curves.findIndex(c=>selectionKey(this.curveItem(c))===key);
-      if(i<0)rail.curves.push(item.kind==="sketchCurve"?{type:"sketch",curve:item.ref}:{type:"edge",edge:item.ref});
+      if(i<0)rail.curves.push(item.kind==="helix"?{type:"helix",helix:{sceneId:this.scene.id,id:item.id}}:item.kind==="sketchCurve"?{type:"sketch",curve:item.ref}:{type:"edge",edge:item.ref});
       else if(additive)rail.curves.splice(i,1);
     } else this.targets=changeSelection(this.targets,item,additive);
     if(!seed)this.change();

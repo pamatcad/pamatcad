@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const require = createRequire(resolve("apps/editor/package.json"));
+const { createServer } = await import(require.resolve("vite"));
+
+export async function testHelicalEditor(browser) {
+  const server = await createServer({
+    root: resolve("apps/editor"),
+    configFile: resolve("apps/editor/vite.config.ts"),
+    mode: "web",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+    logLevel: "error",
+  });
+  await server.listen();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto("http://127.0.0.1:" + server.httpServer.address().port);
+    await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
+    await page.evaluate(async () => {
+      const { Viewport } = await import("/src/viewport.ts");
+      const original = Viewport.prototype.setSketches;
+      Viewport.prototype.setSketches = function (...args) {
+        window.helicalViewport = this;
+        return original.apply(this, args);
+      };
+    });
+    let serial = 0;
+    async function run(source) {
+      if (await page.locator("#output-dock").isHidden()) await page.locator("#toggle-output").click();
+      const marker = "offset-" + ++serial;
+      await page.locator("#js").fill(`return {marker:${JSON.stringify(marker)},value:await(async()=>{${source}})()}`);
+      await page.locator("#js").press("Enter");
+      await page.waitForFunction(
+        (marker) =>
+          !document.querySelector("#js").disabled &&
+          document.querySelector("#console-output").lastElementChild?.textContent.includes(marker),
+        marker,
+      );
+      return JSON.parse(await page.locator("#console-output > :last-child").textContent()).value;
+    }
+    async function ready() {
+      try {
+        await page.waitForFunction(
+          () =>
+            !document.querySelector("#apply")?.disabled &&
+            document.querySelector("#progress").hidden &&
+            !!document.querySelector("#h-pitch"),
+        );
+      } catch (error) {
+        const state = await page.evaluate(() => ({
+          error: document.querySelector("#h-error")?.textContent,
+          status: document.querySelector("#status")?.textContent,
+          hover: window.helicalViewport.hover,
+          selection: window.helicalViewport.selection,
+        }));
+        throw new Error("Helical editor state " + JSON.stringify(state), { cause: error });
+      }
+    }
+    async function pick(world, kind) {
+      const point = await page.evaluate(async (world) => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const view = window.helicalViewport;
+        const bounds = document.querySelector("#model-canvas").getBoundingClientRect();
+        view.camera.updateMatrixWorld();
+        const projected = view.camera.position
+          .clone()
+          .set(...world)
+          .project(view.camera);
+        return {
+          x: bounds.x + ((projected.x + 1) * bounds.width) / 2,
+          y: bounds.y + ((1 - projected.y) * bounds.height) / 2,
+        };
+      }, world);
+      await page.mouse.move(point.x, point.y);
+      await page.waitForFunction((expected) => window.helicalViewport.hover?.kind === expected, kind);
+      await page.mouse.click(point.x, point.y);
+    }
+    const open = async (id) => page.locator("#" + id).evaluate((b) => b.click());
+    const apply = async () => {
+      await ready();
+      await page.locator("#apply").click();
+      await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
+    };
+    await open("helix");
+    await ready();
+    await page.locator("#h-height").fill("6 mm");
+    await apply();
+    await page.getByRole("button", { name: "Helix 1 timeline feature", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await ready();
+    await page.locator("#h-height").fill("4 mm");
+    await apply();
+    await page.locator("#object-list").getByText("Helix 1", { exact: true }).first().click();
+    await open("coil");
+    await ready();
+    assert.equal(await page.locator("#h-trajectory").inputValue(), "helix");
+    await apply();
+    await run(
+      'const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("circle",{center:[0,0],diameter:8});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:4});return true',
+    );
+    await page.locator("#toggle-output").click();
+    await page.evaluate(() => {
+      const view = window.helicalViewport;
+      view.restoreView({ ...view.captureView(), position: [24, -32, 23], target: [0, 0, 2], span: 14, zoom: 1 });
+    });
+    await open("thread");
+    await pick([2.4, -3.2, 2], "face");
+    await ready();
+    assert.match(await page.locator("#h-info").textContent(), /External/);
+    await page.locator("#h-cosmetic").check();
+    await ready();
+    await page.waitForFunction(() => window.helicalViewport.bodies.getObjectByName("thread-annotations"));
+    await page.locator("#h-cosmetic").uncheck();
+    await ready();
+    await page.locator("#h-clearance").fill("0.04 mm");
+    await apply();
+    await page.getByRole("button", { name: "Thread 1 timeline feature", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Thread 1 timeline feature", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await ready();
+    assert.match(await page.locator("#h-clearance").inputValue(), /0.04/);
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
+
+    // Full-length M16×2 used to leave a smooth preparation bore even though
+    // the profile plot and the committed timeline entry looked correct.
+    const plate = await run(`
+      const xy = scene.construction.builtin.planes.xy;
+      const base = await scene.sketches.create(xy);
+      await base.primitives.add("rectangle", {from:[27,-13], to:[53,13]});
+      await base.complete();
+      const blank = await core.solid.extrude(await base.regions.only(), {length1:20});
+      const body = await scene.bodies.get(blank.newSolids[0].id);
+      const hole = await scene.sketches.create(xy);
+      await hole.primitives.add("circle", {center:[40,0], diameter:16});
+      await hole.complete();
+      await core.solid.extrude(await hole.regions.only(), {length1:20, mode:"cut", targets:[body]});
+      return body.id;
+    `);
+    await page.locator("#toggle-output").click();
+    await page.evaluate(() => {
+      const view = window.helicalViewport;
+      view.restoreView({ ...view.captureView(), position: [64, -32, 90], target: [40, 0, 10], span: 42, zoom: 1 });
+    });
+    await open("thread");
+    await pick([35.2, 6.4, 14], "face");
+    await ready();
+    assert.match(await page.locator("#h-info").textContent(), /Internal/);
+    assert.equal(await page.locator("#h-size option:checked").textContent(), "M16x2");
+    const checkBore = async (group) => {
+      const diameter = await page.evaluate(({ group, plate }) => {
+        const solid = window.helicalViewport[group].children.find((s) => s.visible && s.proxy.body.id === plate);
+        const positions = solid.geometry.getAttribute("position");
+        let min = Infinity;
+        for (let i = 0; i < positions.count; i++) {
+          min = Math.min(min, Math.hypot(positions.getX(i) - 40, positions.getY(i)));
+        }
+        return 2 * min;
+      }, { group, plate });
+      assert.ok(Math.abs(diameter - 13.83494) < 0.001, `${group} bore diameter was ${diameter}`);
+    };
+    await checkBore("preview");
+    await apply();
+    const boreFeature = page.getByRole("button", { name: "Thread 2 timeline feature", exact: true });
+    await boreFeature.waitFor();
+    await checkBore("bodies");
+    await boreFeature.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await ready();
+    await checkBore("preview");
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
+    assert.deepEqual(errors, []);
+    console.log("Helix, Coil and Thread editor checks passed");
+  } catch (e) {
+    console.error(errors, await page.locator("#status").textContent(), await page.locator("#tool-panel").innerText());
+    throw e;
+  } finally {
+    await context.close();
+    await server.close();
+  }
+}

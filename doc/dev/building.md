@@ -65,3 +65,16 @@ Run `npm run build:desktop` with the [Tauri platform prerequisites](https://v2.t
 ### UI tests
 
 Run `npm run test:editor:web` after the web build (installed Chrome, or set `CHROME_BIN` to a Chromium executable). Run `npm run test:editor:desktop` after building the SDK. Both checks operate the editor controls and use the console to measure the finished body.
+
+## Release builds
+
+Run [Draft a release on new tag](../../.github/workflows/tag-release.yml) manually for one platform or all platforms to test packaging. Manual runs only upload workflow artifacts. Pushing a tag matching `v<VERSION>` builds all seven packages and creates a draft with `SHA256SUMS` after every platform passes. Check [redistribution and rebuilding](../../THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding) before publishing.
+
+| Platform | Package | CLI |
+| --- | --- | --- |
+| Windows x64 | Unsigned NSIS installer | Adds the installation directory to the user PATH |
+| macOS arm64 and x64 | Separate ad hoc signed, unnotarized DMGs | Copy the app to Applications and choose **PamatCAD → Install Command Line Tools…** to link `/usr/local/bin/pamatcad` |
+| Linux x64 | DEB, RPM, tar.gz | Packages install both binaries in `/usr/bin`. For the archive, keep both binaries together and add the extracted directory to PATH |
+| Linux x64 musl | Static CLI tar.gz | Run `pamatcad` directly. Use `mcp --headless` for MCP without an editor |
+
+API tests and Linux GNU releases [queue OCCT preparation](../../.github/workflows/linux-occt.yml) and recheck the cache before compiling. Tests and packaging can then run concurrently. Cache keys cover the target, toolchain, kernel configuration and patches. A default-branch cache can serve new tags. A tag-only cache cannot serve the default branch or another tag. To warm all targets before tagging, run the manual workflow on the default branch.

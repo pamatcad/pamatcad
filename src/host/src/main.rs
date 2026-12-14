@@ -8,11 +8,23 @@ use std::{
     process::{Command as Process, Stdio},
 };
 
+const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"), "\n",
+    "Copyright 2026 PamatCAD contributors\n",
+    "Licensed under the Apache License, Version 2.0.\n\n",
+    "Full license: https://github.com/pamatcad/pamatcad/blob/main/LICENSE\n",
+    "Third-party notices: https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md",
+);
+
 #[derive(Parser)]
-#[command(name = "pamatcad", version, about = "PamatCAD modeling command line")]
+#[command(name = "pamatcad", version, long_version = LONG_VERSION, about = "PamatCAD modeling command line",
+    arg_required_else_help = true, args_conflicts_with_subcommands = true)]
 struct Arguments {
+    /// Print the license and third-party notice links.
+    #[arg(long)]
+    license: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -41,7 +53,13 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    match Arguments::parse().command {
+    let Some(command) = Arguments::parse().command else {
+        for line in LONG_VERSION.lines().skip(1) {
+            println!("{line}");
+        }
+        return Ok(());
+    };
+    match command {
         Command::Serve { listen, .. } => pamatcad_host::serve(listen).await?,
         Command::Mcp { headless: true } => {
             pamatcad_host::mcp::serve_stdio(pamatcad_host::Host::default(), |_| {}).await?;

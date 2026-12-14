@@ -53,7 +53,15 @@ export class Scene {
       activate: (part:string|null) => transport.request("scene.parts.activate",{sceneId:this.id,part}),
       apply: (action:PartAction, editFeature?:string) => transport.request("scene.parts.apply",{sceneId:this.id,action,editFeature}),
     };
+    const sceneId = this.id;
+    function helix(definition: import("./generated/protocol.js").HelixDefinition, options: {preview:true;editFeature?:string}):Promise<FeaturePreview>;
+    function helix(definition: import("./generated/protocol.js").HelixDefinition, options?: {preview?:false;editFeature?:string}):Promise<Feature & {reference:import("./generated/protocol.js").HelixRef}>;
+    async function helix(definition: import("./generated/protocol.js").HelixDefinition, options: {preview?:boolean;editFeature?:string}={}) {
+      const result=await transport.request("scene.construction.helix",{sceneId,definition,...options});
+      return "id" in result ? {...result,reference:{sceneId,id:result.id}} : result;
+    }
     this.construction = {
+      helix,
       ...data.construction,
       list: async () => { const objects = await transport.request("scene.construction.list", {sceneId:this.id}); Object.assign(this.construction,objects); return objects; },
       create: (definition: ConstructionDefinition, options: {preview?: boolean; editFeature?: string} = {}) => transport.request("scene.construction.create", {sceneId:this.id,definition,...options}),

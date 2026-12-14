@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>Thread</title>
+<path class="icon-surface-fill icon-solid-edge" fill="#ced3d5" stroke="#65727b" stroke-width="1.5" d="M7 6v20c0 5 18 5 18 0V6Z"/><ellipse cx="16" cy="6" rx="9" ry="3" fill="#e1e8ec" stroke="#65727b"/>
+<path class="icon-selection-edge" stroke="#487561" stroke-width="2.5" d="M6 13l20-4M6 18l20-4M6 23l20-4M7 28l19-4"/>
+</svg>

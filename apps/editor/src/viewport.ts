@@ -403,6 +403,7 @@ export class Viewport {
   private axes = new T.Group();
   private triad: T.AxesHelper;
   private sketches = new T.Group();
+  private helices = new T.Group();
   private sketchCurves = new T.Group();
   private construction = new T.Group();
   private constructionPoints = new T.Group();
@@ -544,7 +545,7 @@ export class Viewport {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endGizmo, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
-    this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
+    this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.helices, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
     this.cubeLight.position.set(-3, 4, 6);
@@ -662,7 +663,7 @@ export class Viewport {
     this.ray.params.Line.threshold = tolerance;
     if(this.filter==="parts" || this.filter==="all" && this.occurrences.length) {
       const candidates = [...bodies, ...this.sketches.children, ...this.sketchCurves.children,
-        ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
+        ...this.helices.children, ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
       const hit = this.ray.intersectObjects(candidates.filter(node => node.visible &&
         (this.filter !== "parts" || node.userData.partPath)), false)[0];
       if (this.filter === "parts" || hit?.object.userData.contextOnly && hit.object.userData.partPath) {
@@ -733,6 +734,10 @@ export class Viewport {
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.sketch)), false)[0] : undefined;
     const nearest = hits[0];
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
+    if(this.filter==="curves"||this.filter==="all"){
+      const curve=this.ray.intersectObjects(this.helices.children.filter(h=>h.visible&&!h.userData.preview&&!h.userData.contextOnly),false)[0];
+      if(curve&&(!hit||curve.distance<=hit.distance+tolerance||this.filter==="curves"))return curve.object.userData.item;
+    }
     const axisHits = ["all", "axis"].includes(this.filter)
       ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
     const axis = axisHits.find(hit => hit.object.userData.overlay) ?? axisHits[0];
@@ -1060,7 +1065,7 @@ export class Viewport {
   frameObject(id: string) {
     const bounds = new T.Box3();
     const nodes = [...this.bodies.children, ...this.sketches.children, ...this.sketchCurves.children,
-      ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
+      ...this.helices.children, ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
     for (const node of nodes) {
       const item = node.userData.item as SelectionItem | undefined;
       if (!(node instanceof SolidDisplay && node.proxy.body.id === id) && node.userData.sketch !== id &&
@@ -1176,10 +1181,65 @@ export class Viewport {
   }
 
   private updateReferenceVisibility() {
+    for(const node of this.helices.children)if(!node.userData.preview)node.visible=this.occurrenceVisible(node)&&this.referenceVisible(node.userData.item.id);
     for (const node of this.sketches.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch);
     for (const node of this.sketchCurves.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
     for (const node of this.construction.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.plane);
   }
+  setThreadAnnotations(items: import("@pamatcad/sdk").ThreadAnnotation[]) {
+    for (const solid of this.bodies.children) {
+      if (!(solid instanceof SolidDisplay)) continue;
+      const old = solid.getObjectByName("thread-annotations");
+      if (old) { discard(old); old.removeFromParent(); }
+      for (const thread of items) {
+        if (thread.bodyId !== solid.proxy.body.id) continue;
+        const group = solid.getObjectByName("thread-annotations") ?? new T.Group();
+        group.name = "thread-annotations";
+        if (!group.parent) solid.add(group);
+        const {origin, normal, u, v} = thread.frame;
+        const steps = Math.max(12, Math.ceil(Math.abs(thread.length / thread.lead) * 96));
+        for (let start = 0; start < thread.starts; start++) {
+          const points = [];
+          for (let i = 0; i <= steps; i++) {
+            const distance = thread.length * i / steps;
+            const z = thread.start + distance;
+            const a = thread.phase + 2 * Math.PI * (distance / thread.lead + start / thread.starts);
+            const radius = thread.radius + thread.slope * z;
+            points.push(new T.Vector3(...origin).addScaledVector(new T.Vector3(...normal), z)
+              .addScaledVector(new T.Vector3(...u), radius * Math.cos(a))
+              .addScaledVector(new T.Vector3(...v), radius * Math.sin(a)));
+          }
+          const line = new T.Line(new T.BufferGeometry().setFromPoints(points),
+            new T.LineBasicMaterial({color: 0x327e83, depthWrite: false}));
+          // Bias towards the camera to avoid flicker on the triangulated wall.
+          line.material.onBeforeCompile = shader => {
+            shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
+              "#include <project_vertex>\n gl_Position.z -= 0.00002 * gl_Position.w;");
+          };
+          line.renderOrder = 2;
+          group.add(line);
+        }
+      }
+    }
+    this.render();
+  }
+
+  setHelices(items:import("@pamatcad/sdk").ConstructionHelix[],preview?:[number,number,number][]){
+    discard(this.helices);
+    const add=(id:string,points:[number,number,number][],draft:boolean)=>{
+      for(const occurrence of this.placements(id)){
+        const line=new T.Line(new T.BufferGeometry().setFromPoints(points.map(p=>new T.Vector3(...p))),
+          new T.LineBasicMaterial({color:draft?0xe58732:0x249d91,depthTest:!draft}));
+        line.userData.item={kind:"helix",id};line.userData.preview=draft;
+        this.helices.add(line);if(!draft)this.place(line,occurrence);
+        line.visible=draft||this.referenceVisible(id);
+      }
+    };
+    for(const h of items)add(h.reference.id,h.points,false);
+    if(preview)add("helix-preview",preview,true);
+    this.render();
+  }
+
   setConstruction(planes: ConstructionPlane[], axes: ConstructionAxis[] = [], points:ConstructionPoint[] = [], remember=true, previewExtent?:ArrayLike<number>) {
     if(remember)this.constructionObjects={planes,axes,points};
     discard(this.constructionPoints);
@@ -1397,6 +1457,11 @@ export class Viewport {
     }
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) this.highlightPreview(solid);
     const keys = new Set(displayed.map(selectionKey));
+    for(const line of this.helices.children)if(line instanceof T.Line&&!line.userData.preview){
+      const id=line.userData.item.id;
+      line.visible=this.referenceVisible(id)&&this.occurrenceVisible(line);
+      line.material.color.setHex(keys.has("helix:"+id)||this.hover?.kind==="helix"&&this.hover.id===id?0xe58732:0x249d91);
+    }
     for (const profile of this.sketches.children) if (profile instanceof T.Mesh) {
       profile.userData.selected = this.partSelected(profile) || keys.has("sketch:" + profile.userData.sketch) ||
         keys.has(selectionKey({ kind: "region", ref: profile.userData.region }));

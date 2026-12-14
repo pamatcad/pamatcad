@@ -1,0 +1,50 @@
+name: Build PamatCAD desktop
+description: Build the release CLI once, generate bindings and bundle it with the editor
+inputs:
+  target:
+    description: Rust target triple
+    required: true
+  config:
+    description: Tauri release configuration under src-tauri
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '24'
+        cache: npm
+    - uses: ./.github/actions/occt-cache
+      with:
+        target: ${{ inputs.target }}
+    - shell: bash
+      run: npm ci
+    - name: Share native build across both Cargo workspaces
+      shell: bash
+      run: echo "PAMATCAD_NATIVE_DIR=$RUNNER_TEMP/pc-native" >> "$GITHUB_ENV"
+    - name: Build CLI and stage the Tauri sidecar
+      shell: bash
+      env:
+        TRIPLE: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        ext=''
+        if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+        rustup target add "$TRIPLE"
+        cargo build --locked --release --target "$TRIPLE" -p pamatcad-host --bin pamatcad
+        cli="target/$TRIPLE/release/pamatcad$ext"
+        mkdir -p apps/editor/src-tauri/target/bin
+        cp "$cli" "apps/editor/src-tauri/target/bin/pamatcad-$TRIPLE$ext"
+        "$cli" bindings --output sdk/javascript/src/generated/protocol.ts
+        npm run build --workspace @pamatcad/sdk
+        bash tools/editor/stage-licenses.sh apps/editor/src-tauri/target/licenses
+    - name: Package editor and CLI
+      shell: bash
+      env:
+        TRIPLE: ${{ inputs.target }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        extra=(--ci)
+        if [[ "$RUNNER_OS" == Windows ]]; then extra+=(--no-sign --bundles nsis); fi
+        if [[ "$RUNNER_OS" == Linux ]]; then extra+=(--no-bundle); fi
+        npm run desktop -w @pamatcad/editor -- --target "$TRIPLE" --config "src-tauri/$CONFIG" "${extra[@]}" -- --locked

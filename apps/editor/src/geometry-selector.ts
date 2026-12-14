@@ -19,6 +19,7 @@ export class GeometrySelector {
     const labels = items.map(item => {
       const label = this.label?.(item);
       if (label) return label;
+      if (item.kind === "helix") return "Helix · "+item.id;
       if (item.kind === "plane") return "Plane · " + item.id;
       if (item.kind === "axis") return "Axis · " + item.ref.id;
       if (item.kind === "point") return "Point · " + item.ref.id;

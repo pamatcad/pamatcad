@@ -1,3 +1,4 @@
+export type { HelixRef, ConstructionHelix, PitchStation, HelixShape, HelixExtent, Handedness, HelixDefinition, Helix, CoilPath, CoilSection, CoilOrientation, CoilPlacement, Coil, ThreadFit, ThreadEnd, ThreadSize, ThreadFamily, Thread, ThreadSection, ThreadAnnotation } from "./generated/protocol.js";
 export type { CamMachine, CamPreset, CamTool, CamFixture, CamSetup, CamHeight, CamTab, CamOperation, CamOverrides, CamStep, CamGroup, CamState, CamSaveSetup, CamSaveStep, CamEdit, CamQuery, CamExport, CamFrame, CamMotion, CamPath, CamSpindle, CamProgram, CamFile, CamAction, CamReference, CamEntry, CamSide, CamKind, CamPurpose, CamGeometry } from "./generated/protocol.js";
 export type { Currency, SolidMaterial, MaterialAppearance, MaterialCollection, MaterialSection, MaterialLibrary, MaterialChange, MaterialEdits, PhysicalProperties, PhysicalQuery } from "./generated/protocol.js";
 export type { MeasurePick, MeasureGeometry, Measurement } from "./generated/protocol.js";

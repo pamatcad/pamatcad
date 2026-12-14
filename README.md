@@ -39,3 +39,38 @@ The name comes from a Latvian word "Pamats", meaning "base", or "foundation".
 
 
 Interested in full feature list? Look at [features](https://pamatcad.com/en/features) page.
+
+# License
+
+Copyright 2026 PamatCAD contributors. See [NOTICE](NOTICE).
+
+The [Apache License 2.0](LICENSE) permits commercial use, modification, redistribution and integration into proprietary applications. The following terms apply to each component.
+
+| Component | License |
+| --- | --- |
+| PamatCAD CAD and CAM engines, sketching and parametric modeling | Apache 2.0 |
+| Desktop and web editors | Apache 2.0 |
+| CLI, API server and MCP | Apache 2.0 |
+| SDK and scripting interfaces | Apache 2.0 |
+| Documentation, tutorials and examples | Apache 2.0 |
+| Original illustrations and tool icons | Apache 2.0 |
+| PamatCAD name and trademarks | Reserved by Andrejs Cirkovs |
+| PamatCAD logo, wordmark and application icons | © Andrejs Cirkovs. All rights reserved. See [Branding](#branding). |
+| Open CASCADE, including PamatCAD modifications | LGPL 2.1 with the Open CASCADE exception |
+| PlaneGCS | LGPL 2.1 |
+| Eigen | MPL 2.0 and applicable third-party licenses |
+| Boost and Clipper2 | Boost Software License 1.0 |
+| QuickJS-NG and meshoptimizer | MIT |
+| Roboto font | SIL Open Font License 1.1 |
+| Threadlib dimension data | BSD-3-Clause |
+| Other third-party dependencies | Their respective licenses |
+
+See [Third-party notices](THIRD_PARTY_NOTICES.md) for attribution, source links and redistribution requirements.
+
+## Branding
+
+Andrejs Cirkovs reserves the PamatCAD name, [logo](doc/media/logo.svg), [wordmark](doc/media/logo-letters.svg) and [application icons](apps/editor/src-tauri/icons). These assets are excluded from the Apache 2.0 grant.
+
+You may redistribute unmodified official releases with their original branding. You may use the PamatCAD name for factual references, attribution and compatibility descriptions.
+
+Modified distributions and derivative products must use distinct branding unless Andrejs Cirkovs authorizes use of the PamatCAD branding.
