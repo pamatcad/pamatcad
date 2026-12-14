@@ -239,7 +239,9 @@ jobs:
               else
                 dnf install -y /packages/*.rpm
               fi
-              test "$(command -v pamatcad)" = /usr/bin/pamatcad
+              set -x
+              # Fedora may resolve the CLI through /usr/sbin, a symlink to /usr/bin.
+              test "$(command -v pamatcad)" -ef /usr/bin/pamatcad
               test "$(pamatcad -V)" = "pamatcad $RELEASE_VERSION"
               test -s /usr/lib/PamatCAD/licenses/THIRD_PARTY_NOTICES.md
               test -x /usr/bin/pamatcad-editor

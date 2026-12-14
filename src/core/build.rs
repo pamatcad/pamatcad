@@ -53,9 +53,13 @@ fn main() {
         })
         .unwrap_or_default();
     config.define("PAMATCAD_OCCT_DIR", occt);
+    config.define("PAMATCAD_MUSL", if target.contains("linux-musl") { "ON" } else { "OFF" });
+    println!("cargo:rerun-if-env-changed=PAMATCAD_BUILD_JOBS");
+    if let Some(jobs) = env::var_os("PAMATCAD_BUILD_JOBS") {
+        config.define("PAMATCAD_BUILD_JOBS", jobs);
+    }
     for (env_name, setting) in [
         ("PAMATCAD_OCCT_SOURCE", "FETCHCONTENT_SOURCE_DIR_OCCT"),
-        ("PAMATCAD_BUILD_JOBS", "PAMATCAD_BUILD_JOBS"),
         (
             "PAMATCAD_PLANEGCS_SOURCE",
             "FETCHCONTENT_SOURCE_DIR_PLANEGCS",
@@ -64,9 +68,8 @@ fn main() {
         ("PAMATCAD_BOOST_SOURCE", "FETCHCONTENT_SOURCE_DIR_BOOST"),
     ] {
         println!("cargo:rerun-if-env-changed={env_name}");
-        if let Ok(value) = env::var(env_name) {
-            config.define(setting, value);
-        }
+        // An omitted -D leaves the previous source override in CMakeCache.txt.
+        config.define(setting, env::var_os(env_name).unwrap_or_default());
     }
     let install = config
         .out_dir(native_output)

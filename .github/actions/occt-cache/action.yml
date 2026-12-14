@@ -54,12 +54,14 @@ runs:
         set -euo pipefail
         run=(env)
         prefix="$PAMATCAD_OCCT_DIR"
+        musl=OFF
         if [[ "$TRIPLE" == *musl ]]; then
           run=(docker exec musl)
           prefix=/src/target/occt
+          musl=ON
         fi
         "${run[@]}" cmake -S native/occt -B target/occt-build \
-          -DPAMATCAD_OCCT_ONLY=ON -DCMAKE_INSTALL_PREFIX="$prefix"
+          -DPAMATCAD_OCCT_ONLY=ON -DPAMATCAD_MUSL="$musl" -DCMAKE_INSTALL_PREFIX="$prefix"
         "${run[@]}" cmake --build target/occt-build --target occt_build --config Release
         test -f target/occt/include/opencascade/IntPatch_PamatSweepValidation.hxx
         test -s target/occt/lib/libTKernel.a || test -s target/occt/lib/TKernel.lib

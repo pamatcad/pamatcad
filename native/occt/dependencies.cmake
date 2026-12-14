@@ -23,10 +23,21 @@ FetchContent_Declare(occt
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(occt)
 
+# CMake binds a configured build directory to one source tree. Keep the
+# original directory usable when switching to or from a source override.
+set(occt_build_dir "${CMAKE_BINARY_DIR}/occt-${PAMATCAD_OCCT_VERSION}")
+if(EXISTS "${occt_build_dir}/CMakeCache.txt")
+  file(STRINGS "${occt_build_dir}/CMakeCache.txt" previous_source REGEX "^CMAKE_HOME_DIRECTORY:INTERNAL=")
+  if(NOT previous_source STREQUAL "CMAKE_HOME_DIRECTORY:INTERNAL=${occt_SOURCE_DIR}")
+    string(SHA256 source_hash "${occt_SOURCE_DIR}")
+    string(SUBSTRING "${source_hash}" 0 12 source_id)
+    string(APPEND occt_build_dir "-${source_id}")
+  endif()
+endif()
 if(PAMATCAD_OCCT_ONLY)
   set(occt_install "${CMAKE_INSTALL_PREFIX}")
 else()
-  set(occt_install "${CMAKE_BINARY_DIR}/occt-${PAMATCAD_OCCT_VERSION}-install")
+  set(occt_install "${occt_build_dir}-install")
 endif()
 set(occt_options
   -DCMAKE_BUILD_TYPE=Release
@@ -45,32 +56,30 @@ endif()
 foreach(module FoundationClasses ModelingData ModelingAlgorithms Visualization ApplicationFramework DataExchange Draw)
   list(APPEND occt_options "-DBUILD_MODULE_${module}=OFF")
 endforeach()
+set(occt_patches bounded-draft same-domain-frames guide-approximation sweep-validation chamfer-apex)
+if(PAMATCAD_MUSL)
+  list(APPEND occt_patches stack-trace)
+endif()
+set(patch_commands)
+set(patch_files)
+foreach(patch IN LISTS occt_patches)
+  set(script "${CMAKE_CURRENT_SOURCE_DIR}/patches/${patch}.cmake")
+  list(APPEND patch_files "${script}")
+  if(patch_commands)
+    list(APPEND patch_commands COMMAND)
+  endif()
+  list(APPEND patch_commands "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}" -P "${script}")
+endforeach()
 ExternalProject_Add(occt_build
-  PREFIX "${CMAKE_BINARY_DIR}/occt-${PAMATCAD_OCCT_VERSION}-prefix"
+  PREFIX "${occt_build_dir}-prefix"
   SOURCE_DIR "${occt_SOURCE_DIR}"
-  BINARY_DIR "${CMAKE_BINARY_DIR}/occt-${PAMATCAD_OCCT_VERSION}"
+  BINARY_DIR "${occt_build_dir}"
   DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
-  PATCH_COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/stack-trace.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/same-domain-frames.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-DOCCT_SOURCE=${occt_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
+  PATCH_COMMAND ${patch_commands}
   CMAKE_ARGS ${occt_options}
   BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release --parallel ${PAMATCAD_BUILD_JOBS}
   INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR> --config Release
   LOG_CONFIGURE TRUE LOG_BUILD TRUE LOG_INSTALL TRUE LOG_OUTPUT_ON_FAILURE TRUE)
 ExternalProject_Add_StepDependencies(occt_build patch
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/stack-trace.cmake"
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/bounded-draft.cmake"
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/same-domain-frames.cmake"
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/guide-approximation.cmake"
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/sweep-validation.cmake"
-  "${CMAKE_CURRENT_SOURCE_DIR}/patches/chamfer-apex.cmake"
+  ${patch_files}
   "${CMAKE_CURRENT_SOURCE_DIR}/sweep_validation.hxx")
