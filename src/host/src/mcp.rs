@@ -9,6 +9,10 @@ use std::io::{self, BufRead, Write};
 const PROTOCOL_VERSION: &str = "2025-11-25";
 #[cfg(unix)]
 pub mod desktop;
+mod interactive;
+pub use interactive::Editor;
+#[cfg(not(unix))]
+pub use interactive::serve_editor_stdio;
 
 /// Private editor-to-launcher signal after the MCP input pipe reaches EOF.
 #[cfg(not(unix))]
@@ -267,7 +271,8 @@ async fn call(
     session: u64,
     tool: &Tool,
     arguments: Value,
-    changed: &impl Fn(Change),
+    parsed: Option<Request>,
+    changed: impl FnOnce(Change),
 ) -> Result<Value, Value> {
     if tool.name == "list_scenes" {
         let scenes = host
@@ -280,11 +285,12 @@ async fn call(
     }
     let path = arguments["path"].as_str();
     let file_error = |error: io::Error| json!({"message": error.to_string()});
-    let request = match tool.name {
-        "open_document" => Request::SceneOpen(OpenScene {
+    let request = match (parsed, tool.name) {
+        (Some(request), _) => request,
+        (_, "open_document") => Request::SceneOpen(OpenScene {
             base64: STANDARD.encode(std::fs::read(path.unwrap()).map_err(file_error)?),
         }),
-        "save_document" => Request::SceneSave(SaveScene {
+        (_, "save_document") => Request::SceneSave(SaveScene {
             scene_id: arguments["sceneId"].as_str().unwrap().into(),
             presentation: None,
         }),
@@ -466,7 +472,7 @@ async fn handle(
         Message::Ignore => None,
         Message::Reply(response) => Some(response),
         Message::Call { id, tool, arguments } => {
-            Some(tool_result(&id, call(host, session, tool, arguments, changed).await))
+            Some(tool_result(&id, call(host, session, tool, arguments, None, changed).await))
         }
     }
 }
@@ -496,21 +502,22 @@ pub fn wait_for_editor_call(
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> io::Result<Option<EditorStartup>> {
-    let tools = tools();
+    let tools = interactive::tools();
     let mut state = Lifecycle::New;
     let mut initialize = String::new();
     for line in input.lines() {
         let line = line?;
         let response = match dispatch(&line, &tools, &mut state) {
             Message::Ignore => continue,
-            Message::Reply(response) => {
+            Message::Reply(mut response) => {
                 if initialize.is_empty() && state == Lifecycle::Initialized {
+                    response["result"]["instructions"] = json!("Use editor.get_selection for user picks. Before each logical feature call editor.set_activity with its intent and dimensions, including the whole sketch before sketch.create. Honor corrections and stop requests. Check editor.get_messages before finishing.");
                     initialize = line;
                 }
                 response
             }
             Message::Call { id, tool, arguments } => {
-                if matches!(tool.name, "list_scenes" | "open_document" | "save_document") {
+                if tool.name.starts_with("editor.") || matches!(tool.name, "list_scenes" | "open_document" | "save_document") {
                     return Ok(Some(EditorStartup { initialize, first_call: line }));
                 }
                 match parse_tool_request(tool, &arguments) {

@@ -20,6 +20,16 @@ The desktop bridge accepts `PAMATCAD_EDITOR_BIN` to choose the executable when l
 
 Every core API method appears in MCP discovery under its API name, with an input schema generated from its Rust request type. Call `solid.chamfer` for chamfers and use `solid.extrude` with `parameters.mode: "cut"` for a cut. The existing aliases remain available, including `list_scenes` and the path-based `open_document` and `save_document` tools. The server returns core results as structured JSON. In desktop mode, model changes refresh the timeline and viewport.
 
+### Desktop interaction
+
+The panel below the Navigator shows the connected client and current operation. Interactive shows inputs and renders each change. Step by step waits for confirmation before each feature, grouping a sketch from creation or edit through completion or cancellation. Queries need no approval. Autonomous skips visual waits. Pause takes effect between operations. Stop rejects further changes from that connection and keeps completed work.
+
+Use `editor.set_activity` before a feature to describe the intended result. Use `editor.get_selection` for current references, `editor.get_messages` for queued instructions or `editor.wait_for_input` to wait for them. Each message includes the selection at Send. Sending a correction during review rejects the pending operation. Replan before retrying.
+
+For direct delivery, open **Link Codex thread** in a Codex connection and paste the ID of the conversation loaded in the local [Codex app server](https://developers.openai.com/codex/app-server/). Send starts an idle turn or steers the active turn. During review or an input wait, the message goes through the pending MCP call. Without a link, messages queue until the agent checks or proposes another change. A queued correction blocks that change.
+
+The editor uses `$CODEX_HOME/app-server-control/app-server-control.sock` on Unix (default home `~/.codex`). Set `PAMATCAD_CODEX_SOCKET` on the editor for another socket, or `PAMATCAD_CODEX_PORT` for a loopback WebSocket server on any platform. The target server must host the same thread. A standalone client without a shared app server uses the MCP queue.
+
 ## Topology and references
 
 Reuse scene, sketch, profile, body, and face references returned by the tools. The engine executes the same modeling requests used by the SDK.
@@ -36,9 +46,12 @@ Invalid tool arguments or failed model operations return an MCP tool error, incl
 - Launch the editor through the bridge, create and extrude a sketch over MCP, and verify that the editor can see the same scene and geometry.
 - Concurrent bridge connections launch at most one editor. A startup timeout stops and reaps the launched child; successful startup and connections to existing editors leave them running.
 
+- Check desktop-only discovery, session names, selection snapshots, pause/resume, adjustment, stop, cancellation, and disconnect while waiting. Review a whole sketch once, then approve its extrusion separately. Verify visual refresh between steps, temporary input highlights and final volume.
+- Check Codex idle and running delivery, unavailable threads and failed delivery without sending test messages to a live agent.
+
 ## History
 
-Initial tools use the native modeling host and stdio transport.
+Initial tools use the native modeling host and stdio transport. Desktop sessions support feature review, selection, messaging and linked Codex threads.
 
 ## Register a dev build in Codex
 
@@ -47,7 +60,7 @@ cargo build --locked -p pamatcad-host --bin pamatcad
 codex mcp add pamatcad-dev -- "$PWD/target/debug/pamatcad" mcp --headless
 ```
 
-For UI mode, build the editor and omit `--headless`. The bridge discovers the debug editor in the standard checkout layout. Set `PAMATCAD_EDITOR_BIN` when using a custom build location.
+For UI mode, build the editor and omit `--headless`. Allow sufficient client tool timeout for manual approvals. The bridge discovers the debug editor in the standard checkout layout. Set `PAMATCAD_EDITOR_BIN` when using a custom build location.
 
 ```sh
 npm run desktop-ui -w @pamatcad/editor

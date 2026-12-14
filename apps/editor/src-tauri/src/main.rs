@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod codex;
 mod fonts;
 mod documents;
 mod thumbnails;
@@ -10,7 +11,7 @@ use pamatcad_core::{
     error::{CoreError, ErrorCode},
     protocol::{ExportScene, Request, Response, ShapeFormat},
 };
-use pamatcad_host::Host;
+use pamatcad_host::{mcp::Editor, Host};
 use tauri::{
     menu::{MenuBuilder, SubmenuBuilder},
     webview::NewWindowResponse,
@@ -163,6 +164,11 @@ async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, st
 }
 
 #[tauri::command]
+fn editor_mcp_reply(editor: State<'_, Editor>, token: u64, value: serde_json::Value) {
+    editor.reply(token, value);
+}
+
+#[tauri::command]
 fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
@@ -178,12 +184,9 @@ fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
         return;
     }
     let host = host.inner().clone();
-    let changed_app = app.clone();
-    let changed = move |change: pamatcad_host::mcp::Change| {
-        if let Err(error) = changed_app.emit_to("main", "editor-mcp-change", change) {
-            eprintln!("Could not refresh the editor after an MCP action: {error}");
-        }
-    };
+    let events = app.clone();
+    let editor = Editor::new(move |event| events.emit_to("main", "editor-mcp", event).is_ok());
+    app.manage(editor.clone());
     #[cfg(unix)]
     tauri::async_runtime::spawn(async move {
         let ready_app = app.clone();
@@ -192,7 +195,7 @@ fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
                 if let Some(window) = ready_app.get_webview_window("main") { let _ = window.show(); }
             }
         };
-        if let Err(error) = pamatcad_host::mcp::desktop::serve_with_connection(host, changed, connected).await {
+        if let Err(error) = pamatcad_host::mcp::desktop::serve_editor(host, editor, connected).await {
             eprintln!("Could not serve desktop MCP: {error}");
             if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() { app.exit(1); }
         } else if std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some() {
@@ -202,7 +205,7 @@ fn start_editor_mcp(app: tauri::AppHandle, host: State<'_, Host>) {
     });
     #[cfg(not(unix))]
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = pamatcad_host::mcp::serve_stdio(host, changed).await {
+        if let Err(error) = pamatcad_host::mcp::serve_editor_stdio(host, editor).await {
             eprintln!("PamatCAD MCP connection closed: {error}");
         }
         use std::io::Write;
@@ -353,7 +356,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, editor_mcp_reply, codex::send_codex_message, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -404,6 +407,8 @@ fn main() {
         save_cam_file,
         export_geometry,
         start_editor_mcp,
+        editor_mcp_reply,
+        codex::send_codex_message,
         close_output,
         memory_footprint,
         show_main_window,

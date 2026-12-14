@@ -50,11 +50,51 @@ async function testOutputDock() {
     await wait(() => !js.disabled && output.lastElementChild.textContent === "Recovered: 1", "Run another script");
   }
   const viewportHeight = () => document.querySelector("#viewport").clientHeight;
+  const originalSize = [window.innerWidth, window.innerHeight];
+  async function runResize(source) {
+    const previous = output.lastElementChild;
+    js.value = source;
+    form.requestSubmit();
+    await wait(() => !js.disabled && output.lastElementChild !== previous, source);
+    return output.lastElementChild.textContent;
+  }
+  async function checkResize(args, width, height) {
+    const result = await runResize(`window.resize(${args})`);
+    if (window.__TAURI_INTERNALS__) {
+      const size = JSON.parse(result);
+      check(size.width === width && size.height === height, `Unexpected size for ${args}: ${result}`);
+      await wait(() => window.innerWidth === width && window.innerHeight === height,
+        `Resize main editor to ${width} × ${height} (initially ${window.innerWidth} × ${window.innerHeight})`);
+    } else {
+      check(result.includes(`${width} × ${height}`) && result.includes("desktop app"), result);
+      check(window.innerWidth === originalSize[0] && window.innerHeight === originalSize[1], "Keep browser size");
+    }
+  }
   const docked = () => panel.ownerDocument === document && !panel.hidden && toggle.getAttribute("aria-expanded") === "true";
   const expanded = viewportHeight();
   toggle.click();
   check(panel.hidden && viewportHeight() > expanded, "Collapse should give space to the viewport");
   toggle.click();
+
+  const features = document.querySelector("#features").children.length;
+  const undo = await runResize("scene.history.status()");
+  await checkResize("1024, 680", 1024, 680);
+  check((await runResize('window.resize("480p")')).includes("Unknown window size"), "Reject unknown preset");
+  for (const args of ["799, 650", "900, 599", "900.5, 650", "NaN, 650"]) {
+    check((await runResize(`window.resize(${args})`)).includes("800 × 600"), "Reject invalid size " + args);
+  }
+  if (window.__TAURI_INTERNALS__) {
+    await checkResize(originalSize.join(", "), ...originalSize);
+  } else {
+    for (const [alias, width, height] of [["8k", 7680, 4320], ["4K", 3840, 2160], ["2K", 2560, 1440],
+        ["FHD", 1920, 1080], ["HD", 1280, 720]]) {
+      await checkResize(JSON.stringify(alias), width, height);
+      await checkResize(`"${height}p"`, width, height);
+    }
+  }
+  check(await runResize("scene.history.status()") === undo &&
+    document.querySelector("#features").children.length === features, "Resize preserves timeline and history");
+  await wait(() => viewportHeight() === expanded, "Restore initial viewport layout");
 
   for (const source of ["while (true) {}", "await new Promise(() => {})"]) await stopScript(source);
   js.value = 'await scene.evaluateFormula("1 / 0", {expectedDimension: "length"})';
@@ -91,6 +131,10 @@ async function testOutputDock() {
   const count = document.querySelector("#features").children.length;
   const oldLogs = panel.querySelector("#log").children.length;
   panel.querySelector('[data-dock="console"]').click();
+  const popupSize = [popup.innerWidth, popup.innerHeight];
+  await checkResize('"hd"', 1280, 720);
+  check(popup.innerWidth === popupSize[0] && popup.innerHeight === popupSize[1], "Keep detached console size");
+  if (window.__TAURI_INTERNALS__) await checkResize(originalSize.join(", "), ...originalSize);
   js.value = `const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
     await sketch.primitives.add("rectangle", {from: [20, 20], to: [25, 25]});
     await sketch.complete(); return "Detached sketch complete";`;

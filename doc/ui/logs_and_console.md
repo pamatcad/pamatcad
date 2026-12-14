@@ -2,6 +2,23 @@
 
 While a script runs, Run becomes Stop. Stop terminates the JavaScript worker, waits for already dispatched CAD commands, then refreshes the scene and restores editing. Completed model edits remain. Scripts have no automatic time limit. This behavior also applies to the detached console.
 
+## Main window size
+
+In the desktop console, enter `window.resize(1280, 840)` or `window.resize("FHD")`. In a script, use `const { width, height } = await window.resize("1080p")` to get the actual inner size in logical pixels. The window manager may limit the result. Numeric dimensions must be whole numbers of at least 800 × 600.
+
+| Preset | Alias | Width × height |
+| --- | --- | --- |
+| 4320p | 8K | 7680 × 4320 |
+| 2160p | 4K | 3840 × 2160 |
+| 1440p | 2K | 2560 × 1440 |
+| 1080p | FHD | 1920 × 1080 |
+| 720p | HD | 1280 × 720 |
+
+### Test cases
+
+- Docked and detached consoles resize the main editor only. The model, timeline and undo history stay unchanged.
+- Presets and aliases are case-insensitive. Unknown presets, invalid dimensions and browser requests report an error without resizing.
+
 # Command log timing
 
 Each command shows elapsed milliseconds on the right, with one decimal place. Timing runs from dispatch through response or failure, including queueing and communication; it excludes input debounce and viewport rendering. Pending commands show `…`.

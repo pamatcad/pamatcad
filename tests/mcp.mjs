@@ -48,6 +48,8 @@ async function connect(t, headless, desktopEnv = {}) {
   send({ method: "notifications/initialized" });
   assert.deepEqual(await request("ping"), {});
   const { tools } = await request("tools/list");
+  assert.deepEqual(tools.filter(tool => tool.name.startsWith("editor.")).map(tool => tool.name),
+    headless ? [] : ["editor.get_selection", "editor.set_activity", "editor.get_messages", "editor.wait_for_input"]);
   assert.ok(tools.some(tool => tool.name === "extrude" && tool.inputSchema.required.includes("length")));
 
   return {
@@ -72,8 +74,12 @@ async function connect(t, headless, desktopEnv = {}) {
   };
 }
 
-async function extrudeBox(client) {
+async function extrudeBox(client, review = false) {
   const scene = await client.tool("create_scene", { name: "MCP geometry" });
+  if (review) {
+    await client.tool("editor.set_activity", {text:"Start review"});
+    assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Ready");
+  }
   const created = await client.tool("create_sketch", { plane: scene.construction.builtin.planes.xy });
   const sketch = { sceneId: scene.id, id: created.id };
   await client.tool("add_rectangle", { sketch, from: [0, 0], to: [10, 8] });
@@ -147,7 +153,28 @@ test("desktop MCP drives the editor's shared document and timeline", {
   });
   assert.deepEqual(await readdir(directory), []);
   assert.ok((await client.tool("list_scenes")).items.some(scene => scene.name === "Untitled 1"));
-  await extrudeBox(client);
-  await client.expectExit();
+  const {sceneId, body} = await extrudeBox(client, true);
+  assert.ok(Math.abs((await client.tool("get_body_properties", {body})).volume.value - 400) < 1e-8);
+  await client.tool("editor.set_activity", {text:"Pick a face"});
+  const [message] = (await client.tool("editor.wait_for_input")).messages;
+  assert.equal(message.text, "Two M5 attachments, 12 mm deep");
+  assert.equal(message.sceneId, sceneId);
+  assert.equal(message.selection[0].kind, "face");
+  assert.ok(message.selection[0].ref.faceKey);
+  assert.deepEqual((await client.tool("editor.get_selection")).selection, message.selection);
+  await client.tool("editor.set_activity", {text:"Run automatically"});
+  assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Go");
+  await client.tool("undo", {sceneId});
+  await client.tool("redo", {sceneId});
+  await client.tool("editor.set_activity", {text:"Resume review"});
+  assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Review");
+  const adjusted = await client.invoke("undo", {sceneId});
+  assert.equal(adjusted.isError,true);
+  assert.equal(adjusted.structuredContent.messages[0].text,"Keep the extrusion");
+  assert.match((await client.invoke("undo", {sceneId})).structuredContent.message,/stopped/);
+  assert.match((await client.invoke("undo", {sceneId})).structuredContent.message,/stopped/);
+  assert.equal((await client.tool("list_timeline",{sceneId})).items.length,2);
+  await client.disconnect();
+  for (let i=0;i<100 && !(await readdir(directory)).includes("report.json");i++) await new Promise(resolve => setTimeout(resolve,50));
   assert.deepEqual(JSON.parse(await readFile(report, "utf8")), { mcpEditor: true, entries: 2 });
 });

@@ -2,15 +2,18 @@ import { Core, Scene, type Transport } from "@pamatcad/sdk";
 
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 let nextId = 0;
-const transport: Transport = {
-  request(method, params) {
-    return new Promise((resolve, reject) => {
-      const id = ++nextId;
-      pending.set(id, { resolve: (value) => resolve(value as never), reject });
-      self.postMessage({ id, method, params });
-    });
+function request<T>(method: string, params: unknown): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve: (value) => resolve(value as T), reject });
+    self.postMessage({ id, method, params });
+  });
+}
+const transport: Transport = { request, close() {} };
+const consoleWindow = {
+  resize(...args: unknown[]) {
+    return request("window.resize", args);
   },
-  close() {},
 };
 const core = new Core(transport);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -25,11 +28,11 @@ self.onmessage = async ({ data }) => {
   try {
     let fn;
     try {
-      fn = new AsyncFunction("core", "scene", "return (" + data.source + "\n)");
+      fn = new AsyncFunction("core", "scene", "window", "return (" + data.source + "\n)");
     } catch {
-      fn = new AsyncFunction("core", "scene", data.source);
+      fn = new AsyncFunction("core", "scene", "window", data.source);
     }
-    const value = await fn(core, new Scene(transport, data.scene));
+    const value = await fn(core, new Scene(transport, data.scene), consoleWindow);
     self.postMessage({
       output: typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "undefined"),
     });

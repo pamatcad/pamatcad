@@ -1,4 +1,4 @@
-use super::{handle, next_session, tools, wait_for_editor_call, Change, Host, Lifecycle};
+use super::{interactive, Editor, handle, next_session, tools, wait_for_editor_call, Change, Host, Lifecycle};
 use std::{
     env,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
@@ -66,6 +66,32 @@ pub async fn serve(host: Host, changed: impl Fn(Change) + Send + Sync + 'static)
 }
 
 pub async fn serve_with_connection(host: Host, changed: impl Fn(Change) + Send + Sync + 'static, connected: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+    let tools = Arc::new(tools());
+    let changed = Arc::new(changed);
+    listen(connected, move |stream| {
+        let (host, tools, changed) = (host.clone(), tools.clone(), changed.clone());
+        async move {
+            let session = next_session();
+            let result = serve_connection(stream, &host, session, &tools, changed.as_ref()).await;
+            host.disconnect(session).await;
+            result
+        }
+    }).await
+}
+
+pub async fn serve_editor(host: Host, editor: Editor, connected: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+    let tools = Arc::new(interactive::tools());
+    listen(connected, move |stream| {
+        let (host, tools, editor) = (host.clone(), tools.clone(), editor.clone());
+        async move {
+            let (reader, writer) = stream.into_split();
+            interactive::serve(reader, writer, &host, &editor, &tools).await
+        }
+    }).await
+}
+
+async fn listen<F>(connected: impl Fn(), serve: impl Fn(UnixStream) -> F) -> io::Result<()>
+where F: std::future::Future<Output = io::Result<()>> + Send + 'static {
     let directory = directory()?;
     let Some(_owner) = try_lock(&directory.join("editor.lock"))? else {
         return Ok(());
@@ -80,17 +106,12 @@ pub async fn serve_with_connection(host: Host, changed: impl Fn(Change) + Send +
     let listener = StdListener::bind(path)?;
     listener.set_nonblocking(true)?;
     let listener = UnixListener::from_std(listener)?;
-    let tools = Arc::new(tools());
-    let changed = Arc::new(changed);
     loop {
         let (stream, _) = listener.accept().await?;
         connected();
-        let (host, tools, changed) = (host.clone(), tools.clone(), changed.clone());
+        let connection = serve(stream);
         tokio::spawn(async move {
-            let session = next_session();
-            let result = serve_connection(stream, &host, session, &tools, changed.as_ref()).await;
-            host.disconnect(session).await;
-            if let Err(error) = result {
+            if let Err(error) = connection.await {
                 if !matches!(
                     error.kind(),
                     io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset

@@ -71,6 +71,11 @@ struct Action<'a> {
 
 #[cfg(feature = "api-schema")]
 impl Request {
+    /// Reuse the history description for an upcoming desktop operation.
+    pub fn editor_label(&self) -> Option<&'static str> {
+        action(self).map(|action| action.label)
+    }
+
     /// Identify changes that an editor sharing this engine should display.
     pub fn editor_change(&self) -> Option<(&str, bool)> {
         if let Some(action) = action(self) {

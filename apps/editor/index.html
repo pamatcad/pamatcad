@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PamatCAD · Untitled</title>
-    <link rel="icon" type="image/svg+xml" href="../../doc/media/logo.svg" />
+    <link rel="icon" type="image/x-icon" sizes="48x48" href="./src-tauri/icons/icon.ico" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="./src/icons/favicon.svg" />
     <link rel="stylesheet" href="./src/loading.css" />
   </head>
   <body data-loading>
@@ -171,6 +172,31 @@
           <button type="button" class="tree-visibility" aria-controls="object-list"></button>
         </div>
         <div id="browser-content" role="tabpanel" aria-labelledby="bodies-tab"></div>
+        <section id="mcp-panel" hidden aria-label="MCP agent">
+          <select id="mcp-session" hidden aria-label="Agent connection"></select>
+          <div class="mcp-row">
+            <span id="mcp-connection"></span>
+            <button type="button" id="mcp-pause" aria-label="Pause" title="Pause"></button>
+            <button type="button" id="mcp-stop" aria-label="Stop" title="Stop"></button>
+            <select id="mcp-mode" aria-label="Agent mode">
+              <option>Interactive</option><option>Step by step</option><option>Autonomous</option>
+            </select>
+          </div>
+          <div id="mcp-activity" role="status"></div>
+          <div id="mcp-review" class="mcp-row" hidden>
+            <button type="button" id="mcp-adjust">Adjust</button>
+            <button type="button" id="mcp-confirm">Confirm step</button>
+          </div>
+          <form id="mcp-form" class="mcp-row">
+            <textarea id="mcp-message" rows="2" aria-label="Message the agent" placeholder="Message the agent…"></textarea>
+            <button type="submit" id="mcp-send" title="Send" aria-label="Send"></button>
+          </form>
+          <div class="mcp-row"><span id="mcp-selection"></span><span id="mcp-delivery" role="status"></span></div>
+          <details id="mcp-codex" hidden>
+            <summary>Link Codex thread</summary>
+            <input id="mcp-thread" aria-label="Codex thread ID" placeholder="Thread ID for direct delivery" autocomplete="off" />
+          </details>
+        </section>
         <div id="browser-resize" role="separator" tabindex="0" aria-label="Resize scene browser"
           aria-orientation="vertical" aria-controls="scene-browser" aria-valuemin="280" aria-valuenow="280"></div>
       </aside>

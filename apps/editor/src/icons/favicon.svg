@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16">
+  <title>PamatCAD</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #top { fill: #e1e7ed; }
+      #chamfer { fill: #8399ae; }
+      #side { fill: #5a728b; }
+      #foot { fill: #6583a0; }
+      #face { fill: #a4caf0; }
+      #bore { fill: #4b6786; }
+    }
+  </style>
+  <path id="top" fill="#9cb0c3" d="M2 3 4 1H12L10 3Z"/>
+  <path id="chamfer" fill="#7595b5" d="M10 3 12 1 14 3 12 5Z"/>
+  <path id="side" fill="#405f80" d="M12 5 14 3V7L12 9Z"/>
+  <path id="foot" fill="#54789b" d="M6 11H8V13L6 15Z"/>
+  <path id="face" fill="#293e54" fill-rule="evenodd"
+    d="M2 3H10L12 5V9L10 11H6V15H2Z M7 4a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z"/>
+  <path id="bore" fill="#82aeda" d="M4.6 8.8A3 3 0 0 1 8.8 4.6 3 3 0 0 0 4.6 8.8Z"/>
+</svg>

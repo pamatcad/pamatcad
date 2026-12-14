@@ -9,7 +9,6 @@ import { ConstructionTool, initConstructionRibbon, constructionTools } from "./t
 import type { ConstructionDefinition } from "@pamatcad/sdk";
 import "./style.css";
 import wordmarkUrl from "../../../doc/media/logo-letters.svg?url";
-import faviconUrl from "../../../doc/media/logo.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
@@ -131,6 +130,7 @@ type EditorDocument = {
   status: string;
 };
 const documents = new Map<string, EditorDocument>();
+let mcp: Awaited<ReturnType<typeof import("./mcp").initMcp>> | undefined;
 const mcpRefresh = new Set<string>();
 const mcpClosed = new Set<string>();
 let activeDocument: EditorDocument | undefined;
@@ -292,6 +292,7 @@ async function work(fn: () => Promise<void>, rethrow = false, failureTitle?: str
 
 function currentSelection() { return activeDocument?.solidTool?.selection ?? activeDocument?.sketchTool?.selection ?? activeDocument?.measureTool?.selection ?? activeDocument?.selection ?? []; }
 
+let mcpRevealed = false;
 function drawViewportSelection() {
   const doc = activeDocument;
   if (doc?.solidTool?.editFeature) {
@@ -316,6 +317,14 @@ function drawViewportSelection() {
     if(doc.solidTool.filter==="support" || doc.solidTool.filter==="splitCutters")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
     viewport.setVisibility(hidden);
   }
+  const agentInputs = doc && !doc.tool ? mcp?.highlight(doc.scene.id) ?? [] : [];
+  if (doc && !doc.tool && (agentInputs.length || mcpRevealed)) {
+    const visible = new Set(doc.hiddenObjects);
+    for (const item of agentInputs) visible.delete(selectionOwner(item));
+    viewport.setVisibility(visible);
+    mcpRevealed = !!agentInputs.length;
+  }
+  mcp?.selection();
   const highlight = doc?.timelineHighlight;
   const visibleHighlight = doc && !doc.tool && highlight && highlight.id === doc.timelineSelected
     ? highlight.items : [];
@@ -324,7 +333,7 @@ function drawViewportSelection() {
       ? doc.navigatorSelection?.filter(key => key.startsWith("|") && !key.includes("#"))
         ?? (doc.selectedPartPath ? [doc.selectedPartPath] : []) : [];
   viewport.pickMeshPivot=doc?.solidTool instanceof SolidPatternTool && doc.solidTool.kind==="meshMove" && doc.solidTool.filter==="points";
-  viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? (doc?.measureTool ? "measure" : "all"), visibleHighlight);
+  viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? (doc?.measureTool ? "measure" : "all"), [...visibleHighlight,...agentInputs]);
 }
 
 function drawSelection(reportSelection = false) {
@@ -1578,6 +1587,50 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
     }
   }, false, editId ? "Could not open feature edit" : undefined);
 }
+async function resizeEditorWindow(args: unknown[]) {
+  let [width, height] = args;
+  if (args.length === 1 && typeof width === "string") {
+    switch (width.trim().toLowerCase()) {
+      case "4320p": case "8k": [width, height] = [7680, 4320]; break;
+      case "2160p": case "4k": [width, height] = [3840, 2160]; break;
+      case "1440p": case "2k": [width, height] = [2560, 1440]; break;
+      case "1080p": case "fhd": [width, height] = [1920, 1080]; break;
+      case "720p": case "hd": [width, height] = [1280, 720]; break;
+      default: throw new Error("Unknown window size. Use 4320p (8K), 2160p (4K), 1440p (2K), 1080p (FHD) or 720p (HD).");
+    }
+  } else if (args.length !== 2) {
+    throw new Error('Use window.resize(width, height) or window.resize("1080p").');
+  }
+  if (typeof width !== "number" || typeof height !== "number" ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 800 || height < 600) {
+    throw new Error("Window dimensions must be whole numbers of at least 800 × 600 logical pixels.");
+  }
+  if (!desktop) throw new Error(`Resizing the window to ${width} × ${height} is available only in the PamatCAD desktop app.`);
+  const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+  const main = getCurrentWindow();
+  // The native content frame can include space outside the usable webview on macOS.
+  const scale = await main.scaleFactor();
+  const before = (await main.innerSize()).toLogical(scale);
+  const insetX = Math.round(before.width) - window.innerWidth;
+  const insetY = Math.round(before.height) - window.innerHeight;
+  await main.setSize(new LogicalSize(width + insetX, height + insetY));
+  const actual = (await main.innerSize()).toLogical(scale);
+  if (window.innerWidth !== Math.round(actual.width) - insetX ||
+      window.innerHeight !== Math.round(actual.height) - insetY) {
+    // The webview can receive its resize after setSize resolves.
+    await new Promise<void>(resolve => {
+      const done = () => {
+        window.removeEventListener("resize", done);
+        clearTimeout(timeout);
+        resolve();
+      };
+      const timeout = setTimeout(done, 500);
+      window.addEventListener("resize", done);
+    });
+  }
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
 async function runConsole(source: string) {
   const doc = activeDocument;
   if (!doc) return;
@@ -1602,7 +1655,9 @@ async function runConsole(source: string) {
         worker.onmessage = ({ data }) => {
           if (finished) return;
           if ("id" in data) {
-            const job = transport.request(data.method, data.params);
+            const job = data.method === "window.resize"
+              ? resizeEditorWindow(data.params)
+              : transport.request(data.method, data.params);
             pending.add(job);
             void job.then(
               (value) => { if (!finished) worker.postMessage({ id: data.id, value }); },
@@ -1655,7 +1710,6 @@ export async function startEditor() {
   document.querySelector("#chamfer img")!.outerHTML = chamferIcon;
   document.querySelector("#new-sketch img")!.outerHTML = sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg")) icon.setAttribute("aria-hidden", "true");
-  document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = faviconUrl;
   el("runtime").textContent = desktop ? "Native" : "WebAssembly";
   el("web-menu").hidden = desktop;
   viewport = new Viewport(
@@ -2043,8 +2097,17 @@ export async function startEditor() {
       } catch (error) { status(message(error)); appendOutput(message(error), true); }
       finally { closing = false; }
     });
-    await listen<{ sceneId: string; scene: ConstructorParameters<typeof Scene>[1] | null; documentChanged: boolean; closed: boolean }>(
-      "editor-mcp-change", ({ payload }) => {
+    const { initMcp } = await import("./mcp");
+    mcp = await initMcp({
+      active: () => activeDocument,
+      selection: currentSelection,
+      redraw: drawViewportSelection,
+      prepare(id) {
+        if (busy || pendingPreview || activeDocument?.tool || (id && documents.get(id)?.tool)) return false;
+        if (id) activateDocument(id);
+        return true;
+      },
+      async apply(payload, visual) {
         if (payload.closed) {
           mcpClosed.add(payload.sceneId);
           controls();
@@ -2058,11 +2121,20 @@ export async function startEditor() {
         }
         if (!doc) return;
         if (payload.documentChanged) { doc.modified = true; queueAutosave(doc); }
-        mcpRefresh.add(payload.sceneId);
-        if (isNew) activateDocument(payload.sceneId);
-        controls();
+        if (isNew || visual) activateDocument(payload.sceneId);
+        if (visual && doc === activeDocument && !busy && !pendingPreview && !doc.tool) {
+          await work(() => refresh(true), true);
+          // Let the renderer present this step before the next MCP command.
+          await new Promise<void>(resolve => {
+            const fallback = window.setTimeout(resolve, 180);
+            requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(fallback); resolve(); }));
+          });
+        } else {
+          mcpRefresh.add(payload.sceneId);
+          controls();
+        }
       },
-    );
+    });
     await invoke("start_editor_mcp");
   }
 }
