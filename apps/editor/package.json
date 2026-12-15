@@ -1,11 +1,11 @@
 {
   "name": "@pamatcad/editor",
-  "version": "0.0.0-preview",
+  "version": "0.0.1",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@pamatcad/sdk": "0.0.0-preview",
+    "@pamatcad/sdk": "0.0.1",
     "@tauri-apps/api": "^2.10.0",
     "html-to-image": "1.11.13",
     "three": "^0.185.0"
