@@ -49,7 +49,7 @@ async function connect(t, headless, desktopEnv = {}) {
   assert.deepEqual(await request("ping"), {});
   const { tools } = await request("tools/list");
   assert.deepEqual(tools.filter(tool => tool.name.startsWith("editor.")).map(tool => tool.name),
-    headless ? [] : ["editor.get_selection", "editor.set_activity", "editor.get_messages", "editor.wait_for_input"]);
+    headless ? [] : ["editor.get_selection", "editor.set_activity"]);
   assert.ok(tools.some(tool => tool.name === "extrude" && tool.inputSchema.required.includes("length")));
 
   return {
@@ -74,24 +74,46 @@ async function connect(t, headless, desktopEnv = {}) {
   };
 }
 
-async function extrudeBox(client, review = false) {
+async function extrudeBox(client, square = false) {
   const scene = await client.tool("create_scene", { name: "MCP geometry" });
-  if (review) {
-    await client.tool("editor.set_activity", {text:"Start review"});
-    assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Ready");
-  }
   const created = await client.tool("create_sketch", { plane: scene.construction.builtin.planes.xy });
   const sketch = { sceneId: scene.id, id: created.id };
-  await client.tool("add_rectangle", { sketch, from: [0, 0], to: [10, 8] });
-  await client.tool("finish_sketch", { sketch });
+  await client.tool("add_rectangle", { sketch, from: square ? [-20,-20] : [0, 0], to: square ? [20,20] : [10, 8] });
+  const {reviewedSketch} = await client.tool("finish_sketch", { sketch });
   const { items: [profile] } = await client.tool("list_regions", { sketch });
   assert.ok(profile);
   const invalid = await client.invoke("extrude", { profile });
   assert.equal(invalid.isError, true);
   assert.match(invalid.structuredContent.message, /length/);
-  const { newSolids: [body] } = await client.tool("extrude", { profile, length: 5 });
-  return { sceneId: scene.id, body };
+  const { newSolids: [body], reviewedInputs } = await client.tool("extrude", { profile, length: square ? 10 : 5 });
+  return { sceneId: scene.id, body, reviewedInputs, reviewedSketch };
 }
+
+async function topFace(client, body) {
+  const faces = (await client.tool("list_faces", {body})).items;
+  let top;
+  for (const face of faces) {
+    if ((await client.tool("face.properties", face)).frame.normal[2] === 1) top = face;
+  }
+  assert.ok(top);
+  return top;
+}
+
+async function checkBox(client) {
+  const {sceneId, body, reviewedInputs} = await extrudeBox(client, true);
+  assert.equal(reviewedInputs, undefined);
+  const top = await topFace(client, body);
+  const shell = await client.tool("solid.shell", {body,faces:[top],thickness:2,internalFillet:2});
+  assert.equal(shell.reviewedInputs, undefined);
+  const {volume} = await client.tool("get_body_properties", {body});
+  assert.ok(Math.abs(volume.value - 5777.722755835206) < 1e-6);
+  assert.equal((await client.tool("list_faces", {body})).items.length, 23);
+  assert.deepEqual((await client.tool("list_timeline", {sceneId})).items.map(item => item.type), ["sketch", "extrude", "shell"]);
+}
+
+test("headless MCP builds the rounded box", async t => {
+  await checkBox(await connect(t, true));
+});
 
 test("headless MCP creates geometry, preserves history, and round-trips a document", { timeout: 30000 }, async t => {
   const client = await connect(t, true);
@@ -141,37 +163,62 @@ test("desktop MCP discovery and invalid calls do not start the editor", { timeou
 });
 
 test("desktop MCP drives the editor's shared document and timeline", {
-  timeout: 40000,
+  timeout: 90000,
   skip: process.env.PAMATCAD_TEST_MCP_EDITOR !== "1",
 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "pamatcad-mcp-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const report = join(directory, "report.json");
+  t.after(async () => {
+    const detail = await readFile(report, "utf8").catch(() => "");
+    if (detail.startsWith("MCP")) t.diagnostic(detail);
+    await rm(directory, { recursive: true, force: true });
+  });
   const client = await connect(t, false, {
     PAMATCAD_MCP_DIR: directory,
     PAMATCAD_EDITOR_TEST_REPORT: report,
   });
   assert.deepEqual(await readdir(directory), []);
   assert.ok((await client.tool("list_scenes")).items.some(scene => scene.name === "Untitled 1"));
-  const {sceneId, body} = await extrudeBox(client, true);
-  assert.ok(Math.abs((await client.tool("get_body_properties", {body})).volume.value - 400) < 1e-8);
+  for (const mode of ["Interactive", "Autonomous", "Step by step"]) {
+    await client.tool("editor.set_activity", {text:mode});
+    await t.waitFor(async () => assert.equal((await client.tool("editor.get_selection")).selection[0]?.kind, "plane", mode), {timeout: 15000});
+    await checkBox(client);
+  }
+  await client.tool("editor.set_activity", {text:"Start review"});
+  await t.waitFor(async () => assert.equal((await client.tool("editor.get_selection")).selection[0]?.kind, "plane"));
+  const {sceneId, body, reviewedInputs, reviewedSketch} = await extrudeBox(client, true);
+  assert.ok(reviewedSketch.entities.length > 0);
+  assert.equal(parseFloat(reviewedInputs.parameters.length1), 15);
+  assert.ok(Math.abs((await client.tool("get_body_properties", {body})).volume.value - 24000) < 1e-8);
+  const top = await topFace(client, body);
+  const shell = await client.invoke("solid.shell", {body,faces:[top],thickness:2,internalFillet:2});
+  assert.equal(shell.isError, true);
+  assert.match(shell.structuredContent.message, /rejected this step/);
+  assert.ok(Math.abs((await client.tool("get_body_properties", {body})).volume.value - 24000) < 1e-8);
+  const plane = (await client.tool("scene.construction.list",{sceneId})).builtin.planes.xy;
+  const sketch = {sceneId, id:(await client.tool("create_sketch", {plane})).id};
+  await client.tool("add_circle", {sketch, center:[0,0], diameter:4});
+  assert.match((await client.invoke("finish_sketch",{sketch})).structuredContent.message, /rejected this step/);
+  assert.equal((await client.tool("scene.history.status", {sceneId})).activeSketch, null);
+  assert.equal((await client.tool("list_timeline",{sceneId})).items.length,2);
   await client.tool("editor.set_activity", {text:"Pick a face"});
-  const [message] = (await client.tool("editor.wait_for_input")).messages;
-  assert.equal(message.text, "Two M5 attachments, 12 mm deep");
-  assert.equal(message.sceneId, sceneId);
-  assert.equal(message.selection[0].kind, "face");
-  assert.ok(message.selection[0].ref.faceKey);
-  assert.deepEqual((await client.tool("editor.get_selection")).selection, message.selection);
-  await client.tool("editor.set_activity", {text:"Run automatically"});
-  assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Go");
+  await t.waitFor(async () => {
+    const picked = await client.tool("editor.get_selection");
+    assert.equal(picked.sceneId, sceneId);
+    assert.equal(picked.selection[0]?.kind, "face");
+    assert.ok(picked.selection[0].ref.faceKey);
+  });
   await client.tool("undo", {sceneId});
   await client.tool("redo", {sceneId});
   await client.tool("editor.set_activity", {text:"Resume review"});
-  assert.equal((await client.tool("editor.wait_for_input")).messages[0].text, "Review");
-  const adjusted = await client.invoke("undo", {sceneId});
-  assert.equal(adjusted.isError,true);
-  assert.equal(adjusted.structuredContent.messages[0].text,"Keep the extrusion");
-  assert.match((await client.invoke("undo", {sceneId})).structuredContent.message,/stopped/);
+  await t.waitFor(async () => assert.equal((await client.tool("editor.get_selection")).selection[0]?.kind, "plane"));
+  const rejected = await client.invoke("undo", {sceneId});
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.structuredContent.message, /rejected this step/);
+  assert.ok(Math.abs((await client.tool("get_body_properties", {body})).volume.value - 24000) < 1e-8);
+  const next = await client.tool("create_scene", {name:"After rejection"});
+  assert.notEqual(next.id, sceneId);
+  assert.match((await client.invoke("solid.shell", {body,faces:[top],thickness:2})).structuredContent.message,/stopped/);
   assert.match((await client.invoke("undo", {sceneId})).structuredContent.message,/stopped/);
   assert.equal((await client.tool("list_timeline",{sceneId})).items.length,2);
   await client.disconnect();

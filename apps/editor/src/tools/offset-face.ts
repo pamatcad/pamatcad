@@ -1,4 +1,5 @@
-import type { BodyProxy, FaceRef, Feature, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, FaceRef, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem } from "../selection";
@@ -45,7 +46,7 @@ export class OffsetFaceTool {
     else this.faces.splice(index, 1);
     this.change();
   }
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "offsetFace") throw new Error("Expected an Offset Face feature");
     this.editFeature = feature.id;
     this.faces = [...feature.operation.inputs.faces];
@@ -95,6 +96,7 @@ export class OffsetFaceTool {
       if (this.active && version !== this.version) this.task = this.preview();
     }
   }
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid Offset Face preview");
     return this.transport.request("solid.offsetFace",this.request);

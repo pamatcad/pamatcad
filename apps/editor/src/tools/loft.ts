@@ -1,4 +1,5 @@
-import type { BodyProxy, ConstructionCurve, ConstructionPath, Feature, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, ConstructionCurve, ConstructionPath, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
@@ -83,7 +84,7 @@ export class LoftTool {
     for(const item of items)await this.select(item,true,true);
     this.change();
   }
-  async load(feature:Feature) {
+  async load(feature: ToolInput) {
     if(feature.operation.type!=="loft")throw new Error("Expected a Loft feature");
     const {inputs} = feature.operation;
     this.editFeature=feature.id;
@@ -319,6 +320,7 @@ export class LoftTool {
       if (version !== this.version && this.active && !this.disposed) this.previewTask = this.preview();
     }
   }
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
     return this.transport.request("solid.loft",this.request);

@@ -61,7 +61,8 @@ import { selectionOwner, changeSelection, type SelectionItem } from "./selection
 import { SketchTool } from "./tools/sketch";
 import { RevolveTool } from "./tools/revolve";
 import { ExtrudeTool } from "./tools/extrude";
-import { initToolWindow, type ToolWindowState } from "./tool-window";
+import type { Review, Step } from "./mcp";
+import { initToolWindow, type ToolInput, type ToolWindowState } from "./tool-window";
 import { initRibbon, type Workbench } from "./ribbon";
 import { initParameters } from "./parameters";
 import { initTooltips } from "./tooltips";
@@ -131,6 +132,7 @@ type EditorDocument = {
 };
 const documents = new Map<string, EditorDocument>();
 let mcp: Awaited<ReturnType<typeof import("./mcp").initMcp>> | undefined;
+let mcpTool: { selection: SelectionItem[]; editable: boolean; decide(apply: boolean): void } | undefined;
 const mcpRefresh = new Set<string>();
 const mcpClosed = new Set<string>();
 let activeDocument: EditorDocument | undefined;
@@ -192,7 +194,7 @@ function controls() {
   const doc = activeDocument;
   cam?.activate(doc?.workbench==="cam" && !doc.tool ? doc : undefined);
   const unavailable = !doc?.timelineStatus?.canCreate;
-  button("parameters").disabled = busy || !doc || !!doc.sketchTool?.blocking;
+  button("parameters").disabled = !!mcpTool || busy || !doc || !!doc.sketchTool?.blocking;
   button("new-sketch").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("extrude").disabled = unavailable || busy || pendingPreview || !doc || !!doc.tool;
   button("revolve").disabled = button("extrude").disabled;
@@ -248,7 +250,7 @@ function controls() {
   el("progress").hidden = !busy && !pendingPreview;
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
-  const available = !!doc && !busy && !pendingPreview && !doc.solidTool && !doc.exportTool && !doc.measureTool && !doc.sketchTool?.historyBusy;
+  const available = !mcpTool && !!doc && !busy && !pendingPreview && !doc.solidTool && !doc.exportTool && !doc.measureTool && !doc.sketchTool?.historyBusy;
   const undo = available ? doc.actionHistory?.undo : null;
   const redo = available ? doc.actionHistory?.redo : null;
   menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo, !!doc && !doc.tool);
@@ -256,8 +258,8 @@ function controls() {
   documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: `${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}`, color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
   document.title = doc ? `PamatCAD · ${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}` : "PamatCAD";
   if (doc?.tool) {
-    button("cancel").disabled = busy;
-    if (doc.tool !== "measure") button("apply").disabled = busy || !(doc.sketchTool?.ready ?? doc.solidTool?.ready ?? doc.exportTool?.ready);
+    button("cancel").disabled = busy || !!mcpTool && !mcpTool.editable;
+    if (doc.tool !== "measure") button("apply").disabled = busy || !!mcpTool && !mcpTool.editable || !(doc.sketchTool?.ready ?? doc.solidTool?.ready ?? doc.exportTool?.ready);
   }
   if (desktop && doc && !busy && !pendingPreview && !doc.tool && mcpRefresh.delete(doc.scene.id)) {
     void work(() => refresh(true));
@@ -317,8 +319,8 @@ function drawViewportSelection() {
     if(doc.solidTool.filter==="support" || doc.solidTool.filter==="splitCutters")for(const plane of doc.scene.construction.planes)hidden.delete(plane.reference.id);
     viewport.setVisibility(hidden);
   }
-  const agentInputs = doc && !doc.tool ? mcp?.highlight(doc.scene.id) ?? [] : [];
-  if (doc && !doc.tool && (agentInputs.length || mcpRevealed)) {
+  const agentInputs = doc && (!doc.tool || mcpTool && !mcpTool.editable) ? mcp?.highlight(doc.scene.id) ?? [] : [];
+  if (doc && (!doc.tool || mcpTool) && (agentInputs.length || mcpRevealed)) {
     const visible = new Set(doc.hiddenObjects);
     for (const item of agentInputs) visible.delete(selectionOwner(item));
     viewport.setVisibility(visible);
@@ -348,6 +350,7 @@ function drawSelection(reportSelection = false) {
 }
 
 function select(item?: SelectionItem, additive = false) {
+  if (mcpTool && !mcpTool.editable) return;
   const doc = activeDocument;
   if (!doc || busy) return;
   if (doc.sketchTool) { doc.sketchTool.click({ item, point: null, additive, picks: [], client: [0, 0] }); return; }
@@ -653,6 +656,7 @@ async function refreshActionHistory(doc: EditorDocument) {
 }
 
 async function changeHistory(redo: boolean) {
+  if (mcpTool) return;
   const doc = activeDocument;
   if (!doc || busy || pendingPreview || doc.solidTool || doc.exportTool || doc.measureTool || doc.sketchTool?.historyBusy || !doc.actionHistory?.[redo ? "redo" : "undo"]) return;
   await work(async () => {
@@ -1331,6 +1335,7 @@ function beginExport(kind: ExportKind, contextKey?: string) {
 }
 
 async function cancelTool() {
+  if (mcpTool) return mcpTool.decide(false);
   const doc = activeDocument;
   if (!doc || busy) return;
   if (doc.sketchTool) await work(async () => {
@@ -1411,7 +1416,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
     el("tool-panel").hidden = false;
     toolWindow.restore(doc.toolWindow);
     button("cancel").onclick = () => { void cancelTool(); };
-    button("apply").onclick = () => work(async () => {
+    button("apply").onclick = () => mcpTool ? mcpTool.decide(true) : work(async () => {
       const id = await tool.finish();
       const saved = doc.featureEdit;
       const plane = tool.sketch?.plane;
@@ -1450,25 +1455,26 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   else await work(open, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind) {
+async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   await work(async () => {
     const initial = doc.selection;
-    const feature = editId ? await doc.scene.features.get(editId) : undefined;
-    if (feature) {
+    const existing = editId ? await doc.scene.features.get(editId) : undefined;
+    if (existing) {
       const saved = {cursor: doc.timelineStatus!.cursor, selection: [...initial], objectTab: doc.objectTab,activePartPath:doc.activePartPath};
-      await doc.scene.timeline.seek(doc.entries.findIndex(entry => entry.id === feature.id));
+      await doc.scene.timeline.seek(doc.entries.findIndex(entry => entry.id === existing.id));
       doc.featureEdit = saved;
       if(doc.occurrences?.length) {
-        const action=feature.operation.type==="part"?feature.operation.inputs.action:undefined;
-        const parent=action?.type==="create" ? action.parent : action?.type==="place" ? doc.parts?.instances[action.instances[0]]?.parent : feature.ownerPart;
+        const action=existing.operation.type==="part"?existing.operation.inputs.action:undefined;
+        const parent=action?.type==="create" ? action.parent : action?.type==="place" ? doc.parts?.instances[action.instances[0]]?.parent : existing.ownerPart;
         const current=doc.occurrences.find(o=>o.path===doc.activePartPath);
         if(current?.part!==parent) doc.activePartPath=doc.occurrences.find(o=>o.part===parent)?.path;
       }
       await refresh();
     }
+    const feature = proposal ?? existing;
     if (!feature && (patternKind === "move" || patternKind === "mirror") && doc.objectTab === "Parts") {
       const selected = doc.occurrences?.find(o => o.path === doc.selectedPartPath);
       if (selected && selected.parentPath !== doc.activePartPath) {
@@ -1531,7 +1537,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
         doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks,(doc.occurrences??[]).filter(item=>item.parentPath===doc.activePartPath))
       : new (kind==="extrude"?ExtrudeTool:kind==="fillet"?FilletTool:kind==="meshTessellate"?MeshTessellateTool:kind==="meshSimplify"?MeshSimplifyTool:kind==="shell"?ShellTool:kind==="offsetFace"?OffsetFaceTool:kind==="splitBody"?SplitBodyTool:kind==="boolean"?BooleanTool:kind==="chamfer"?ChamferTool:kind==="loft"?LoftTool:kind==="sweep"?SweepTool:RevolveTool)(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks);
     doc.solidTool = tool;
-    button("apply").onclick = () => work(async () => {
+    button("apply").onclick = () => mcpTool ? mcpTool.decide(true) : work(async () => {
       const feature = await tool.apply();
       const saved = doc.featureEdit;
       if (tool instanceof IntersectSketchTool && tool.hideSources && feature.operation.type === "intersectSketch") {
@@ -1559,8 +1565,10 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
-        el("tool-panel").querySelector("h2")!.append(" · Edit");
-        button("apply").dataset.tooltip = "Apply changes to this feature";
+        if (editId) {
+          el("tool-panel").querySelector("h2")!.append(" · Edit");
+          button("apply").dataset.tooltip = "Apply changes to this feature";
+        }
         await tool.load(feature);
       } else if (tool instanceof SolidPatternTool && (tool.kind==="move" || tool.kind==="mirror") && doc.objectTab==="Parts" && doc.selectedPartPath) {
         const part=doc.occurrences?.find(item=>item.path===doc.selectedPartPath);
@@ -1585,8 +1593,101 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
       }
       throw error;
     }
-  }, false, editId ? "Could not open feature edit" : undefined);
+  }, !!proposal, editId ? "Could not open feature edit" : undefined);
 }
+// Only the MCP host commits a reviewed command. The normal tools supply their
+// existing selection, formula evaluation and preview, including for feature edits.
+async function presentMcpTool(step: Step, decide: (apply: boolean) => void, draftId?: string): Promise<Review | undefined> {
+  const doc = activeDocument;
+  if (!doc || doc.tool || doc.scene.id !== step.sceneId || mcpTool) return;
+  const operation = step.operation;
+  const draft = doc.actionHistory?.activeSketch;
+  if (draftId ? draft?.id !== draftId : !operation) return;
+  if (operation?.type === "remove" || operation?.type === "importSolid" || operation?.type === "meshImport") return;
+  if (operation?.type === "part" && !["create","place","moveSketches"].includes(operation.inputs.action.type)) return;
+
+  const panel = el("tool-panel");
+  const ribbon = document.querySelector<HTMLElement>(".ribbon")!;
+  const tabs = document.querySelector<HTMLElement>(".document-bar")!;
+  mcpTool = {selection: [...doc.selection], editable: false, decide};
+  const owner = mcpTool;
+  tabs.inert = ribbon.inert = panel.inert = true;
+  const release = () => {
+    doc.selection = owner.selection;
+    mcpTool = undefined;
+    tabs.inert = ribbon.inert = panel.inert = false;
+    pendingPreview = false;
+    drawSelection();
+  };
+  try {
+    if (draftId && draft) {
+      await beginSketch(undefined, new Sketch(transport, draft));
+    } else if (operation) {
+      const kind = operation.type === "part" ? operation.inputs.action.type === "create" ? "part" : "pattern"
+        : operation.type === "move" || operation.type === "mirror" || operation.type === "meshMove" ? "pattern" : operation.type;
+      const edit = typeof step.inputs.editFeature === "string" ? step.inputs.editFeature : undefined;
+      const placement = operation.type === "part" && (operation.inputs.action.type === "place" || operation.inputs.action.type === "moveSketches")
+        ? operation.inputs.action.transform.type : undefined;
+      await beginSolid(kind, edit, undefined, placement, {id: edit, operation});
+    }
+    const solid = doc.solidTool;
+    const sketch = doc.sketchTool;
+    if (!solid && !sketch) { release(); return; }
+    // A calculation may schedule a second preview when dependent fields resolve.
+    while (solid?.pending) await new Promise(resolve => setTimeout(resolve, 16));
+    const apply = button("apply"), reject = button("cancel");
+    apply.textContent = "Apply";
+    reject.textContent = "Reject";
+    reject.dataset.tooltip = "Reject this step";
+    let baseline: string | undefined;
+    const snapshot = () => JSON.stringify((sketch ? sketch.state : solid?.reviewInputs) ?? null);
+    const changed = () => baseline !== undefined && (baseline !== snapshot() || !(solid ?? sketch)!.ready);
+    return {
+      changed,
+      editable(enabled) {
+        if (owner !== mcpTool) return;
+        if (enabled) baseline ??= snapshot();
+        owner.editable = enabled;
+        panel.inert = false;
+        el("tool-window-fields").inert = !enabled;
+        ribbon.inert = !enabled;
+        apply.hidden = reject.hidden = !enabled;
+        controls();
+      },
+      async finish(decision) {
+        let reply: object = {};
+        if (decision === "apply") {
+          if (sketch) {
+            const draft = await sketch.prepareFinish();
+            if (changed()) reply = {sketchState: await draft.state()};
+          } else if (solid && changed()) {
+            if (!solid.ready || !solid.reviewInputs) throw Error("Wait for a valid preview");
+            reply = {inputs: {...solid.reviewInputs, editFeature: solid.editFeature}};
+          }
+        }
+        const saved = doc.featureEdit;
+        try {
+          if (decision === "reject" && sketch) await sketch.cancel();
+          if (solid) await solid.cancel();
+        } finally {
+          doc.featureEdit = undefined;
+          closeTool(false);
+          release();
+        }
+        if (saved) {
+          await doc.scene.timeline.seek(saved.cursor);
+          doc.activePartPath = saved.activePartPath;
+        }
+        if (saved || decision === "reject" && sketch) await refresh();
+        return reply;
+      },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 async function resizeEditorWindow(args: unknown[]) {
   let [width, height] = args;
   if (args.length === 1 && typeof width === "string") {
@@ -2050,6 +2151,7 @@ export async function startEditor() {
   document.addEventListener("keydown", (e) => {
     const doc = activeDocument;
     if (e.defaultPrevented || e.target instanceof Element && e.target.closest("dialog")) return;
+    if (mcpTool && (!mcpTool.editable || e.metaKey || e.ctrlKey)) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {e.preventDefault();void manualSave();return;}
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {e.preventDefault();void openStoreBrowser();return;}
     if (home.visible) {if(e.key==="Escape")home.hide();return;}
@@ -2097,10 +2199,23 @@ export async function startEditor() {
       } catch (error) { status(message(error)); appendOutput(message(error), true); }
       finally { closing = false; }
     });
+    // Keep camera controls available while the agent owns the tool inputs.
+    el("viewport").addEventListener("pointerdown", event => {
+      if (mcpTool && !mcpTool.editable && event.button === 0 && event.target instanceof Element &&
+          event.target.closest("#model-canvas, .tool-move-access")) event.stopImmediatePropagation();
+    }, true);
     const { initMcp } = await import("./mcp");
     mcp = await initMcp({
       active: () => activeDocument,
-      selection: currentSelection,
+      selection: () => mcpTool?.selection ?? currentSelection(),
+      present: presentMcpTool,
+      async discardDraft(sketch) {
+        const doc = documents.get(sketch.sceneId);
+        if (!doc || (await doc.scene.history.status()).activeSketch?.id !== sketch.id) return;
+        await transport.request("sketch.cancel", {sketch});
+        mcpRefresh.add(sketch.sceneId);
+        controls();
+      },
       redraw: drawViewportSelection,
       prepare(id) {
         if (busy || pendingPreview || activeDocument?.tool || (id && documents.get(id)?.tool)) return false;
@@ -2122,7 +2237,11 @@ export async function startEditor() {
         if (!doc) return;
         if (payload.documentChanged) { doc.modified = true; queueAutosave(doc); }
         if (isNew || visual) activateDocument(payload.sceneId);
-        if (visual && doc === activeDocument && !busy && !pendingPreview && !doc.tool) {
+        if (visual && doc === activeDocument && mcpTool && doc.sketchTool) {
+          await refreshActionHistory(doc);
+          const draft = doc.actionHistory?.activeSketch;
+          if (draft) await doc.sketchTool.restoreHistory(new Sketch(transport, draft));
+        } else if (visual && doc === activeDocument && !busy && !pendingPreview && !doc.tool) {
           await work(() => refresh(true), true);
           // Let the renderer present this step before the next MCP command.
           await new Promise<void>(resolve => {

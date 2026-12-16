@@ -1,45 +1,37 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const sdk = process.env.EMSDK || join(root, "target/emsdk");
-const env = { ...process.env };
-if (process.platform !== "win32" && existsSync(join(sdk, "emsdk_env.sh"))) {
-  const activated = spawnSync("bash", ["-c", 'source "$1/emsdk_env.sh" >/dev/null && env -0', "emsdk", sdk], {
-    encoding: "utf8",
-    env: { ...env, EMSDK_QUIET: "1" },
+function run(program, args, capture = false) {
+  const result = spawnSync(program, args, {
+    cwd: root, encoding: "utf8", stdio: ["inherit", capture ? "pipe" : "inherit", "inherit"],
   });
-  if (activated.status !== 0)
-    throw new Error(activated.stderr || "Activate the Emscripten SDK before building.");
-  for (const item of activated.stdout.split("\0").filter(Boolean)) {
-    const split = item.indexOf("=");
-    const name = item.slice(0, split);
-    if (name === "PATH" || name.startsWith("EM") || name === "SSL_CERT_FILE")
-      env[name] = item.slice(split + 1);
+  if (result.error?.code === "ENOENT" && program.startsWith("em")) {
+    console.error(`Missing ${program}. Install Emscripten locally and add its tools to PATH (see doc/dev/building.md).`);
+    process.exit(1);
   }
-}
-if (existsSync(join(sdk, "upstream", "emscripten"))) {
-  env.PATH = [join(sdk, "upstream", "emscripten"), sdk, env.PATH].join(delimiter);
-  env.EMSDK = sdk;
-  env.EM_CONFIG ??= join(sdk, ".emscripten");
-}
-function run(program, args) {
-  const result = spawnSync(program, args, { cwd: root, env, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
+  return result.stdout?.trim();
 }
+
+const version = run("em++", ["-dumpversion"], true).match(/^\d+\.\d+\.\d+/)?.[0];
+if (!version) throw new Error("Could not determine the Emscripten version with em++ -dumpversion.");
+console.log(`Building WebAssembly with Emscripten ${version}`);
+
+// Let the toolchain choose the compilers. Homebrew's PATH wrappers differ from CMake's cached paths.
+const emRoot = run("em-config", ["EMSCRIPTEN_ROOT"], true);
+process.env.CMAKE_TOOLCHAIN_FILE_wasm32_unknown_emscripten ??= join(emRoot, "cmake/Modules/Platform/Emscripten.cmake");
+// CMake caches absolute compiler paths and OCCT objects depend on the Emscripten ABI.
+const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target", `emscripten-${version}`);
 const target = "wasm32-unknown-emscripten";
-run("cargo", ["build", "--locked", "--release", "--target", target, "-p", "pamatcad-wasm"]);
+run("cargo", ["build", "--locked", "--release", "--target", target, "--target-dir", targetDir, "-p", "pamatcad-wasm"]);
 const output = join(root, "apps/editor/public/wasm");
 mkdirSync(output, { recursive: true });
-const artifacts = resolve(root, env.CARGO_TARGET_DIR || "target", target, "release");
-const linker = process.platform === "win32" ? env.EMSDK_PYTHON || "python" : "em++";
-const driver = process.platform === "win32" ? [join(sdk, "upstream/emscripten/em++.py")] : [];
-run(linker, [
-  ...driver,
-  join(artifacts, "libpamatcad_wasm.a"),
+run("em++", [
+  join(targetDir, target, "release", "libpamatcad_wasm.a"),
   "-o",
   join(output, "pamatcad.mjs"),
   "--no-entry",

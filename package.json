@@ -14,6 +14,7 @@
   "scripts": {
     "version:sync": "node tools/version.mjs",
     "version:check": "node tools/version.mjs --check",
+    "clean:debug": "node tools/clean-debug.mjs",
     "build:core": "cargo build --locked -p pamatcad-host",
     "generate:protocol": "cargo run --locked --quiet -p pamatcad-host -- bindings --output sdk/javascript/src/generated/protocol.ts",
     "build:sdk": "npm run generate:protocol && npm run build --workspace @pamatcad/sdk",

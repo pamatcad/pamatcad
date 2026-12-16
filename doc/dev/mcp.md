@@ -2,7 +2,7 @@
 
 ## Scope
 
-Expose basic PamatCAD modeling commands over MCP stdio. The desktop editor and MCP use a single modeling host in UI mode.
+Desktop and headless MCP share the same modeling commands, validation, execution and history. Desktop sessions use the editor's modeling host. `--headless` bypasses editor interaction entirely and runs without visual delays or approval prompts.
 
 ## Intent
 
@@ -22,13 +22,23 @@ Every core API method appears in MCP discovery under its API name, with an input
 
 ### Desktop interaction
 
-The panel below the Navigator shows the connected client and current operation. Interactive shows inputs and renders each change. Step by step waits for confirmation before each feature, grouping a sketch from creation or edit through completion or cancellation. Queries need no approval. Autonomous skips visual waits. Pause takes effect between operations. Stop rejects further changes from that connection and keeps completed work.
+The panel below the Navigator shows the connected client, activity, mode, pause and stop controls. Each connection starts in **Interactive**. Queries need no approval. Use `editor.set_activity` before each logical feature to describe its intent and dimensions. Use `editor.get_selection` to read the user's picks. Temporary agent highlights leave that selection intact.
 
-Use `editor.set_activity` before a feature to describe the intended result. Use `editor.get_selection` for current references, `editor.get_messages` for queued instructions or `editor.wait_for_input` to wait for them. Each message includes the selection at Send. Sending a correction during review rejects the pending operation. Replan before retrying.
+All modes refresh the viewport, Navigator and timeline. Interactive uses a one-second delay by default. The panel offers 0.25, 1, 2 and 5 seconds and remembers the choice.
 
-For direct delivery, open **Link Codex thread** in a Codex connection and paste the ID of the conversation loaded in the local [Codex app server](https://developers.openai.com/codex/app-server/). Send starts an idle turn or steers the active turn. During review or an input wait, the message goes through the pending MCP call. Without a link, messages queue until the agent checks or proposes another change. A queued correction blocks that change.
+| Mode | What the editor shows | When the command runs |
+| --- | --- | --- |
+| Autonomous | Committed changes and activity only. No agent highlights, tool windows or previews. | Immediately, without presentation delays. |
+| Interactive (default) | Highlighted inputs, the existing tool window with read-only parameters and a preview where supported. | Automatically after a configurable viewing delay. |
+| Step by step | Highlighted inputs and an editable tool window. Changes to parameters or geometry selections update the preview. | **Apply** submits the reviewed command. **Reject** discards it. |
 
-The editor uses `$CODEX_HOME/app-server-control/app-server-control.sock` on Unix (default home `~/.codex`). Set `PAMATCAD_CODEX_SOCKET` on the editor for another socket, or `PAMATCAD_CODEX_PORT` for a loopback WebSocket server on any platform. The target server must host the same thread. A standalone client without a shared app server uses the MCP queue.
+**Review.** The host sends the proposed operation before execution. The editor loads it in the existing tool window and uses its normal preview. For commands without a matching window, use **Confirm step** or **Reject step** in the MCP panel. Rejection leaves completed work intact and the session open. The agent must not retry the rejected step.
+
+**Execution.** Apply returns the reviewed inputs to the host. The host keeps the original command, scene and feature target, validates the request and commits once. Unchanged proposals use the original inputs. When edited, the normal result also includes `reviewedInputs` for feature parameters and selections or `reviewedSketch` for the sketch state. Use these values when planning subsequent steps.
+
+**Sketches.** Both visual modes show the selected support and sketch construction, including geometry, constraints and dimensions. Step by step reviews the assembled draft once at `sketch.complete`. Apply finishes the sketch and Reject cancels the draft. Both return to the modeling view.
+
+**Session controls.** Pause holds the pending proposal at a safe point. Resume continues in the selected mode. Switching to Step by step requires approval for the next uncommitted feature. Apply or reject pending edits before switching to automatic execution. Stop clears pending work, previews and highlights and blocks further changes from this connection. An operation already executing in the core runs to completion.
 
 ## Topology and references
 
@@ -45,13 +55,17 @@ Invalid tool arguments or failed model operations return an MCP tool error, incl
 - Complete desktop MCP discovery and reject unknown tools and malformed arguments with an unavailable editor. Verify that only a valid call reaches the editor launcher.
 - Launch the editor through the bridge, create and extrude a sketch over MCP, and verify that the editor can see the same scene and geometry.
 - Concurrent bridge connections launch at most one editor. A startup timeout stops and reaps the launched child; successful startup and connections to existing editors leave them running.
-
-- Check desktop-only discovery, session names, selection snapshots, pause/resume, adjustment, stop, cancellation, and disconnect while waiting. Review a whole sketch once, then approve its extrusion separately. Verify visual refresh between steps, temporary input highlights and final volume.
-- Check Codex idle and running delivery, unavailable threads and failed delivery without sending test messages to a live agent.
+- Check desktop-only discovery, session names, face selection, pause/resume, stop, cancellation, and disconnect while waiting. Review a whole sketch once, then approve its extrusion separately. Verify visual refresh between steps, temporary input highlights and final volume.
+- Reject an undo and check that the extrusion remains, with the same volume. Verify that a different operation can still be approved in that session.
+- Reject edited inputs that switch documents, target a different feature or turn a commit into a preview.
+- Build a 40 × 40 mm square, extrude 10 mm and [shell](../api/command/solid/shell/spec.md) inward from the top with 2 mm walls and a 2 mm internal fillet. Compare geometry and the three timeline entries across all desktop modes and headless execution with unchanged inputs.
+- In Interactive, verify the profile and top face highlights, read-only windows, previews and automatic progression. Preserve an independent user selection. In Autonomous, verify that presentation is skipped.
+- In Step by step, review the assembled sketch once. Change the extrusion from 10 to 15 mm. Verify the preview, one commit, a volume of 24,000 mm³ before shelling and the corrected length in the agent response.
+- Clear the opening selection, check that Apply is disabled and reject the shell. Reject a sketch and check that its draft is gone. Verify unchanged geometry and history. Check pause, resume, mode switches with pending edits, stop and disconnect for lost edits, stale previews or unintended commits.
 
 ## History
 
-Initial tools use the native modeling host and stdio transport. Desktop sessions support feature review, selection, messaging and linked Codex threads.
+Initial tools use the native modeling host and stdio transport. Desktop sessions support selection, live previews and editable feature review.
 
 ## Register a dev build in Codex
 

@@ -1,3 +1,4 @@
+// Added by PamatCAD on 2026-12-05 to bound OCCT sweep validation work.
 #pragma once
 #include <cstddef>
 #include <stdexcept>

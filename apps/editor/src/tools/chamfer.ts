@@ -1,3 +1,4 @@
+import type { ToolInput } from "../tool-window";
 import type {
   AngleUnit, BodyProxy, ChamferEdge, ChamferEdgeScope, ChamferParameters, FaceRef, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport,
 } from "@pamatcad/sdk";
@@ -102,7 +103,7 @@ export class ChamferTool {
     if (this.addEdge(item, true)) this.change();
   }
 
-  async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "chamfer") throw new Error("Expected a Chamfer feature");
     this.editFeature = feature.id;
     this.edges = feature.operation.inputs.edges.map(edge => ({...edge}));
@@ -209,6 +210,7 @@ export class ChamferTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid Chamfer preview before applying.");
     return this.transport.request("solid.chamfer", this.request);

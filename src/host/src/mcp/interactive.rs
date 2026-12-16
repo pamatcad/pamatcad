@@ -78,8 +78,6 @@ pub(super) fn tools() -> Vec<Tool> {
     for (name, description) in [
         ("editor.get_selection", "Read the active scene and current user selection, including persistent face references. Check before acting on selected geometry."),
         ("editor.set_activity", "Describe the next logical feature before changing geometry. Include dimensions and intent for user review. Send empty text to clear."),
-        ("editor.get_messages", "Collect queued editor instructions with selection snapshots. Follow corrections before continuing."),
-        ("editor.wait_for_input", "Wait up to 25 seconds for a user message and its selection snapshot."),
     ] {
         let input = if name == "editor.set_activity" {
             json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false})
@@ -113,7 +111,7 @@ async fn call(
     let scene = request
         .as_ref()
         .and_then(|r| r.editor_change())
-        .map(|(id, _)| id);
+        .map(|(id, _)| id.to_owned());
     let operation = scene.is_some()
         || tool.name == "save_document"
         || matches!(
@@ -134,20 +132,56 @@ async fn call(
     if let Some(object) = inputs.as_object_mut() {
         object.remove("base64");
     }
-    editor
+    let proposal = request
+        .as_ref()
+        .filter(|_| scene.is_some() && args["preview"] != true)
+        .and_then(|r| r.editor_operation());
+    let review = editor
         .exchange(
             session,
             json!({
+                "operation":proposal,
                 "kind":"before", "method":tool.method, "label":label,
-                "sceneId":scene.or_else(||args["sceneId"].as_str()), "inputs":inputs
+                "sceneId":scene.as_deref().or_else(||args["sceneId"].as_str()), "inputs":inputs
             }),
         )
         .await?;
-    // A native command cannot be cancelled mid-operation. Deliver its change
-    // even if the client closes or cancels after we submit it to the worker.
-    executing.store(true, Ordering::Relaxed);
+    // A review can replace modeling inputs, never the command, document or edit target.
+    // These are already canonical inputs, including for aliases such as `extrude`.
     let mut change = None;
-    let result = super::call(host, session, tool, args, request, |c| change = Some(c)).await;
+    let mut result = async {
+        let request = if let Some(edited) = review.get("inputs") {
+            if proposal.is_none()
+                || edited["preview"] == true
+                || edited["editFeature"] != inputs["editFeature"]
+            {
+                return Err(json!({"message":"Invalid review target"}));
+            }
+            let updated: super::Request =
+                serde_json::from_value(json!({"method":tool.method,"params":edited}))
+                    .map_err(|e| json!({"message":e.to_string()}))?;
+            if updated.editor_change().map(|(id, _)| id) != scene.as_deref() {
+                return Err(json!({"message":"Review must stay in the original document"}));
+            }
+            Some(updated)
+        } else {
+            request
+        };
+        // Once submitted, a native command runs to completion even if the client leaves.
+        executing.store(true, Ordering::Relaxed);
+        super::call(host, session, tool, args, request, |c| change = Some(c)).await
+    }
+    .await;
+    if let Ok(Value::Object(fields)) = &mut result {
+        if let Some(edited) = review.get("inputs") {
+            fields.insert("reviewedInputs".into(), edited.clone());
+        }
+        if tool.method == "sketch.complete" {
+            if let Some(state) = review.get("sketchState") {
+                fields.insert("reviewedSketch".into(), state.clone());
+            }
+        }
+    }
     // Once committed, always report the actual result even if the UI closes.
     let sketch = if matches!(tool.method, "sketch.create" | "sketch.edit") {
         result.as_ref().ok().and_then(|v| v["id"].as_str())
@@ -190,7 +224,7 @@ pub(super) async fn serve(
                         let init: Value = serde_json::from_str(&line)?;
                         let info = &init["params"]["clientInfo"];
                         let name = info["title"].as_str().or_else(||info["name"].as_str()).unwrap_or("MCP client");
-                        (editor.emit)(json!({"kind":"connect","session":session,"name":name,"client":info["name"]}));
+                        (editor.emit)(json!({"kind":"connect","session":session,"name":name}));
                     }
                     response
                 }
@@ -255,6 +289,39 @@ mod tests {
         sync::mpsc,
         time::{timeout, Duration},
     };
+
+    #[tokio::test]
+    async fn review_cannot_redirect_a_command() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let editor = Editor::new(move |event| tx.send(event).is_ok());
+        let host = Host::default();
+        let tool = tools().into_iter().find(|t| t.name == "extrude").unwrap();
+        let args = json!({"profile":{"sceneId":"original","sketchId":"sketch","id":"region"},"length":10});
+        for key in ["sceneId", "editFeature", "preview"] {
+            let executing = AtomicBool::new(false);
+            let request = call(&editor, &host, 1, &tool, args.clone(), &executing);
+            let review = async {
+                let before = rx.recv().await.unwrap();
+                assert_eq!(before["operation"]["type"], "extrude");
+                let mut inputs = before["inputs"].clone();
+                match key {
+                    "sceneId" => inputs["profile"]["sceneId"] = json!("other"),
+                    "editFeature" => inputs["editFeature"] = json!("other"),
+                    _ => inputs["preview"] = json!(true),
+                }
+                editor.reply(before["token"].as_u64().unwrap(), json!({"inputs":inputs}));
+                let after = rx.recv().await.unwrap();
+                assert_eq!(after["success"], false);
+                assert!(after["change"].is_null());
+                editor.reply(after["token"].as_u64().unwrap(), json!({}));
+            };
+            timeout(Duration::from_secs(5), async {
+                let (result, ()) = tokio::join!(request, review);
+                assert!(result.is_err());
+                assert!(!executing.load(Ordering::Relaxed));
+            }).await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn cancellation_and_disconnect_drop_unapproved_operations() {

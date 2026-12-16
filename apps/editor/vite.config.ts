@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [startupTheme()],
   base: "./",
   publicDir: mode === "desktop" ? false : "public",
+  optimizeDeps: { entries: ["index.html"] },
   worker: { format: "es" },
   define: {
     __PAMATCAD_VERSION__: JSON.stringify(version),

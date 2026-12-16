@@ -1,4 +1,5 @@
-import type { BodyProxy, Feature, IntersectSketch, IntersectionSource, Scene, SketchProxy } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, IntersectSketch, IntersectionSource, Scene, SketchProxy } from "@pamatcad/sdk";
 import { GeometrySelector } from "../geometry-selector";
 import { changeSelection, selectionOwner, type SelectionItem } from "../selection";
 
@@ -48,7 +49,7 @@ export class IntersectSketchTool {
     this.change();
   }
 
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "intersectSketch") throw new Error("Expected Intersect Sketch");
     this.editFeature = feature.id;
     this.hide.checked = false;
@@ -129,6 +130,7 @@ export class IntersectSketchTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid intersection");
     return this.scene.sketches.intersect(this.request, {editFeature:this.editFeature});

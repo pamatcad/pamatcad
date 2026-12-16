@@ -1,3 +1,4 @@
+import type { ToolInput } from "../tool-window";
 import { Body, type BodyProxy, type ExtrudeParameters, type FaceProperties, type PlaneFrame,
   type FaceRef, type Formula, type FormulaUnit, type LengthUnit, type AngleUnit, type Profiles, type Scene, type SketchProxy, type Transport, type Parameters } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
@@ -105,7 +106,7 @@ export class ExtrudeTool {
     this.change();
   }
 
-  async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "extrude") throw new Error("Expected an extrusion feature");
     this.editFeature = feature.id;
     const {inputs, parameters: p} = feature.operation;
@@ -480,6 +481,7 @@ export class ExtrudeTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
     try { return await this.transport.request("solid.extrude", this.request); }

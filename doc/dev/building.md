@@ -2,7 +2,7 @@
 
 Requires Node.js 24+, Rustup, CMake 3.24+, and a C++ compiler (macOS: Xcode Command Line Tools; Linux: GCC/Clang and Make; Windows: Visual Studio C++ Build Tools).
 
-The full test suite also requires the [browser](#browser), [desktop](#standalone), and [UI test](#ui-tests) prerequisites below.
+Web builds and the full test suite require a local [Emscripten installation](#browser) on `PATH` and the Rust `wasm32-unknown-emscripten` target. Native CLI and desktop builds do not need Emscripten. The full suite also requires the [desktop](#standalone) and [UI test](#ui-tests) prerequisites.
 
 ```sh
 npm ci
@@ -43,16 +43,16 @@ Run `npm ci` from the repository root. Both editors use the JavaScript SDK and t
 
 ### Browser
 
-Install Emscripten 4.0.23 once. The build finds it in `target/emsdk` or through an activated Emscripten environment.
+Install Emscripten outside the repository. On macOS, run `brew install emscripten`. Alternatively, install and activate the [official SDK](https://emscripten.org/docs/getting_started/downloads.html) in your shell. Make sure `emcc`, `em++`, `em-config`, `emcmake` and `emmake` are on `PATH`.
 
 ```sh
-git clone --depth 1 --branch 4.0.23 https://github.com/emscripten-core/emsdk.git target/emsdk
-target/emsdk/emsdk install 4.0.23
-target/emsdk/emsdk activate 4.0.23
+em++ -dumpversion
 rustup target add wasm32-unknown-emscripten
 npm run build:web
 npm run dev:editor
 ```
+
+For reproducible web releases use Emscripten 7.0.5. The build uses the active compiler and stores intermediates under `target/emscripten-<version>/` (or inside `CARGO_TARGET_DIR`). Switching versions rebuilds OCCT once for that version.
 
 Open the URL printed by Vite. To deploy the production build, serve `build/web/` over HTTP(S), including the `wasm/` folder. The browser runs the kernel in a worker. Changes to editor code reload during development. Rebuild the WASM module after changing the kernel. `PAMATCAD_BUILD_JOBS` sets the number of OCCT compile jobs for the first build.
 
@@ -68,7 +68,11 @@ Run `npm run test:editor:web` after the web build (installed Chrome, or set `CHR
 
 ## Release builds
 
-Run [Draft a release on new tag](../../.github/workflows/tag-release.yml) manually for one platform or all platforms to test packaging. Manual runs only upload workflow artifacts. Pushing a tag matching `v<VERSION>` builds all seven packages and creates a draft with `SHA256SUMS` after every platform passes. Check [redistribution and rebuilding](../../THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding) before publishing.
+Run [Draft a release on new tag](../../.github/workflows/tag-release.yml) manually for one platform, `sources` or `all`. Manual runs only upload workflow artifacts. Pushing a tag matching `v<VERSION>` creates a draft after all seven packages and both library source archives pass verification. `SHA256SUMS` covers all nine files.
+
+To prepare just the original OCCT and PlaneGCS archives locally, run `node tools/release-sources.mjs output/sources` from the release checkout. The script verifies each download against the SHA-256 in the corresponding CMake declaration.
+
+To rebuild, extract the two library archives and the matching PamatCAD source archive. Set `PAMATCAD_OCCT_SOURCE` and `PAMATCAD_PLANEGCS_SOURCE` to the absolute paths of the extracted library roots, then follow the build instructions above from a clean checkout. Use separate writable OCCT trees for musl and other targets. The build applies [patches](../../native/occt/patches) in place, including a musl-only stack trace change. Check [redistribution and rebuilding](../../THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding) before publishing.
 
 | Platform | Package | CLI |
 | --- | --- | --- |

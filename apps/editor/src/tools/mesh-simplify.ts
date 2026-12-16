@@ -1,4 +1,5 @@
-import type { BodyProxy, Feature, MeshSimplify, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, MeshSimplify, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { unitScale } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
@@ -65,7 +66,7 @@ export class MeshSimplifyTool {
     if (body?.meshName !== undefined && body !== this.body) this.choose(body);
   }
 
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "meshSimplify") throw Error("Expected a Simplify Mesh feature");
     this.editFeature = feature.id;
     const input = feature.operation.inputs;
@@ -165,6 +166,7 @@ export class MeshSimplifyTool {
     }
   }
 
+  get reviewInputs() { return this.command; }
   async apply() {
     if (!this.ready || !this.command) throw Error("Wait for a valid Simplify Mesh preview");
     return this.transport.request("mesh.simplify", { ...this.command, editFeature: this.editFeature });

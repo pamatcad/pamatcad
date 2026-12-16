@@ -77,10 +77,17 @@ fn main() {
         .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
         .build();
     println!("cargo:rustc-link-search=native={}/lib", install.display());
+    for library in ["pamatcad_occt", "pamatcad_cam", "pamatcad_sketch"] {
+        println!("cargo:rustc-link-lib=static={library}");
+    }
+    // Native executables link OCCT directly to avoid copying it into every core rlib.
+    // The web build passes only libpamatcad_wasm.a to em++, so it must include OCCT.
+    let occt_link = if target.starts_with("wasm") {
+        "static"
+    } else {
+        "static:-bundle"
+    };
     for library in [
-        "pamatcad_occt",
-        "pamatcad_cam",
-        "pamatcad_sketch",
         "TKDESTEP",
         "TKDE",
         "TKXCAF",
@@ -108,14 +115,15 @@ fn main() {
         "TKMath",
         "TKernel",
     ] {
-        println!("cargo:rustc-link-lib=static={library}");
+        println!("cargo:rustc-link-lib={occt_link}={library}");
     }
     if target.contains("apple") {
         println!("cargo:rustc-link-lib=c++");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=IOKit");
     } else if target.contains("linux-musl") {
-        println!("cargo:rustc-link-lib=static=stdc++");
+        // Keep the static C++ runtime after the OCCT archives in link order.
+        println!("cargo:rustc-link-lib=static:-bundle=stdc++");
     } else if target.contains("linux") {
         println!("cargo:rustc-link-lib=stdc++");
     } else if target.contains("windows") {

@@ -2182,7 +2182,7 @@ export class SketchTool {
     this.updateCursor();
     this.flushUpdates();
   }
-  async finish() {
+  async prepareFinish() {
     if (this.editingText !== undefined) throw new Error("Finish or cancel the text edit before finishing the sketch.");
     if (this.points.length) throw new Error("Complete or cancel the current geometry before finishing the sketch.");
     if (this.dragEntity || this.annotationDrag || this.dragQueued || this.dragGestureOpen || this.dragGestureEnding !== undefined) throw new Error("Finish the current drag before finishing the sketch.");
@@ -2196,8 +2196,12 @@ export class SketchTool {
     if (["move", "scale", "offset", "rounding"].includes(this.tool) && this.dirty.size) {
       await this.action();
     }
-    await this.sketch.complete();
-    return this.sketch.id;
+    return this.sketch;
+  }
+  async finish() {
+    const sketch = await this.prepareFinish();
+    await sketch.complete();
+    return sketch.id;
   }
   async cancel() {
     this.dragEntity = undefined;

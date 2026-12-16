@@ -1,4 +1,5 @@
-import type { Feature, Scene } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { Scene } from "@pamatcad/sdk";
 import { selectionOwner, type SelectionItem } from "../selection";
 
 export class NewPartTool {
@@ -65,7 +66,7 @@ export class NewPartTool {
     this.changed();
   }
 
-  load(feature: Feature) {
+  load(feature: ToolInput) {
     if (feature.operation.type !== "part" || feature.operation.inputs.action.type !== "create") throw Error("Expected a Part creation");
     const action = feature.operation.inputs.action;
     this.name.value = action.name;
@@ -73,9 +74,12 @@ export class NewPartTool {
     this.seed(action.objects.flatMap(id => this.members.get(id)?.item ?? []));
   }
 
+  get reviewInputs() {
+    return {sceneId: this.scene.id, action: {type: "create" as const, name: this.name.value.trim(),
+      parent: this.parent, objects: this.profiles.map(selectionOwner)}};
+  }
   async apply() {
-    const result = await this.scene.parts.apply({ type: "create", name: this.name.value.trim(),
-      parent: this.parent, objects: this.profiles.map(selectionOwner) }, this.editFeature);
+    const result = await this.scene.parts.apply(this.reviewInputs.action, this.editFeature);
     if (!("id" in result)) throw Error("Expected a committed Part");
     return result;
   }

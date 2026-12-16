@@ -1,4 +1,5 @@
-import type { BodyProxy, FaceRef, Feature, Formula, LengthUnit, Parameters, Scene, ShellCorners, ShellDirection, ShellWall, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, FaceRef, Formula, LengthUnit, Parameters, Scene, ShellCorners, ShellDirection, ShellWall, SketchProxy, Transport } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem, type SelectionFilter } from "../selection";
@@ -133,7 +134,7 @@ export class ShellTool {
     }
     this.change();
   }
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "shell") throw new Error("Expected a Shell feature");
     this.editFeature = feature.id;
     const saved = feature.operation.inputs;
@@ -244,6 +245,7 @@ export class ShellTool {
       if (this.active && version !== this.version) this.task = this.preview();
     }
   }
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid Shell preview");
     return this.transport.request("solid.shell",this.request);

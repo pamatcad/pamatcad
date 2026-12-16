@@ -76,12 +76,43 @@ impl Request {
         action(self).map(|action| action.label)
     }
 
+    /// Load a proposed operation in the same editor tools as a timeline feature.
+    pub fn editor_operation(&self) -> Option<Operation> {
+        Some(match self {
+            Self::SolidExtrude(input) => input.command.clone().operation(),
+            Self::SolidRevolve(input) => input.command.clone().operation(),
+            Self::SolidLoft(input) => input.command.clone().operation(),
+            Self::SolidSweep(input) => input.command.clone().operation(),
+            Self::SolidFillet(input) => input.command.clone().operation(),
+            Self::SolidChamfer(input) => input.command.clone().operation(),
+            Self::SolidShell(input) => input.command.clone().operation(),
+            Self::SolidOffsetFace(input) => input.command.clone().operation(),
+            Self::SolidBoolean(input) => input.command.clone().operation(),
+            Self::SolidSplitBody(input) => input.command.clone().operation(),
+            Self::SolidMove(input) => input.command.clone().operation(),
+            Self::SolidMirror(input) => input.command.clone().operation(),
+            Self::SolidPattern(input) => input.command.clone().operation(),
+            Self::ConstructionHelix(input) => input.command.clone().operation(),
+            Self::SolidCoil(input) => input.command.clone().operation(),
+            Self::SolidThread(input) => input.command.clone().operation(),
+            Self::SketchIntersect(input) => input.command.clone().operation(),
+            Self::ConstructionCreate(input) => input.command.clone().operation(),
+            Self::MeshTessellate(input) => input.command.clone().operation(),
+            Self::MeshSimplify(input) => input.command.clone().operation(),
+            Self::MeshMove(input) => input.command.clone().operation(),
+            Self::PartApply(input) => input.command.clone().operation(),
+            _ => return None,
+        })
+    }
+
     /// Identify changes that an editor sharing this engine should display.
     pub fn editor_change(&self) -> Option<(&str, bool)> {
         if let Some(action) = action(self) {
             return Some((action.scene, action.document_changed));
         }
         match self {
+            Self::MeshMove(input) if input.preview != Some(true) => Some((&input.command.scene_id, true)),
+            Self::MeshImport(input) if input.preview != Some(true) => Some((&input.command.scene_id, true)),
             Self::SceneUndo(input) | Self::SceneRedo(input) | Self::SceneClose(input) => {
                 Some((&input.scene_id, false))
             }

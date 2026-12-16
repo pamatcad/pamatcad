@@ -1,4 +1,5 @@
-import type { BodyProxy, Feature, Parameters, Scene, SketchProxy, SplitBodyTool as CuttingTool, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, Parameters, Scene, SketchProxy, SplitBodyTool as CuttingTool, Transport } from "@pamatcad/sdk";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 
@@ -49,7 +50,7 @@ export class SplitBodyTool {
     this.change();
   }
 
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "splitBody") throw new Error("Expected a Split Body feature");
     const {target, tools} = feature.operation.inputs;
     this.editFeature = feature.id;
@@ -132,6 +133,7 @@ export class SplitBodyTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid Split Body preview");
     return this.transport.request("solid.splitBody", this.request);

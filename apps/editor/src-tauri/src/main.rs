@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod codex;
 mod fonts;
 mod documents;
 mod thumbnails;
@@ -356,7 +355,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, editor_mcp_reply, codex::send_codex_message, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -408,7 +407,6 @@ fn main() {
         export_geometry,
         start_editor_mcp,
         editor_mcp_reply,
-        codex::send_codex_message,
         close_output,
         memory_footprint,
         show_main_window,

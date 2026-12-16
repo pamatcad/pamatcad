@@ -1,6 +1,10 @@
+import type { Feature } from "@pamatcad/sdk";
 import { bindRibbonPaints } from "./theme";
 import partIcon from "./icons/part-create.svg?raw";
 import measureIcon from "./icons/measure.svg?raw";
+
+// A proposed operation has no timeline ID until it is committed.
+export type ToolInput = { id?: string; operation: Feature["operation"] };
 
 export type ToolWindowState = {
   position?: { x: number; y: number };

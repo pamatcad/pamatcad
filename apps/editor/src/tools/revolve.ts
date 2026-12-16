@@ -1,3 +1,4 @@
+import type { ToolInput } from "../tool-window";
 import * as T from "three";
 import { type BodyProxy, type Scene, type SketchProxy, type Transport, type Parameters, type RevolveAxis, type RevolveExtent, type AxisGeometry, type Formula, type AngleUnit } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
@@ -94,7 +95,7 @@ export class RevolveTool {
     if (this.slot === "axis") { this.savedAxis = undefined; this.resolvedAxis = undefined; }
     if (!seed) this.change();
   }
-  async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "revolve") throw new Error("Expected a Revolve feature");
     this.editFeature = feature.id;
     const { inputs, parameters } = feature.operation;
@@ -248,6 +249,7 @@ export class RevolveTool {
       if(version!==this.version || interaction!==this.interaction) this.previewTask=this.preview();
     }
   }
+  get reviewInputs() { return this.request; }
   async apply() { if(!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.revolve",this.request); }
   async cancel() { this.close(false);await this.previewTask;await this.scene.discardPreview(); }
   suspend() {this.active=false;this.interaction++;}

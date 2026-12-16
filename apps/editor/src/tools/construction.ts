@@ -1,5 +1,6 @@
+import type { ToolInput } from "../tool-window";
 import * as T from "three";
-import type { Scene, BodyProxy, SketchProxy, ConstructionDefinition, ConstructionGuide, ConstructionGeometry, ConstructionCurve, ConstructionPointInput, SketchSupport, RevolveAxis, Formula, LengthUnit, AngleUnit, ScalarUnit, Feature } from "@pamatcad/sdk";
+import type { Scene, BodyProxy, SketchProxy, ConstructionDefinition, ConstructionGuide, ConstructionGeometry, ConstructionCurve, ConstructionPointInput, SketchSupport, RevolveAxis, Formula, LengthUnit, AngleUnit, ScalarUnit } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import { accepts, type SelectionItem, type SelectionFilter } from "../selection";
@@ -125,7 +126,7 @@ export class ConstructionTool {
     if("path" in next)next.path={...next.path,reverse:this.reverse};
     return next;
   }
-  async load(feature:Feature){
+  async load(feature: ToolInput){
     if(feature.operation.type!=="construction")throw Error("Expected a construction feature");this.editFeature=feature.id;
     const d=feature.operation.definition;this.saved=d;
     const curve=(c:ConstructionCurve):SelectionItem=>c.type==="helix"?{kind:"helix",id:c.helix.id}:c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge};
@@ -171,6 +172,7 @@ export class ConstructionTool {
       inputs:[{element:this.canvasField,offset:[80,0]}],change:value=>this.field.setFromHandle(value,this.canvasField)};
     this.callbacks.handles(handle?[handle]:[]);
   }
+  get reviewInputs() { return {sceneId: this.scene.id, definition: this.request}; }
   async apply(){if(!this.ready||!this.request)throw Error("Wait for a valid construction preview.");return this.scene.construction.create(this.request,{editFeature:this.editFeature});}
   async cancel(){this.close(false);await this.previewTask;await this.scene.discardPreview();}
   suspend(){this.active=false;this.version++;}

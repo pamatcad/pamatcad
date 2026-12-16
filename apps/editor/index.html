@@ -184,18 +184,20 @@
           </div>
           <div id="mcp-activity" role="status"></div>
           <div id="mcp-review" class="mcp-row" hidden>
-            <button type="button" id="mcp-adjust">Adjust</button>
+            <button type="button" id="mcp-reject">Reject step</button>
             <button type="button" id="mcp-confirm">Confirm step</button>
           </div>
-          <form id="mcp-form" class="mcp-row">
-            <textarea id="mcp-message" rows="2" aria-label="Message the agent" placeholder="Message the agent…"></textarea>
-            <button type="submit" id="mcp-send" title="Send" aria-label="Send"></button>
-          </form>
-          <div class="mcp-row"><span id="mcp-selection"></span><span id="mcp-delivery" role="status"></span></div>
-          <details id="mcp-codex" hidden>
-            <summary>Link Codex thread</summary>
-            <input id="mcp-thread" aria-label="Codex thread ID" placeholder="Thread ID for direct delivery" autocomplete="off" />
-          </details>
+          <div class="mcp-row">
+            <div id="mcp-selection"></div>
+            <label id="mcp-timing">Preview delay
+              <select id="mcp-delay">
+                <option value="250">0.25 s</option>
+                <option value="1000" selected>1 s</option>
+                <option value="2000">2 s</option>
+                <option value="5000">5 s</option>
+              </select>
+            </label>
+          </div>
         </section>
         <div id="browser-resize" role="separator" tabindex="0" aria-label="Resize scene browser"
           aria-orientation="vertical" aria-controls="scene-browser" aria-valuemin="280" aria-valuenow="280"></div>

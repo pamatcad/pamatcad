@@ -41,7 +41,7 @@ For MPL-covered components, make the covered source, including any modifications
 | Tauri JavaScript API | [2.12.4](https://www.npmjs.com/package/@tauri-apps/api/v/2.12.4) | Apache 2.0 or MIT |
 | Roboto | [Bundled font and checksum](native/sketch/fonts/README.md) | SIL Open Font License 1.1 |
 | Threadlib nominal thread sizes | [Upstream](https://github.com/adrianschlatter/threadlib) and [catalog](src/core/src/solid/thread/catalog.rs) | BSD-3-Clause |
-| Emscripten runtime | [4.0.23](https://github.com/emscripten-core/emscripten/tree/4.0.23) | MIT or NCSA, with separate runtime notices |
+| Emscripten runtime | [7.0.5](https://github.com/emscripten-core/emscripten/tree/7.0.5) | MIT or NCSA, with separate runtime notices |
 
 This software is based in part on the work of the Independent JPEG Group.
 
@@ -4566,6 +4566,7 @@ Kylie McClain
 Leah Neukirchen
 Luca Barbato
 Luka Perkov
+Lynn Ochs
 M Farkas-Dyck (Strake)
 Mahesh Bodapati
 Markus Wichmann
@@ -4595,7 +4596,6 @@ Stefan O'Rear
 Szabolcs Nagy
 Timo Teräs
 Trutz Behn
-Valentin Ochs
 Will Dietz
 William Haddon
 William Pitcock
@@ -4635,7 +4635,7 @@ domain. The code also comes with a fallback permissive license for use
 in jurisdictions that may not recognize the public domain.
 
 The smoothsort implementation (src/stdlib/qsort.c) is Copyright © 2011
-Valentin Ochs and is licensed under an MIT-style license.
+Lynn Ochs and is licensed under an MIT-style license.
 
 The x86_64 port was written by Nicholas J. Kain and is licensed under
 the standard MIT terms.

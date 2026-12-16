@@ -1,3 +1,4 @@
+import type { ToolInput } from "../tool-window";
 import { fileBase64 } from "../files/browser-file";
 import type {MeshImport} from "@pamatcad/sdk";
 import type {PartOccurrence} from "../parts";
@@ -475,7 +476,7 @@ export class SolidPatternTool {
     }
     return { sceneId: this.scene.id, source, layout };
   }
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     this.editFeature = feature.id;
     let layout:SolidPatternLayout;
     if(feature.operation.type==="meshImport"){
@@ -667,6 +668,9 @@ export class SolidPatternTool {
         change:value=>field.setFromHandle(value)});
     }
     this.callbacks.handles(handles);
+  }
+  get reviewInputs() {
+    return this.command && "type" in this.command ? {sceneId: this.scene.id, action: this.command} : this.command;
   }
   async apply() {
     if (!this.command || !this.ready) throw Error("Wait for a valid pattern preview.");

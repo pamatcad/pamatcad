@@ -1,4 +1,5 @@
-import type { BodyProxy, Feature, Parameters, Scene, SketchProxy, BooleanMode, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, Parameters, Scene, SketchProxy, BooleanMode, Transport } from "@pamatcad/sdk";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionOwner, type SelectionItem } from "../selection";
 
@@ -67,7 +68,7 @@ export class BooleanTool {
     this.change();
   }
 
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "boolean") throw new Error("Expected a Boolean feature");
     const {main, tools, mode, keepTools} = feature.operation.inputs;
     this.editFeature = feature.id;
@@ -155,6 +156,7 @@ export class BooleanTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid Boolean preview");
     return this.transport.request("solid.boolean", this.request);

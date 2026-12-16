@@ -1,4 +1,5 @@
-import type { BodyProxy, Feature, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionOwner, type SelectionItem } from "../selection";
 import { MeshPrecision } from "./mesh-precision";
@@ -54,7 +55,7 @@ export class MeshTessellateTool {
     this.change();
   }
 
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "meshTessellate") throw Error("Expected a Tessellate feature");
     this.editFeature = feature.id;
     const {bodies, mesh, keepOriginalBody} = feature.operation.inputs;
@@ -113,6 +114,7 @@ export class MeshTessellateTool {
     }
   }
 
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw Error("Wait for a valid Tessellate preview");
     return this.transport.request("mesh.tessellate", this.request);

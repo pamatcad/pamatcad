@@ -1,10 +1,10 @@
+import type { ToolInput } from "../tool-window";
 import type {
   BodyProxy,
   Coil,
   CoilSection,
   ConstructionPointInput,
   FaceRef,
-  Feature,
   Formula,
   HelixDefinition,
   HelixExtent,
@@ -365,7 +365,7 @@ export class HelicalTool {
     this.restore(s);
     this.restore(e);
   }
-  async load(feature: Feature) {
+  async load(feature: ToolInput) {
     this.editFeature = feature.id;
     await this.init();
     const op = feature.operation;
@@ -748,6 +748,10 @@ export class HelicalTool {
       section.maximumClearance.toFixed(3) +
       " mm" +
       (section.pointed ? " · Pointed crest" : "");
+  }
+  get reviewInputs() {
+    const req = this.valid;
+    return req?.type === "helix" ? {sceneId: this.scene.id, definition: req.definition} : req?.input;
   }
   async apply() {
     if (!this.valid || this.running) throw Error("Wait for a valid preview.");

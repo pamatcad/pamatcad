@@ -1,4 +1,5 @@
-import type { BodyProxy, Scene, SketchProxy, Transport, Parameters, ConstructionPath, ConstructionCurve, SweepOrientation, SweepSection, ProfileRef, Profiles, RevolveAxis, Formula, AngleUnit, ScalarUnit, Feature } from "@pamatcad/sdk";
+import type { ToolInput } from "../tool-window";
+import type { BodyProxy, Scene, SketchProxy, Transport, Parameters, ConstructionPath, ConstructionCurve, SweepOrientation, SweepSection, ProfileRef, Profiles, RevolveAxis, Formula, AngleUnit, ScalarUnit } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { accepts, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
@@ -95,7 +96,7 @@ export class SweepTool {
     this.inputs[slot]=path.curves.map(c=>c.type==="helix"?{kind:"helix",id:c.helix.id}:c.type==="sketch"?{kind:"sketchCurve",ref:c.curve}:{kind:"edge",ref:c.edge});
     this.savedPaths.set(slot,path);this.field(slot+"-reverse").setAttribute("aria-pressed",String(!!path.reverse));
   }
-  async load(feature:Feature){
+  async load(feature: ToolInput){
     if(feature.operation.type!=="sweep")throw new Error("Expected a Sweep feature");this.editFeature=feature.id;
     const {inputs,parameters:p}=feature.operation;
     this.inputs.profiles=this.profileItems(inputs.profile);this.loadPath("path",inputs.path);
@@ -176,6 +177,7 @@ export class SweepTool {
     }catch(error){if(version===this.version&&this.active&&!this.disposed){this.validVersion=-1;this.callbacks.preview();this.failure.textContent=error instanceof Error?error.message:String(error);this.callbacks.status(this.failure.textContent);await this.scene.discardPreview();}}
     finally{if(this.disposed)await this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));this.previewPending=false;this.callbacks.changed();if(version!==this.version)this.previewTask=this.preview();}
   }
+  get reviewInputs() { return this.request; }
   async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.sweep",this.request);}
   async cancel(){this.close(false);await this.previewTask;await this.scene.discardPreview();}
   suspend(){this.active=false;this.version++;}

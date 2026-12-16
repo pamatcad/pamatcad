@@ -1,3 +1,4 @@
+import type { ToolInput } from "../tool-window";
 import type { BodyProxy, FilletChain, FilletChaining, FilletEdge, FilletParameters, FilletRadiusType, Formula, LengthUnit, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
@@ -100,7 +101,7 @@ export class FilletTool {
     this.chains = [];
     if (!seed) this.change();
   }
-  async load(feature: Awaited<ReturnType<Scene["features"]["get"]>>) {
+  async load(feature: ToolInput) {
     if (feature.operation.type !== "fillet") throw new Error("Expected a Fillet feature");
     this.editFeature = feature.id;
     this.edges = feature.operation.inputs.edges.map(e => ({...e}));
@@ -340,6 +341,7 @@ export class FilletTool {
       if (version !== this.version) this.previewTask = this.preview();
     }
   }
+  get reviewInputs() { return this.request; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
     return this.transport.request("solid.fillet", this.request);

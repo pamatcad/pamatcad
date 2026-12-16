@@ -511,7 +511,7 @@ pub fn wait_for_editor_call(
             Message::Ignore => continue,
             Message::Reply(mut response) => {
                 if initialize.is_empty() && state == Lifecycle::Initialized {
-                    response["result"]["instructions"] = json!("Use editor.get_selection for user picks. Before each logical feature call editor.set_activity with its intent and dimensions, including the whole sketch before sketch.create. Honor corrections and stop requests. Check editor.get_messages before finishing.");
+                    response["result"]["instructions"] = json!("Use editor.get_selection for user picks. Before each logical feature call editor.set_activity with its intent and dimensions, including the whole sketch before sketch.create. Use reviewedInputs or reviewedSketch when returned to account for user edits. Do not retry rejected steps. Honor stop requests.");
                     initialize = line;
                 }
                 response

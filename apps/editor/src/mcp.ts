@@ -1,24 +1,30 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BodyProxy, Scene, SketchProxy } from "@pamatcad/sdk";
+import type { BodyProxy, Feature, Scene, SketchProxy } from "@pamatcad/sdk";
 import { selectionKey, type SelectionItem } from "./selection";
 
 type DocumentView = { scene: Scene; proxies: Map<string, BodyProxy>; sketches: Map<string, SketchProxy> };
+type Draft = {sceneId: string; id: string};
 type Change = { sceneId: string; scene: ConstructorParameters<typeof Scene>[1] | null; documentChanged: boolean; closed: boolean };
-type Step = { kind: "before"; method: string; sceneId?: string; label?: string; inputs: Record<string, unknown> };
+export type Review = {
+  editable(enabled: boolean): void;
+  changed(): boolean;
+  finish(decision: "apply" | "reject" | "close"): Promise<object>;
+};
+export type Step = { operation?: Feature["operation"]; kind: "before"; method: string; sceneId?: string; label?: string; inputs: Record<string, unknown> };
 type Event = { session: number; token: number } & (
-  | { kind: "connect"; name: string; client: string }
-  | { kind: "disconnect" | "cancel" | "editor.get_selection" | "editor.get_messages" | "editor.wait_for_input" }
+  | { kind: "connect"; name: string }
+  | { kind: "disconnect" | "cancel" | "editor.get_selection" }
   | { kind: "editor.set_activity"; text: string }
   | Step
   | { kind: "after"; change: Change | null; success: boolean; sketchId?: string }
 );
-type Message = { text: string; sceneId?: string; selection: SelectionItem[] };
 type Session = {
-  id: number; name: string; codex: boolean; thread: string; mode: string;
-  paused: boolean; stopped: boolean; draft: string; sending: boolean; delivery: string;
-  activity: string; summary: string; messages: Message[]; waiting?: number;
-  step?: Step; pending?: number; ready?: boolean; approvedSketch?: string;
+  id: number; name: string; mode: string;
+  paused: boolean; stopped: boolean;
+  activity: string; summary: string;
+  step?: Step; pending?: number; ready?: boolean; draft?: Draft;
+  window?: Review; closing?: boolean; timer?: number;
   highlight?: { sceneId: string; items: SelectionItem[] };
 };
 
@@ -89,6 +95,8 @@ export async function initMcp(ui: {
   selection(): SelectionItem[];
   redraw(): void;
   prepare(id?: string): boolean;
+  present(step: Step, decide: (apply: boolean) => void, draft?: string): Promise<Review | undefined>;
+  discardDraft(draft: Draft): Promise<void>;
   apply(change: Change, visual: boolean): Promise<void>;
 }) {
   const get = <T extends HTMLElement = HTMLElement>(key: string) => document.getElementById("mcp-" + key) as T;
@@ -96,9 +104,13 @@ export async function initMcp(ui: {
   const sessions = new Map<number, Session>();
   const chooser = get<HTMLSelectElement>("session"), mode = get<HTMLSelectElement>("mode");
   const pause = get<HTMLButtonElement>("pause"), stop = get<HTMLButtonElement>("stop");
-  const message = get<HTMLTextAreaElement>("message"), send = get<HTMLButtonElement>("send");
-  const thread = get<HTMLInputElement>("thread"), codex = get<HTMLDetailsElement>("codex");
   const reply = (token: number, value: unknown = {}) => invoke("editor_mcp_reply", {token, value});
+  const delay = get<HTMLSelectElement>("delay");
+  delay.value = localStorage.getItem("pamatcad.mcp.delay") ?? "1000";
+  delay.onchange = () => {
+    localStorage.setItem("pamatcad.mcp.delay", delay.value);
+    if (current?.mode === "Interactive") void proceed(current);
+  };
   let current: Session | undefined;
 
   function selection() {
@@ -114,16 +126,17 @@ export async function initMcp(ui: {
     connection.title = (s.stopped ? "Stopped" : s.paused ? "Paused" : "Connected to") + " " + s.name;
     connection.textContent = connection.title;
     mode.value = s.mode;
-    mode.disabled = pause.disabled = stop.disabled = message.disabled = s.stopped;
+    get("timing").hidden = s.mode !== "Interactive";
+    chooser.disabled = !!s.window || !!s.step || !!s.closing;
+    mode.disabled = pause.disabled = s.stopped || !!s.closing;
+    stop.disabled = s.stopped || !!s.closing;
     pause.title = s.paused ? "Resume" : "Pause";
     pause.setAttribute("aria-label",pause.title);
     const review = !!s.pending && needsReview(s);
     activity.textContent = s.stopped ? "Stopped" : (review ? "Next step · " : "") + (s.activity || s.summary || "Ready");
-    get("review").hidden = !review || s.paused || !s.ready;
-    get("delivery").textContent = s.delivery;
-    send.disabled = s.stopped || s.sending || !s.draft.trim();
-    codex.hidden = !s.codex;
-    codex.querySelector("summary")!.textContent = s.thread ? "Codex thread · " + s.thread.slice(0,8) : "Link Codex thread";
+    const actionable = review && !s.paused && !!s.ready && !s.closing;
+    get("review").hidden = !actionable || !!s.window;
+    s.window?.editable(actionable);
     selection();
   }
   function select(s?: Session) {
@@ -131,118 +144,121 @@ export async function initMcp(ui: {
     chooser.replaceChildren(...[...sessions.values()].map(item => new Option(item.name + " · " + item.id, String(item.id))));
     chooser.hidden = sessions.size < 2;
     chooser.value = String(s?.id);
-    thread.value = s?.thread ?? "";
-    message.value = s?.draft ?? "";
-    codex.open = false;
     render();
     ui.redraw();
   }
-  function needsReview(s: Session) {
+  function usesDraft(s: Session, step: Step) {
+    const ref = step.inputs.sketch as Partial<Draft> | undefined;
+    return !!s.draft && ref?.sceneId === s.draft.sceneId && ref.id === s.draft.id;
+  }
+  function assembling(s: Session) {
     const step = s.step;
-    if (s.mode !== "Step by step" || !step || step.inputs.preview === true) return false;
-    const sketch = step.inputs.sketch as {id?: string} | undefined;
-    return !(s.approvedSketch && step.method.startsWith("sketch.") && step.method !== "sketch.edit"
-      && s.approvedSketch === JSON.stringify([step.sceneId, sketch?.id]));
+    return step && (step.method === "sketch.create" || step.method === "sketch.edit" ||
+      (step.method.startsWith("sketch.") && step.method !== "sketch.complete" && usesDraft(s,step)));
   }
-  function collect(s: Session) {
-    const messages = s.messages.splice(0);
-    if (messages.length) s.delivery = "Delivered via MCP";
-    render();
-    return {messages};
+  function needsReview(s: Session) {
+    return s.mode === "Step by step" && !!s.step && !assembling(s) && s.step.inputs.preview !== true;
   }
-  function proceed(s: Session, confirmed = false) {
-    if (!s.pending) return;
+  async function closeWindow(s: Session, decision: "apply" | "reject" | "close") {
+    const tool = s.window;
+    if (decision === "reject" && s.draft) {
+      const draft = s.draft;
+      s.draft = undefined;
+      if (!tool) await ui.discardDraft(draft);
+    }
+    if (!tool) return {};
+    tool.editable(false);
+    s.window = undefined;
+    try {
+      return await tool.finish(decision);
+    } catch (error) {
+      if (decision === "apply") s.window = tool;
+      throw error;
+    }
+  }
+  async function proceed(s: Session, decision?: "confirm" | "reject") {
+    clearTimeout(s.timer);
+    if (s.closing || !s.ready || !s.pending) return;
     const token = s.pending;
-    if (s.stopped || s.messages.length) {
-      s.pending = undefined;
-      s.highlight = s.step = undefined;
-      s.activity = s.summary = "";
-      s.approvedSketch = undefined;
-      void reply(token, s.stopped ? {message:"User stopped this session. Do not retry."}
-        : {message:"User changed the instructions. Replan before continuing.", ...collect(s)});
-      ui.redraw();
-    } else if (s.ready && !s.paused && (confirmed || !needsReview(s))) {
-      s.pending = undefined;
-      if (s.mode !== "Autonomous" && !ui.prepare(s.step?.sceneId)) {
+    if (!s.stopped && !decision) {
+      if (s.paused || needsReview(s)) return render();
+      if (s.mode === "Interactive" && !s.step?.inputs.preview) {
+        s.timer = window.setTimeout(() => {
+          if (s.pending === token && !s.paused && !needsReview(s)) void proceed(s, "confirm");
+        }, Number(delay.value));
+        return render();
+      }
+    }
+    const reject = s.stopped || decision === "reject";
+    s.closing = true;
+    render();
+    let value: object = {};
+    try {
+      if (reject || !assembling(s) || s.step?.method === "sketch.cancel" || s.mode === "Autonomous") {
+        value = await closeWindow(s, reject ? "reject" : decision && needsReview(s) ? "apply" : "close");
+      }
+      if (s.pending !== token) return;
+      if (reject || s.stopped) {
+        s.highlight = s.step = undefined;
+        s.draft = undefined;
+        s.activity = s.summary = "";
+        value = {message: s.stopped ? "User stopped this session. Do not retry." : "User rejected this step. Do not retry it."};
+        ui.redraw();
+      } else if (!s.window && s.mode !== "Autonomous" && !ui.prepare(s.step?.sceneId)) {
         s.highlight = s.step = undefined;
         s.activity = "Finish the active editor tool first";
-        void reply(token, {message:s.activity});
+        value = {message:s.activity};
         ui.redraw();
-      } else void reply(token);
+      }
+      s.pending = undefined;
+      // Release the UI lock in finally before the host can send the next step.
+      return reply(token,value);
+    } catch (error) {
+      s.activity = String(error);
+      if (s.pending === token && (reject || !needsReview(s))) {
+        s.pending = s.highlight = s.step = undefined;
+        return reply(token,{message:s.activity});
+      }
+    } finally {
+      s.closing = false;
+      render();
     }
-    render();
   }
 
   chooser.onchange = () => select(sessions.get(Number(chooser.value)));
   mode.onchange = () => {
     const s = current!;
+    if (needsReview(s) && s.window?.changed()) {
+      s.activity = "Apply or reject your changes before switching modes";
+      return render();
+    }
     s.mode = mode.value;
-    if (s.mode === "Autonomous") { s.highlight = undefined; ui.redraw(); }
-    proceed(s);
+    if (s.mode === "Autonomous") {
+      s.highlight = undefined;
+      if (!s.pending && s.window) void closeWindow(s, "close").then(render);
+      ui.redraw();
+    }
+    void proceed(s);
     render();
   };
-  pause.onclick = () => { const s = current!; s.paused = !s.paused; proceed(s); render(); };
+  pause.onclick = () => { const s = current!; s.paused = !s.paused; void proceed(s); render(); };
   stop.onclick = () => {
     const s = current!;
     s.stopped = true;
     s.highlight = undefined;
-    if (s.waiting) void reply(s.waiting, {message:"User stopped this session."});
-    s.waiting = undefined;
-    proceed(s);
+    if (!s.pending && !s.step) void closeWindow(s,"reject").then(render);
+    else void proceed(s);
     render();
     ui.redraw();
   };
-  get("confirm").onclick = () => proceed(current!,true);
-  get("adjust").onclick = () => {
-    message.placeholder = "Describe what to change…";
-    message.focus();
-  };
-  message.onblur = () => { message.placeholder = "Message the agent…"; };
-  thread.oninput = () => { current!.thread = thread.value.trim(); render(); };
-  message.oninput = () => { current!.draft = message.value; render(); };
-  panel.onkeydown = event => {
-    event.stopPropagation();
-    if (event.target === message && event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      send.click();
-    }
-  };
-  get<HTMLFormElement>("form").onsubmit = async event => {
-    event.preventDefault();
-    const s = current!;
-    if (send.disabled) return;
-    const item = {text:s.draft.trim(), sceneId:ui.active()?.scene.id, selection:structuredClone(ui.selection())};
-    s.draft = message.value = "";
-    message.placeholder = "Message the agent…";
-    if (s.waiting || s.pending || !s.thread) {
-      s.messages.push(item);
-      s.delivery = "Queued for MCP";
-      if (s.waiting) {
-        void reply(s.waiting, collect(s));
-        s.waiting = undefined;
-      } else proceed(s);
-    } else {
-      s.sending = true;
-      s.delivery = "Sending…";
-      render();
-      try {
-        await invoke("send_codex_message", {thread:s.thread, text:item.text + "\nPamatCAD context: " +
-          JSON.stringify({sceneId:item.sceneId,selection:item.selection})});
-        s.delivery = "Sent to Codex";
-      } catch (error) {
-        s.delivery = String(error);
-        s.draft = [item.text,s.draft].filter(Boolean).join("\n");
-        if (current === s) message.value = s.draft;
-      } finally { s.sending = false; }
-    }
-    render();
-  };
+  get("confirm").onclick = () => void proceed(current!, "confirm");
+  get("reject").onclick = () => void proceed(current!, "reject");
+  panel.onkeydown = event => event.stopPropagation();
 
   await listen<Event>("editor-mcp", async ({payload:e}) => {
     if (e.kind === "connect") {
-      const session: Session = {id:e.session, name:e.name, codex:/codex/i.test(e.client + " " + e.name),
-        mode:"Interactive", thread:"", paused:false, stopped:false, draft:"", sending:false,
-        delivery:"", activity:"", summary:"", messages:[]};
+      const session: Session = {id:e.session, name:e.name, mode:"Interactive",
+        paused:false, stopped:false, activity:"", summary:""};
       sessions.set(e.session, session);
       select(current ?? session);
       return;
@@ -250,14 +266,18 @@ export async function initMcp(ui: {
     const s = sessions.get(e.session);
     if (!s) return;
     if (e.kind === "disconnect") {
+      clearTimeout(s.timer);
+      s.pending = undefined;
       sessions.delete(s.id);
+      if (!s.closing) await closeWindow(s, "reject");
       select(current === s ? sessions.values().next().value : current);
       return;
     }
     if (e.kind === "cancel") {
-      if (s.waiting === e.token) s.waiting = undefined;
       if (s.pending === e.token) {
+        clearTimeout(s.timer);
         s.pending = s.highlight = s.step = undefined;
+        if (!s.closing) await closeWindow(s, "reject");
         s.activity = s.summary = "";
         ui.redraw();
       }
@@ -265,18 +285,11 @@ export async function initMcp(ui: {
       return;
     }
     if (s.stopped && e.kind !== "after") return reply(e.token, {message:"User stopped this session. Do not retry."});
+    const decide = (apply: boolean) => {
+      if (!s.paused && needsReview(s)) void proceed(s, apply ? "confirm" : "reject");
+    };
     switch (e.kind) {
       case "editor.get_selection": return reply(e.token, {sceneId:ui.active()?.scene.id, selection:ui.selection()});
-      case "editor.get_messages": return reply(e.token, collect(s));
-      case "editor.wait_for_input":
-        if (s.messages.length) return reply(e.token, collect(s));
-        s.waiting = e.token;
-        window.setTimeout(() => {
-          if (s.waiting !== e.token || !sessions.has(s.id)) return;
-          s.waiting = undefined;
-          void reply(e.token, collect(s));
-        },25000);
-        return;
       case "editor.set_activity":
         s.summary = e.text.trim();
         s.activity = "";
@@ -289,13 +302,14 @@ export async function initMcp(ui: {
         s.activity = [s.summary, describe(e)].filter(Boolean).join(" · ");
         s.summary = "";
         if (s.mode !== "Autonomous") {
-          if (current !== s && (current?.pending || current?.draft || panel.contains(document.activeElement))) {
+          if (current !== s && (current?.step || current?.window || panel.contains(document.activeElement))) {
             s.pending = s.step = undefined;
             s.activity = "Another agent is using the editor";
             return reply(e.token, {message:s.activity});
           }
           if (current !== s) select(s);
-          if (!ui.prepare(e.sceneId)) {
+          const inDraft = usesDraft(s, e);
+          if (s.window ? !inDraft : !ui.prepare(e.sceneId)) {
             s.pending = s.step = undefined;
             s.activity = "Finish the active editor tool first";
             render();
@@ -305,25 +319,35 @@ export async function initMcp(ui: {
           if (doc) s.highlight = {sceneId:doc.scene.id,items:references(doc,e.inputs)};
           ui.redraw();
           render();
-          if (!needsReview(s)) await new Promise(resolve => setTimeout(resolve,200));
-          if (s.pending !== e.token || !sessions.has(s.id)) return;
+          try {
+            if (!s.window && (e.operation || inDraft)) {
+              s.window = await ui.present(e, decide, inDraft ? s.draft?.id : undefined);
+            }
+          } catch (error) {
+            s.activity = "Preview unavailable · " + String(error);
+          }
+          if (s.pending !== e.token || !sessions.has(s.id)) {
+            await closeWindow(s, "reject");
+            return;
+          }
         }
         s.ready = true;
-        proceed(s);
+        await proceed(s);
         return;
       }
       case "after": {
         const step = s.step;
         s.highlight = undefined;
         s.step = undefined;
-        if (e.success && e.sketchId && s.mode === "Step by step") {
-          s.approvedSketch = JSON.stringify([step?.sceneId,e.sketchId]);
-        } else if (e.success && (step?.method === "sketch.complete" || step?.method === "sketch.cancel")) {
-          s.approvedSketch = undefined;
-        }
+        if (e.success && e.sketchId && step?.sceneId) s.draft = {sceneId:step.sceneId, id:e.sketchId};
+        if (e.success && (step?.method === "sketch.complete" || step?.method === "sketch.cancel")) s.draft = undefined;
         try {
           ui.redraw();
           if (e.change) await ui.apply(e.change, s.mode !== "Autonomous");
+          if (step && e.success && e.sketchId && s.mode !== "Autonomous") {
+            s.window = await ui.present(step, decide, e.sketchId);
+          }
+          if (s.stopped || !sessions.has(s.id)) await closeWindow(s, "reject");
           s.activity = e.success ? "" : "Operation failed";
         } catch (error) {
           s.activity = String(error);

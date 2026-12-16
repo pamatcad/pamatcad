@@ -9,7 +9,7 @@ on:
         description: Build artifacts only
         type: choice
         default: all
-        options: [all, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
+        options: [all, sources, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
 
 permissions:
   contents: read
@@ -44,6 +44,26 @@ jobs:
             macos-x64) echo 'macs=["x64"]' ;;
             *) echo 'macs=["arm64","x64"]' ;;
           esac >> "$GITHUB_OUTPUT"
+
+  sources:
+    needs: validate
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'sources'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Download and verify OCCT and PlaneGCS sources
+        run: node tools/release-sources.mjs dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pamatcad-sources
+          path: dist/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
 
   windows-x64:
     needs: validate
@@ -303,7 +323,7 @@ jobs:
 
   draft:
     if: github.event_name == 'push'
-    needs: [validate, windows-x64, macos, linux-x64, linux-musl]
+    needs: [validate, sources, windows-x64, macos, linux-x64, linux-musl]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -313,21 +333,36 @@ jobs:
           pattern: pamatcad-*
           merge-multiple: true
           path: packages
-      - name: Verify all seven assets and create a draft
+      - name: Verify seven packages and two source archives and create a draft
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          occt=(OCCT-*.tar.gz)
+          planegcs=(PlaneGCS-*.tar.gz)
+          if (( ${#occt[@]} != 1 || ${#planegcs[@]} != 1 )); then
+            echo "Expected exactly one OCCT and one PlaneGCS source archive" >&2
+            exit 1
+          fi
           files=(
             "PamatCAD-$VERSION-windows-x64-setup.exe"
             "PamatCAD-$VERSION-macos-"{arm64,x64}.dmg
             "PamatCAD-$VERSION-linux-x64."{deb,rpm,tar.gz}
             "PamatCAD-CLI-$VERSION-linux-x64-musl.tar.gz"
+            "${occt[0]}" "${planegcs[0]}"
           )
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
+          tag_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+          cat > notes.md <<EOF
+          Desktop packages include the CLI. The musl archive is CLI-only. Windows and Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized.
+
+          ### Library sources and rebuilding
+          The assets include the original OCCT and PlaneGCS sources. GitHub's source archives for this tag contain the PamatCAD build scripts and OCCT patches. See the [build instructions]($tag_url/doc/dev/building.md#release-builds) and [third-party notices]($tag_url/THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding).
+          EOF
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
-            --notes "Desktop packages include the CLI. The musl archive is CLI-only. Windows and Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized."
+            --notes-file notes.md
