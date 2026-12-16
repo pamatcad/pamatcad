@@ -212,6 +212,7 @@ jobs:
         with:
           target: ${{ env.TARGET }}
           config: linux/release.json
+          occt-key: ${{ needs.linux-occt.outputs.key }}
       - name: Package the same editor and CLI as DEB, RPM and tar.gz
         run: |
           set -euo pipefail

@@ -7,6 +7,9 @@ inputs:
   config:
     description: Tauri release configuration under src-tauri
     required: true
+  occt-key:
+    description: Prepared OCCT cache key for Linux GNU
+    default: ''
 runs:
   using: composite
   steps:
@@ -17,6 +20,7 @@ runs:
     - uses: ./.github/actions/occt-cache
       with:
         target: ${{ inputs.target }}
+        prepared-key: ${{ inputs.occt-key }}
     - shell: bash
       run: npm ci
     - name: Share native build across both Cargo workspaces

@@ -7,17 +7,32 @@ inputs:
   warm:
     description: Skip downloading a hit when only priming the cache
     default: 'false'
+  prepared-key:
+    description: Exact key from the Linux GNU preparation job
+    default: ''
+outputs:
+  key:
+    description: OCCT cache key for this build
+    value: ${{ steps.kernel.outputs.key }}
 runs:
   using: composite
   steps:
-    - name: Identify the native toolchain
+    - name: Select the OCCT cache key
       id: kernel
       shell: bash
       env:
         TRIPLE: ${{ inputs.target }}
+        WARM: ${{ inputs.warm }}
+        PREPARED_KEY: ${{ inputs.prepared-key }}
         SOURCES: ${{ hashFiles('native/occt/dependencies.cmake', 'native/occt/patches/**', 'native/occt/sweep_validation.hxx', '.github/actions/occt-cache/action.yml') }}
       run: |
         set -euo pipefail
+        echo "PAMATCAD_OCCT_DIR=$GITHUB_WORKSPACE/target/occt" >> "$GITHUB_ENV"
+        # A second runner may have a different image during an Ubuntu rollout.
+        if [[ "$TRIPLE" == *-linux-gnu && "$WARM" != true ]]; then
+          echo "key=${PREPARED_KEY:?Missing Linux OCCT preparation key}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         case "$TRIPLE" in
           *musl)
             docker run -d --name musl -v "$PWD:/src" -w /src \
@@ -31,12 +46,15 @@ runs:
             tools=$(cat "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt" && cmake --version)
             ;;
           *darwin*) tools=$(clang++ --version && xcrun --show-sdk-version && cmake --version && echo "$MACOSX_DEPLOYMENT_TARGET") ;;
-          *) tools=$(g++ --version && ldd --version && cmake --version) ;;
+          *)
+            source /etc/os-release
+            tools=$(echo "$ID-$VERSION_ID" && g++ -dumpfullversion -dumpversion &&
+                    getconf GNU_LIBC_VERSION && cmake --version | head -n 1)
+            ;;
         esac
         echo "$tools"
         fingerprint=$(node -p "require('crypto').createHash('sha256').update(process.argv[1]).digest('hex')" "$tools")
         echo "key=occt-$TRIPLE-$fingerprint-$SOURCES" >> "$GITHUB_OUTPUT"
-        echo "PAMATCAD_OCCT_DIR=$GITHUB_WORKSPACE/target/occt" >> "$GITHUB_ENV"
 
     - uses: actions/cache/restore@v6
       id: restore
@@ -44,9 +62,10 @@ runs:
         path: target/occt
         key: ${{ steps.kernel.outputs.key }}
         lookup-only: ${{ inputs.warm == 'true' }}
+        fail-on-cache-miss: ${{ inputs.prepared-key != '' }}
 
     - name: Compile OCCT on a cache miss
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: inputs.prepared-key == '' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
       env:
         TRIPLE: ${{ inputs.target }}
@@ -67,7 +86,7 @@ runs:
         test -s target/occt/lib/libTKernel.a || test -s target/occt/lib/TKernel.lib
 
     - uses: actions/cache/save@v6
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: inputs.prepared-key == '' && steps.restore.outputs.cache-hit != 'true'
       with:
         path: target/occt
         key: ${{ steps.kernel.outputs.key }}
