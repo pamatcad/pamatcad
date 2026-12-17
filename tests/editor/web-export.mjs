@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
 
 export async function testWebExport(browser, url) {
@@ -22,6 +23,9 @@ export async function testWebExport(browser, url) {
     await page.locator('[aria-controls="file-menu-items"]').click();
     await page.locator("#menu-export-web").click();
     await customization.waitFor();
+    const target = dialog.getByLabel("Export for");
+    assert.equal(await target.inputValue(), "hosting");
+    assert.match(await dialog.locator("#publish-hint").innerText(), /web server/);
     assert.ok(await dialog.getByText("Allowed branches").isHidden());
     assert.ok(await dialog.getByLabel("Default branch").isHidden());
     assert.ok(await dialog.locator("#custom-files").isHidden());
@@ -100,6 +104,7 @@ export async function testWebExport(browser, url) {
     assert.equal(Buffer.from(files["index.html"]).toString(), html);
     assert.equal(Buffer.from(files["viewer.css"]).toString(), stylesheet + "\n" + css);
     const hashes = JSON.parse(Buffer.from(files["runtime.json"])).sha256;
+    assert.ok(!files["assets/standalone.html"] && !hashes["assets/standalone.html"]);
     for (const name of ["index.html", "viewer.css", "viewer.js"]) {
       assert.equal(hashes[name], createHash("sha256").update(files[name]).digest("hex"));
     }
@@ -120,6 +125,12 @@ export async function testWebExport(browser, url) {
     await cssRow.getByText("Clear").click();
     await page.locator("#cancel-publish").click();
     await openDialog();
+    await target.selectOption("standalone");
+    assert.match(await dialog.locator("#publish-hint").innerText(), /offline/);
+    assert.deepEqual(JSON.parse(await download(page.locator("#save-config"))), config);
+    await writeFile(join(dir, "editor.html"), await download(dialog.locator("button[type=submit]")));
+    await openDialog();
+    assert.equal(await target.inputValue(), "standalone");
     await page.locator("#cancel-publish").click();
     const model = join(dir, "part.pamatcad"), settings = join(dir, "config.json");
     const original = JSON.parse(Buffer.from(unzipSync(files["model.pamatcad"])["document.json"]));
@@ -134,6 +145,7 @@ export async function testWebExport(browser, url) {
     await page.waitForFunction(count => document.querySelectorAll('#document-tabs [role="tab"]').length > count &&
       !document.querySelector("#menu-export-web").disabled, tabs);
     await openDialog();
+    assert.equal(await target.inputValue(), "hosting");
     await mode.selectOption("replace");
     await htmlRow.getByText("Clear").click();
     await dialog.locator('[name="document"]').uncheck();
@@ -146,6 +158,8 @@ export async function testWebExport(browser, url) {
     const publish = (path, ...args) => execFileSync(cli, ["export-web", model, "--config", settings, "--output", join(dir, path), ...args], {stdio:"pipe"});
     publish("site");
     publish("site.zip");
+    publish("cli.html", "--single-file");
+    assert.throws(() => publish("cli.html", "--single-file"));
     const fromCli = unzipSync(await readFile(join(dir, "site.zip")));
     for (const [file, bytes] of Object.entries(files)) {
       assert.ok((await readFile(join(dir, "site", file))).equals(fromCli[file]), file);
@@ -167,10 +181,11 @@ export async function testWebExport(browser, url) {
     const override = "<!doctype html>\r\n<title>Custom ✓</title>";
     await writeFile(join(dir,"page.html"), override);
     await writeFile(join(dir,"theme.css"), "body{}");
-    publish("override", "--html", join(dir,"page.html"), "--css", join(dir,"theme.css"), "--css-mode", "replace");
-    assert.equal(await readFile(join(dir,"override/index.html"),"utf8"), override);
-    assert.equal(await readFile(join(dir,"override/viewer.css"),"utf8"), "body{}");
-    const overrides = JSON.parse(await readFile(join(dir,"override/config.json")));
+    // The .html suffix alone still produces a directory.
+    publish("override.html", "--html", join(dir,"page.html"), "--css", join(dir,"theme.css"), "--css-mode", "replace");
+    assert.equal(await readFile(join(dir,"override.html/index.html"),"utf8"), override);
+    assert.equal(await readFile(join(dir,"override.html/viewer.css"),"utf8"), "body{}");
+    const overrides = JSON.parse(await readFile(join(dir,"override.html/config.json")));
     assert.deepEqual(overrides, {...config, html:override, css:"body{}", cssMode:"replace"});
     assert.throws(() => publish("invalid", "--css-mode", "invalid"), /invalid value/);
     for (const invalid of [{cssMode:"bad"}, {css:undefined}, {html:123}, {css:null}]) {
@@ -184,11 +199,12 @@ export async function testWebExport(browser, url) {
       assert.throws(() => publish("invalid"), /parameter/i);
     }
     const site = url + "/" + basename(dir) + "/site/index.html";
-    const ready = () => page.waitForFunction(() => !document.querySelector("#controls").disabled);
+    const ready = () => page.waitForFunction(() => document.querySelector("#controls")?.disabled === false);
     const cached = () => page.evaluate(() => new Promise((resolve,reject) => {
       const db = indexedDB.open("pamatcad-viewer");
       db.onsuccess = () => {
-        const read = db.result.transaction("publications").objectStore("publications").get(new URL(".",location.href).pathname);
+        const key = location.protocol === "file:" ? location.pathname : new URL(".",location.href).pathname;
+        const read = db.result.transaction("publications").objectStore("publications").get(key);
         read.onsuccess = async () => {
           db.result.close();
           const item = read.result;
@@ -197,6 +213,43 @@ export async function testWebExport(browser, url) {
         read.onerror = () => reject(read.error);
       };
     }));
+    const bodies = page.locator(".body-row");
+    const input = page.locator("#inputs input");
+    const external = [];
+    const track = r => {
+      if (!r.isNavigationRequest() && /^(https?|file):/.test(r.url())) external.push(r.url());
+    };
+    await page.context().setOffline(true);
+    page.on("request", track);
+    for (const file of ["editor.html", "cli.html"]) {
+      await page.goto(pathToFileURL(join(dir, file)).href);
+      await ready();
+      assert.equal(await input.inputValue(), "12");
+      assert.equal(await cached(), null);
+      assert.equal(await page.locator("aside").getAttribute("data-brand"), "Pārbaude");
+      assert.equal(await page.locator("#configuration .primary").evaluate(b => getComputedStyle(b).backgroundColor), "rgb(40, 84, 71)");
+      await input.fill("15");
+      await page.locator("#inputs select").selectOption("2");
+      await page.locator("#branch").selectOption({label:"Pair"});
+      await page.getByText("Update", {exact:true}).click();
+      await ready();
+      assert.equal(await bodies.count(), 2);
+      assert.deepEqual(previewHeights((await cached()).preview), [5,30]);
+      await bodies.first().getByRole("button",{name:"Export Solid…"}).click();
+      assert.match((await download(page.locator("#apply"))).toString(), /ISO-10303-21/);
+      const doc = unzipSync(await download(page.locator("#document")));
+      assert.equal(parameter(JSON.parse(Buffer.from(doc["document.json"])), "length").computed.value, 30);
+    }
+    await page.reload();
+    await ready();
+    assert.equal(await input.inputValue(), "15");
+    await page.locator("#reset").click();
+    await ready();
+    assert.equal(await input.inputValue(), "12");
+    assert.equal(await cached(), null);
+    page.off("request", track);
+    assert.deepEqual(external, []);
+    await page.context().setOffline(false);
     let previewRequests = 0;
     page.on("request", r => { if (r.url().includes("/preview.bin")) previewRequests++; });
     async function beforeWasm(check) {
@@ -224,9 +277,7 @@ export async function testWebExport(browser, url) {
     assert.equal(await page.locator("#description").textContent(), "Test <model>");
     assert.equal(await page.locator("aside").getAttribute("data-brand"), "Pārbaude");
     assert.equal(await page.locator("#configuration .primary").evaluate(b => getComputedStyle(b).backgroundColor), "rgb(40, 84, 71)");
-    const bodies = page.locator(".body-row");
     assert.equal(await bodies.count(), 1);
-    const input = page.locator("#inputs input");
     assert.equal(await input.inputValue(), "12");
     await input.fill("15");
     await page.locator("#inputs select").selectOption("2");

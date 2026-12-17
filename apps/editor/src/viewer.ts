@@ -189,6 +189,7 @@ function settingsFor(branchId: string, values: number[]): WebConfig {
 }
 
 async function start() {
+  const assets = window.pamatcadAssets?.urls;
   const viewport = new Viewport(element("viewport"), () => {}, () => {}, editorTheme.definition);
   editorTheme.subscribe(theme => viewport.setTheme(theme));
   const warning = element("storage-warning");
@@ -197,7 +198,8 @@ async function start() {
     warning.textContent = "Could not access saved viewer settings. Changes may not persist.";
   }
   const [settings, stamp, record] = await Promise.all([
-    fetch("config.json", {cache: "no-cache"}), fetch("revision.txt", {cache: "no-cache"}),
+    fetch(assets?.["config.json"] ?? "config.json", {cache: "no-cache"}),
+    fetch(assets?.["revision.txt"] ?? "revision.txt", {cache: "no-cache"}),
     viewerState().catch(() => { storageError(); return undefined; }),
   ]);
   if (!settings.ok || !stamp.ok) throw new Error("Missing publication configuration or revision.");
@@ -210,7 +212,7 @@ async function start() {
   const modelId = (await stamp.text()).trim();
   const revision = modelId + JSON.stringify(config);
   const core = new Core(editorTransport(() => {}));
-  const model = fetch("model.pamatcad?v=" + modelId).then(async response => {
+  const model = fetch(assets?.["model.pamatcad"] ?? "model.pamatcad?v=" + modelId).then(async response => {
     if (!response.ok) throw new Error("Missing document");
     return fileBase64(await response.blob());
   }).catch(error => new Error(String(error)));
@@ -258,7 +260,7 @@ async function start() {
       } catch { /* Discard an unreadable local preview. */ }
       await viewerState(null).catch(storageError);
     }
-    const response = await fetch("preview.bin?v=" + modelId, {cache: "no-cache"});
+    const response = await fetch(assets?.["preview.bin"] ?? "preview.bin?v=" + modelId, {cache: "no-cache"});
     if (!response.ok) return;
     const blob = await response.blob();
     show(await decodePreview(blob), config, true, blob);
@@ -341,7 +343,8 @@ async function start() {
   if (config.downloads.document === true && download) download.onclick = async () => {
     controls.disabled = true;
     try {
-      const saved = await current.save(JSON.stringify({view: viewport.captureView(), hiddenObjects: [...hidden], webConfig: config}));
+      const saved = await current.save(JSON.stringify({view: viewport.captureView(), hiddenObjects: [...hidden],
+        webConfig: assets ? {...config, singleFile: true} : config}));
       downloadFile(config.title + ".pamatcad", new Blob([Uint8Array.from(atob(saved.file.base64), c => c.charCodeAt(0))]));
     } catch (error) { status.textContent = String(error); }
     finally { controls.disabled = false; }

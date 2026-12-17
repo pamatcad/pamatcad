@@ -59,6 +59,13 @@ async function testDocumentEditor() {
     find("menu-export-web").click();
     await wait(() => find("publish")?.open, "Open web export");
     check(find("destination").hidden !== native, "Only desktop offers a folder destination");
+    const target = find("publish").querySelector('[name="target"]');
+    target.value = "standalone";
+    target.dispatchEvent(new Event("change"));
+    check(find("destination").hidden, "Standalone HTML has no ZIP or folder destination");
+    target.value = "hosting";
+    target.dispatchEvent(new Event("change"));
+    check(find("destination").hidden !== native, "Restore hosted destination choices");
     find("cancel-publish").click();
     await wait(() => !find("publish") && !find("menu-new").disabled, "Cancel web export");
     let homeMessage;

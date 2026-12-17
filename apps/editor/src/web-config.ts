@@ -15,6 +15,9 @@ export type WebConfig = {
   cssMode?: "append" | "replace";
 };
 
+// Packaging is an editor preference. Keep it out of the portable JSON config.
+export type WebExportSettings = WebConfig & {singleFile?: boolean};
+
 export function independent(p: DocumentParameter) {
   return typeof p.formula !== "object" || !p.formula.references?.length;
 }

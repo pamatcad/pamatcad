@@ -319,7 +319,12 @@ pub fn default_file(name: &str, embedded: Option<&[u8]>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn package(document: &[u8], config: &[u8], embedded: Option<&[u8]>) -> Result<Vec<u8>> {
+pub fn package(
+    document: &[u8],
+    config: &[u8],
+    embedded: Option<&[u8]>,
+    single_file: bool,
+) -> Result<Vec<u8>> {
     let settings: Config = serde_json::from_slice(config)?;
     if let Some(mode) = settings.css_mode.as_deref() {
         if !matches!(mode, "append" | "replace") || settings.css.is_none() {
@@ -329,6 +334,16 @@ pub fn package(document: &[u8], config: &[u8], embedded: Option<&[u8]>) -> Resul
     let preview = preview(document, &settings)?;
     let revision = format!("{:x}", Sha256::digest(document));
     let (mut archive, mut manifest) = runtime(embedded)?;
+    // The verified loader belongs to the exporter, not the site inside the ZIP.
+    const LOADER: &str = "assets/standalone.html";
+    manifest.sha256.remove(LOADER);
+    let mut html = Vec::new();
+    if single_file {
+        archive
+            .by_name(LOADER)
+            .map_err(|_| "Standalone HTML requires an updated viewer runtime")?
+            .read_to_end(&mut html)?;
+    }
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     // Copy compressed runtime assets directly, writing each customized entry only once.
     for (name, hash) in &mut manifest.sha256 {
@@ -360,13 +375,26 @@ pub fn package(document: &[u8], config: &[u8], embedded: Option<&[u8]>) -> Resul
         ("revision.txt", revision.as_bytes()),
         ("preview.bin", preview.as_slice()),
     ] {
+        let method = if single_file && name != "model.pamatcad" {
+            zip::CompressionMethod::Deflated
+        } else {
+            zip::CompressionMethod::Stored
+        };
         writer.start_file(
             name,
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+            SimpleFileOptions::default().compression_method(method),
         )?;
         writer.write_all(data)?;
     }
-    Ok(writer.finish()?.into_inner())
+    let bytes = writer.finish()?.into_inner();
+    if !single_file {
+        return Ok(bytes);
+    }
+    let mut encoder = base64::write::EncoderWriter::new(html, &STANDARD);
+    encoder.write_all(&bytes)?;
+    let mut html = encoder.finish()?;
+    html.extend_from_slice(b"</script></body></html>");
+    Ok(html)
 }
 
 pub fn publish(
@@ -376,6 +404,7 @@ pub fn publish(
     html: Option<&Path>,
     css: Option<&Path>,
     css_mode: Option<&str>,
+    single_file: bool,
 ) -> Result<()> {
     let mut json = fs::read(config)?;
     if html.is_some() || css.is_some() || css_mode.is_some() {
@@ -392,10 +421,11 @@ pub fn publish(
         }
         json = serde_json::to_vec_pretty(&fields)?;
     }
-    let bytes = package(&fs::read(document)?, &json, None)?;
-    if output
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    let bytes = package(&fs::read(document)?, &json, None, single_file)?;
+    if single_file
+        || output
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
         fs::File::create_new(output)?.write_all(&bytes)?;
     } else {

@@ -134,7 +134,7 @@ async fn save_cam_file(window: tauri::WebviewWindow, filename: String, content: 
 }
 
 #[tauri::command]
-async fn export_web(window: tauri::WebviewWindow, stem: String, config: String, model: Option<String>, folder: bool, template: Option<String>) -> Result<bool, String> {
+async fn export_web(window: tauri::WebviewWindow, stem: String, config: String, model: Option<String>, folder: bool, template: Option<String>, single_file: bool) -> Result<bool, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use pamatcad_host::web_export;
     use tauri_plugin_dialog::DialogExt;
@@ -154,6 +154,8 @@ async fn export_web(window: tauri::WebviewWindow, stem: String, config: String, 
         let stem = stem.replace(|c: char| c.is_control() || "<>:\"/\\|?*".contains(c), "_");
         let file = if model.is_none() {
             picker.set_file_name(format!("{stem}.web.json")).add_filter("Configuration", &["json"]).blocking_save_file()
+        } else if single_file {
+            picker.set_file_name(format!("{stem}.html")).add_filter("Standalone HTML", &["html"]).blocking_save_file()
         } else if folder {
             picker.set_title("Choose an empty website folder").blocking_pick_folder()
         } else {
@@ -163,8 +165,8 @@ async fn export_web(window: tauri::WebviewWindow, stem: String, config: String, 
         let path = file.into_path().map_err(|e| e.to_string())?;
         if let Some(model) = model {
             let document = STANDARD.decode(model).map_err(|e| e.to_string())?;
-            let bytes = web_export::package(&document, config.as_bytes(), runtime).map_err(|e| e.to_string())?;
-            if folder {
+            let bytes = web_export::package(&document, config.as_bytes(), runtime, single_file).map_err(|e| e.to_string())?;
+            if folder && !single_file {
                 web_export::extract(&bytes, &path).map_err(|e| e.to_string())?;
             } else {
                 documents::atomic_write(&path, &bytes)?;

@@ -24,7 +24,9 @@ export function editorTransport(onCommand: (method: Method, params: unknown) => 
       }
     };
   } else {
-    const worker = new Worker(new URL("./wasm.worker.ts", import.meta.url), { type: "module" });
+    const assets = import.meta.env.MODE === "viewer" ? window.pamatcadAssets : undefined;
+    const worker = assets ? new Worker(assets.worker)
+      : new Worker(new URL("./wasm.worker.ts", import.meta.url), { type: "module" });
     const pending = new Map<number, Pending>();
     let next = 0;
     let stopped: Error | undefined;
@@ -44,7 +46,8 @@ export function editorTransport(onCommand: (method: Method, params: unknown) => 
       if (data.error) job.reject(new CoreError(data.error.message, -32000, data.error));
       else job.resolve(data.response);
     };
-    worker.postMessage({ moduleUrl: new URL("wasm/pamatcad.mjs", document.baseURI).href });
+    worker.postMessage(assets ? {module: assets.module, wasm: assets.wasm}
+      : {moduleUrl: new URL("wasm/pamatcad.mjs", document.baseURI).href});
     const send = (method:Method, params:unknown, storage?:string|null) =>
       new Promise<Response>((resolve, reject) => {
         if (stopped) return reject(stopped);

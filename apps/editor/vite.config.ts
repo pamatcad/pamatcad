@@ -52,9 +52,9 @@ export default defineConfig(({ mode }) => ({
   build: {
     cssMinify: mode === "viewer" ? false : undefined,
     rollupOptions: mode === "viewer" ? {
-      input: "viewer.html",
+      input: { viewer: "viewer.html", standalone: "src/standalone.ts" },
       output: {
-        entryFileNames: "viewer.js",
+        entryFileNames: "[name].js",
         assetFileNames: asset => asset.names.includes("viewer.css") ? "viewer.css" : "assets/[name]-[hash][extname]",
       },
     } : undefined,

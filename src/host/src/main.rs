@@ -44,7 +44,7 @@ enum Command {
     },
     /// Evaluate a CAM request from stdin against a saved .pamatcad archive.
     Cam { document: PathBuf },
-    /// Publish a configurable static website in a directory or .zip file.
+    /// Publish a configurable website in a directory, ZIP or standalone HTML file.
     ExportWeb {
         document: PathBuf,
         #[arg(long)]
@@ -58,6 +58,9 @@ enum Command {
         /// How to combine custom CSS with the viewer stylesheet (default: append).
         #[arg(long, value_parser = ["append", "replace"])]
         css_mode: Option<String>,
+        /// Embed the complete viewer in a single HTML file that opens offline.
+        #[arg(long)]
+        single_file: bool,
         #[arg(long)]
         output: PathBuf,
     },
@@ -99,9 +102,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let response = engine.execute(serde_json::from_value(input)?)?;
             serde_json::to_writer(io::stdout().lock(), &response)?;
         }
-        Command::ExportWeb { document, config, output, html, css, css_mode } => {
+        Command::ExportWeb { document, config, output, html, css, css_mode, single_file } => {
             pamatcad_host::web_export::publish(&document, &config, &output,
-                html.as_deref(), css.as_deref(), css_mode.as_deref())?;
+                html.as_deref(), css.as_deref(), css_mode.as_deref(), single_file)?;
         }
         Command::Bindings { output } => {
             let bindings = pamatcad_core::protocol::typescript();

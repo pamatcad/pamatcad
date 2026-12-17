@@ -15,6 +15,7 @@ Use the editor snapshot or an existing archive and a version 1 JSON config. Load
 ```sh
 pamatcad export-web part.pamatcad --config part.web.json --output site
 pamatcad export-web part.pamatcad --config part.web.json --output site.zip
+pamatcad export-web part.pamatcad --config part.web.json --single-file --output part.html
 pamatcad export-web part.pamatcad --config part.web.json --output site \
   --html custom.html --css custom.css --css-mode append
 ```
@@ -43,11 +44,18 @@ Custom HTML replaces `index.html` verbatim. Download the default HTML and CSS fr
 
 ## Preview, results and effects
 
-Review the [redistribution and rebuilding notes](../../THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding) before publishing the WASM runtime. Serve the output directory or extracted ZIP over HTTP(S), including all assets. Update applies numbers together. Reset restores published defaults. The optional document download saves the configured copy. Solid and mesh exports use [existing formats and scopes](../api/command/scene/export/spec.md). Visibility changes only affect the view and Visible scope.
+Review the [redistribution and rebuilding notes](../../THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding) before publishing the WASM runtime.
+
+- **Hosting on your website** (default) produces a directory or ZIP. Serve the extracted files over HTTP(S).
+- **Standalone HTML** (`--single-file`) embeds the compressed website, including WASM and licenses, in one large file. Open it directly in a browser. Keep any extra images, fonts or scripts in custom templates self-contained for offline use. The editor remembers the choice with the document. The CLI only uses the switch, regardless of the filename.
+
+Update applies numbers together. Reset restores published defaults. The optional document download saves the configured copy. Solid and mesh exports use [existing formats and scopes](../api/command/scene/export/spec.md). Visibility changes only affect the view and Visible scope.
 
 The editor remembers the last successfully exported or saved JSON configuration in document presentation data. Save the document to carry it between sessions. Cancel leaves it untouched.
 
 The page shows an interactive binary preview while WASM loads. IndexedDB stores the last successful configuration, matching preview, visibility and camera in one record per publication path. Reset removes the record and restores published defaults. Changed document or configuration data invalidates the record. Browser storage is optional.
+
+Standalone saves are scoped to the file path where local browser storage is available.
 
 ## Topology and references
 
@@ -59,6 +67,7 @@ Reject invalid config, missing runtime and invalid initial geometry. Keep the la
 
 ## Test cases
 
+- Check editor and CLI single-file output directly over `file://` with networking disabled. Verify custom markup and styles, regeneration, downloads, per-file storage, Reset, mode persistence, destination controls and explicit switch handling.
 - Publish a generated parameterized model through the editor and CLI. Check JSON round trip, ZIP and directory, assets under a subpath, numeric ranges and lists, branches, visibility, reset, invalid combinations, document download and source isolation.
 - Compare exported geometry across native and WASM, including individual and all or visible body exports. Reject unknown IDs, calculated inputs, bad defaults and conflicting outputs.
 - Exercise existing solid and mesh dialogs and native menu integration.
@@ -69,4 +78,4 @@ Reject invalid config, missing runtime and invalid initial geometry. Keep the la
 
 ## History
 
-Initial HTML and assets export.
+HTML and assets export, followed by standalone HTML.

@@ -27,7 +27,7 @@ import { IntersectSketchTool } from "./tools/intersect-sketch";
 import { BooleanTool } from "./tools/boolean";
 import booleanIcon from "./icons/boolean.svg?raw";
 import { SplitBodyTool } from "./tools/split-body";
-import type { WebConfig } from "./web-config";
+import type { WebExportSettings } from "./web-config";
 import { publishDialog } from "./tools/publish";
 import { ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
 import splitBodyIcon from "./icons/split-body.svg?raw";
@@ -86,7 +86,7 @@ let pendingRequests = 0;
 let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
-  webConfig?: WebConfig;
+  webConfig?: WebExportSettings;
   actionHistory?: Awaited<ReturnType<Scene["history"]["status"]>>;
   actionHistoryRequest?: number;
   savedFile?: RecentDocument;
@@ -1000,7 +1000,7 @@ async function openStored(read: StoredDocument, upload=false) {
       recoveryId:!upload&&read.entry.kind==="autosave"?read.entry.id:undefined};
     if (opened.presentation) {
       try {
-        const saved = JSON.parse(opened.presentation) as {webConfig?:WebConfig;view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];objectTab?:BrowserTab;activePartPath?:string};
+        const saved = JSON.parse(opened.presentation) as {webConfig?:WebExportSettings;view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];objectTab?:BrowserTab;activePartPath?:string};
         doc.webConfig = saved.webConfig;
         if (saved.view && ["orthographic","perspective"].includes(saved.view.mode) &&
           [saved.view.position,saved.view.target,saved.view.up??[0,0,1]].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) &&

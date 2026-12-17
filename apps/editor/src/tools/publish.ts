@@ -1,6 +1,6 @@
 import type { Core, Scene } from "@pamatcad/sdk";
-import { chooseBrowserFile, downloadFile } from "../files/browser-file";
-import { configureScene, independent, validateConfig, type WebConfig, type WebInput } from "../web-config";
+import { chooseBrowserFile, downloadFile, fileBase64 } from "../files/browser-file";
+import { configureScene, independent, validateConfig, type WebConfig, type WebExportSettings, type WebInput } from "../web-config";
 import { encodePreview, scenePreview } from "../web-preview";
 import "./publish.css";
 
@@ -40,9 +40,15 @@ async function browserRuntime(template?: "index.html" | "viewer.css") {
   return {files, manifest};
 }
 
-async function browserPackage(model: string, config: WebConfig, preview: Blob) {
+async function browserPackage(model: string, config: WebConfig, preview: Blob, singleFile: boolean) {
   const { zip, strToU8 } = await import("fflate");
   const { files, manifest } = await browserRuntime();
+  const loader = files["assets/standalone.html"];
+  if (singleFile && !manifest.sha256["assets/standalone.html"]) {
+    throw new Error("Standalone HTML requires an updated viewer runtime. Reload the editor.");
+  }
+  delete files["assets/standalone.html"];
+  delete manifest.sha256["assets/standalone.html"];
   for (const [name, text] of [["index.html", config.html], ["viewer.css", config.css]] as const) {
     if (text === undefined) continue;
     const prefix = name === "viewer.css" && config.cssMode !== "replace"
@@ -58,14 +64,17 @@ async function browserPackage(model: string, config: WebConfig, preview: Blob) {
   const revision = crypto.subtle ? await checksum(bytes)
     : Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
   files["revision.txt"] = strToU8(revision);
-  return new Promise<Blob>((resolve, reject) => {
+  const archive = await new Promise<Blob>((resolve, reject) => {
     zip({ ...files, "model.pamatcad": [bytes, {level: 0}] }, (error, data) =>
       error ? reject(error) : resolve(new Blob([new Uint8Array(data)], {type: "application/zip"})));
   });
+  if (!singleFile) return archive;
+  return new Blob([new Uint8Array(loader), await fileBase64(archive), "</script></body></html>"],
+    {type: "text/html;charset=utf-8"});
 }
 
-export async function publishDialog(core: Core, scene: Scene, name: string, saved: WebConfig | undefined,
-  presentation: (config: WebConfig) => string, remember: (config: WebConfig) => void) {
+export async function publishDialog(core: Core, scene: Scene, name: string, stored: WebExportSettings | undefined,
+  presentation: (config: WebExportSettings) => string, remember: (config: WebExportSettings) => void) {
   const [table, timeline] = await Promise.all([scene.parameters.list(), scene.timeline.status()]);
   const dialog = document.createElement("dialog");
   dialog.id = "publish";
@@ -73,6 +82,11 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
   dialog.innerHTML = `<form>
     <h2 id="publish-title">Export as webpage</h2>
     <fieldset>
+      <label>Export for<select name="target" aria-describedby="publish-hint">
+        <option value="hosting">Hosting on your website (HTML + assets)</option>
+        <option value="standalone">Standalone HTML</option>
+      </select></label>
+      <p id="publish-hint"></p>
       <label>Title<input name="title" required></label>
       <label>Description<textarea name="description" rows="2"></textarea></label>
       <h3>Featured parameters</h3>
@@ -142,7 +156,17 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
       if (cssMode.disabled) cssMode.value = "append";
     }
   }
-  dialog.querySelector<HTMLElement>("#destination")!.hidden = !desktop;
+  const target = field<HTMLSelectElement>("target");
+  target.value = stored?.singleFile ? "standalone" : "hosting";
+  const updateTarget = () => {
+    const singleFile = target.value === "standalone";
+    dialog.querySelector<HTMLElement>("#destination")!.hidden = !desktop || singleFile;
+    dialog.querySelector<HTMLElement>("#publish-hint")!.textContent = singleFile
+      ? "One large HTML file. Open it directly in your browser, even offline."
+      : "Requires a web server. The page cannot be opened directly from disk.";
+  };
+  target.onchange = updateTarget;
+  updateTarget();
   const inputs = new Map<string, () => WebInput | undefined>();
   const allowed = new Map<string, HTMLInputElement>();
   function render(config: WebConfig) {
@@ -216,6 +240,8 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
     updateBranches();
     branch.value = config.branches?.default ?? timeline.branch;
   }
+  let saved = stored && {...stored};
+  delete saved?.singleFile;
   if (saved) {
     try { validateConfig(saved, table, timeline); }
     catch {
@@ -241,7 +267,7 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
         const template = kind === "html" ? "index.html" : "viewer.css";
         if (desktop) {
           const { invoke } = await import("@tauri-apps/api/core");
-          await invoke("export_web", { template, stem: "", config: "", model: null, folder: false });
+          await invoke("export_web", { template, stem: "", config: "", model: null, folder: false, singleFile: false });
         } else {
           const { files } = await browserRuntime(template);
           downloadFile(template, new Blob([new Uint8Array(files[template])]));
@@ -265,12 +291,14 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
       };
       validateConfig(config, table, timeline);
       const json = JSON.stringify(config, null, 2);
+      const singleFile = target.value === "standalone";
+      const settings = singleFile ? {...config, singleFile} : config;
       status.textContent = action === "export" ? "Preparing website…" : "";
-      const model = action === "export" ? (await scene.save(presentation(config))).file.base64 : null;
+      const model = action === "export" ? (await scene.save(presentation(settings))).file.base64 : null;
       if (desktop) {
         const { invoke } = await import("@tauri-apps/api/core");
-        if (!await invoke("export_web", { stem: config.title, config: json, model,
-          folder: field<HTMLSelectElement>("output").value === "folder" })) return;
+        if (!await invoke("export_web", { stem: config.title, config: json, model, singleFile,
+          folder: !singleFile && field<HTMLSelectElement>("output").value === "folder" })) return;
       } else if (model) {
         const copy = await core.scene.open(model);
         let preview: Blob;
@@ -278,11 +306,11 @@ export async function publishDialog(core: Core, scene: Scene, name: string, save
           const state = await configureScene(copy.scene, config);
           preview = encodePreview(await scenePreview(copy.scene, state, copy.presentation));
         } finally { await copy.scene.close(); }
-        downloadFile(config.title + ".zip", await browserPackage(model, config, preview));
+        downloadFile(config.title + (singleFile ? ".html" : ".zip"), await browserPackage(model, config, preview, singleFile));
       } else {
         downloadFile(config.title + ".web.json", new Blob([json], { type: "application/json" }));
       }
-      remember(config);
+      remember(settings);
       if (model) dialog.close("export");
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : String(error);

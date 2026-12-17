@@ -9,8 +9,8 @@ export type ViewerState = {
   preview: Blob;
 };
 
-// One record per published directory, separate from editor files and Recents.
-const publication = new URL(".", document.baseURI).pathname;
+// Multiple standalone pages can share a directory.
+const publication = window.pamatcadAssets ? location.pathname : new URL(".", document.baseURI).pathname;
 let database: Promise<IDBDatabase> | undefined;
 
 export async function viewerState(change?: ViewerState | null): Promise<ViewerState | undefined> {
