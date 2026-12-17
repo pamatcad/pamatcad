@@ -1,3 +1,4 @@
+pub mod web_export;
 pub mod mcp;
 mod rpc;
 mod websocket;

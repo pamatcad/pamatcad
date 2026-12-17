@@ -83,9 +83,36 @@ impl Scene {
         }
     }
 
+    pub(crate) fn is_member_construction(&self, id: &str) -> bool {
+        if let Some((parent, _)) = id.rsplit_once(":plane:") {
+            return matches!(self.features.get(parent).map(|f| &f.data.operation),
+                Some(Operation::MeshParallelPlanes { resolved, .. }) if resolved.iter().any(|p| parallel_plane_id(parent, p.key) == id))
+                && self.data.construction.planes.iter().any(|p| p.reference.id == id);
+        }
+        self.features.get(id).is_some_and(|f| matches!(f.data.operation,
+            Operation::MeshPointsToPlane { .. } | Operation::Construction { .. }))
+    }
+
     pub(crate) fn apply_plane_displays(&mut self, displays: &BTreeMap<String, PlaneDisplay>) {
         self.data.construction.plane_displays = displays.clone();
-        for p in &mut self.data.construction.planes {p.display=displays.get(&p.reference.id).copied().unwrap_or_else(||if p.reference.id.starts_with(&format!("{}:origin:",self.data.id)){PlaneDisplay::builtin()}else{PlaneDisplay::default()});}
+        let builtin = format!("{}:origin:", self.data.id);
+        let fitted: BTreeMap<_, _> = self.features.iter().flat_map(|(id, feature)| {
+            let planes = match &feature.data.operation {
+                Operation::MeshParallelPlanes { resolved, .. } => resolved.as_slice(),
+                _ => &[],
+            };
+            planes.iter().map(move |p| (parallel_plane_id(id, p.key), p.display))
+        }).collect();
+        for p in &mut self.data.construction.planes {
+            let id = &p.reference.id;
+            p.display = displays.get(id).or_else(|| fitted.get(id)).copied().unwrap_or_else(|| {
+                match self.features.get(id).map(|feature| &feature.data.operation) {
+                    Some(Operation::MeshPointsToPlane { display: Some(bounds), .. }) => *bounds,
+                    _ if id.starts_with(&builtin) => PlaneDisplay::builtin(),
+                    _ => PlaneDisplay::default(),
+                }
+            });
+        }
     }
 
     pub fn has_plane(&self, plane: &PlaneRef) -> bool { self.plane(plane).is_ok() }
@@ -109,13 +136,34 @@ impl Scene {
             objects.push(ConstructionHelix { reference:HelixRef {scene_id:self.data.id.clone(),id:feature.id.clone()},name:"Helix".into(),points:points.clone() });
             return;
         }
-        let Operation::Construction { definition, resolved: Some(geometry), .. } = &feature.operation else { return; };
-        let name=definition.name().to_owned();
+        if let Operation::MeshParallelPlanes { resolved, .. } = &feature.operation {
+            let objects = &mut self.data.construction;
+            let prefix = format!("{}:plane:", feature.id);
+            objects.planes.retain(|p| !p.reference.id.starts_with(&prefix));
+            for plane in resolved {
+                let id = parallel_plane_id(&feature.id, plane.key);
+                objects.planes.push(ConstructionPlane {
+                    display: objects.plane_displays.get(&id).copied().unwrap_or(plane.display),
+                    reference: PlaneRef { scene_id: self.data.id.clone(), id },
+                    name: format!("Parallel Plane {}", plane.key),
+                    frame: plane.frame,
+                });
+            }
+            return;
+        }
+        let (geometry, name, initial_display) = match &feature.operation {
+            Operation::Construction { definition, resolved: Some(geometry), .. } =>
+                (geometry, definition.name(), None),
+            Operation::MeshPointsToPlane { resolved: Some(frame), display, .. } =>
+                (&ConstructionGeometry::Plane { frame: *frame }, "Points to Plane", *display),
+            _ => return,
+        };
+        let name = name.to_owned();
         let id = feature.id.clone(); let scene_id = self.data.id.clone();
         let objects = &mut self.data.construction;
         match geometry {
             ConstructionGeometry::Plane { frame } => {
-                let display = objects.plane_displays.get(&id).copied().unwrap_or_default();
+                let display = objects.plane_displays.get(&id).copied().or(initial_display).unwrap_or_default();
                 objects.planes.retain(|p| p.reference.id != id);
                 objects.planes.push(ConstructionPlane { reference: PlaneRef { scene_id, id: id.clone() }, name: name.clone(), frame: *frame, display });
             },

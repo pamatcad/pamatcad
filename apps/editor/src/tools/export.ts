@@ -1,4 +1,5 @@
 import type { ExportEncoding, ExportOptions, ExportScope, ExportTarget, Scene, ShapeFormat, StepSchema } from "@pamatcad/sdk";
+import { downloadFile } from "../files/browser-file";
 import { MeshPrecision } from "./mesh-precision";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
 
@@ -83,12 +84,7 @@ export async function saveExport(scene: Scene, name: string, options: ExportOpti
   }
   const file = await scene.export(options);
   const blob = new Blob([new Uint8Array(file.bytes)], { type: file.mediaType });
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = `${stem}.${options.format}`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  downloadFile(`${stem}.${options.format}`, blob);
   return true;
 }
 

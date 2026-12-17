@@ -5,6 +5,7 @@
   - Open — opens the [store browser](index.md#home-and-store-browser) in an open-document modal.
   - Import Solid… — adds STEP or BREP solids to the current document and embeds their source. See [Import Solid](../api/command/solid/import/spec.md).
   - Export Solid… and Export Mesh… — save all, selected, or visible bodies. The Navigator offers both commands for selected bodies and parts. See [Export geometry](../api/command/scene/export/spec.md).
+  - [Export as webpage…](../dev/web-export.md) — publish a configurable document as a static website.
   - Upload... — web only; selects a `.pamatcad` file from the device.
   - Document actions follow the above items and depend on the active document:
     - Autosave, on both platforms:

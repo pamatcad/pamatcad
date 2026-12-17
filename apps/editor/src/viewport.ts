@@ -8,7 +8,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { SketchDisplay, type SketchDisplayOptions, type SketchPick } from "./sketch-display";
-import type { EdgeRef, ConstructionPlane, ConstructionPoint, ConstructionGeometry, PlaneDisplay, PlaneRef, ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
+import type { EdgeRef, FittedPlane, MeshPlaneSamples, ConstructionPlane, ConstructionPoint, ConstructionGeometry, PlaneDisplay, PlaneRef, ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
 import { ToolHandles, type ToolHandle } from "./tool-handles";
@@ -29,6 +29,7 @@ export type ViewState = {
 };
 
 const iso = new T.Vector3(1, -1, 1);
+const worldUp = new T.Vector3(0, 0, 1);
 const gizmoSize = 120;
 const cubeSize = 1.45;
 const xy = new T.Plane(new T.Vector3(0, 0, 1), 0);
@@ -53,6 +54,7 @@ function styleProfile(profile: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>, th
     : region && emphasized ? theme.colors.sketchEdge : theme.colors.sketch);
   profile.material.opacity = region && !selected && emphasized ? .25
     : construction ? selected ? .4 : emphasized ? .25 : .55 : emphasized ? theme.opacity.selectedFill : theme.opacity.fill;
+  if (profile.userData.fitted) profile.material.opacity = .13;
   if (profile.userData.dimmed) profile.material.opacity *= 0.25;
   for (const edge of profile.children) {
     if (edge instanceof LineSegments2 && region) {
@@ -414,7 +416,7 @@ export class Viewport {
   private hidden = new Set<string>();
   private previewHidden = new Set<string>();
   private measureOverlay: MeasureOverlay;
-  private measureHit?: WorldPoint;
+  private surfaceHit?: WorldPoint;
   private bodies = new T.Group();
   private camHidden = new Set<string>();
   private camLayer = new T.Group();
@@ -437,7 +439,7 @@ export class Viewport {
   private ray = new T.Raycaster();
   private span = 60;
   private down = new T.Vector2();
-  private gizmoDrag?: { pointer: number; start: T.Vector2; last: T.Vector2; normal: T.Vector3; moved: boolean };
+  private orbitDrag?: { pointer: number; last: T.Vector2; face?: T.Vector3; moved: boolean };
   private sketchMode = false;
   pickVertices = false;
   private sketchFrame?: PlaneFrame;
@@ -502,47 +504,49 @@ export class Viewport {
     canvas.id = "model-canvas";
     host.prepend(canvas);
     this.measureOverlay = new MeasureOverlay(host);
-    this.commandCursor = new SketchCursor(canvas, e => this.inGizmo(e) || !!this.gizmoDrag);
+    this.commandCursor = new SketchCursor(canvas, e => this.inGizmo(e) || !!this.orbitDrag);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.autoClear = false;
     this.orthographic.up.set(0, 0, 1);
     this.perspective.up.copy(this.orthographic.up);
     this.orbit = this.createOrbitControls();
-    // Capture cube gestures before sketch/handle editing can pick geometry behind it.
+    // Capture both orbit gestures before OrbitControls or geometry editing sees them.
     canvas.addEventListener("pointerdown", e => {
-      if (e.button !== 0 || !this.inGizmo(e)) return;
-      const r = canvas.getBoundingClientRect();
-      this.gizmoCamera.updateMatrixWorld();
-      this.ray.setFromCamera(new T.Vector2(2 * (e.clientX - r.right + gizmoSize) / gizmoSize - 1,
-        1 - 2 * (e.clientY - r.top) / gizmoSize), this.gizmoCamera);
-      const face = this.ray.intersectObject(this.cube)[0]?.face;
-      if (!face) return;
+      if (!this.orbit.enabled || this.orbitDrag) return;
+      let face: T.Vector3 | undefined;
+      if (e.button === 0 && this.inGizmo(e)) {
+        const r = canvas.getBoundingClientRect();
+        this.gizmoCamera.updateMatrixWorld();
+        this.ray.setFromCamera(new T.Vector2(2 * (e.clientX - r.right + gizmoSize) / gizmoSize - 1,
+          1 - 2 * (e.clientY - r.top) / gizmoSize), this.gizmoCamera);
+        face = this.ray.intersectObject(this.cube)[0]?.face?.normal.clone();
+        if (!face) return;
+      } else if (e.button !== 1 || !(e.shiftKey || e.ctrlKey || e.metaKey)) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      const start = new T.Vector2(e.clientX, e.clientY);
-      this.gizmoDrag = { pointer: e.pointerId, start, last: start.clone(), normal: face.normal.clone(), moved: false };
+      this.orbitDrag = { pointer: e.pointerId, last: new T.Vector2(e.clientX, e.clientY), face, moved: false };
       canvas.setPointerCapture(e.pointerId);
     }, true);
     canvas.addEventListener("pointermove", e => {
-      const drag = this.gizmoDrag;
+      const drag = this.orbitDrag;
       if (!drag || drag.pointer !== e.pointerId) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      const point = new T.Vector2(e.clientX, e.clientY);
-      drag.moved ||= point.distanceTo(drag.start) > 4;
-      if (drag.moved) {
-        this.orbit.rotateLeft((point.x - drag.last.x) * Math.PI / gizmoSize);
-        this.orbit.rotateUp((point.y - drag.last.y) * Math.PI / gizmoSize);
-        drag.last.copy(point);
-      }
+      const dx = e.clientX - drag.last.x, dy = e.clientY - drag.last.y;
+      if (!drag.moved && drag.face && Math.hypot(dx, dy) <= 4) return;
+      if (!dx && !dy) return;
+      drag.moved = true;
+      drag.last.set(e.clientX, e.clientY);
+      this.rotateView(dx, dy, drag.face ? Math.PI / gizmoSize : 2 * Math.PI / canvas.clientHeight);
     }, true);
-    const endGizmo = (e: PointerEvent) => {
-      const drag = this.gizmoDrag;
+    const endOrbit = (e: PointerEvent) => {
+      const drag = this.orbitDrag;
       if (!drag || drag.pointer !== e.pointerId) return;
       e.stopImmediatePropagation();
-      this.gizmoDrag = undefined;
-      if (e.type === "pointerup" && !drag.moved) this.orient(drag.normal);
+      this.orbitDrag = undefined;
+      if (drag.moved) this.orbit = this.createOrbitControls(this.orbit);
+      else if (e.type === "pointerup" && drag.face) this.orient(drag.face, this.viewZoom, worldUp);
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
     };
-    for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endGizmo, true);
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endOrbit, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
     this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.helices, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
@@ -600,13 +604,13 @@ export class Viewport {
           this.gizmoCamera,
         );
         const face = this.ray.intersectObject(this.cube)[0]?.face;
-        if (face) this.orient(face.normal);
+        if (face) this.orient(face.normal, this.viewZoom, worldUp);
         return;
       }
       const point = this.point(e);
       const item = this.pick(e);
       if(this.pointedPart) {this.onPickPart?.(this.pointedPart,e.shiftKey);return;}
-      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.measureHit });
+      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" || this.filter === "meshSamples" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.surfaceHit });
     });
     canvas.addEventListener("pointermove", (e) => {
       // Navigation must not update a sketch's in-progress drawing parameters.
@@ -647,13 +651,36 @@ export class Viewport {
   private pointedPart?:string;
   private pick(e: PointerEvent): SelectionItem | undefined {
     this.pointedPart=undefined;
-    this.measureHit = undefined;
+    this.surfaceHit = undefined;
     const canvas = this.renderer.domElement;
     const { right, top } = canvas.getBoundingClientRect();
     if (e.clientX >= right - gizmoSize && e.clientY < top + gizmoSize) return;
     this.point(e);
     this.handles.group.updateMatrixWorld(true);
     if (this.ray.intersectObjects(this.handles.group.children, true).length) return;
+    if (this.filter === "meshSamples") {
+      // Markers stay pickable through the fitted plane, including off-surface samples.
+      let nearest = 7;
+      let marker: SelectionItem | undefined;
+      for (const node of this.constructionPoints.children) {
+        const item = node.userData.item as SelectionItem;
+        if (!node.visible || node.userData.inactiveSample || !accepts(this.filter, item)) continue;
+        const [x, y, w] = this.projectToClient(node.position.toArray());
+        const distance = Math.hypot(x - e.clientX, y - e.clientY);
+        if (w > 0 && distance < nearest) {
+          nearest = distance;
+          marker = item;
+        }
+      }
+      if (marker) return marker;
+      // The viewport already renders all occurrences in active-part coordinates.
+      if (e.type === "pointerup") {
+        const hit = this.ray.intersectObjects(this.bodies.children.filter(node =>
+          node.visible && node instanceof SolidDisplay && node.proxy.meshName !== undefined), false)[0];
+        this.surfaceHit = hit?.point.toArray();
+      }
+      return;
+    }
     const bodies = this.filter === "offsetFace"
       ? [...this.bodies.children.filter(body => body.visible), ...this.preview.children.filter(body => body.visible)]
       : this.bodies.children.filter((body) => body.visible ||
@@ -757,7 +784,7 @@ export class Viewport {
     if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance)
       && (!sketch || axis.distance < sketch.distance - tolerance))) return {kind: "axis", ref: axis.object.userData.axis};
     if (hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay) {
-      if (this.filter === "measure") this.measureHit = hit.point.toArray();
+      if (this.filter === "measure") this.surfaceHit = hit.point.toArray();
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
       if (this.filter === "bodies" || this.filter === "solidBodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
@@ -773,7 +800,7 @@ export class Viewport {
         return;
       }
       if (range) {
-        if (this.filter === "measure") this.measureHit = hit.point.toArray();
+        if (this.filter === "measure") this.surfaceHit = hit.point.toArray();
         return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
       }
     } else {
@@ -888,7 +915,7 @@ export class Viewport {
   }
 
   sketchPicks(e: {clientX: number; clientY: number}): SketchPick[] {
-    if (this.gizmoDrag || this.inGizmo(e)) return [];
+    if (this.orbitDrag || this.inGizmo(e)) return [];
     this.point(e);
     this.ray.params.Line.threshold = this.ray.params.Points.threshold = this.pixelLength * 6;
     // Selection may rebuild icons between the two clicks, before the next frame.
@@ -948,7 +975,7 @@ export class Viewport {
   }
 
   point(e: {clientX: number; clientY: number}): Point | null {
-    if (this.gizmoDrag || this.inGizmo(e)) return null;
+    if (this.orbitDrag || this.inGizmo(e)) return null;
     const r = this.renderer.domElement.getBoundingClientRect();
     this.camera.updateMatrixWorld();
     this.ray.setFromCamera(
@@ -991,6 +1018,17 @@ export class Viewport {
       : this.perspectiveHomeDistance / this.orbit.getDistance();
   }
 
+  private rotateView(dx: number, dy: number, sensitivity: number) {
+    // Post-multiply in camera coordinates so dragging follows the screen even upside down.
+    const axis = new T.Vector3(-dy, -dx, 0);
+    const angle = axis.length() * sensitivity;
+    const distance = this.orbit.getDistance();
+    this.camera.quaternion.multiply(new T.Quaternion().setFromAxisAngle(axis.normalize(), angle)).normalize();
+    this.camera.position.set(0, 0, distance).applyQuaternion(this.camera.quaternion).add(this.orbit.target);
+    this.camera.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    this.render();
+  }
+
   private createOrbitControls(previous?: OrbitControls) {
     // OrbitControls caches camera.up at construction. Recreate it when that axis changes.
     previous?.dispose();
@@ -998,6 +1036,7 @@ export class Viewport {
     const orbit = new OrbitControls(this.camera, this.renderer.domElement);
     this.camera.position.copy(position);
     this.camera.quaternion.copy(quaternion);
+    this.camera.updateMatrixWorld();
     orbit.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: null };
     orbit.minZoom = previous?.minZoom ?? 0.02;
     orbit.maxZoom = previous?.maxZoom ?? 200;
@@ -1025,12 +1064,15 @@ export class Viewport {
     this.orient(direction, zoom);
   }
 
-  private orient(direction: T.Vector3, zoom = this.viewZoom) {
+  private orient(direction: T.Vector3, zoom = this.viewZoom, up = this.camera.up) {
     const normal = direction.clone().normalize();
-    // Avoid a singular lookAt only at a pole of the current orbit axis.
-    if (Math.abs(normal.dot(this.camera.up)) > 1 - 1e-12) {
-      const offset = Math.abs(normal.y) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0);
-      normal.addScaledVector(offset, -0.000001).normalize();
+    // Top and Bottom have exact normals and opposite screen-up directions.
+    if (Math.abs(normal.dot(up)) > 1 - 1e-12) {
+      up = Math.abs(normal.y) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, normal.z < 0 ? -1 : 1, 0);
+    }
+    if (!this.camera.up.equals(up)) {
+      this.camera.up.copy(up);
+      this.orbit = this.createOrbitControls(this.orbit);
     }
     let distance = this.perspectiveHomeDistance / zoom;
     if (this.camera === this.orthographic) {
@@ -1044,7 +1086,8 @@ export class Viewport {
     this.render();
   }
 
-  home() {
+  home(keepDirection = false) {
+    const direction = keepDirection ? this.camera.position.clone().sub(this.orbit.target) : undefined;
     const bounds = new T.Box3();
     for (const group of [this.sketches, this.sketchCurves, this.bodies, this.preview]) {
       for (const child of group.children) if (child.visible) bounds.expandByObject(child);
@@ -1058,7 +1101,7 @@ export class Viewport {
     }
     this.orbit.minDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.maxZoom : 0;
     this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
-    this.orient(this.sketchMode ? new T.Vector3(0, 0, 1) : iso, 1);
+    this.orient(direction ?? (this.sketchMode ? worldUp : iso), 1, keepDirection ? this.camera.up : worldUp);
     this.resize();
   }
 
@@ -1110,10 +1153,6 @@ export class Viewport {
     const up = new T.Vector3(0, 0, 1).addScaledVector(normal, -normal.z);
     if (up.lengthSq() < 1e-12) up.set(0, 1, 0).addScaledVector(normal, -normal.y);
     up.normalize();
-    if (!this.camera.up.equals(up)) {
-      this.camera.up.copy(up);
-      this.orbit = this.createOrbitControls(this.orbit);
-    }
     this.orbit.target.fromArray(this.sketchFrame.origin);
     if (fit) {
       const bounds = new T.Box3();
@@ -1127,12 +1166,12 @@ export class Viewport {
         this.orbit.maxDistance = this.camera === this.perspective ? this.perspectiveHomeDistance / this.orbit.minZoom : Infinity;
         this.camera.zoom = 1;
         this.camera.updateProjectionMatrix();
-        this.orient(normal, 1);
+        this.orient(normal, 1, up);
         this.resize();
         return;
       }
     }
-    this.orient(normal);
+    this.orient(normal, this.viewZoom, up);
   }
   showSketch(state: SketchState, proxy: SketchProxy, selected: Set<string>, options: SketchDisplayOptions, hover?: string) {
     this.sketchDisplayState = [state, proxy, selected, options, hover];
@@ -1245,6 +1284,9 @@ export class Viewport {
     discard(this.constructionPoints);
     for(const point of points) for(const occurrence of this.placements(point.reference.id)){
       this.addPoint(this.constructionPoints,{kind:"point",ref:point.reference},point.position);
+      if (point.reference.sceneId === "preview" && point.reference.id.startsWith("inactive:")) {
+        this.constructionPoints.children.at(-1)!.userData.inactiveSample = true;
+      }
       if(point.reference.sceneId!=="preview") this.place(this.constructionPoints.children.at(-1)!,occurrence);
       if(point.reference.id==="construction-path-start"){
         const canvas=document.createElement("canvas");canvas.width=96;canvas.height=32;
@@ -1335,8 +1377,23 @@ export class Viewport {
       node.position.fromArray(frame.origin).addScaledVector(new T.Vector3(...frame.u),(minU+maxU)/2).addScaledVector(new T.Vector3(...frame.v),(minV+maxV)/2);
       node.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...frame.u),new T.Vector3(...frame.v),new T.Vector3(...frame.normal)));
       node.userData.plane=id;node.userData.object=plane;node.userData.preview=id==="construction-preview";
+      node.userData.fitted = id.startsWith("fit-preview");
+      if (id.startsWith("fit-preview:")) node.userData.dimmed = true;
+      if (node.userData.fitted) {
+        node.userData.preview = true;
+        node.material.depthTest = false;
+      }
       node.userData.hovered=this.hover?.kind==="plane"&&this.hover.id===id;
-      for(const edge of node.children)if(edge instanceof T.Line){edge.material.dispose();edge.material=new T.LineDashedMaterial({dashSize:.01,gapSize:.1});edge.computeLineDistances();}
+      for (const edge of node.children) if (edge instanceof T.Line) {
+        edge.material.dispose();
+        edge.material = new T.LineDashedMaterial({dashSize:.01, gapSize:.1,
+          depthTest: !node.userData.fitted, depthWrite: !node.userData.fitted, transparent: node.userData.fitted});
+        edge.computeLineDistances();
+        if (node.userData.fitted) {
+          edge.renderOrder = 2;
+          edge.material.opacity = node.userData.dimmed ? .4 : 1;
+        }
+      }
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d")!;
       context.font = `600 24px ${this.theme.typography.fontFamily}`;
@@ -1351,6 +1408,7 @@ export class Viewport {
       const label = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest:false, depthWrite: false, toneMapped: false }));
       label.renderOrder=3;
       label.raycast=()=>{};
+      label.visible = !node.userData.fitted;
       label.userData.planeLabel = plane.name;
       label.center.set(0, 1);
       label.position.set((minU-maxU)/2, (maxV-minV)/2, 0.001);
@@ -1362,6 +1420,18 @@ export class Viewport {
     }
     this.updatePointStyles();
     this.render();
+  }
+  setSamplePreview(groups: MeshPlaneSamples[], activeKey: number, fitted: FittedPlane[]) {
+    const { planes, axes, points } = this.constructionObjects;
+    const previews = fitted.map(({key, frame, display}) => ({
+      reference: { sceneId: "preview", id: key === activeKey ? "fit-preview" : "fit-preview:" + key },
+      name: "", frame, display,
+    }));
+    const markers = groups.flatMap(({key, points}) => points.map((position, index) => ({
+      reference: { sceneId: "preview", id: key === activeKey ? String(index) : `inactive:${key}:${index}` },
+      name: "", position,
+    })));
+    this.setConstruction([...planes, ...previews], axes, [...points, ...markers], false);
   }
   setConstructionPreview(geometry?:ConstructionGeometry,start?:[number,number,number],extent?:ArrayLike<number>) {
     const {planes,axes,points}=this.constructionObjects,id="construction-preview",reference={sceneId:"preview",id};
@@ -1378,9 +1448,16 @@ export class Viewport {
     for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
       const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.partSelected(point)||selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
       point.visible=this.occurrenceVisible(point)&&this.referenceVisible(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||this.filter==="measure"||selected);
-      const overlay=item.kind==="sketchPoint"&&this.filter==="points";
+      const sample = this.filter === "meshSamples" && accepts(this.filter, item);
+      const overlay=sample || item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay || !!point.userData.dimmed;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
+      if (sample) {
+        point.renderOrder = point.userData.inactiveSample ? 4 : 5;
+        point.material.opacity = point.userData.inactiveSample ? .42 : 1;
+        point.material.color.set(hover ? this.theme.colors.highlight : this.theme.colors.measureSelection);
+        continue;
+      }
       point.material.color.set(selected && this.filter === "measure" ? this.theme.colors.measureSelection :
         selected || hover || item.kind === "point" && item.ref.sceneId === "preview"
           ? this.theme.colors.highlight : this.theme.colors.constructionEdge);
@@ -1495,7 +1572,8 @@ export class Viewport {
 
   private partSelected(node: T.Object3D) {
     const path = node.userData.partPath as string | undefined;
-    return !!path && this.selectedPartPaths.some(selected => path === selected || path.startsWith(selected + "|"));
+    return !!path && this.selectedPartPaths.some(selected => path === selected || path.startsWith(selected + "|") ||
+      node instanceof SolidDisplay && selected === path + "#" + node.proxy.body.id);
   }
 
   reframePartCamera(previous?: PartOccurrence, next?: PartOccurrence) {
@@ -1504,6 +1582,7 @@ export class Viewport {
     this.camera.position.applyMatrix4(frame);
     this.orbit.target.applyMatrix4(frame);
     this.camera.up.transformDirection(frame);
+    this.orbit = this.createOrbitControls(this.orbit);
     this.camera.lookAt(this.orbit.target);
     this.orbit.update();
   }
@@ -1544,6 +1623,7 @@ export class Viewport {
   private occurrenceVisible(node: T.Object3D) {
     const path = node.userData.partPath as string | undefined;
     if (!path) return true;
+    if (node instanceof SolidDisplay && this.hidden.has(path + "#" + node.proxy.body.id)) return false;
     for (const id of this.hidden) if(id===path || path.startsWith(id+"|")) return false;
     return true;
   }
@@ -1755,8 +1835,15 @@ export class Viewport {
     const pixel = this.camera instanceof T.PerspectiveCamera
       ? 2 * Math.max(this.camera.near, depth) * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h
       : this.pixelLength;
-    for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)point.scale.setScalar(pixel*3);
-    for(const plane of this.construction.children)for(const edge of plane.children)if(edge instanceof T.Line&&edge.material instanceof T.LineDashedMaterial){edge.material.dashSize=pixel*.7;edge.material.gapSize=pixel*4;}
+    for (const group of [this.constructionPoints, this.sourcePoints]) for (const point of group.children) {
+      if (this.filter === "meshSamples" && accepts(this.filter, point.userData.item)) {
+        const size = this.camera instanceof T.PerspectiveCamera
+          ? 2 * -point.position.clone().applyMatrix4(this.camera.matrixWorldInverse).z *
+            Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h : pixel;
+        point.scale.setScalar(size * 5);
+      } else point.scale.setScalar(pixel * 3);
+    }
+    for(const plane of this.construction.children)for(const edge of plane.children)if(edge instanceof T.Line&&edge.material instanceof T.LineDashedMaterial){edge.material.dashSize=pixel*(plane.userData.fitted ? 3 : .7);edge.material.gapSize=pixel*4;}
     this.construction.scale.setScalar(1);
     for (const plane of this.construction.children) for (const label of plane.children) if (label instanceof T.Sprite) {
       const image=label.material.map!.image as HTMLCanvasElement;

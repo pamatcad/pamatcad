@@ -23,6 +23,10 @@ runs:
         prepared-key: ${{ inputs.occt-key }}
     - shell: bash
       run: npm ci
+    - uses: actions/download-artifact@v8
+      with:
+        name: viewer-runtime
+        path: apps/editor/src-tauri/target
     - name: Share native build across both Cargo workspaces
       shell: bash
       run: echo "PAMATCAD_NATIVE_DIR=$RUNNER_TEMP/pc-native" >> "$GITHUB_ENV"

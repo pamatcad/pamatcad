@@ -805,6 +805,7 @@ h2 {
 .extrude-selection { margin-top: 8px; }
 #tool-panel :is(#limit1-selection, #limit2-selection) > .extrude-pick-group { margin-top: 8px; }
 .extrude-label { display: block; margin-bottom: 4px; font-size: 12px; }
+#sample-planes { display: grid; gap: 5px; max-height: 185px; overflow-y: auto; margin-bottom: 8px; }
 .extrude-pick-group { display: flex; min-width: 0; }
 .tool-pick-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tool-pick-row > .extrude-pick-group { flex: 1; }
@@ -836,9 +837,9 @@ h2 {
 .extrude-sides button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); font-weight: 500; }
 #tool-panel #side2 { margin-top: 12px; border-top: 1px solid var(--border); }
 #tool-panel .extrude-reverse { justify-content: flex-start; margin: 12px 0 0; font-size: 12px; }
-#tool-panel #chamfer-flip-side { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
-#tool-panel #chamfer-flip-side:hover:not(:disabled) { background: var(--hover-background); }
-#tool-panel #chamfer-flip-side:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane) { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane):hover:not(:disabled) { background: var(--hover-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
 #tool-panel :is(#extrude-error, #revolve-error, #sweep-error) { margin: 0; }
 #tool-panel :is(#extrude-error, #revolve-error, #sweep-error):empty { display: none; }
 #tool-panel p,

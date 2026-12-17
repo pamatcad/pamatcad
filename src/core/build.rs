@@ -46,10 +46,12 @@ fn main() {
         native_output
     };
     let mut config = cmake::Config::new(source);
-    println!("cargo:rerun-if-env-changed=PAMATCAD_OCCT_DIR");
-    let occt = env::var_os("PAMATCAD_OCCT_DIR")
+    let wasm = target == "wasm32-unknown-emscripten";
+    let occt_dir = if wasm { "PAMATCAD_WASM_OCCT_DIR" } else { "PAMATCAD_OCCT_DIR" };
+    println!("cargo:rerun-if-env-changed={occt_dir}");
+    let occt = env::var_os(occt_dir)
         .filter(|_| {
-            target == env::var("HOST").unwrap() && env::var_os("PAMATCAD_OCCT_SOURCE").is_none()
+            (wasm || target == env::var("HOST").unwrap()) && env::var_os("PAMATCAD_OCCT_SOURCE").is_none()
         })
         .unwrap_or_default();
     config.define("PAMATCAD_OCCT_DIR", occt);

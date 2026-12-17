@@ -2,7 +2,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "externalBin": ["target/bin/pamatcad"],
-    "resources": { "target/licenses/": "licenses/" },
+    "resources": { "target/licenses/": "licenses/", "target/viewer-runtime.zip": "viewer-runtime.zip" },
     "macOS": { "minimumSystemVersion": "11.0" }
   }
 }

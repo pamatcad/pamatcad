@@ -56,6 +56,12 @@ For reproducible web releases use Emscripten 7.0.5. The build uses the active co
 
 Open the URL printed by Vite. To deploy the production build, serve `build/web/` over HTTP(S), including the `wasm/` folder. The browser runs the kernel in a worker. Changes to editor code reload during development. Rebuild the WASM module after changing the kernel. `PAMATCAD_BUILD_JOBS` sets the number of OCCT compile jobs for the first build.
 
+### Configurable webpages
+
+`npm run build:viewer` builds the SDK, WASM and [website viewer](web-export.md). The web build includes this step and shares the editor's WASM files. Local desktop builds embed `build/viewer-runtime.zip` when available. Native development builds can still compile without it.
+
+Release packages share one `viewer-runtime.zip` between the CLI and editor. Keep it beside the executables in Windows and portable archives. macOS uses the app's `Contents/Resources/` directory and Linux system packages use `/usr/lib/PamatCAD/`. Development builds can also use the checkout's `build/` directory. Set `PAMATCAD_VIEWER_RUNTIME` to an absolute ZIP path to override runtime selection for either native application. Use a matching PamatCAD build. Export itself needs no compiler or Node.js.
+
 ### Standalone
 
 Run `npm run dev:desktop` to rebuild the SDK and desktop UI, then launch the app with `tauri dev`. Rust changes rebuild automatically; rerun the command after frontend changes.
@@ -68,7 +74,9 @@ Run `npm run test:editor:web` after the web build (installed Chrome, or set `CHR
 
 ## Release builds
 
-Run [Draft a release on new tag](../../.github/workflows/tag-release.yml) manually for one platform, `sources` or `all`. Manual runs only upload workflow artifacts. Pushing a tag matching `v<VERSION>` creates a draft after all seven packages and both library source archives pass verification. `SHA256SUMS` covers all nine files.
+Run [Draft a release on new tag](../../.github/workflows/tag-release.yml) manually for one platform, `web`, `sources` or `all`. Manual runs only upload workflow artifacts. Pushing a tag matching `v<VERSION>` creates a draft after all eight packages and both library source archives pass verification. `SHA256SUMS` covers all ten files.
+
+Except for `sources`, each run builds WASM once, tests the extracted web ZIP and passes the verified runtime to native packaging. The [web action](../../.github/actions/build-web/action.yml) caches the patched WASM OCCT installation separately from native libraries. To reproduce a desktop release locally, stage the matching ZIP at `apps/editor/src-tauri/target/viewer-runtime.zip` before bundling with the platform release configuration.
 
 To prepare just the original OCCT and PlaneGCS archives locally, run `node tools/release-sources.mjs output/sources` from the release checkout. The script verifies each download against the SHA-256 in the corresponding CMake declaration.
 
@@ -76,6 +84,7 @@ To rebuild, extract the two library archives and the matching PamatCAD source ar
 
 | Platform | Package | CLI |
 | --- | --- | --- |
+| Web | Extract `PamatCAD-<version>-web.zip` and serve the contents over HTTP(S) | Browser only |
 | Windows x64 | Unsigned NSIS installer | Adds the installation directory to the user PATH |
 | macOS arm64 and x64 | Separate ad hoc signed, unnotarized DMGs | Copy the app to Applications and choose **PamatCAD → Install Command Line Tools…** to link `/usr/local/bin/pamatcad` |
 | Linux x64 | DEB, RPM, tar.gz | Packages install both binaries in `/usr/bin`. For the archive, keep both binaries together and add the extracted directory to PATH |

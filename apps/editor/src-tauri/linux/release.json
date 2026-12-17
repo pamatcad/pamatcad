@@ -2,7 +2,7 @@
   "bundle": {
     "targets": ["deb", "rpm"],
     "externalBin": ["target/bin/pamatcad"],
-    "resources": { "target/licenses/": "licenses/" },
+    "resources": { "target/licenses/": "licenses/", "target/viewer-runtime.zip": "viewer-runtime.zip" },
     "publisher": "PamatCAD contributors",
     "category": "GraphicsAndDesign",
     "shortDescription": "PamatCAD CAD/CAM editor and command line tools",

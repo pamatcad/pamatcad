@@ -117,6 +117,10 @@
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
             <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
           </div><span>Edit</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Reconstruction">
+            <button id="meshPointsToPlane" data-tooltip-command="mesh.pointsToPlane" data-tooltip="Points to Plane" aria-label="Points to Plane" disabled><img alt="" /><span class="ribbon-command-label">Points to Plane</span></button>
+            <button id="meshParallelPlanes" data-tooltip-command="mesh.parallelPlanes" data-tooltip="Parallel Planes" aria-label="Parallel Planes" disabled><img alt="" /><span class="ribbon-command-label">Parallel Planes</span></button>
+          </div><span>Reconstruction</span></div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
@@ -508,11 +512,6 @@
       </div>
       <div class="actions"><button id="cancel" type="button" data-tooltip="Cancel">Cancel</button><button id="apply" type="button" data-tooltip="Apply" disabled>Apply</button></div>
     </template>
-    <template id="mesh-precision-fields">
-        <label id="preset-row" class="extrude-row"><span>Precision</span><select id="preset"><option value="low">Low poly</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="custom">Custom</option></select></label>
-        <label id="linear-row" class="extrude-row"><span>Surface deviation (mm)</span><input id="linear" type="number" step="any" min="0"></label>
-        <label id="angular-row" class="extrude-row"><span>Angular deviation (°)</span><input id="angular" type="number" step="any" min="0" max="180"></label>
-    </template>
     <template id="meshTessellate-fields">
       <h2 class="extrude-heading" tabindex="0">Tessellate</h2>
       <div class="tool-fields extrude-fields">
@@ -526,6 +525,33 @@
         <label class="tessellate-keep"><input type="checkbox" id="tessellate-keep" checked />Keep original body</label>
       </div>
       <div class="actions"><p id="tessellate-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshPointsToPlane-fields">
+      <h2 class="extrude-heading" tabindex="0">Points to Plane</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <h3>Points <output id="sample-count" aria-live="polite">0</output></h3>
+          <p id="selection-hint">Pick at least three points on mesh surfaces. Click a marker to remove it.</p>
+          <button type="button" id="clear-samples">Remove all points</button>
+        </section>
+      </div>
+      <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshParallelPlanes-fields">
+      <h2 class="extrude-heading" tabindex="0">Parallel Planes</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <h3>Planes</h3>
+          <div id="sample-planes"></div>
+          <button type="button" id="add-sample-plane">Add new plane</button>
+        </section>
+        <section class="extrude-section">
+          <h3>Active points <output id="sample-count" aria-live="polite">0</output></h3>
+          <p id="selection-hint">Pick three points on one plane and at least one on each other plane. Click an active marker to remove it.</p>
+          <button type="button" id="clear-samples">Remove all points</button>
+        </section>
+      </div>
+      <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
     <template id="meshSimplify-fields">
       <h2 class="extrude-heading" tabindex="0">Simplify Mesh</h2>
@@ -644,18 +670,7 @@
         <button type="button" id="cancel">Close</button>
       </div>
     </template>
-    <template id="export-fields">
-      <h2 class="extrude-heading" tabindex="0" id="export-heading"></h2>
-      <div class="tool-fields extrude-fields">
-        <label id="export-scope-row" class="extrude-row"><span>Objects</span><select id="export-scope"><option value="all">All</option><option value="selected">Selected</option><option value="visible">Visible</option></select></label>
-        <label class="extrude-row"><span>Format</span><select id="export-format"></select></label>
-        <label id="export-step-row" class="extrude-row"><span>STEP schema</span><select id="export-step"><option value="ap242">AP242</option><option value="ap214">AP214</option></select></label>
-        <label id="export-encoding-row" class="extrude-row"><span>Encoding</span><select id="export-encoding"><option value="text">Text</option><option value="binary">Binary</option></select></label>
-        <div class="mesh-precision" hidden></div>
-        <p id="export-error" class="field-error" role="status" hidden></p>
-      </div>
-      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Export</button></div>
-    </template>
+    <!-- export templates -->
     <template id="splitBody-fields">
       <h2 class="extrude-heading" tabindex="0">Split Body</h2>
       <div class="tool-fields extrude-fields">

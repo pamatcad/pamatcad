@@ -462,3 +462,161 @@ impl Scene {
         meshes
     }
 }
+
+impl ModelingCommand for MeshPointsToPlane {
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.scene_id)
+    }
+
+    fn bind_references(self, _: &Scene) -> Result<Self> {
+        // Samples are snapshots in the destination frame, even when taken from multiple meshes.
+        Ok(self)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::MeshPointsToPlane {
+            inputs: self,
+            resolved: None,
+            display: None,
+        }
+    }
+
+    fn evaluate(self, _: &Scene) -> Result<ProposedChanges> {
+        let (origin, normal) = fit_planes(&[&self.points])?;
+        let (frame, display) = fitted_plane(&self.points, origin[0], normal)?;
+        changes(Operation::MeshPointsToPlane {
+            inputs: self,
+            resolved: Some(frame),
+            display: Some(display),
+        })
+    }
+}
+
+impl ModelingCommand for MeshParallelPlanes {
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.scene_id)
+    }
+
+    fn bind_references(self, _: &Scene) -> Result<Self> {
+        Ok(self)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::MeshParallelPlanes { inputs: self, resolved: vec![] }
+    }
+
+    fn evaluate(self, _: &Scene) -> Result<ProposedChanges> {
+        let mut keys = BTreeSet::new();
+        if self.planes.iter().any(|p| p.key == 0 || !keys.insert(p.key)) {
+            return Err(invalid("Each plane needs a distinct positive key"));
+        }
+        let groups: Vec<_> = self.planes.iter().map(|p| p.points.as_slice()).collect();
+        let (origins, normal) = fit_planes(&groups)?;
+        let mut resolved = Vec::with_capacity(groups.len());
+        for (group, origin) in self.planes.iter().zip(origins) {
+            let (frame, display) = fitted_plane(&group.points, origin, normal)?;
+            resolved.push(FittedPlane { key: group.key, frame, display });
+        }
+        changes(Operation::MeshParallelPlanes { inputs: self, resolved })
+    }
+}
+
+fn fit_planes(groups: &[&[[f64; 3]]]) -> Result<(Vec<[f64; 3]>, [f64; 3])> {
+    use crate::model::construction::sub;
+
+    if !groups.iter().any(|points| points.len() >= 3) {
+        return Err(invalid("Pick at least three points on one plane"));
+    }
+    // Eliminate each plane's offset separately. Pool the centered outer products
+    // without dividing by group size so every sample has the same weight.
+    let mut origins = Vec::with_capacity(groups.len());
+    let mut a = [[0.; 3]; 3];
+    for &points in groups {
+        if points.is_empty() || points.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(invalid("Pick at least one finite point on every plane"));
+        }
+        let mut origin = points[0];
+        for (i, p) in points.iter().enumerate().skip(1) {
+            for j in 0..3 {
+                origin[j] += (p[j] - origin[j]) / (i + 1) as f64;
+            }
+        }
+        origins.push(origin);
+        for p in points {
+            let d = sub(*p, origin);
+            for i in 0..3 {
+                for j in 0..3 {
+                    a[i][j] += d[i] * d[j];
+                }
+            }
+        }
+    }
+    let trace = a[0][0] + a[1][1] + a[2][2];
+    let ambiguous = || invalid("Pick points that span a unique plane");
+    if !trace.is_finite() || trace <= 0. {
+        return Err(ambiguous());
+    }
+
+    // Jacobi rotations diagonalize the symmetric scatter matrix. Its least
+    // eigenvector minimizes squared orthogonal distances in any orientation.
+    let mut axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    for _ in 0..12 {
+        let mut converged = true;
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            if a[i][j].abs() <= f64::EPSILON * trace {
+                continue;
+            }
+            converged = false;
+            let angle = 0.5 * (2. * a[i][j]).atan2(a[j][j] - a[i][i]);
+            let (s, c) = angle.sin_cos();
+            let rotate = |x, y| (c * x - s * y, s * x + c * y);
+            for row in &mut a {
+                (row[i], row[j]) = rotate(row[i], row[j]);
+            }
+            for k in 0..3 {
+                (a[i][k], a[j][k]) = rotate(a[i][k], a[j][k]);
+                (axes[i][k], axes[j][k]) = rotate(axes[i][k], axes[j][k]);
+            }
+        }
+        if converged {
+            break;
+        }
+    }
+    let mut order = [0, 1, 2];
+    order.sort_by(|&i, &j| a[i][i].total_cmp(&a[j][j]));
+    let [i, j, _] = order;
+    if a[j][j] - a[i][i] <= trace * 1e-12 {
+        return Err(ambiguous());
+    }
+    // Fix the eigenvector sign for repeatable sketch coordinates.
+    let mut normal = axes[i];
+    let dominant = normal
+        .into_iter()
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .unwrap();
+    if dominant < 0. {
+        normal = normal.map(|v| -v);
+    }
+    Ok((origins, normal))
+}
+
+fn fitted_plane(
+    points: &[[f64; 3]],
+    origin: [f64; 3],
+    normal: [f64; 3],
+) -> Result<(PlaneFrame, PlaneDisplay)> {
+    use crate::model::construction::{dot, plane, sub};
+
+    let frame = plane(origin, normal, None)?;
+    let mut display = PlaneDisplay::default();
+    for p in points {
+        let d = sub(*p, origin);
+        let u = 1.15 * dot(d, frame.u);
+        let v = 1.15 * dot(d, frame.v);
+        display.min_u = display.min_u.min(u);
+        display.max_u = display.max_u.max(u);
+        display.min_v = display.min_v.min(v);
+        display.max_v = display.max_v.max(v);
+    }
+    Ok((frame, display))
+}

@@ -14,6 +14,9 @@ import filletIcon from "./icons/fillet.svg?raw";
 import { FilletTool } from "./tools/fillet";
 import meshTessellateIcon from "./icons/mesh-tessellate.svg?raw";
 import { MeshTessellateTool } from "./tools/mesh-tessellate";
+import { MeshPointsToPlaneTool } from "./tools/mesh-points-to-plane";
+import meshPointsToPlaneIcon from "./icons/mesh-points-to-plane.svg?raw";
+import meshParallelPlanesIcon from "./icons/mesh-parallel-planes.svg?raw";
 import meshSimplifyIcon from "./icons/mesh-simplify.svg?raw";
 import { MeshSimplifyTool } from "./tools/mesh-simplify";
 import shellIcon from "./icons/shell.svg?raw";
@@ -24,6 +27,8 @@ import { IntersectSketchTool } from "./tools/intersect-sketch";
 import { BooleanTool } from "./tools/boolean";
 import booleanIcon from "./icons/boolean.svg?raw";
 import { SplitBodyTool } from "./tools/split-body";
+import type { WebConfig } from "./web-config";
+import { publishDialog } from "./tools/publish";
 import { ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
 import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
@@ -81,6 +86,7 @@ let pendingRequests = 0;
 let stopConsole: (() => void) | undefined;
 
 type EditorDocument = {
+  webConfig?: WebConfig;
   actionHistory?: Awaited<ReturnType<Scene["history"]["status"]>>;
   actionHistoryRequest?: number;
   savedFile?: RecentDocument;
@@ -108,7 +114,7 @@ type EditorDocument = {
   proxies: Map<string, BodyProxy>;
   materials?: Map<string,SolidMaterial>;
   selection: SelectionItem[];
-  solidTool?: NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
+  solidTool?: NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshPointsToPlaneTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab; activePartPath?:string};
   sketchTool?: SketchTool;
   exportTool?: ExportTool;
@@ -118,7 +124,7 @@ type EditorDocument = {
   hiddenObjects: Set<string>;
   autoHiddenSolids?: Set<string>;
   shownOriginals?: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
+  tool?: "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -159,14 +165,14 @@ const transport = editorTransport((method, params) => {
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
   if (/^sketch\.(create|cancel|complete|intersect|gesture\.(finish|cancel)|settings|recompute|remove|construction|project|transform|primitives\.add|patterns\.(add|update)|texts\.(update|explode)|constraints\.add|dimensions\.(add|update)|curves\.modify|splines\.(join|setHandleMode)|support\.update)$/.test(method)
       || /^cam\.(setup|edit|pocket|contour)$/.test(method)
-      || method==="body.setMaterial" || method==="mesh.import" || method==="mesh.move" || method==="mesh.simplify" || method==="mesh.tessellate" || method==="scene.remove"
+      || method==="body.setMaterial" || method==="mesh.import" || method==="mesh.move" || method==="mesh.pointsToPlane" || method==="mesh.parallelPlanes" || method==="mesh.simplify" || method==="mesh.tessellate" || method==="scene.remove"
       || /^solid\.(import|extrude|fillet|chamfer|shell|offsetFace|splitBody|boolean|loft|coil|thread|sweep|revolve|pattern)$/.test(method)
       || /^scene\.(construction\.(create|helix|resizePlane)|parameters\.change|features\.metadata|timeline\.(mutate|branches\.create))$/.test(method)) {
     const changed = documents.get(params.sceneId ?? params.body?.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
     if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
   }
 
-  if (!["body.setMaterial", "cam.setup", "cam.edit", "cam.pocket", "cam.contour", "sketch.complete", "sketch.intersect", "scene.remove", "mesh.import", "mesh.move", "mesh.simplify", "mesh.tessellate", "scene.parts.apply", "solid.import", "solid.extrude", "solid.revolve", "scene.construction.helix", "solid.coil", "solid.thread", "solid.sweep", "solid.loft", "solid.pattern", "solid.move", "solid.mirror", "solid.fillet", "solid.chamfer", "solid.shell", "solid.offsetFace", "solid.splitBody", "solid.boolean", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
+  if (!["body.setMaterial", "cam.setup", "cam.edit", "cam.pocket", "cam.contour", "sketch.complete", "sketch.intersect", "scene.remove", "mesh.import", "mesh.move", "mesh.pointsToPlane", "mesh.parallelPlanes", "mesh.simplify", "mesh.tessellate", "scene.parts.apply", "solid.import", "solid.extrude", "solid.revolve", "scene.construction.helix", "solid.coil", "solid.thread", "solid.sweep", "solid.loft", "solid.pattern", "solid.move", "solid.mirror", "solid.fillet", "solid.chamfer", "solid.shell", "solid.offsetFace", "solid.splitBody", "solid.boolean", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
   if (method === "scene.timeline.recompute" && !(result as {success:boolean}[]).some(r=>r.success) ||
       method === "scene.timeline.replay" && !(result as {success:boolean}).success) return;
   const profile = Array.isArray(params.profile) ? params.profile[0] : params.profile;
@@ -224,6 +230,8 @@ function controls() {
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
   button("meshTessellate").disabled = button("extrude").disabled ||
     ![...doc?.proxies.values() ?? []].some(p => p.meshName === undefined);
+  button("meshPointsToPlane").disabled = button("pattern-meshMove").disabled;
+  button("meshParallelPlanes").disabled = button("pattern-meshMove").disabled;
   button("meshSimplify").disabled = button("extrude").disabled ||
     ![...doc?.proxies.values() ?? []].some(p => p.meshName !== undefined && p.triangles.length > 300);
   button("shell").disabled = button("extrude").disabled || ![...doc?.proxies.values() ?? []].some(p => p.meshName === undefined);
@@ -241,7 +249,7 @@ function controls() {
   }
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"], ["helix","helix"], ["coil","coil"], ["thread","thread"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["meshTessellate", "meshTessellate"], ["meshSimplify", "meshSimplify"], ["shell", "shell"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"], ["boolean", "boolean"], ["measure", "measure"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["helix","helix"], ["coil","coil"], ["thread","thread"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["meshTessellate", "meshTessellate"], ["meshPointsToPlane", "meshPointsToPlane"], ["meshParallelPlanes", "meshParallelPlanes"], ["meshSimplify", "meshSimplify"], ["shell", "shell"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"], ["boolean", "boolean"], ["measure", "measure"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
@@ -251,7 +259,8 @@ function controls() {
   button("sketch-view").hidden = !doc?.sketchTool?.sketch;
   setConsoleEnabled(!busy && !!doc && !doc.tool && !pendingPreview, stopConsole);
   const available = !mcpTool && !!doc && !busy && !pendingPreview && !doc.solidTool && !doc.exportTool && !doc.measureTool && !doc.sketchTool?.historyBusy;
-  const undo = available ? doc.actionHistory?.undo : null;
+  const undo = !busy && !mcpTool && doc?.solidTool instanceof MeshPointsToPlaneTool && doc.solidTool.canUndo
+    ? "Add point" : available ? doc.actionHistory?.undo : null;
   const redo = available ? doc.actionHistory?.redo : null;
   menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo, !!doc && !doc.tool);
   timeline?.setHistory(undo, redo);
@@ -481,8 +490,8 @@ function partMembers(doc: EditorDocument, parent: string | null) {
   Array.from(doc.proxies.keys()).forEach((id, i) => add({kind: "body", id}, "Body " + (i + 1)));
   Array.from(doc.sketches.keys()).forEach((id, i) => add({kind: "sketch", id}, "Sketch " + (i + 1)));
   const c = doc.scene.construction;
-  const custom = new Set(doc.entries.filter(e => e.type === "construction").map(e => e.id));
-  for (const p of c.planes) if (custom.has(p.reference.id)) add({kind: "plane", id: p.reference.id}, p.name);
+  const custom = new Set(doc.entries.filter(e => e.type === "construction" || e.type === "meshPointsToPlane").map(e => e.id));
+  for (const p of c.planes) if (!Object.values(c.builtin.planes).some(b => b.id === p.reference.id)) add({kind: "plane", id: p.reference.id}, p.name);
   for (const a of c.axes) if (custom.has(a.reference.id)) add({kind: "axis", ref: a.reference}, a.name);
   for (const p of c.points) if (custom.has(p.reference.id)) add({kind: "point", ref: p.reference}, p.name);
   return members;
@@ -604,7 +613,11 @@ async function updateTimelineHighlight(doc: EditorDocument) {
     if (doc.sketches.has(id)) items.push({ kind: "sketch", id });
   } else if (type === "helix") {
     items.push({kind: "helix", id});
-  } else if (type === "construction") {
+  } else if (type === "meshParallelPlanes") {
+    for (const plane of doc.scene.construction.planes) {
+      if (plane.reference.id.startsWith(id + ":plane:")) items.push({kind: "plane", id: plane.reference.id});
+    }
+  } else if (type === "construction" || type === "meshPointsToPlane") {
     const { planes, axes, points } = doc.scene.construction;
     const axis = axes.find(object => object.reference.id === id);
     const point = points.find(object => object.reference.id === id);
@@ -658,6 +671,10 @@ async function refreshActionHistory(doc: EditorDocument) {
 async function changeHistory(redo: boolean) {
   if (mcpTool) return;
   const doc = activeDocument;
+  if (!busy && doc?.solidTool instanceof MeshPointsToPlaneTool) {
+    if (!redo) doc.solidTool.undo();
+    return;
+  }
   if (!doc || busy || pendingPreview || doc.solidTool || doc.exportTool || doc.measureTool || doc.sketchTool?.historyBusy || !doc.actionHistory?.[redo ? "redo" : "undo"]) return;
   await work(async () => {
     const result = await (redo ? doc.scene.history.redo() : doc.scene.history.undo());
@@ -730,7 +747,7 @@ async function refresh(showExternalDraft = false) {
   if (doc===activeDocument) cam?.invalidate();
   const previousFeatures = new Set(doc.entries.map((entry) => entry.id));
   const latestCreated = timeline.findLast((entry) => !previousFeatures.has(entry.id));
-  if (latestCreated && latestCreated.type !== "remove") doc.objectTab = latestCreated.type === "part" || doc.parts?.owners[latestCreated.id] ? "Parts" : latestCreated.type === "sketch" || latestCreated.type === "intersectSketch" ? "Sketches" : latestCreated.type === "construction" || latestCreated.type === "helix" ? "Construction" : "Bodies";
+  if (latestCreated && latestCreated.type !== "remove") doc.objectTab = latestCreated.type === "part" || doc.parts?.owners[latestCreated.id] ? "Parts" : latestCreated.type === "sketch" || latestCreated.type === "intersectSketch" ? "Sketches" : latestCreated.type === "meshPointsToPlane" || latestCreated.type === "meshParallelPlanes" || latestCreated.type === "construction" || latestCreated.type === "helix" ? "Construction" : "Bodies";
   doc.entries = timeline;
   doc.proxies.clear();
   nextProxies.forEach((proxy, id) => doc.proxies.set(id, proxy));
@@ -787,6 +804,7 @@ function closeTool(discard = true) {
   if (discard && doc.solidTool) doc.selection = [...(doc.solidTool instanceof NewPartTool ? doc.solidTool.originalSelection : doc.solidTool.profiles)];
   if (doc.placementContext) { doc.activePartPath = doc.placementContext.previous; doc.placementContext = undefined; }
   if(doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
+  if (doc.solidTool instanceof MeshPointsToPlaneTool) pendingPreview = false;
   doc.solidTool?.close(discard);
   doc.solidTool = undefined;
   doc.exportTool = undefined;
@@ -826,8 +844,8 @@ function setDraft(rectangle?: Rectangle) {
   viewport.setDraft(rectangle);
 }
 
-function presentation(doc: EditorDocument): string {
-  return JSON.stringify({view: doc === activeDocument ? viewport.captureView() : doc.view, hiddenObjects: [...doc.hiddenObjects].filter(id => !doc.autoHiddenSolids?.has(id)),
+function presentation(doc: EditorDocument, webConfig = doc.webConfig): string {
+  return JSON.stringify({webConfig, view: doc === activeDocument ? viewport.captureView() : doc.view, hiddenObjects: [...doc.hiddenObjects].filter(id => !doc.autoHiddenSolids?.has(id)),
     shownOriginals: doc.shownOriginals?.size ? [...doc.shownOriginals] : undefined, objectTab: doc.objectTab,activePartPath:doc.activePartPath});
 }
 function queueAutosave(doc: EditorDocument) {
@@ -982,7 +1000,8 @@ async function openStored(read: StoredDocument, upload=false) {
       recoveryId:!upload&&read.entry.kind==="autosave"?read.entry.id:undefined};
     if (opened.presentation) {
       try {
-        const saved = JSON.parse(opened.presentation) as {view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];objectTab?:BrowserTab;activePartPath?:string};
+        const saved = JSON.parse(opened.presentation) as {webConfig?:WebConfig;view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];objectTab?:BrowserTab;activePartPath?:string};
+        doc.webConfig = saved.webConfig;
         if (saved.view && ["orthographic","perspective"].includes(saved.view.mode) &&
           [saved.view.position,saved.view.target,saved.view.up??[0,0,1]].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) &&
           Number.isFinite(saved.view.span)&&saved.view.span>0&&Number.isFinite(saved.view.zoom)&&saved.view.zoom>0) doc.view=saved.view;
@@ -1210,7 +1229,7 @@ function openPanel(name: NonNullable<EditorDocument["tool"]>) {
   const panel = el("tool-panel");
   const template = el<HTMLTemplateElement>(name + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
-  if (name === "extrude" || name === "revolve" || name === "loft" || name === "helix" || name === "coil" || name === "thread" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "meshTessellate" || name === "meshSimplify" || name === "shell" || name === "offsetFace" || name === "splitBody" || name === "boolean" || name === "intersectSketch") {
+  if (name === "extrude" || name === "revolve" || name === "loft" || name === "helix" || name === "coil" || name === "thread" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "meshTessellate" || name === "meshPointsToPlane" || name === "meshParallelPlanes" || name === "meshSimplify" || name === "shell" || name === "offsetFace" || name === "splitBody" || name === "boolean" || name === "intersectSketch") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
     icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
     icon.removeAttribute("aria-labelledby");
@@ -1253,7 +1272,8 @@ function removalTarget(doc: EditorDocument, key: string): RemoveTarget | undefin
   if (!item) return;
   const id = selectionOwner(item);
   if (item.kind === "body" || item.kind === "sketch") return { type: item.kind, id };
-  if (doc.entries.some(e => e.id === id && (e.type === "construction"||e.type==="helix"))) return { type: "construction", id };
+  if (item.kind === "plane" && id.includes(":plane:")) return { type: "construction", id };
+  if (doc.entries.some(e => e.id === id && (e.type === "construction"||e.type==="meshPointsToPlane"||e.type==="helix"))) return { type: "construction", id };
 }
 
 function removeFromScene(doc: EditorDocument, key: string) {
@@ -1455,7 +1475,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   else await work(open, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
+async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
@@ -1529,6 +1549,12 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
         {...callbacks,annotation(item){
           if(activeDocument===doc)viewport.setThreadAnnotations([...(doc.scene.construction.threadAnnotations??[]),...(item?[item]:[])]);
         },curve(points){if(activeDocument===doc)viewport.setHelices(doc.scene.construction.helices,points);}})
+      : kind === "meshPointsToPlane" || kind === "meshParallelPlanes"
+      ? new MeshPointsToPlaneTool(kind, el("tool-panel"), doc.scene, transport, {
+          ...callbacks, preview(groups, activeKey, planes) {
+            if (activeDocument === doc && doc.solidTool === tool) viewport.setSamplePreview(groups, activeKey, planes);
+          },
+        })
       : kind === "construction"
       ? new ConstructionTool(el("tool-panel"),doc.scene,feature?.operation.type==="construction"?feature.operation.definition.type:constructionKind!,doc.sketches,doc.proxies,
         {...callbacks,preview(geometry,start,extent) {if(activeDocument===doc&&doc.solidTool===tool)viewport.setConstructionPreview(geometry,start,extent);}})
@@ -1556,12 +1582,12 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
       doc.selection = [];
       if (saved) doc.timelineSelected = undefined;
       viewport.setVisibility(doc.hiddenObjects);
-      doc.objectTab = feature.operation.type === "part" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
+      doc.objectTab = feature.operation.type === "part" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="meshPointsToPlane" || kind==="meshParallelPlanes" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
       closeTool(false);
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { if(saved) doc.activePartPath=saved.activePartPath; await refresh(); }
       if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.navigatorSelection = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
-      status(`${kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "meshTessellate" ? "Tessellate" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "meshTessellate" ? "Tessellate" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -1803,6 +1829,8 @@ export async function startEditor() {
   document.querySelector("#sweep img")!.outerHTML = sweepIcon;
   document.querySelector("#fillet img")!.outerHTML = filletIcon;
   document.querySelector("#meshTessellate img")!.outerHTML = meshTessellateIcon;
+  document.querySelector("#meshPointsToPlane img")!.outerHTML = meshPointsToPlaneIcon;
+  document.querySelector("#meshParallelPlanes img")!.outerHTML = meshParallelPlanesIcon;
   document.querySelector("#meshSimplify img")!.outerHTML = meshSimplifyIcon;
   document.querySelector("#shell img")!.outerHTML = shellIcon;
   document.querySelector("#offsetFace img")!.outerHTML = offsetFaceIcon;
@@ -1820,7 +1848,9 @@ export async function startEditor() {
       if (!doc || busy) return;
       if (doc.sketchTool) doc.sketchTool.click(hit);
       else if (doc.measureTool) doc.measureTool.pick(hit.item, hit.world);
-      else select(hit.item, hit.additive);
+      else if (doc.solidTool instanceof MeshPointsToPlaneTool) {
+        if (!mcpTool || mcpTool.editable) doc.solidTool.select(hit.item, hit.additive, hit.world);
+      } else select(hit.item, hit.additive);
     },
     (point) => { activeDocument?.sketchTool?.move(point); },
     editorTheme.definition,
@@ -1848,6 +1878,8 @@ export async function startEditor() {
   button("sweep").onclick = () => { void beginSolid("sweep"); };
   button("fillet").onclick = () => { void beginSolid("fillet"); };
   button("meshTessellate").onclick = () => { void beginSolid("meshTessellate"); };
+  button("meshPointsToPlane").onclick = () => { void beginSolid("meshPointsToPlane"); };
+  button("meshParallelPlanes").onclick = () => { void beginSolid("meshParallelPlanes"); };
   button("meshSimplify").onclick = () => { void beginSolid("meshSimplify"); };
   button("shell").onclick = () => { void beginSolid("shell"); };
   button("offsetFace").onclick = () => { void beginSolid("offsetFace"); };
@@ -2022,7 +2054,7 @@ export async function startEditor() {
         const entries = doc.entries.slice(0, doc.timelineStatus?.cursor ?? 0);
         let ids: string[];
         if (doc.proxies.has(owner)) {
-          const solidEntries = entries.filter(entry => !["sketch", "construction", "branch"].includes(entry.type));
+          const solidEntries = entries.filter(entry => !["sketch", "construction", "meshPointsToPlane", "meshParallelPlanes", "branch"].includes(entry.type));
           const features = await Promise.all(solidEntries.map(entry => doc.scene.features.get(entry.id)));
           ids = features.filter(feature => [...feature.newSolids, ...feature.affectedSolids, ...feature.removedSolids,...feature.newMeshes??[],...feature.affectedMeshes??[]].some(body => body.id === owner)).map(feature => feature.id);
         } else ids = entries.filter(entry => entry.id === owner).map(entry => entry.id);
@@ -2080,6 +2112,7 @@ export async function startEditor() {
       if (type === "pattern" || type === "move" || type === "mirror" || type==="meshImport" || type==="meshMove") { void beginSolid("pattern", id); return; }
       if (type === "fillet") { void beginSolid("fillet", id); return; }
       if (type === "meshTessellate") { void beginSolid("meshTessellate", id); return; }
+      if (type === "meshPointsToPlane" || type === "meshParallelPlanes") { void beginSolid(type, id); return; }
       if (type === "meshSimplify") { void beginSolid("meshSimplify", id); return; }
       if (type === "shell") { void beginSolid("shell", id); return; }
       if (type === "offsetFace") { void beginSolid("offsetFace", id); return; }
@@ -2128,6 +2161,21 @@ export async function startEditor() {
       return result.computed.value * unitScale[result.computed.unit];
     } finally { await scene.close(); }
   }, applyViewport: settings => viewport.setViewportSettings(settings),
+    exportWeb: () => {
+      const doc = activeDocument;
+      if (!doc || doc.tool) return;
+      void work(async () => {
+        const name = doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled";
+        const exported = await publishDialog(core, doc.scene, name, doc.webConfig,
+          config => presentation(doc, config), config => {
+            if (JSON.stringify(doc.webConfig) === JSON.stringify(config)) return;
+            doc.webConfig = config;
+            doc.modified = true;
+            queueAutosave(doc);
+          });
+        if (exported) status("Website exported");
+      });
+    },
     exportSolid: () => beginExport("solid"), exportMesh: () => beginExport("mesh"),
     undo: () => { void changeHistory(false); }, redo: () => { void changeHistory(true); }, open: () => {void openStoreBrowser();}, importSolid: () => {void importSolid();}, upload:()=>{void openFile();}, save: () => {void manualSave();}, saveAs:()=>{void manualSave(true);}, rename:()=>{void renameFile();}, delete:()=>{if(activeDocument?.savedFile)void deleteStored(activeDocument.savedFile).catch(error=>status(message(error)));}, close:()=>{void discardAutosave().catch(error=>status(message(error)));}, download:()=>{void downloadFile();}, graph: inspectors.graph, cache: inspectors.cache, newScene: () => { void newScene(); }, screenshot: async (mode) => {
     try {

@@ -264,7 +264,7 @@ export function readThemes() {
   }
 }
 
-const ribbonProperty = (key: RibbonRole) => (key.startsWith("navigator") ? "--" : "--ribbon-") + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+export const ribbonProperty = (key: RibbonRole) => (key.startsWith("navigator") ? "--" : "--ribbon-") + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
 
 export class EditorTheme {
   private current: ThemeDefinition;

@@ -190,15 +190,88 @@ export async function testNavigation(page) {
       assert.ok(Math.hypot(...delta(after.view.position,before.view.position))>0.1,mode+" cube drag orbits");
       near(after.view.target,before.view.target); near([after.view.zoom,after.view.span],[before.view.zoom,before.view.span]);
       near([Math.hypot(...delta(after.view.position,after.view.target))],[Math.hypot(...delta(before.view.position,before.view.target))]);
-      assert.equal(await page.evaluate(()=>!!window.navigationCheck.viewport.gizmoDrag),false,"Release outside cube clears gesture");
+      assert.equal(await page.evaluate(()=>!!window.navigationCheck.viewport.orbitDrag),false,"Release outside cube clears gesture");
       await page.mouse.click(...cube); after=await read(); unchanged(before,after);
       const d=delta(after.view.position,after.view.target), magnitude=Math.hypot(...d);
       assert.ok(Math.max(...d.map(Math.abs))/magnitude>0.9999,"Cube face click still aligns view");
       before=after;
       await page.mouse.move(...cube); await page.mouse.down();
-      await page.evaluate(()=>{const v=window.navigationCheck.viewport;document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId:v.gizmoDrag.pointer,bubbles:true}));});
+      await page.evaluate(()=>{const v=window.navigationCheck.viewport;document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId:v.orbitDrag.pointer,bubbles:true}));});
       await page.mouse.up(); after=await read(); unchanged(before,after); cameraUnchanged(before.view,after.view);
-      assert.equal(await page.evaluate(()=>!!window.navigationCheck.viewport.gizmoDrag),false);
+      assert.equal(await page.evaluate(()=>!!window.navigationCheck.viewport.orbitDrag),false);
+    }
+
+    for (const mode of ["orthographic", "perspective"]) {
+      // Start on Front. Each 60 px of cube travel should turn the camera 90 degrees.
+      await page.evaluate(mode => window.navigationCheck.viewport.restoreView({
+        mode, position:[3,-55,7], target:[3,5,7], up:[0,0,1], span:60, zoom:1,
+      }), mode);
+      const canvas = await page.locator("#model-canvas").boundingBox();
+      const cx = canvas.x + canvas.width - 60, cy = canvas.y + 60;
+      const front = await read();
+      const radius = Math.hypot(...delta(front.view.position, front.view.target));
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      for (let quarter = 1; quarter <= 4; quarter++) {
+        await page.mouse.move(cx, cy + 60 * quarter, {steps: 6});
+        const angle = quarter * Math.PI / 2;
+        const view = await page.evaluate(() => window.navigationCheck.viewport.captureView());
+        near(view.target, front.view.target);
+        near(delta(view.position, view.target), [0, -radius * Math.cos(angle), radius * Math.sin(angle)]);
+        near(view.up, [0, Math.sin(angle), Math.cos(angle)]);
+      }
+      await page.mouse.up();
+      const full = await read();
+      unchanged(front, full);
+      cameraUnchanged(front.view, full.view);
+
+      // Release exactly at Top, then keep going with Shift-middle through the pole.
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx, cy + 60, {steps: 4});
+      await page.mouse.up();
+      const top = await read();
+      near(delta(top.view.position, top.view.target), [0,0,radius]);
+      near(top.view.up, [0,1,0]);
+      const x = canvas.x + canvas.width / 2, y = canvas.y + canvas.height / 2;
+      await page.mouse.move(x, y);
+      await page.keyboard.down("Shift");
+      await page.mouse.down({button:"middle"});
+      await page.mouse.move(x, y + canvas.height / 4, {steps: 8});
+      await page.mouse.up({button:"middle"});
+      await page.keyboard.up("Shift");
+      const inverted = await read();
+      unchanged(front, inverted);
+      near(delta(inverted.view.position, inverted.view.target), [0,radius,0]);
+      near(inverted.view.up, [0,0,-1]);
+
+      await drag("middle", false, [x, y]);
+      const panned = await read();
+      unchanged(inverted, panned);
+      const pan = delta(panned.view.target, inverted.view.target);
+      assert.ok(pan[0] < 0 && pan[2] > 0, "Inverted pan follows the screen");
+      near(delta(panned.view.position, panned.view.target), [0,radius,0]);
+      await page.mouse.wheel(0, -120);
+      await page.waitForFunction(view => {
+        const now = window.navigationCheck.viewport.captureView();
+        return now.zoom !== view.zoom || now.position[1] !== view.position[1];
+      }, panned.view);
+      const zoomed = await read();
+      near(zoomed.view.up, inverted.view.up);
+      near(zoomed.view.target, panned.view.target);
+      await page.evaluate(view => {
+        const v = window.navigationCheck.viewport;
+        v.setCameraMode(view.mode === "orthographic" ? "perspective" : "orthographic");
+        v.setCameraMode(view.mode);
+      }, zoomed.view);
+      cameraUnchanged(zoomed.view, (await read()).view);
+      await reset(mode);
+      await page.evaluate(view => window.navigationCheck.viewport.restoreView(view), zoomed.view);
+      cameraUnchanged(zoomed.view, (await read()).view);
+      await page.mouse.click(cx, cy);
+      const snapped = await read();
+      near(snapped.view.up, [0,0,1]);
+      near(snapped.view.target, zoomed.view.target);
     }
 
     for (const mode of ["orthographic", "perspective"]) {

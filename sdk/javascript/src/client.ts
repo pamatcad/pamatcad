@@ -170,6 +170,8 @@ export class Core {
     this.mesh = {
       import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
+      pointsToPlane:(command:import("./generated/protocol.js").MeshPointsToPlane,execution?:Execution)=>transport.request("mesh.pointsToPlane",{...command,...execution}),
+      parallelPlanes:(command:import("./generated/protocol.js").MeshParallelPlanes,execution?:Execution)=>transport.request("mesh.parallelPlanes",{...command,...execution}),
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
       tessellate:(command:import("./generated/protocol.js").MeshTessellate,execution?:Execution)=>transport.request("mesh.tessellate",{...command,...execution}),
     };

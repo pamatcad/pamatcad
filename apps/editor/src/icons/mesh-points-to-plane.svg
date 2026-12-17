@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Points to Plane</title>
+  <g stroke="#456579" stroke-width="1.25" stroke-linejoin="round">
+    <path d="M5 14 18 7l9 5v8l-13 7-9-5z" fill="#91b2c5"/>
+    <path d="m5 14 9 5 13-7M5 22l9-3v8l13-15M14 19l4-12" fill="none"/>
+    <path d="M1 14 19 4l12 7-18 10z" fill="#ffdb83" fill-opacity=".72" stroke="#996422"/>
+    <g fill="#e4572e" stroke="#fff">
+      <circle cx="8" cy="14" r="2.6"/><circle cx="19" cy="8" r="2.6"/>
+      <circle cx="15" cy="17" r="2.6"/><circle cx="23" cy="12" r="2.6"/>
+    </g>
+  </g>
+</svg>

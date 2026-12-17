@@ -44,6 +44,23 @@ enum Command {
     },
     /// Evaluate a CAM request from stdin against a saved .pamatcad archive.
     Cam { document: PathBuf },
+    /// Publish a configurable static website in a directory or .zip file.
+    ExportWeb {
+        document: PathBuf,
+        #[arg(long)]
+        config: PathBuf,
+        /// Replace index.html with this UTF-8 file.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Use this UTF-8 stylesheet instead of any CSS in the config.
+        #[arg(long)]
+        css: Option<PathBuf>,
+        /// How to combine custom CSS with the viewer stylesheet (default: append).
+        #[arg(long, value_parser = ["append", "replace"])]
+        css_mode: Option<String>,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Generate the SDK's protocol types from the Rust contract.
     Bindings {
         #[arg(long)]
@@ -81,6 +98,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             params.insert("sceneId".into(), opened.scene.id.into());
             let response = engine.execute(serde_json::from_value(input)?)?;
             serde_json::to_writer(io::stdout().lock(), &response)?;
+        }
+        Command::ExportWeb { document, config, output, html, css, css_mode } => {
+            pamatcad_host::web_export::publish(&document, &config, &output,
+                html.as_deref(), css.as_deref(), css_mode.as_deref())?;
         }
         Command::Bindings { output } => {
             let bindings = pamatcad_core::protocol::typescript();

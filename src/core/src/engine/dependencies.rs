@@ -154,7 +154,7 @@ impl Engine {
                 definition_version: fingerprint(&serde_json::to_value(&axis.geometry).unwrap()), outputs: vec![], diagnostics: vec![],
             });
         }
-        for plane in scene.data.construction.planes.iter().filter(|p| !scene.features.contains_key(&p.reference.id)) {
+        for plane in scene.data.construction.planes.iter().filter(|p| !scene.features.contains_key(&p.reference.id) && !p.reference.id.contains(":plane:")) {
             graph.nodes.push(DependencyNode {id:plane.reference.id.clone(),kind:"plane".into(),label:plane.name.clone(),feature:None,
                 definition_version:fingerprint(&serde_json::to_value(plane.frame).unwrap()),outputs:vec![],diagnostics:vec![]});
         }
@@ -293,11 +293,23 @@ impl Engine {
                         edge(&mut graph, &source.sketch.id, id, "sketch", name, &source.sketch.id);
                     }
                 }
-                TimelineEntry::Construction{id,..} | TimelineEntry::Helix{id} => {
+                TimelineEntry::Construction{id,..} | TimelineEntry::MeshPointsToPlane{id} | TimelineEntry::MeshParallelPlanes{id} | TimelineEntry::Helix{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let operation = &stored.data.operation;
                     graph.nodes.push(DependencyNode{id:id.clone(),kind:"construction".into(),label:id.clone(),feature:Some(id.clone()),
                         definition_version:fingerprint(&serde_json::to_value(operation).unwrap()),outputs:vec![],diagnostics:vec![]});
+                    if let Operation::MeshParallelPlanes { inputs, .. } = operation {
+                        for plane in &inputs.planes {
+                            let output = parallel_plane_id(id, plane.key);
+                            graph.nodes.push(DependencyNode {
+                                id: output.clone(), kind: "plane".into(), feature: Some(id.clone()),
+                                label: format!("Parallel Plane {}", plane.key),
+                                definition_version: fingerprint(&serde_json::to_value(plane).unwrap()),
+                                outputs: vec![], diagnostics: vec![],
+                            });
+                            edge(&mut graph, id, &output, "feature", "planes", id);
+                        }
+                    }
                     if let Operation::Helix{inputs,..}=operation { construction_inputs(&mut graph,&serde_json::to_value(&inputs.definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces); }
                     if let Operation::Construction{definition,..}=operation {
                         construction_inputs(&mut graph,&serde_json::to_value(definition).unwrap(),id,"definition",&writers,&scene.face_topology,input_faces);
@@ -574,7 +586,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -911,7 +923,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),
@@ -930,6 +942,9 @@ pub(super) fn evaluation_key(
                 topology.bindings.get(&edge.reference).map(|locations| locations.iter()
                     .map(|(owner,slot)| (owner,slot,bodies.get(owner))).collect::<Vec<_>>())])
         } else { match edge.role.as_str() {
+            "part" | "remove" if edge.source.contains(":plane:") =>
+                construction.planes.iter().find(|p| p.reference.id == edge.source)
+                    .map(|p| serde_json::to_value(p.frame).unwrap()).unwrap_or(Value::Null),
             "part" => features.get(&edge.source).map(|f|Value::from(f.tool_revision))
                 .or_else(||sketches.get(&edge.reference).map(|s|Value::from(s.revision))).unwrap_or(Value::Null),
             "feature" => features.get(&edge.reference).map(|f|Value::from(f.tool_revision)).unwrap_or(Value::Null),

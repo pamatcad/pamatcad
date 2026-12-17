@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Points to Plane</title>
+  <desc id="desc">Five samples on a triangulated surface define the independent gold plane on the right.</desc>
+  <defs>
+    <g id="scan" stroke="#485984" stroke-width="1.4" stroke-linejoin="round">
+      <path fill="#8698be" d="M-89 2 -12 47 89 -4 88 47 52 65 21 86 -14 98 -49 80 -89 52Z"/>
+      <path fill="#6576a2" d="M-12 47 89 -4 88 47 52 65 21 86 -14 98Z"/>
+      <path fill="#a5b4d2" d="M-89 2 -51 49 -89 52ZM-51 49 -14 98 -49 80ZM-12 47 22 53 -14 98Z"/>
+      <path fill="none" d="M-89 27 -51 49 -13 69 22 53 56 33 89 21M-49 80 -51 49 -50 24 -13 69M21 86 22 53 20 33 56 33 52 65M56 33 55 18 88 47"/>
+      <path fill="#d2def2" d="M-89 2 -54 -14 -21 -34 11 -50 49 -33 89 -4 55 18 20 33 -12 47 -50 24Z"/>
+      <path fill="#a6b9db" d="M-89 2 -54 -14 -48 3ZM-50 24 -48 3 -12 47ZM-54 -14 -11 -14 -48 3ZM-21 -34 49 -33 27 -15ZM-11 -14 27 -15 20 5ZM-12 47 -10 23 20 33ZM20 5 58 2 55 18Z"/>
+      <path fill="#b9c9e5" d="M-54 -14 -21 -34 -11 -14ZM-48 3 -11 -14 -10 23ZM-10 23 20 5 20 33ZM27 -15 49 -33 58 2ZM58 2 89 -4 55 18Z"/>
+    </g>
+    <g id="samples" fill="#e3572c" stroke="white" stroke-width="2.2">
+      <circle cx="-62" cy="3" r="6"/><circle cx="-16" cy="28" r="6"/>
+      <circle cx="-4" cy="-6" r="6"/><circle cx="17" cy="-34" r="6"/><circle cx="58" cy="-6" r="6"/>
+    </g>
+  </defs>
+  <g transform="translate(113 110)"><use href="#scan"/><use href="#samples"/></g>
+  <path d="M230 121h34v-12l19 18-19 18v-12h-34z" fill="#7196b1" stroke="#456579" stroke-width="1.8" stroke-linejoin="round"/>
+  <g transform="translate(399 110)">
+    <use href="#scan" opacity=".62"/>
+    <path d="M-110 2 9 -63 110 -8 -9 57Z" fill="#ffcd69" fill-opacity=".63" stroke="#ac6e1d" stroke-width="2.5" stroke-dasharray="6 3"/>
+    <use href="#samples"/>
+  </g>
+</svg>

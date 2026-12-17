@@ -15,3 +15,7 @@ node_modules/
 /build/desktop-ui/
 /deploy/
 /output/
+/build/viewer/
+/build/viewer-runtime.zip
+/apps/editor/public/viewer.zip
+/build/viewer-licenses/

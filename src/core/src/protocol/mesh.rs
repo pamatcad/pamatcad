@@ -16,6 +16,43 @@ pub enum MeshFormat {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshPointsToPlane {
+    pub scene_id: String,
+    pub points: Vec<[f64; 3]>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshPlaneSamples {
+    pub key: u32,
+    pub points: Vec<[f64; 3]>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshParallelPlanes {
+    pub scene_id: String,
+    pub planes: Vec<MeshPlaneSamples>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FittedPlane {
+    pub key: u32,
+    pub frame: PlaneFrame,
+    pub display: PlaneDisplay,
+}
+
+pub(crate) fn parallel_plane_id(feature: &str, key: u32) -> String {
+    format!("{feature}:plane:{key}")
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MeshImport {
     pub scene_id: String,
     pub filename: String,

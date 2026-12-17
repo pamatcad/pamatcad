@@ -9,7 +9,7 @@ on:
         description: Build artifacts only
         type: choice
         default: all
-        options: [all, sources, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
+        options: [all, sources, web, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
 
 permissions:
   contents: read
@@ -65,8 +65,63 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  windows-x64:
+  # The browser regression also builds the native CLI for parity checks.
+  linux-occt:
     needs: validate
+    if: github.event_name == 'push' || inputs.platform != 'sources'
+    uses: ./.github/workflows/linux-occt.yml
+
+  web:
+    needs: [validate, linux-occt]
+    runs-on: ubuntu-22.04
+    env:
+      WEB_ZIP: PamatCAD-${{ needs.validate.outputs.version }}-web.zip
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: ./.github/actions/occt-cache
+        with:
+          target: x86_64-unknown-linux-gnu
+          prepared-key: ${{ needs.linux-occt.outputs.key }}
+      - run: npm ci
+      - uses: ./.github/actions/build-web
+      - name: Package the browser editor and test the extracted release
+        env:
+          PAMATCAD_EDITOR_TEST: web-export
+          PAMATCAD_RELEASE_FIXTURE_DIR: build/fixture
+        run: |
+          set -euo pipefail
+          cp -R build/viewer-licenses build/web/licenses
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES.md native/sketch/fonts/OFL.txt build/web/licenses/
+          cp node_modules/three/LICENSE build/web/licenses/Three.js.txt
+          cp node_modules/html-to-image/LICENSE build/web/licenses/html-to-image.txt
+          (cd build/web && zip -q -r "../../$WEB_ZIP" .)
+          mv build/web build/web-original
+          unzip -q "$WEB_ZIP" -d build/web
+          npm run test:editor:web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: viewer-runtime
+          path: |
+            build/viewer-runtime.zip
+            build/fixture/
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'web'
+        with:
+          name: pamatcad-web
+          path: ${{ env.WEB_ZIP }}
+          compression-level: 0
+          if-no-files-found: error
+
+  windows-x64:
+    needs: [validate, web]
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows-x64'
     runs-on: windows-2025
     env:
@@ -98,6 +153,7 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Installation failed with exit code $($install.ExitCode)" }
           $dir = "$env:LOCALAPPDATA\PamatCAD"
           if (!(Test-Path "$dir\pamatcad-editor.exe" -PathType Leaf)) { throw 'Editor missing' }
+          if (!(Test-Path "$dir\viewer-runtime.zip" -PathType Leaf)) { throw 'Viewer runtime missing' }
           if (!(Test-Path "$dir\licenses\THIRD_PARTY_NOTICES.md")) { throw 'Licenses missing' }
           foreach ($binary in @('pamatcad.exe', 'pamatcad-editor.exe')) {
             $bytes = [IO.File]::ReadAllBytes("$dir\$binary")
@@ -129,11 +185,13 @@ jobs:
           $env:PAMATCAD_TEST_CLI = "$dir\pamatcad.exe"
           node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Installed CLI failed headless MCP' }
+          & "$env:ProgramFiles\Git\bin\bash.exe" tests/release-web.sh pamatcad.exe apps/editor/src-tauri/target/fixture target/site
+          if ($LASTEXITCODE -ne 0) { throw 'Installed CLI failed web export' }
 
           $uninstall = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed with exit code $($uninstall.ExitCode)" }
-          if ((Test-Path "$dir\pamatcad.exe") -or (Test-Path "$dir\pamatcad-editor.exe")) {
-            throw 'Uninstall left binaries behind'
+          if ((Test-Path "$dir\pamatcad.exe") -or (Test-Path "$dir\pamatcad-editor.exe") -or (Test-Path "$dir\viewer-runtime.zip")) {
+            throw 'Uninstall left binaries or the viewer runtime behind'
           }
           if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $before) {
             throw 'Uninstall did not restore the user PATH'
@@ -146,7 +204,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: validate
+    needs: [validate, web]
     if: github.event_name == 'push' || inputs.platform == 'all' || startsWith(inputs.platform, 'macos-')
     strategy:
       fail-fast: false
@@ -175,10 +233,12 @@ jobs:
           app="$mount/PamatCAD.app"
           codesign --verify --deep --strict "$app"
           test -s "$app/Contents/Resources/licenses/THIRD_PARTY_NOTICES.md"
+          test -s "$app/Contents/Resources/viewer-runtime.zip"
           for binary in pamatcad pamatcad-editor; do
             lipo "$app/Contents/MacOS/$binary" -verify_arch "$(uname -m)"
           done
           export PAMATCAD_TEST_CLI="$app/Contents/MacOS/pamatcad"
+          bash tests/release-web.sh "$PAMATCAD_TEST_CLI" apps/editor/src-tauri/target/fixture "$RUNNER_TEMP/site"
           test "$("$PAMATCAD_TEST_CLI" -V)" = "pamatcad $RELEASE_VERSION"
           node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
       - uses: actions/upload-artifact@v7
@@ -187,13 +247,9 @@ jobs:
           path: ${{ env.DMG }}
           if-no-files-found: error
 
-  linux-occt:
-    needs: validate
-    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux-x64'
-    uses: ./.github/workflows/linux-occt.yml
-
   linux-x64:
-    needs: [validate, linux-occt]
+    needs: [validate, linux-occt, web]
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux-x64'
     runs-on: ubuntu-22.04
     env:
       TARGET: x86_64-unknown-linux-gnu
@@ -243,6 +299,7 @@ jobs:
           cp "$release"/bundle/rpm/*.rpm "dist/$BASE.rpm"
           mkdir "$RUNNER_TEMP/$BASE"
           cp "$release/pamatcad-editor" "target/$TARGET/release/pamatcad" "$RUNNER_TEMP/$BASE/"
+          cp apps/editor/src-tauri/target/viewer-runtime.zip "$RUNNER_TEMP/$BASE/"
           cp -R apps/editor/src-tauri/target/licenses "$RUNNER_TEMP/$BASE/"
           tar -C "$RUNNER_TEMP" -czf "dist/$BASE.tar.gz" "$BASE"
       - name: Test extracted tarball and clean Ubuntu and Fedora installs
@@ -250,10 +307,13 @@ jobs:
           set -euo pipefail
           tar -xzf "dist/$BASE.tar.gz"
           export PAMATCAD_TEST_CLI="$PWD/$BASE/pamatcad"
+          bash tests/release-web.sh "$PAMATCAD_TEST_CLI" apps/editor/src-tauri/target/fixture "$RUNNER_TEMP/site"
           test "$("$PAMATCAD_TEST_CLI" -V)" = "pamatcad $RELEASE_VERSION"
           node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
           for image in ubuntu:22.04 fedora:44; do
-            docker run --rm -v "$PWD/dist:/packages:ro" -e RELEASE_VERSION "$image" bash -ec '
+            docker run --rm -v "$PWD/dist:/packages:ro" -e RELEASE_VERSION \
+              -v "$PWD/apps/editor/src-tauri/target/fixture:/fixture:ro" \
+              -v "$PWD/tests/release-web.sh:/verify.sh:ro" "$image" bash -ec '
               if command -v apt-get >/dev/null; then
                 apt-get update
                 DEBIAN_FRONTEND=noninteractive apt-get install -y /packages/*.deb
@@ -265,6 +325,8 @@ jobs:
               test "$(command -v pamatcad)" -ef /usr/bin/pamatcad
               test "$(pamatcad -V)" = "pamatcad $RELEASE_VERSION"
               test -s /usr/lib/PamatCAD/licenses/THIRD_PARTY_NOTICES.md
+              test -s /usr/lib/PamatCAD/viewer-runtime.zip
+              bash /verify.sh pamatcad /fixture /tmp/site
               test -x /usr/bin/pamatcad-editor
               libs=$(ldd /usr/bin/pamatcad-editor)
               if grep -F "not found" <<< "$libs"; then exit 1; fi
@@ -277,7 +339,7 @@ jobs:
           if-no-files-found: error
 
   linux-musl:
-    needs: validate
+    needs: [validate, web]
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux-x64-musl'
     runs-on: ubuntu-24.04
     env:
@@ -302,20 +364,27 @@ jobs:
               export RUSTFLAGS="-C target-feature=+crt-static -L native=$(dirname "$(g++ -print-file-name=libstdc++.a)")"
               cargo build --locked --release --target "$TARGET" -p pamatcad-host --bin pamatcad
             '
+      - uses: actions/download-artifact@v8
+        with:
+          name: viewer-runtime
+          path: viewer
       - name: Verify static linking, geometry and execution in an empty container
         run: |
           set -euo pipefail
           mkdir "$BASE"
           cp "target/$TARGET/release/pamatcad" "$BASE/"
+          cp viewer/viewer-runtime.zip "$BASE/"
           PAMATCAD_NATIVE_DIR="$PWD/target/pc-native" bash tools/editor/stage-licenses.sh "$BASE/licenses"
-          export PAMATCAD_TEST_CLI="$PWD/$BASE/pamatcad"
+          tar -czf "$BASE.tar.gz" "$BASE"
+          tar -xzf "$BASE.tar.gz" -C "$RUNNER_TEMP"
+          export PAMATCAD_TEST_CLI="$RUNNER_TEMP/$BASE/pamatcad"
+          bash tests/release-web.sh "$PAMATCAD_TEST_CLI" viewer/fixture "$RUNNER_TEMP/site"
           file "$PAMATCAD_TEST_CLI" | grep 'x86-64'
           readelf -ld "$PAMATCAD_TEST_CLI" > elf.txt
           if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
           node --test --test-name-pattern='^headless MCP' tests/mcp.mjs
-          printf 'FROM scratch\nCOPY pamatcad /pamatcad\n' | docker build -t static-cli -f - "$BASE"
+          printf 'FROM scratch\nCOPY pamatcad viewer-runtime.zip /\n' | docker build -t static-cli -f - "$BASE"
           test "$(docker run --rm --network none static-cli /pamatcad -V)" = "pamatcad $RELEASE_VERSION"
-          tar -czf "$BASE.tar.gz" "$BASE"
       - uses: actions/upload-artifact@v7
         with:
           name: pamatcad-linux-x64-musl
@@ -324,7 +393,7 @@ jobs:
 
   draft:
     if: github.event_name == 'push'
-    needs: [validate, sources, windows-x64, macos, linux-x64, linux-musl]
+    needs: [validate, sources, web, windows-x64, macos, linux-x64, linux-musl]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -334,7 +403,7 @@ jobs:
           pattern: pamatcad-*
           merge-multiple: true
           path: packages
-      - name: Verify seven packages and two source archives and create a draft
+      - name: Verify eight packages and two source archives and create a draft
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -349,6 +418,7 @@ jobs:
             exit 1
           fi
           files=(
+            "PamatCAD-$VERSION-web.zip"
             "PamatCAD-$VERSION-windows-x64-setup.exe"
             "PamatCAD-$VERSION-macos-"{arm64,x64}.dmg
             "PamatCAD-$VERSION-linux-x64."{deb,rpm,tar.gz}
@@ -360,6 +430,8 @@ jobs:
           tag_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
           cat > notes.md <<EOF
           Desktop packages include the CLI. The musl archive is CLI-only. Windows and Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized.
+
+          To self-host the web editor, extract the web ZIP and serve its contents over HTTP(S). Native packages include the viewer runtime for offline webpage export.
 
           ### Library sources and rebuilding
           The assets include the original OCCT and PlaneGCS sources. GitHub's source archives for this tag contain the PamatCAD build scripts and OCCT patches. See the [build instructions]($tag_url/doc/dev/building.md#release-builds) and [third-party notices]($tag_url/THIRD_PARTY_NOTICES.md#redistribution-and-rebuilding).

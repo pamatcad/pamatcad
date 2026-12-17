@@ -55,6 +55,12 @@ async function testDocumentEditor() {
     check(find("loading-screen").hidden && !document.body.hasAttribute("data-loading"),
       "Loading screen should finish after editor initialization");
     check(find("menu-import-solid")?.textContent === "Import Solid…", "File menu should offer Import Solid");
+    check(find("menu-export-web")?.textContent === "Export as webpage…", "File menu should offer web export");
+    find("menu-export-web").click();
+    await wait(() => find("publish")?.open, "Open web export");
+    check(find("destination").hidden !== native, "Only desktop offers a folder destination");
+    find("cancel-publish").click();
+    await wait(() => !find("publish") && !find("menu-new").disabled, "Cancel web export");
     let homeMessage;
     window.alert = (message) => { homeMessage = message; };
     find("document-home").click();

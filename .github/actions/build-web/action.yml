@@ -1,0 +1,52 @@
+name: Build the PamatCAD web editor and viewer
+description: Compile the browser kernel once and stage the shared viewer runtime
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v6
+      with:
+        repository: emscripten-core/emsdk
+        ref: '7.0.5'
+        path: target/emsdk
+        persist-credentials: false
+    - name: Install the pinned WASM toolchain
+      shell: bash
+      run: |
+        rustup target add wasm32-unknown-emscripten
+        target/emsdk/emsdk install 7.0.5
+        target/emsdk/emsdk activate 7.0.5
+        echo "$GITHUB_WORKSPACE/target/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+        echo "EM_CONFIG=$GITHUB_WORKSPACE/target/emsdk/.emscripten" >> "$GITHUB_ENV"
+        echo "PAMATCAD_WASM_OCCT_DIR=$GITHUB_WORKSPACE/target/occt-wasm" >> "$GITHUB_ENV"
+    - name: Fingerprint the WASM kernel toolchain
+      id: kernel
+      shell: bash
+      env:
+        SOURCES: ${{ hashFiles('native/occt/CMakeLists.txt', 'native/occt/dependencies.cmake', 'native/occt/patches/**', 'native/occt/sweep_validation.hxx', 'src/core/build.rs', 'tools/editor/build-wasm.mjs', 'rust-toolchain.toml', '.github/actions/build-web/action.yml') }}
+      run: |
+        [[ "$(em++ -dumpversion)" == 7.0.5* ]]
+        fingerprint=$( { em++ --version; rustc -Vv; cmake --version; } | sha256sum | cut -d' ' -f1)
+        echo "key=occt-wasm32-unknown-emscripten-$fingerprint-$SOURCES" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: restore
+      with:
+        path: target/occt-wasm
+        key: ${{ steps.kernel.outputs.key }}
+    - name: Build patched OCCT for WebAssembly
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        emcmake cmake -S native/occt -B target/occt-wasm-build \
+          -DPAMATCAD_OCCT_ONLY=ON -DCMAKE_INSTALL_PREFIX="$PAMATCAD_WASM_OCCT_DIR"
+        cmake --build target/occt-wasm-build --target occt_build --config Release
+        test -f target/occt-wasm/include/opencascade/IntPatch_PamatSweepValidation.hxx
+        test -s target/occt-wasm/lib/libTKernel.a
+        test -s target/occt-wasm/share/doc/opencascade/LICENSE_LGPL_21.txt
+    - uses: actions/cache/save@v6
+      if: steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: target/occt-wasm
+        key: ${{ steps.kernel.outputs.key }}
+    - name: Build native CLI, SDK, WASM, viewer and browser editor
+      shell: bash
+      run: npm run build:web

@@ -712,6 +712,10 @@ pub enum Operation {
     MeshMove { inputs: MeshMove, resolved: Option<PlacementMatrix> },
     #[serde(rename="meshTessellate")]
     MeshTessellate { inputs: MeshTessellate },
+    #[serde(rename="meshPointsToPlane")]
+    MeshPointsToPlane { inputs: MeshPointsToPlane, resolved: Option<PlaneFrame>, display: Option<PlaneDisplay> },
+    #[serde(rename="meshParallelPlanes")]
+    MeshParallelPlanes { inputs: MeshParallelPlanes, resolved: Vec<FittedPlane> },
     #[serde(rename="meshSimplify")]
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Move {
@@ -908,6 +912,8 @@ pub enum TimelineEntry {
     ImportSolid { id: String },
     #[serde(rename="meshImport")] MeshImport {id:String},
     #[serde(rename="meshMove")] MeshMove {id:String},
+    #[serde(rename="meshPointsToPlane")] MeshPointsToPlane {id:String},
+    #[serde(rename="meshParallelPlanes")] MeshParallelPlanes {id:String},
     #[serde(rename="meshSimplify")] MeshSimplify {id:String},
     #[serde(rename="meshTessellate")] MeshTessellate {id:String},
     Pattern { id: String },
@@ -930,7 +936,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshSimplify {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -940,6 +946,8 @@ impl Feature {
             Operation::Remove {ref target,..} => TimelineEntry::Remove {id:self.id.clone(), target:target.clone()},
             Operation::MeshImport { .. } => TimelineEntry::MeshImport { id:self.id.clone() },
             Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
+            Operation::MeshPointsToPlane { .. } => TimelineEntry::MeshPointsToPlane { id:self.id.clone() },
+            Operation::MeshParallelPlanes { .. } => TimelineEntry::MeshParallelPlanes { id:self.id.clone() },
             Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
             Operation::MeshTessellate { .. } => TimelineEntry::MeshTessellate { id:self.id.clone() },
             Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
@@ -1476,6 +1484,8 @@ api! {
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
     MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
+    MeshPointsToPlane(ModelingRequest<MeshPointsToPlane>) -> FeatureResult = "mesh.pointsToPlane",
+    MeshParallelPlanes(ModelingRequest<MeshParallelPlanes>) -> FeatureResult = "mesh.parallelPlanes",
     MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
     MeshTessellate(ModelingRequest<MeshTessellate>) -> FeatureResult = "mesh.tessellate",
     SolidImport(ImportSolid) -> Feature = "solid.import",
@@ -1587,7 +1597,7 @@ pub fn typescript() -> String {
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshSimplify::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         helical::helical_declarations().join("\nexport "),

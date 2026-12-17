@@ -1,0 +1,27 @@
+#publish { width: 720px; max-width: 95vw; max-height: 92vh; }
+#publish h2 { margin: 0 0 15px; }
+#publish :is(h3, summary) { margin: 18px 0 6px; font-size: 14px; font-weight: 600; }
+#publish fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
+#publish label { display: grid; gap: 4px; margin-bottom: 8px; min-width: 0; }
+#publish .inline { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }
+#publish :is(input:not([type=checkbox]), textarea, select, button) { font: inherit; color: inherit; padding: 6px 8px; min-width: 0; background: var(--field-background); border: 1px solid var(--field-border); border-radius: 4px; }
+#publish textarea { resize: vertical; }
+#publish button:enabled:hover { background: var(--hover-background); }
+#publish .feature-row { padding: 7px 0; border-top: 1px solid var(--border); }
+#publish .feature-row fieldset { display: grid; grid-template-columns: 2fr 1.4fr repeat(3, 1fr); gap: 8px; padding: 8px 0 0; color: var(--foreground-muted); }
+#publish .choices { grid-column: span 2; }
+#publish #allowed { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
+#publish .custom-file { display: grid; grid-template-columns: 105px minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 6px; margin-bottom: 6px; }
+#publish .filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground-muted); }
+#publish .custom-file button:disabled { opacity: .5; }
+#publish #custom-files + label { margin-top: 8px; }
+@media (max-width: 600px) {
+  #publish .custom-file { grid-template-columns: auto auto 1fr; }
+  #publish .filename { grid-column: span 2; }
+}
+#publish p { color: var(--foreground-muted); margin: 6px 0; }
+#publish [role=status] { color: var(--error); }
+#publish [role=status]:empty { display: none; }
+#publish footer { display: flex; gap: 8px; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 14px; }
+#publish #cancel-publish { margin-left: auto; }
+#publish button[type=submit] { background: var(--primary); color: var(--on-primary); }

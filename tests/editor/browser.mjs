@@ -36,6 +36,7 @@ import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
 import { testMesh } from "./mesh.mjs";
 import { testImportSolid } from "./import-solid.mjs";
+import { testWebExport } from "./web-export.mjs";
 import { testGeometryExport } from "./export.mjs";
 import { testScreenshots } from "./screenshots.mjs";
 
@@ -101,6 +102,8 @@ try {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "import-solid") {
     await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "web-export") {
+    await testWebExport(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "export") {
     await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "helical") {
@@ -334,6 +337,7 @@ try {
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testWebExport(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testGeometryExport(browser, "http://127.0.0.1:" + server.address().port);
 } finally {
   await browser?.close();

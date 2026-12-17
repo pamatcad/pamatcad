@@ -99,6 +99,11 @@ impl Scene {
                             .or_default()
                             .push(entry.id().into());
                         parts.owners.insert(entry.id().into(), owner.clone());
+                        if let Operation::MeshParallelPlanes { resolved, .. } = &feature.data.operation {
+                            for plane in resolved {
+                                parts.owners.insert(parallel_plane_id(entry.id(), plane.key), owner.clone());
+                            }
+                        }
                         for body in feature.data.new_solids.iter().chain(&feature.data.new_meshes) {
                             parts.owners.insert(body.id.clone(), owner.clone());
                         }
@@ -383,11 +388,7 @@ impl Scene {
                             .find(|p| &p.reference.id == id)
                             .map(|p| p.position)
                     });
-                if !self
-                    .features
-                    .get(id)
-                    .is_some_and(|f| matches!(f.data.operation, Operation::Construction { .. }))
-                {
+                if !self.is_member_construction(id) {
                     return Err(CoreError::new(
                         ErrorCode::InvalidParameter,
                         "Select a body, finished sketch or custom construction object",
@@ -607,9 +608,7 @@ impl ModelingCommand for PartCommand {
                     }
                     if !scene.bodies.contains_key(id)
                         && !scene.sketches.contains_key(id)
-                        && !scene.features.get(id).is_some_and(|f| {
-                            matches!(f.data.operation, Operation::Construction { .. })
-                        })
+                        && !scene.is_member_construction(id)
                     {
                         return Err(invalid("Choose a body, sketch or user construction object"));
                     }

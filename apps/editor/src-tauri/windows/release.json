@@ -1,7 +1,7 @@
 {
   "bundle": {
     "externalBin": ["target/bin/pamatcad"],
-    "resources": { "target/licenses/": "licenses/" },
+    "resources": { "target/licenses/": "licenses/", "target/viewer-runtime.zip": "viewer-runtime.zip" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

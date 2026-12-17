@@ -295,6 +295,8 @@ impl Engine {
             feature
         };
         let tool_name = |op:&Operation| match op {
+            Operation::MeshPointsToPlane {..} => Some("Points to Plane"),
+            Operation::MeshParallelPlanes {..} => Some("Parallel Planes"),
             Operation::Construction{definition,..}=>Some(definition.name()),Operation::Helix{..}=>Some("Helix"),
             Operation::Coil{..}=>Some("Coil"),Operation::Thread{..}=>Some("Thread"),_=>None
         };

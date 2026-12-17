@@ -542,6 +542,10 @@ impl Engine {
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
             Request::MeshMove(input) => self.execute_modeling(session,input).map(Response::MeshMove),
+            Request::MeshPointsToPlane(input) => self.execute_modeling(session,input).map(Response::MeshPointsToPlane),
+            Request::MeshParallelPlanes(input) if input.preview != Some(true) && input.command.planes.len() < 2 =>
+                Err(CoreError::new(ErrorCode::InvalidParameter, "Add at least two planes")),
+            Request::MeshParallelPlanes(input) => self.execute_modeling(session,input).map(Response::MeshParallelPlanes),
             Request::MeshSimplify(input) => self.execute_modeling(session,input).map(Response::MeshSimplify),
             Request::MeshTessellate(input) => self.execute_modeling(session,input).map(Response::MeshTessellate),
             Request::SolidImport(input) => self.import_solid(session,input).map(Response::SolidImport),

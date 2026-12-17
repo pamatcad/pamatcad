@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Parallel Planes</title>
+  <desc id="desc">Three samples on an upper step and one on a lower step define two parallel construction planes.</desc>
+  <defs>
+    <g id="step" stroke="#485984" stroke-width="1.5" stroke-linejoin="round">
+      <path fill="#879bc5" d="M-91 74 -1 119 92 72V30L46 7V-54L1 -77 -91 -30Z"/>
+      <path fill="#667ba6" d="M-1 119 92 72V30L-1 77ZM-46 -7 46 -54V7L-46 54Z"/>
+      <path fill="#d2def2" d="M-91 -30 1 -77 46 -54 -46 -7ZM-46 54 46 7 92 30 -1 77Z"/>
+      <path fill="#afc2e4" d="M-91 -30 -45 -53 -46 -7ZM-45 -53 1 -77 0 -30ZM-46 54 0 31 -1 77ZM0 31 46 7 46 54Z"/>
+      <path fill="none" d="M-91 -30 -46 54 -91 74V22L-46 -7 0 30 46 -54M0 -30V30L46 7M-46 54 -1 119 46 54 92 72M-46 54 -46 96M46 54V95"/>
+    </g>
+    <g id="picks" fill="#e3572c" stroke="white" stroke-width="2.4">
+      <circle cx="-64" cy="-30" r="6.5"/><circle cx="2" cy="-62" r="6.5"/>
+      <circle cx="-22" cy="-31" r="6.5"/><circle cx="27" cy="45" r="6.5"/>
+    </g>
+    <path id="plane" d="M-109 0 15 -62 109 -15 -15 47Z" fill="#ffce6b" fill-opacity=".64" stroke="#ad701e" stroke-width="2.5" stroke-dasharray="7 3"/>
+  </defs>
+  <g transform="translate(113 111)"><use href="#step"/><use href="#picks"/></g>
+  <path d="M230 121h34v-12l19 18-19 18v-12h-34z" fill="#7196b1" stroke="#456579" stroke-width="1.8" stroke-linejoin="round"/>
+  <g transform="translate(399 111)">
+    <use href="#step" opacity=".55"/>
+    <use href="#plane" y="46"/><use href="#plane" y="-15"/>
+    <use href="#picks"/>
+  </g>
+</svg>

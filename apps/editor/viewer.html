@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PamatCAD</title>
+  </head>
+  <body class="viewer">
+    <aside>
+      <h1></h1>
+      <p id="description"></p>
+      <p id="status" role="status">Loading model…</p>
+      <p id="storage-warning" role="status" hidden></p>
+      <fieldset id="controls" disabled>
+        <form id="configuration" hidden>
+          <label id="branch-row">Branch<select id="branch"></select></label>
+          <div id="inputs"></div>
+          <div class="buttons"><button type="button" id="reset">Reset</button><button class="primary">Update</button></div>
+        </form>
+        <section>
+          <h2>Bodies</h2>
+          <div id="bodies"></div>
+          <div class="export-row"><h2 id="export-title">Export all</h2><div id="all"></div></div>
+          <button id="document" hidden>Download PamatCAD file</button>
+        </section>
+      </fieldset>
+    </aside>
+    <section id="viewport" aria-label="3D viewport">
+      <div class="view-top">
+        <button id="home" title="Fit isometric view" aria-label="Fit isometric view"><img src="./src/icons/home.svg" alt=""></button>
+      </div>
+    </section>
+    <dialog id="geometry" aria-labelledby="export-heading"><div id="tool-panel"></div></dialog>
+    <!-- export templates -->
+    <script type="module" src="./src/viewer.ts"></script>
+  </body>
+</html>

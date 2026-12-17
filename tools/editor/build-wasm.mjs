@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, globSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -45,3 +45,20 @@ run("em++", [
   "-sEXPORTED_FUNCTIONS=_pamatcad_execute,_pamatcad_execute_with_library,_pamatcad_release,_free,_malloc",
   "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToNewUTF8",
 ]);
+
+// Stage the notices from this exact WASM build for redistribution with the viewer.
+const native = join(targetDir, target, "release/pamatcad-native");
+const build = join(native, "build");
+const notices = join(root, "build/viewer-licenses");
+mkdirSync(notices, {recursive: true});
+const dependencies = readFileSync(join(root, "native/occt/dependencies.cmake"), "utf8");
+const occtVersion = dependencies.match(/set\(PAMATCAD_OCCT_VERSION\s+([^\s)]+)/)?.[1];
+const occtInstall = !process.env.PAMATCAD_OCCT_SOURCE && process.env.PAMATCAD_WASM_OCCT_DIR
+  || join(build, `occt-${occtVersion}-install`);
+const occt = join(occtInstall, "share/doc/opencascade");
+for (const path of [
+  ...globSync("share/pamatcad/licenses/*.txt", {cwd: native}).map(file => join(native, file)),
+  join(occt, "LICENSE_LGPL_21.txt"), join(occt, "OCCT_LGPL_EXCEPTION.txt"),
+  join(process.env.PAMATCAD_BOOST_SOURCE || join(build, "_deps/boost-src"), "LICENSE_1_0.txt"),
+  join(process.env.PAMATCAD_EIGEN_SOURCE || join(build, "_deps/eigen-src"), "COPYING.MPL2"),
+]) copyFileSync(path, join(notices, basename(path)));

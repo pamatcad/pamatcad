@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Parser } from "marked";
 import { readSpec } from "../../tools/docs/spec.mjs";
 import { startupTheme } from "./startup-theme";
+import { editorTheme, ribbonKeys, ribbonProperty, themeVariables } from "./src/theme";
 
 const version = readFileSync(new URL("../../VERSION", import.meta.url), "utf8").trim();
 const dependencies = readFileSync(new URL("../../native/occt/dependencies.cmake", import.meta.url), "utf8");
@@ -21,9 +22,26 @@ const commandHelp = Object.fromEntries(globSync("**/spec.md", { cwd: commandDir 
 }));
 
 export default defineConfig(({ mode }) => ({
-  plugins: [startupTheme()],
+  plugins: [mode === "viewer" ? {
+    name: "viewer-theme",
+    enforce: "pre",
+    transform(css, id) {
+      if (!id.endsWith("/src/viewer.css")) return;
+      // Include the complete theme in the downloadable, replaceable stylesheet.
+      const variables = themeVariables(editorTheme.definition);
+      for (const key of ribbonKeys) {
+        if (!key.startsWith("editor.")) variables.push([ribbonProperty(key), editorTheme.ribbonColors[key]]);
+      }
+      return `:root {\n  color-scheme: light;\n${variables.map(([name, value]) => `  ${name}: ${value};`).join("\n")}\n}\n${css}`;
+    },
+  } : startupTheme(), {
+    name: "shared-export-dialog",
+    transformIndexHtml(html) {
+      return html.replace("<!-- export templates -->", readFileSync(new URL("./src/tools/export.html", import.meta.url), "utf8"));
+    },
+  }],
   base: "./",
-  publicDir: mode === "desktop" ? false : "public",
+  publicDir: mode === "desktop" || mode === "viewer" ? false : "public",
   optimizeDeps: { entries: ["index.html"] },
   worker: { format: "es" },
   define: {
@@ -32,7 +50,15 @@ export default defineConfig(({ mode }) => ({
     __PAMATCAD_COMMAND_HELP__: JSON.stringify(commandHelp),
   },
   build: {
-    outDir: mode === "desktop" ? "../../build/desktop-ui" : "../../build/web",
+    cssMinify: mode === "viewer" ? false : undefined,
+    rollupOptions: mode === "viewer" ? {
+      input: "viewer.html",
+      output: {
+        entryFileNames: "viewer.js",
+        assetFileNames: asset => asset.names.includes("viewer.css") ? "viewer.css" : "assets/[name]-[hash][extname]",
+      },
+    } : undefined,
+    outDir: mode === "viewer" ? "../../build/viewer" : mode === "desktop" ? "../../build/desktop-ui" : "../../build/web",
     emptyOutDir: true,
   },
 }));

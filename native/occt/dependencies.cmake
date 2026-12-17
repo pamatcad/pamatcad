@@ -1,5 +1,10 @@
 include(FetchContent)
 set(PAMATCAD_OCCT_VERSION 8.0.2)
+if(EMSCRIPTEN)
+  # OCCT 8.0.2 and Clipper 1.5.4 rely on transitive includes removed in libc++ 23.
+  set(emscripten_headers -D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${emscripten_headers}>")
+endif()
 # CI restores only the patched kernel installation. Never reuse a build tree.
 if(PAMATCAD_OCCT_DIR)
   file(TO_CMAKE_PATH "${PAMATCAD_OCCT_DIR}" occt_install)
@@ -50,9 +55,6 @@ set(occt_options
   -DINSTALL_DIR_INCLUDE=include/opencascade -DINSTALL_DIR_LIB=lib)
 set(PAMATCAD_BUILD_JOBS 4 CACHE STRING "Parallel OCCT compilation jobs")
 if(EMSCRIPTEN)
-  # OCCT 8.0.2 and Clipper 1.5.4 rely on transitive includes removed in libc++ 23.
-  set(emscripten_headers -D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23)
-  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${emscripten_headers}>")
   list(APPEND occt_options "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
     "-DCMAKE_CXX_FLAGS=-fexceptions ${emscripten_headers}" "-DUSE_GLES2=OFF")
 endif()

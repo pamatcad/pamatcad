@@ -1,0 +1,28 @@
+import { createHash } from "node:crypto";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { zipSync } from "fflate";
+
+process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+const files = { "index.html": readFileSync("build/viewer/viewer.html") };
+for (const name of ["viewer.js", "viewer.css"]) files[name] = readFileSync("build/viewer/" + name);
+for (const name of globSync("assets/*", {cwd: "build/viewer"}).sort()) {
+  files[name] = readFileSync("build/viewer/" + name);
+}
+for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "native/sketch/fonts/OFL.txt",
+  ...globSync("build/viewer-licenses/*").sort()]) {
+  files["licenses/" + name.split("/").pop()] = readFileSync(name);
+}
+files["licenses/Three.js.txt"] = readFileSync("node_modules/three/LICENSE");
+const wasm = Object.fromEntries(["wasm/pamatcad.mjs", "wasm/pamatcad.wasm"].map(name =>
+  [name, readFileSync("apps/editor/public/" + name)]));
+if (!files["licenses/LICENSE_LGPL_21.txt"] || !WebAssembly.validate(wasm["wasm/pamatcad.wasm"])) {
+  throw new Error("Missing WASM build or licenses. Run npm run build:wasm.");
+}
+const sha256 = Object.fromEntries(Object.entries({...files, ...wasm}).map(([name, data]) =>
+  [name, createHash("sha256").update(data).digest("hex")]).sort());
+files["runtime.json"] = Buffer.from(JSON.stringify({version: readFileSync("VERSION", "utf8").trim(), sha256}));
+const options = {level: 6, mtime: new Date(2000, 0, 1)};
+// The browser editor already serves the matching WASM pair.
+writeFileSync("apps/editor/public/viewer.zip", zipSync(files, options));
+writeFileSync("build/viewer-runtime.zip", zipSync({...files, ...wasm}, options));

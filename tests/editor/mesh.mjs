@@ -91,7 +91,7 @@ export async function testMesh(browser,url) {
     await page.locator("#loading-screen").waitFor({state:"hidden"});
     await page.locator("#workbench").click();
     await page.getByRole("menuitemradio",{name:"Mesh",exact:true}).click();
-    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit"]);
+    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit","Reconstruction"]);
     const importButton=page.locator("#pattern-meshImport");
     const file={name:"sheet.obj",mimeType:"text/plain",buffer:Buffer.from("o Panel\nv 30 10 5\nv 40 10 5\nv 30 20 5\nf 1 2 3")};
     const ready=()=>page.waitForFunction(()=>document.querySelector("#apply")?.disabled===false);
@@ -160,6 +160,8 @@ export async function testMesh(browser,url) {
       ["import", "Import Mesh", /STL, OBJ or 3MF.*Center, move or rotate/],
       ["tessellate", "Tessellate", /solid bodies into triangle meshes.*original solids/],
       ["move", "Move", /mesh bodies around a pivot.*Create copy/],
+      ["pointsToPlane", "Points to Plane", /independent construction plane.*one or more meshes/],
+      ["parallelPlanes", "Parallel Planes", /parallel construction planes.*Every point has equal weight/],
       ["simplify", "Simplify Mesh", /one mesh body.*Adaptive.*Uniform/],
     ]) {
       await page.locator(`#mesh-ribbon [data-tooltip-command="mesh.${command}"]`).hover();
@@ -173,7 +175,7 @@ export async function testMesh(browser,url) {
       assert.equal(await tooltip.locator(".ui-tooltip-name").textContent(), name);
       assert.match(await tooltip.locator(".ui-tooltip-description").innerText(), description);
     }
-    assert.equal(illustrations.size, 4, "Each Mesh command has its own illustration");
+    assert.equal(illustrations.size, 6, "Each Mesh command has its own illustration");
     await page.mouse.move(720, 450);
     await tooltip.waitFor({ state: "hidden" });
     await grid.click();
@@ -282,6 +284,154 @@ export async function testMesh(browser,url) {
     assert.equal(await solid.count(), 0);
     assert.equal(await converted.count(), 1);
     console.log("Tessellate precision, cancel, preselection, source visibility and timeline editing passed");
+    for (const name of ["Mesh 1","Mesh 2","Grid"]) {
+      await objects.getByRole("button",{name:"Hide " + name, exact:true}).click();
+    }
+    // The projected triangles meet along the centerline, at two different heights.
+    await importButton.click();
+    await page.locator("#mesh-file").setInputFiles({
+      name:"samples.obj", mimeType:"text/plain",
+      buffer:Buffer.from(["v -100 -100 0","v 100 -100 0","v -100 100 0",
+        "v 100 -100 2","v 100 100 2","v -100 100 2","o Left","f 1 2 3","o Right","f 4 5 6"].join("\n")),
+    });
+    await ready();
+    await page.locator("#apply").click();
+    await closed();
+    const fit = page.locator("#meshPointsToPlane");
+    await fit.click();
+    await page.waitForFunction(() => document.querySelector("#sample-count") && !document.documentElement.hasAttribute("data-waiting"));
+    const canvas = await page.locator("#model-canvas").boundingBox();
+    const pick = (dx,dy) => page.mouse.click(canvas.x+canvas.width/2+dx,canvas.y+canvas.height/2+dy);
+    const count = n => page.waitForFunction(n => document.querySelector("#sample-count")?.value === String(n), n);
+    const fitted = page.locator('.timeline-feature[data-icon="meshPointsToPlane"]');
+    await pick(-65,-45);
+    await pick(-65,45);
+    await count(2);
+    assert.ok(await tool.locator("#apply").isDisabled());
+    await pick(65,45);
+    await ready();
+    await pick(65,-45);
+    await count(4);
+    await ready();
+    await pick(-65,45);
+    await count(3);
+    await page.keyboard.press("Control+z");
+    await count(2);
+    assert.ok(await tool.locator("#apply").isDisabled());
+    const clearSamples = tool.getByRole("button", {name:"Remove all points"});
+    for (const disabled of [false, true]) {
+      assert.equal(await clearSamples.isDisabled(), disabled);
+      assert.ok(await clearSamples.evaluate(button => {
+        const style = getComputedStyle(button);
+        return style.borderStyle === "solid" && parseFloat(style.borderWidth) > 0 &&
+          style.borderColor !== style.backgroundColor &&
+          style.borderColor !== "rgba(0, 0, 0, 0)";
+      }), "Remove all points keeps a visible frame");
+      if (!disabled) {
+        await clearSamples.click();
+        await count(0);
+      }
+    }
+    await tool.locator("#cancel").click();
+    await closed();
+    assert.equal(await fitted.count(), 0);
+    await fit.click();
+    await page.waitForFunction(() => document.querySelector("#sample-count") && !document.documentElement.hasAttribute("data-waiting"));
+    await pick(-65,-45);
+    await pick(-65,45);
+    await pick(65,45);
+    await ready();
+    await pick(65,-45);
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    await fitted.click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
+    await count(4);
+    await ready();
+    await pick(-65,45);
+    await count(3);
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    assert.equal(await fitted.count(), 1);
+    await page.getByRole("tab",{name:"Construction",exact:true}).click();
+    await objects.getByRole("button",{name:"Points to Plane 1",exact:true}).waitFor();
+    if (await page.locator("#output-dock").isHidden()) await page.locator("#toggle-output").click();
+    await js.fill(`
+      const fit = (await scene.timeline.list()).find(entry => entry.type === "meshPointsToPlane");
+      const samples = (await scene.features.get(fit.id)).operation.inputs.points;
+      return "Picked heights " + samples.map(p => Math.round(p[2])).join(",");
+    `);
+    await js.press("Enter");
+    await page.locator("#console-output").getByText(/Picked heights 0,2,2/).waitFor();
+    console.log("Points to Plane multi-mesh picking, removal, undo, clear, cancel and editing passed");
+    await page.locator("#toggle-output").click();
+    const parallel = page.locator("#meshParallelPlanes");
+    const addPlane = tool.getByRole("button", {name:"Add new plane"});
+    const planes = tool.locator("#sample-planes");
+    const rowButton = n => planes.getByRole("button", {name:new RegExp("^Plane " + n + " ·")});
+    const parallelEntry = page.locator('.timeline-feature[data-icon="meshParallelPlanes"]');
+    await parallel.click();
+    await addPlane.waitFor();
+    assert.ok(await addPlane.evaluate(b => getComputedStyle(b).borderStyle === "solid"));
+    await addPlane.click();
+    assert.equal(await rowButton(2).getAttribute("aria-pressed"), "true");
+    await tool.locator("#cancel").click();
+    await closed();
+    assert.equal(await parallelEntry.count(), 0);
+
+    await parallel.click();
+    await page.waitForFunction(() => document.querySelector("#sample-planes") && !document.documentElement.hasAttribute("data-waiting"));
+    await pick(-65,-45);
+    await pick(-65,45);
+    await pick(-105,10);
+    await count(3);
+    assert.ok(await tool.locator("#apply").isDisabled());
+    await addPlane.click();
+    await count(0);
+    assert.equal(await rowButton(2).getAttribute("aria-pressed"), "true");
+    await pick(65,45);
+    await ready();
+    // A dimmed marker on the first plane must not remove its point.
+    await pick(-65,45);
+    await count(2);
+    assert.match(await rowButton(1).innerText(), /3 points/);
+    await page.keyboard.press("Control+z");
+    await count(1);
+    await ready();
+    await pick(65,45);
+    await count(0);
+    assert.ok(await tool.locator("#apply").isDisabled());
+    await pick(65,-45);
+    await ready();
+    await rowButton(1).click();
+    await count(3);
+    await clearSamples.click();
+    await count(0);
+    assert.match(await rowButton(2).innerText(), /1 point/);
+    await pick(-65,-45);
+    await pick(-65,45);
+    await pick(-105,10);
+    await ready();
+    await addPlane.click();
+    assert.ok(await tool.locator("#apply").isDisabled());
+    await pick(95,-30);
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    await parallelEntry.click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
+    await ready();
+    await planes.getByRole("button", {name:"Remove Plane 2"}).click();
+    await ready();
+    assert.match(await rowButton(3).innerText(), /1 point/);
+    await tool.locator("#apply").click();
+    await closed();
+    assert.equal(await parallelEntry.count(), 1);
+    for (const n of [1,3]) await objects.getByRole("button",{name:"Parallel Plane " + n, exact:true}).waitFor();
+    assert.equal(await objects.getByRole("button",{name:"Parallel Plane 2", exact:true}).count(), 0);
+    console.log("Parallel Planes selection, point isolation, multi-mesh preview and stable rows passed");
     assert.deepEqual(errors,[]);
     console.log("Mesh workspace, cancel, centered import, mesh body navigator icon, independent Move and timeline editing passed");
   }finally{await page.close();}

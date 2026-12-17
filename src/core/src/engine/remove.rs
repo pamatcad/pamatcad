@@ -116,10 +116,8 @@ impl Scene {
             }
             RemoveTarget::Construction { id } => {
                 let c = &self.data.construction;
-                if !self
-                    .features
-                    .get(id)
-                    .is_some_and(|f| matches!(f.data.operation, Operation::Construction { .. } | Operation::Helix {..}))
+                if !(self.is_member_construction(id)
+                    || self.features.get(id).is_some_and(|f| matches!(f.data.operation, Operation::Helix {..})))
                     || !(c.planes.iter().any(|p| p.reference.id == *id)
                         || c.axes.iter().any(|a| a.reference.id == *id)
                         || c.helices.iter().any(|p| p.reference.id == *id)

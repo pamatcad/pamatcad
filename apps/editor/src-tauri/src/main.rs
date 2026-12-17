@@ -134,6 +134,49 @@ async fn save_cam_file(window: tauri::WebviewWindow, filename: String, content: 
 }
 
 #[tauri::command]
+async fn export_web(window: tauri::WebviewWindow, stem: String, config: String, model: Option<String>, folder: bool, template: Option<String>) -> Result<bool, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use pamatcad_host::web_export;
+    use tauri_plugin_dialog::DialogExt;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let picker = window.dialog().file().set_parent(&window);
+        #[cfg(bundled_viewer)]
+        let runtime: Option<&[u8]> = Some(include_bytes!("../../../../build/viewer-runtime.zip"));
+        #[cfg(not(bundled_viewer))]
+        let runtime = None;
+        if let Some(name) = template {
+            let bytes = web_export::default_file(&name, runtime).map_err(|e| e.to_string())?;
+            let Some(file) = picker.set_file_name(name).blocking_save_file() else { return Ok(false); };
+            documents::atomic_write(&file.into_path().map_err(|e| e.to_string())?, &bytes)?;
+            return Ok(true);
+        }
+        let stem = stem.replace(|c: char| c.is_control() || "<>:\"/\\|?*".contains(c), "_");
+        let file = if model.is_none() {
+            picker.set_file_name(format!("{stem}.web.json")).add_filter("Configuration", &["json"]).blocking_save_file()
+        } else if folder {
+            picker.set_title("Choose an empty website folder").blocking_pick_folder()
+        } else {
+            picker.set_file_name(format!("{stem}.zip")).add_filter("Website", &["zip"]).blocking_save_file()
+        };
+        let Some(file) = file else { return Ok(false); };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if let Some(model) = model {
+            let document = STANDARD.decode(model).map_err(|e| e.to_string())?;
+            let bytes = web_export::package(&document, config.as_bytes(), runtime).map_err(|e| e.to_string())?;
+            if folder {
+                web_export::extract(&bytes, &path).map_err(|e| e.to_string())?;
+            } else {
+                documents::atomic_write(&path, &bytes)?;
+            }
+        } else {
+            documents::atomic_write(&path, config.as_bytes())?;
+        }
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, stem: String, request: ExportScene) -> Result<bool, String> {
     let (label, extension) = match request.format {
         ShapeFormat::Step => ("STEP", "step"),
@@ -301,13 +344,13 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
     for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
     let mut entries = vec![("new", "New"), ("open", "Open"), ("importSolid", "Import Solid…"),
-        ("exportSolid", "Export Solid…"), ("exportMesh", "Export Mesh…"), ("save", if saved { "Save" } else { "Save..." })];
+        ("exportSolid", "Export Solid…"), ("exportMesh", "Export Mesh…"), ("exportWeb", "Export as webpage…"), ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
     entries.push(("settings", "Settings"));
     for (id, text) in entries {
         let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"))
-            && (!matches!(id, "exportSolid" | "exportMesh") || can_export);
+            && (!matches!(id, "exportSolid" | "exportMesh" | "exportWeb") || can_export);
         let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
         file.append(&item).map_err(|e|e.to_string())?;
     }
@@ -355,7 +398,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -405,6 +448,7 @@ fn main() {
         execute,
         save_cam_file,
         export_geometry,
+        export_web,
         start_editor_mcp,
         editor_mcp_reply,
         close_output,
@@ -491,6 +535,7 @@ fn main() {
                 .text("importSolid", "Import Solid…")
                 .text("exportSolid", "Export Solid…")
                 .text("exportMesh", "Export Mesh…")
+                .text("exportWeb", "Export as webpage…")
                 .text("save", "Save…")
                 .text("settings", "Settings")
                 .build()?;
@@ -542,7 +587,7 @@ fn main() {
                 });
                 return;
             }
-            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "exportSolid" | "exportMesh" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }
