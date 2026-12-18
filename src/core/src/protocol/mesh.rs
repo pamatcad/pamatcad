@@ -154,3 +154,79 @@ pub struct MeshTessellate {
 fn keep_original() -> bool {
     true
 }
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SupportSeparation {
+    ThinPlane {
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thickness: Option<Formula<LengthUnit>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection_width: Option<Formula<LengthUnit>>,
+    },
+    Tabs {
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        width: Option<Formula<LengthUnit>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spacing: Option<Formula<LengthUnit>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection_width: Option<Formula<LengthUnit>>,
+    },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SupportSurfaces {
+    Faces { faces: Vec<FaceRef> },
+    Triangles { triangles: Vec<usize> },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MembraneSlot {
+    pub body: BodyRef,
+    pub points: Vec<[f64; 3]>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separation: Option<SupportSeparation>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshAsset>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchedSlot {
+    pub body: BodyRef,
+    pub points: Vec<[f64; 3]>,
+    pub surfaces: SupportSurfaces,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_spacing: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separation: Option<SupportSeparation>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshAsset>>,
+}

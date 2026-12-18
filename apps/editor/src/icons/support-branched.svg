@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Branched Slot Support</title>
+  <path d="M2 4h4v24H2zM26 4h4v24h-4z" fill="#91b2c5" stroke="#456579" stroke-width="1.25"/>
+  <defs>
+    <path id="sheets" d="M6 8C12 8 9 16 15 16H17C23 16 20 8 26 8M6 24C12 24 9 16 15 16H17C23 16 20 24 26 24M6 16H26" fill="none"/>
+  </defs>
+  <use href="#sheets" stroke="#996422" stroke-width="3.5"/>
+  <use href="#sheets" stroke="#ffdb83" stroke-width="1.6"/>
+</svg>

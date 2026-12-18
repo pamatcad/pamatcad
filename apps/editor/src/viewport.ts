@@ -230,7 +230,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     return !replaced || this.throughEdges;
   }
 
-  highlight(selection: SelectionItem[], hover?: SelectionItem) {
+  highlight(selection: SelectionItem[], hover?: SelectionItem, painted?: ReadonlySet<number>) {
     this.hover = hover && selectionOwner(hover) === this.proxy.body.id ? hover : undefined;
     this.picks = selection.filter((item) => {
       if (item.kind === "face" && "faceKey" in item.ref) {
@@ -245,7 +245,19 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.userData.selected = whole;
     const selected = new Set(this.picks.map(selectionKey));
     this.geometry.clearGroups();
-    if (whole || !this.proxy.faces.length) this.geometry.addGroup(0, this.proxy.triangles.length, whole ? 1 : 0);
+    if (painted?.size) {
+      let start = 0;
+      for (const index of [...painted].sort((a,b) => a-b)) {
+        const offset = index*3;
+        if (offset >= this.proxy.triangles.length) continue;
+        if (offset > start) this.geometry.addGroup(start,offset-start,0);
+        const previous = this.geometry.groups.at(-1);
+        if (previous?.materialIndex === 1) previous.count += 3;
+        else this.geometry.addGroup(offset,3,1);
+        start = offset+3;
+      }
+      if (start < this.proxy.triangles.length) this.geometry.addGroup(start,this.proxy.triangles.length-start,0);
+    } else if (whole || !this.proxy.faces.length) this.geometry.addGroup(0, this.proxy.triangles.length, whole ? 1 : 0);
     else for (const range of this.proxy.faces) {
       const key = selectionKey({ kind: "face", ref: range.face, revision: this.proxy.revision });
       const start = range.firstTriangle * 3, count = range.triangleCount * 3;
@@ -472,6 +484,9 @@ export class Viewport {
   private hover?: SelectionItem;
   private hoverPointer?: PointerEvent;
   pickMeshPivot=false;
+  slotBody?: string;
+  paintedTriangles?: ReadonlySet<number>;
+  onPaintTriangle?: (index: number) => void;
   private filter: SelectionFilter = "all";
   private handles: ToolHandles;
   private renderPending = false;
@@ -590,8 +605,26 @@ export class Viewport {
     };
     for(const type of ["pointerup","pointercancel"] as const)canvas.addEventListener(type,e=>{if(this.planeDrag?.pointer===e.pointerId){e.preventDefault();e.stopImmediatePropagation();finishPlane(type==="pointercancel");}},true);
     window.addEventListener("keydown",e=>{if(e.key==="Escape"&&this.planeDrag){e.preventDefault();e.stopImmediatePropagation();finishPlane(true);}},true);
+    let brush: number | undefined;
+    const paint = (e: PointerEvent) => {
+      if (this.filter !== "paintTriangles" || this.inGizmo(e)) return;
+      this.point(e);
+      const hit = this.ray.intersectObjects(this.bodies.children.filter(node =>
+        node.visible && !node.userData.contextOnly && node instanceof SolidDisplay), false)[0];
+      if (hit?.object instanceof SolidDisplay && hit.object.proxy.body.id === this.slotBody && hit.faceIndex != null)
+        this.onPaintTriangle?.(hit.faceIndex);
+    };
+    canvas.addEventListener("pointerdown", e => {
+      if (this.filter !== "paintTriangles" || e.button !== 0 || this.inGizmo(e) || !this.orbit.enabled) return;
+      this.down.set(Infinity, Infinity);
+      brush = e.pointerId;
+      canvas.setPointerCapture(brush);
+      paint(e);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const)
+      canvas.addEventListener(type, e => { if (brush === e.pointerId) brush = undefined; });
     canvas.addEventListener("pointerdown", (e) => {
-      if (e.button === 0) this.down.set(e.clientX, e.clientY);
+      if (brush === undefined && e.button === 0) this.down.set(e.clientX, e.clientY);
     });
     canvas.addEventListener("pointerup", (e) => {
       if (e.button !== 0 || this.down.distanceTo(new T.Vector2(e.clientX, e.clientY)) > 4) return;
@@ -610,9 +643,10 @@ export class Viewport {
       const point = this.point(e);
       const item = this.pick(e);
       if(this.pointedPart) {this.onPickPart?.(this.pointedPart,e.shiftKey);return;}
-      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" || this.filter === "meshSamples" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.surfaceHit });
+      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" || this.filter === "meshSamples" || this.filter === "slotSamples" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.surfaceHit });
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (brush === e.pointerId && e.buttons === 1) { paint(e); return; }
       // Navigation must not update a sketch's in-progress drawing parameters.
       if (e.buttons & ~1 || this.inGizmo(e)) { clearHover(); return; }
       onMove(this.point(e));
@@ -658,7 +692,8 @@ export class Viewport {
     this.point(e);
     this.handles.group.updateMatrixWorld(true);
     if (this.ray.intersectObjects(this.handles.group.children, true).length) return;
-    if (this.filter === "meshSamples") {
+    if (this.filter === "paintTriangles") return;
+    if (this.filter === "meshSamples" || this.filter === "slotSamples") {
       // Markers stay pickable through the fitted plane, including off-surface samples.
       let nearest = 7;
       let marker: SelectionItem | undefined;
@@ -676,7 +711,13 @@ export class Viewport {
       // The viewport already renders all occurrences in active-part coordinates.
       if (e.type === "pointerup") {
         const hit = this.ray.intersectObjects(this.bodies.children.filter(node =>
-          node.visible && node instanceof SolidDisplay && node.proxy.meshName !== undefined), false)[0];
+          node.visible && node instanceof SolidDisplay && (this.filter === "slotSamples" ? !node.userData.contextOnly : node.proxy.meshName !== undefined)), false)[0];
+        if (this.filter === "slotSamples" && hit?.object instanceof SolidDisplay) {
+          const id = hit.object.proxy.body.id;
+          if (this.slotBody && this.slotBody !== id) return;
+          this.surfaceHit = hit.point.toArray();
+          return {kind:"body", id};
+        }
         this.surfaceHit = hit?.point.toArray();
       }
       return;
@@ -788,6 +829,7 @@ export class Viewport {
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
       if (this.filter === "bodies" || this.filter === "solidBodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
+      if (this.filter === "slotWalls" && this.slotBody !== hit.object.proxy.body.id) return;
       if (this.filter === "shellFaces" && this.selection.find(item => item.kind === "body")?.id !== hit.object.proxy.body.id) return;
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
@@ -1448,7 +1490,7 @@ export class Viewport {
     for(const group of [this.constructionPoints,this.sourcePoints])for(const point of group.children)if(point instanceof T.Mesh){
       const item=point.userData.item as SelectionItem,key=selectionKey(item),selected=this.partSelected(point)||selection.some(s=>selectionKey(s)===key),hover=this.hover&&selectionKey(this.hover)===key;
       point.visible=this.occurrenceVisible(point)&&this.referenceVisible(selectionOwner(item))&&(!this.sketchMode||item.kind==="point")&&(item.kind==="point"||item.kind==="sketchPoint"||this.filter==="points"||this.filter==="measure"||selected);
-      const sample = this.filter === "meshSamples" && accepts(this.filter, item);
+      const sample = (this.filter === "meshSamples" || this.filter === "slotSamples") && accepts(this.filter, item);
       const overlay=sample || item.kind==="sketchPoint"&&this.filter==="points";
       if(point.material.transparent!==overlay)point.material.needsUpdate=true;
       point.material.transparent=overlay || !!point.userData.dimmed;point.material.depthTest=!overlay;point.material.depthWrite=!overlay;point.renderOrder=overlay?(selected||hover?4:2):0;
@@ -1636,7 +1678,8 @@ export class Viewport {
     } else {
       const picks = this.filter === "shellFaces" ? selection.filter(item => item.kind === "face") : selection;
       solid.highlight(solid.userData.contextOnly ? [] : picks,
-        solid.userData.contextOnly ? undefined : hover);
+        solid.userData.contextOnly ? undefined : hover,
+        !solid.userData.contextOnly && solid.proxy.body.id === this.slotBody ? this.paintedTriangles : undefined);
     }
   }
 
@@ -1836,7 +1879,7 @@ export class Viewport {
       ? 2 * Math.max(this.camera.near, depth) * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h
       : this.pixelLength;
     for (const group of [this.constructionPoints, this.sourcePoints]) for (const point of group.children) {
-      if (this.filter === "meshSamples" && accepts(this.filter, point.userData.item)) {
+      if ((this.filter === "meshSamples" || this.filter === "slotSamples") && accepts(this.filter, point.userData.item)) {
         const size = this.camera instanceof T.PerspectiveCamera
           ? 2 * -point.position.clone().applyMatrix4(this.camera.matrixWorldInverse).z *
             Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h : pixel;

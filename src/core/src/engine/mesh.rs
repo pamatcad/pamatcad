@@ -77,6 +77,8 @@ impl Engine {
         self.execute_modeling(session, request)
     }
 }
+mod support;
+
 fn changes(operation: Operation) -> Result<ProposedChanges> {
     Ok(ProposedChanges {
         intersection: None,
@@ -333,6 +335,12 @@ impl Operation {
                     })
                     .collect()
             }
+            Self::MembraneSlot { inputs: MembraneSlot { output: Some(source), .. } }
+            | Self::BranchedSlot { inputs: BranchedSlot { output: Some(source), .. } } => {
+                vec![(format!("mesh-{id}-0"), PlacedMesh {
+                    source: source.clone(), index: 0, matrix: IDENTITY, revision: revision.into(),
+                })]
+            }
             Self::MeshTessellate { inputs } => {
                 let Some(source) = &inputs.output else {
                     return vec![];
@@ -446,6 +454,8 @@ impl Scene {
                 TimelineEntry::MeshImport { .. }
                     | TimelineEntry::MeshMove { .. }
                     | TimelineEntry::MeshSimplify { .. }
+                    | TimelineEntry::MembraneSlot { .. }
+                    | TimelineEntry::BranchedSlot { .. }
                     | TimelineEntry::MeshTessellate { .. }
             ) {
                 continue;

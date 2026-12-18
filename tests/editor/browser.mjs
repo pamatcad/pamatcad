@@ -34,6 +34,7 @@ import { testIntersectSketch } from "./intersect-sketch.mjs";
 import { testBoolean } from "./boolean.mjs";
 import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
+import { testSlotSupport } from "./slot-support.mjs";
 import { testMesh } from "./mesh.mjs";
 import { testImportSolid } from "./import-solid.mjs";
 import { testWebExport } from "./web-export.mjs";
@@ -69,6 +70,7 @@ try {
     args: ["--enable-unsafe-swiftshader"],
   });
   if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
+  else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
@@ -335,6 +337,7 @@ try {
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterials(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testSlotSupport(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testWebExport(browser, "http://127.0.0.1:" + server.address().port);

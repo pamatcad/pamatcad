@@ -1486,6 +1486,7 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
   font-weight: 600;
 }
 
+#tool-panel .slot-fields .extrude-row,
 #tool-panel .simplify-fields .extrude-row { grid-template-columns: 118px minmax(0, 1fr); }
 #tool-panel .simplify-fields [hidden] { display: none; }
 #tool-panel #simplify-slider { width: 100%; margin: 4px 0; padding: 0; border: 0; accent-color: var(--accent); }

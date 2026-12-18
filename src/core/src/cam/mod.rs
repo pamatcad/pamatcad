@@ -1,4 +1,4 @@
-mod geometry;
+pub(crate) mod geometry;
 mod motion;
 mod post;
 use crate::{

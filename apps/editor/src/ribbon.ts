@@ -9,18 +9,19 @@ import type { SketchToolName } from "./tools/sketch-geometry";
 
 import meshIcon from "./icons/mesh-body.svg?url";
 import camIcon from "./icons/cam.svg?url";
-const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon, cam:camIcon };
+import supportIcon from "./icons/support-3d.svg?url";
+const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
 // Keep image-based commands isolated (pattern icons reuse local SVG IDs).
-const images = import.meta.glob<string>("./icons/{cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+const images = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
   { query: "?raw", import: "default", eager: true });
-const urls = import.meta.glob<string>("./icons/{cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+const urls = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
   { query: "?url", import: "default", eager: true });
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
 const editing: (SketchToolName | "intersectSketch")[] = ["dimension", "project", "intersectSketch", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
-const title = (name: string) => name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
+const title = (name: string) => name === "3d" ? "3D" : name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
   const selector = root.querySelector<HTMLButtonElement>("#workbench")!;
@@ -386,7 +387,8 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       root.querySelector<HTMLElement>("#cam-ribbon")!.hidden = workbench !== "cam";
       for (const command of root.querySelectorAll<HTMLButtonElement>("[data-cam]")) command.disabled=selector.disabled;
       root.querySelector<HTMLElement>("#mesh-ribbon")!.hidden = workbench !== "mesh";
-      for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="mesh" || workbench==="cam";
+      root.querySelector<HTMLElement>("#support-ribbon")!.hidden = workbench !== "3d";
+      for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="3d" || workbench==="mesh" || workbench==="cam";
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
       toolsRibbon.hidden = workbench !== "solid";

@@ -22,7 +22,7 @@ pub(super) fn sub(a: V, b: V) -> V {
 pub(super) fn add(a: V, b: V) -> V {
     std::array::from_fn(|k| a[k] + b[k])
 }
-pub(super) fn dist(a: P, b: P) -> f64 {
+pub(crate) fn dist(a: P, b: P) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 pub(super) fn xy(a: V) -> P {
@@ -31,7 +31,7 @@ pub(super) fn xy(a: V) -> P {
 pub(super) fn xyz(a: P, z: f64) -> V {
     [a[0], a[1], z]
 }
-pub(super) fn area(p: &[P]) -> f64 {
+pub(crate) fn area(p: &[P]) -> f64 {
     p.iter()
         .zip(p.iter().cycle().skip(1))
         .map(|(a, b)| a[0] * b[1] - a[1] * b[0])
@@ -82,7 +82,7 @@ extern "C" fn emit(out: *mut std::ffi::c_void, p: *const P, n: usize) {
         (*out.cast::<Paths>()).push(std::slice::from_raw_parts(p, n).to_vec());
     }
 }
-pub(super) fn polygons(op: i32, delta: f64, a: &[Vec<P>], b: &[Vec<P>]) -> Result<Paths> {
+pub(crate) fn polygons(op: i32, delta: f64, a: &[Vec<P>], b: &[Vec<P>]) -> Result<Paths> {
     let mut out = vec![];
     let sizes: Vec<_> = a.iter().chain(b).map(Vec::len).collect();
     let points: Vec<_> = a.iter().chain(b).flatten().copied().collect();
@@ -115,7 +115,7 @@ pub(super) fn polygons(op: i32, delta: f64, a: &[Vec<P>], b: &[Vec<P>]) -> Resul
 pub(super) fn offset(paths: &[Vec<P>], d: f64) -> Result<Paths> {
     polygons(0, d, paths, &[])
 }
-fn join(mut parts: Paths, tolerance: f64) -> Paths {
+pub(crate) fn join(mut parts: Paths, tolerance: f64) -> Paths {
     let mut result = vec![];
     while let Some(mut chain) = parts.pop() {
         if chain.len() < 2 {

@@ -122,6 +122,12 @@
             <button id="meshParallelPlanes" data-tooltip-command="mesh.parallelPlanes" data-tooltip="Parallel Planes" aria-label="Parallel Planes" disabled><img alt="" /><span class="ribbon-command-label">Parallel Planes</span></button>
           </div><span>Reconstruction</span></div>
         </div>
+        <div id="support-ribbon" class="workbench-tools" hidden>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Support">
+            <button id="membraneSlot" data-tooltip-command="support.membraneSlot" data-tooltip="Membrane Slot Support" aria-label="Membrane Slot Support" disabled><img alt="" /><span class="ribbon-command-label">Membrane Slot Support</span></button>
+            <button id="branchedSlot" data-tooltip-command="support.branchedSlot" data-tooltip="Branched Slot Support" aria-label="Branched Slot Support" disabled><img alt="" /><span class="ribbon-command-label">Branched Slot Support</span></button>
+          </div><span>Support</span></div>
+        </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
         <div id="construction-ribbon" class="workbench-tools">
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Construction">
@@ -525,6 +531,35 @@
         <label class="tessellate-keep"><input type="checkbox" id="tessellate-keep" checked />Keep original body</label>
       </div>
       <div class="actions"><p id="tessellate-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="slotSupport-fields">
+      <h2 class="extrude-heading" tabindex="0"></h2>
+      <div class="tool-fields extrude-fields slot-fields">
+        <section class="extrude-section"><h3>Opening</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-slot-points" class="extrude-pick" type="button" aria-label="Pick points"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Pick points</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-slot-points" class="extrude-clear" type="button" aria-label="Clear points">×</button>
+          </div>
+          <div class="extrude-pick-group extrude-selection" id="slot-wall-row">
+            <button id="pick-slot-walls" class="extrude-pick" type="button" aria-label="Select walls"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Walls</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-slot-walls" class="extrude-clear" type="button" aria-label="Clear walls">×</button>
+          </div>
+          <label class="tessellate-keep" hidden><input type="checkbox" id="slot-erase" />Erase triangles</label>
+          <p id="selection-hint"></p>
+        </section>
+        <section class="extrude-section"><h3>Support</h3>
+          <label class="extrude-row formula-field"><span>Thickness</span><textarea rows="1" id="slot-thickness">2 mm</textarea></label>
+          <label class="extrude-row formula-field"><span>Branch spacing</span><textarea rows="1" id="slot-branch-spacing">3 mm</textarea></label>
+        </section>
+        <section class="extrude-section"><h3>Separation</h3>
+          <label class="extrude-row"><span>Type</span><select id="slot-separation"><option value="thinPlane">Thin plane</option><option value="tabs">Tabs</option></select></label>
+          <label class="extrude-row formula-field"><span>Connection width</span><textarea rows="1" id="slot-connection">2 mm</textarea></label>
+          <label class="extrude-row formula-field"><span>Plane thickness</span><textarea rows="1" id="slot-plane">0.4 mm</textarea></label>
+          <label class="extrude-row formula-field"><span>Tab width</span><textarea rows="1" id="slot-tab-width">1 mm</textarea></label>
+          <label class="extrude-row formula-field"><span>Tab spacing</span><textarea rows="1" id="slot-tab-spacing">5 mm</textarea></label>
+        </section>
+      </div>
+      <div class="actions"><p id="slot-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
     <template id="meshPointsToPlane-fields">
       <h2 class="extrude-heading" tabindex="0">Points to Plane</h2>
