@@ -135,7 +135,7 @@ export async function testSketchProjections(page) {
     window.projectionCheck={restore:()=>SketchTool.prototype.start=start};
     SketchTool.prototype.start=function(...args){window.projectionCheck.tool=this;return start.apply(this,args);};
   });
-  const idle=()=>page.waitForFunction(()=>{const t=window.projectionCheck.tool;return t.state&&!t.pending&&!t.updateRunning&&!t.previewQueued&&!t.creating&&!t.viewport.renderPending;});
+  const idle=()=>page.waitForFunction(()=>{const t=window.projectionCheck.tool;return t?.active&&t.state&&!t.pending&&!t.updateRunning&&!t.previewQueued&&!t.creating&&!t.viewport.renderPending;});
   const screen=xy=>page.evaluate(xy=>{
     const t=window.projectionCheck.tool,v=t.viewport,f=t.state.frame;v.camera.updateMatrixWorld();
     const p=v.camera.position.clone().fromArray(f.origin).addScaledVector(v.camera.position.clone().fromArray(f.u),xy[0]).addScaledVector(v.camera.position.clone().fromArray(f.v),xy[1]).project(v.camera),r=document.querySelector("#model-canvas").getBoundingClientRect();
@@ -211,7 +211,50 @@ export async function testSketchProjections(page) {
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await idle();
     await page.locator("#sketches-tab").click();await row("Hide Sketch 2").click();await idle();
     assert.ok(await row("Hide Sketch 2").isVisible(),"The active sketch stays visible");
+    await page.mouse.click(...await screen([-10,0]));await idle();
+    await page.keyboard.press("Backspace");await idle();
+    assert.equal(await page.locator("#sketch-error").textContent(),"");
+    assert.deepEqual(await page.evaluate(()=>window.projectionCheck.tool.state.projections.map(p=>p.id)),[projectedLine.id]);
+    assert.ok(await page.evaluate(circle=>window.projectionCheck.tool.state.entities.every(e=>
+      ![circle.reference.id,circle.geometry.center].includes(e.reference.id)),circle));
     await page.locator("#cancel").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
+    // Replace the source with an identical line under a new ID, leaving the old link unresolved.
+    const replacement=await page.evaluate(async ref=>{
+      const {scene}=window.projectionCheck.tool,source=await scene.sketches.get(ref.sketchId);
+      await source.edit();
+      await source.remove([ref.id]);
+      const line=await source.primitives.add("line",{from:[10,0],to:[25,0],construction:true});
+      await source.complete();
+      await scene.timeline.seek((await scene.timeline.status()).head);
+      return line.curves[0];
+    },projectedLine.source.reference);
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await idle();
+    const colors=await page.evaluate(async ({projection,replacement})=>{
+      const t=window.projectionCheck.tool,{editorTheme}=await import("/src/theme.ts");
+      const read=()=>projection.entities.map(ref=>t.viewport.sketchDisplay.children.find(c=>
+        c.userData.pick?.id===ref.id&&(c.isPoints||c.isLineSegments2)).material.color.getHexString());
+      const warning=t.state.projections.find(p=>p.id===projection.id).warning;
+      const lost=read();
+      await t.sketch.projections.update(projection.id,{type:"sketchCurve",reference:replacement});
+      await t.reload();
+      const {error,sketchProjected}=editorTheme.definition.colors;
+      return {warning,lost,repaired:read(),error:error.slice(1),normal:sketchProjected.slice(1)};
+    },{projection:projectedLine,replacement});
+    assert.match(colors.warning,/cached projection/i);
+    assert.deepEqual(colors.lost,projectedLine.entities.map(()=>colors.error));
+    assert.deepEqual(colors.repaired,projectedLine.entities.map(()=>colors.normal));
+    await page.mouse.click(...await screen([17,0]));await idle();
+    await page.keyboard.down("Shift");await page.mouse.click(...await screen([25,0]));await page.keyboard.up("Shift");await idle();
+    assert.equal(await page.evaluate(()=>window.projectionCheck.tool.selected.size),2);
+    await page.keyboard.press("Delete");await idle();
+    assert.equal(await page.locator("#sketch-error").textContent(),"");
+    assert.ok(await page.evaluate(async ref=>{
+      const t=window.projectionCheck.tool,source=await t.scene.sketches.get(ref.sketchId);
+      return t.state.projections.length===1&&t.state.projections[0].source.type==="edge"&&
+        (await source.state()).entities.some(e=>e.reference.id===ref.id);
+    },replacement));
+    await page.locator("#apply").click();await page.waitForFunction(()=>!document.querySelector("#new-sketch").disabled);
+    console.log("Projection deletion, missing reference colors and repair passed");
     console.log("Sketch curve projection and navigator visibility preserve the active sketch and drawing draft");
   }catch(error){console.error(await page.evaluate(()=>({state:window.projectionCheck.tool.state,selection:[...window.projectionCheck.tool.selected],error:document.querySelector('#sketch-error')?.textContent})));await page.screenshot({path:"/private/tmp/pamatcad-projection-failure.png"});throw error;}
   finally{await page.evaluate(()=>{window.projectionCheck.restore();window.projectionCheck.tool.escape();delete window.projectionCheck;});await page.setViewportSize(originalViewport);}

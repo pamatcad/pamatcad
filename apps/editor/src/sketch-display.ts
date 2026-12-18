@@ -130,12 +130,14 @@ export class SketchDisplay extends T.Group {
       degreesOfFreedom: freedoms.get(t.frame!.left.id)?.degreesOfFreedom ?? 3,
       unconstrainedDegreesOfFreedom: 3,
     }]));
+    const lostProjectionEntities = new Set(state.projections.flatMap(p => p.warning ? p.entities.map(ref => ref.id) : []));
     const color = (id: string, projected: boolean) => {
       if (patternInputs.has(id)) return theme.colors.highlight;
       if (patternOutputs.has(id)) return theme.colors.sketchPatternOutput;
       if (selected.has(id) || id === hover || textOwners.get(id) === hover && hover !== undefined) {
         return theme.colors.highlight;
       }
+      if (lostProjectionEntities.has(id)) return theme.colors.error;
       if (related.geometry.has(id)) return relatedColor;
       if (projected) {
         return theme.colors.sketchProjected;

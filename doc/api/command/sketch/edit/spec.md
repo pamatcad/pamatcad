@@ -164,6 +164,7 @@ Reject nonfinite/degenerate geometry, invalid references, conflicting constraint
 - Exercise split, delete, offset, rounding, scale, move/rotate and copy, preserving unaffected IDs and constraints. Transforms blocked by orientation constraints must fail atomically; removing the blocking constraint permits the transform.
 - Project points, edges and face boundaries onto rotated planes. Lost named support/projection faces reject recomputation and preserve the committed model; legacy and revision-bound failures retain cached geometry with warnings. Repair replaces the source explicitly.
 - Project in-plane and perpendicular axes. Verify a construction line and point, a dependency on a created axis, and stable references after replay.
+- In the sketch editor, verify cached curves and points turn red when their source is lost and return to the projected color after repair. Delete/Backspace on one or more members removes the whole projection once, preserving its source and unrelated geometry.
 - Draw with Shift held and released, check automatic focus and Tab cycling, change the selected line type, and apply Horizontal and Vertical to multiple lines. Verify each line's constraint and coordinates.
 - Reference dimensions across sketches and solid features; verify dependency recomputation, renamed references, cycle rejection, and failed-recompute recovery.
 - Verify native/WASM agreement for solving, formulas, geometry, diagnostics and region identities.

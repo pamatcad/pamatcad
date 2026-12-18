@@ -1313,7 +1313,13 @@ export class SketchTool {
   deleteSelected() {
     if (!this.selected.size || this.pending) return;
     return this.run(async () => {
-      await this.sketch!.remove([...new Set([...this.selected].map(id => this.state?.offsets.find(o => id === o.id+"-distance1" || id === o.id+"-distance2")?.id ?? id))]);
+      const ids = new Set<string>();
+      for (const id of this.selected) {
+        const projection = this.state?.projections.find(p => p.entities.some(ref => ref.id === id));
+        const offset = this.state?.offsets.find(o => id === o.id + "-distance1" || id === o.id + "-distance2");
+        ids.add(projection?.id ?? offset?.id ?? id);
+      }
+      await this.sketch!.remove([...ids]);
       this.selected.clear();
     });
   }
