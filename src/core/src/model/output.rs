@@ -133,7 +133,12 @@ impl Scene {
         let parts = self.parts();
         let occurrences = occurrences(&parts);
         let mut bodies = Vec::new();
-        let imported=if is_mesh {self.mesh_bodies()} else {BTreeMap::new()};
+        // Validate explicit mesh targets even when the writer only accepts solids.
+        let imported = if is_mesh || matches!(request.scope, Some(ExportScope::Selected { .. })) {
+            self.mesh_bodies()
+        } else {
+            BTreeMap::new()
+        };
         let mut mesh_entries=Vec::new();
         if let Some(refs) = &request.bodies {
             let mut selected=Vec::new();
@@ -191,7 +196,8 @@ impl Scene {
                     .or_default()
                     .push((path, occurrence));
             }
-            for (index,id) in self.bodies.keys().chain(imported.keys()).enumerate() {
+            let mesh_ids = imported.keys().filter(|_| is_mesh);
+            for (index,id) in self.bodies.keys().chain(mesh_ids).enumerate() {
                 let matching = |path: Option<&str>| match scope {
                     ExportScope::All => true,
                     ExportScope::Visible { .. } => {

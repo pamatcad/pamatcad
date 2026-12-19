@@ -334,7 +334,7 @@ fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
 }
 
 #[tauri::command]
-fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, can_export: bool, can_import_mesh: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
+fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, can_export: bool, can_export_solid: bool, can_import_mesh: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
     let menu = app.menu().ok_or("Application menu is unavailable")?;
     let edit = menu.get("edit").ok_or("Edit menu is unavailable")?;
     let edit = edit.as_submenu().ok_or("Edit menu is not a submenu")?;
@@ -345,7 +345,7 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     }
     for (group, actions) in [
         ("import", [("importSolid", !busy && has_document), ("importMesh", can_import_mesh)]),
-        ("export", [("exportSolid", !busy && can_export), ("exportMesh", !busy && can_export)]),
+        ("export", [("exportSolid", !busy && can_export_solid), ("exportMesh", !busy && can_export)]),
     ] {
         let item = edit.get(group).ok_or("Edit submenu is unavailable")?;
         let submenu = item.as_submenu().ok_or("Expected an Edit submenu")?;

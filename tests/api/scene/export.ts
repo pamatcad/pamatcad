@@ -90,6 +90,40 @@ test("export nested occurrences preserves placement, names, visibility and dedup
   ]}}), /selection no longer exists/);
 });
 
+test("export mixed scopes skips meshes for CAD and includes every placed object for mesh formats", async t => {
+  const {core, scene} = await startCore(t, "Mixed export");
+  const source = await block(core, scene, 0, 10);
+  const mesh = (await core.mesh.tessellate({bodies: [source.ref], keepOriginalBody: false})).newMeshes![0]!;
+  const meshTarget = {type: "body" as const, id: mesh.id};
+  await assert.rejects(scene.export({format: "step", scope: {type: "all"}}), /No committed bodies/);
+  const solid = await block(core, scene, 20, 10);
+  await block(core, scene, 40, 10);
+  const solidTarget = {type: "body" as const, id: solid.ref.id};
+  for (const format of ["step", "brep"] as const) {
+    const mixed = await roundTrip(core, scene, {format, scope: {type: "selected", targets: [meshTarget, solidTarget]}});
+    assert.equal(mixed.bodies.length, 1);
+    near(mixed.bodies[0]!.volume, 1000);
+    assert.equal((await roundTrip(core, scene, {format, scope: {type: "all"}})).bodies.length, 2);
+    await assert.rejects(scene.export({format, scope: {type: "selected", targets: [meshTarget]}}), /No committed bodies/);
+    await assert.rejects(scene.export({format, scope: {type: "selected", targets: [solidTarget, {...meshTarget, id: "missing"}]}}),
+      /selection no longer exists/);
+  }
+  const before = await scene.timeline.list();
+  for (const format of ["stl", "obj", "3mf"] as const) {
+    const options = {format, scope: {type: "all" as const}};
+    const {bytes} = await scene.export(options);
+    assert.deepEqual((await scene.export(options)).bytes, bytes);
+    if (format === "stl") assert.equal(Buffer.from(bytes).readUInt32LE(80), 36);
+    if (format === "obj") {
+      const obj = strFromU8(bytes);
+      assert.equal([...obj.matchAll(/^o /gm)].length, 3);
+      for (const z of [0, 20, 40]) assert.ok(obj.includes(`v 0 0 ${z}\n`));
+    }
+    if (format === "3mf") assert.equal([...strFromU8(unzipSync(bytes)["3D/3dmodel.model"]!).matchAll(/<item objectid=/g)].length, 3);
+  }
+  assert.deepEqual(await scene.timeline.list(), before);
+});
+
 test("export independent meshes as text and binary STL, indexed OBJ and watertight 3MF", async t => {
   const {core, scene} = await startCore(t, "Mesh precision");
   await block(core, scene, 0, 10);

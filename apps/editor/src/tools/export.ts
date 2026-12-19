@@ -1,4 +1,5 @@
-import type { ExportEncoding, ExportOptions, ExportScope, ExportTarget, Scene, ShapeFormat, StepSchema } from "@pamatcad/sdk";
+import type { BodyProxy, ExportEncoding, ExportOptions, ExportScope, ExportTarget, Parts, Scene, ShapeFormat, StepSchema } from "@pamatcad/sdk";
+import type { PartOccurrence } from "../parts";
 import { downloadFile } from "../files/browser-file";
 import { MeshPrecision } from "./mesh-precision";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
@@ -7,6 +8,36 @@ export type ExportKind = "solid" | "mesh";
 
 const formats: Record<ExportKind, readonly ShapeFormat[]> = { solid: ["step", "brep"], mesh: ["stl", "obj", "3mf"] };
 
+type ExportScene = { proxies: Map<string, BodyProxy>; parts?: Parts; occurrences?: PartOccurrence[] };
+
+export function exportContents(doc: ExportScene, scope: ExportScope) {
+  const hidden = scope.type === "visible" ? new Set(scope.hidden) : undefined;
+  const within = (path: string, parent: string) => path === parent || path.startsWith(parent + "|");
+  function matches(id: string, path?: string) {
+    if (scope.type === "selected") return scope.targets.some(target => target.type === "body"
+      ? target.id === id && (!target.occurrence || target.occurrence === path)
+      : path !== undefined && within(path, target.occurrence));
+    if (hidden?.has(id)) return false;
+    if (hidden && path) {
+      if (hidden.has(path + "#" + id)) return false;
+      for (const parent of hidden) if (within(path, parent)) return false;
+    }
+    return true;
+  }
+  let solid = false, mesh = false;
+  for (const [id, proxy] of doc.proxies) {
+    const isMesh = proxy.meshName !== undefined;
+    if (isMesh ? mesh : solid) continue;
+    const owner = doc.parts?.owners[id];
+    const included = owner ? doc.occurrences?.some(o => o.part === owner && matches(id, o.path)) : matches(id);
+    if (!included) continue;
+    if (isMesh) mesh = true;
+    else solid = true;
+    if (solid && mesh) break;
+  }
+  return { solid, mesh };
+}
+
 export class ExportTool {
   private readonly scope: HTMLSelectElement;
   private readonly format: HTMLSelectElement;
@@ -14,6 +45,8 @@ export class ExportTool {
   private readonly encoding: HTMLSelectElement;
   private readonly precision?: MeshPrecision;
   private readonly error: HTMLElement;
+  private readonly warning?: HTMLElement;
+  private hasSolid = true;
 
   constructor(panel: HTMLElement, kind: ExportKind, private readonly contextTargets: ExportTarget[] | undefined,
     private readonly selected: () => ExportTarget[], private readonly hidden: () => string[], changed: () => void) {
@@ -23,6 +56,7 @@ export class ExportTool {
     this.schema = field("step");
     this.encoding = field("encoding");
     this.error = field("error");
+    if (kind === "solid") this.warning = field("warning");
     field("heading").textContent = kind === "solid" ? "Export Solid" : "Export Mesh";
     field("scope-row").hidden = contextTargets !== undefined;
     this.scope.value = selected().length ? "selected" : "all";
@@ -53,17 +87,28 @@ export class ExportTool {
   }
 
   get ready() {
+    if (!this.hasSolid) return false;
     if (!this.contextTargets && this.scope.value === "selected" && !this.selected().length) return false;
     return this.precision?.valid ?? true;
   }
 
+  private currentScope(): ExportScope {
+    if (this.contextTargets || this.scope.value === "selected")
+      return { type: "selected", targets: this.contextTargets ?? this.selected() };
+    return this.scope.value === "visible" ? { type: "visible", hidden: this.hidden() } : { type: "all" };
+  }
+
+  updateSolidScope(doc: ExportScene) {
+    if (!this.warning) return;
+    const { solid, mesh } = exportContents(doc, this.currentScope());
+    this.hasSolid = solid;
+    const message = !solid ? "No solids in this scope." : mesh ? "Meshes won’t be exported. Only solids will be saved." : "";
+    this.warning.hidden = !message;
+    if (this.warning.textContent !== message) this.warning.textContent = message;
+  }
+
   get options(): ExportOptions {
-    const scope = this.scope.value as ExportScope["type"];
-    const options: ExportOptions = {
-      format: this.format.value as ShapeFormat,
-      scope: this.contextTargets || scope === "selected" ? { type: "selected", targets: this.contextTargets ?? this.selected() }
-        : scope === "visible" ? { type: "visible", hidden: this.hidden() } : { type: "all" },
-    };
+    const options: ExportOptions = { format: this.format.value as ShapeFormat, scope: this.currentScope() };
     if (options.format === "step") options.stepSchema = this.schema.value as StepSchema;
     if (options.format === "brep" || options.format === "stl") options.encoding = this.encoding.value as ExportEncoding;
     if (this.precision) options.mesh = this.precision.value;

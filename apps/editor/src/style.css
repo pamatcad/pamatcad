@@ -828,7 +828,7 @@ h2 {
 .fillet-point-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
 #tool-panel .fillet-point-actions button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
 #tool-panel .chamfer-dimension[hidden] { display: none; }
-#tool-panel #slot-warning { color: var(--warning); background: var(--warning-fill); padding: 6px 8px; border-radius: 4px; }
+#tool-panel #slot-warning, #tool-panel #export-warning { color: var(--warning); background: var(--warning-fill); padding: 6px 8px; border-radius: 4px; }
 .fillet-hint { font-size: 12px; line-height: 1.5; color: var(--foreground-muted); }
 #tool-panel :is(#fillet-radius-row, #fillet-end-row, #fillet-transition-row, #fillet-chaining-row, .fillet-point-row)[hidden] { display: none; }
 .extrude-selection { margin-top: 8px; }

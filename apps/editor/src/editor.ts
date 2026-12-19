@@ -29,7 +29,7 @@ import booleanIcon from "./icons/boolean.svg?raw";
 import { SplitBodyTool } from "./tools/split-body";
 import type { WebExportSettings } from "./web-config";
 import { publishDialog } from "./tools/publish";
-import { ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
+import { exportContents, ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
 import splitBodyIcon from "./icons/split-body.svg?raw";
 import chamferIcon from "./icons/chamfer.svg?raw";
 import { ChamferTool } from "./tools/chamfer";
@@ -268,11 +268,13 @@ function controls() {
   const undo = !busy && !mcpTool && (doc?.solidTool instanceof MeshPointsToPlaneTool || doc?.solidTool instanceof SlotSupportTool || doc?.solidTool instanceof CutWithPinsTool) && doc.solidTool.canUndo
     ? "Add point" : available ? doc.actionHistory?.undo : null;
   const redo = available ? doc.actionHistory?.redo : null;
-  menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo, !!doc && !doc.tool, !button("pattern-meshImport").disabled);
+  const canExportSolid = !!doc && !doc.tool && exportContents(doc, { type: "all" }).solid;
+  menu?.setBusy(busy || pendingPreview, !!doc, !!doc?.savedFile, undo, redo, !!doc && !doc.tool, !button("pattern-meshImport").disabled, canExportSolid);
   timeline?.setHistory(undo, redo);
   documentTabs?.render([...documents.values()].map(doc => ({ id: doc.scene.id, name: `${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}`, color: storeColor(doc.savedFile ? "local" : "autosave") })), activeDocument?.scene.id, busy || pendingPreview);
   document.title = doc ? `PamatCAD · ${doc.savedFile?.name ?? doc.displayName ?? doc.scene.name ?? "Untitled"}${doc.modified ? "*" : ""}` : "PamatCAD";
   if (doc?.tool) {
+    doc.exportTool?.updateSolidScope(doc);
     button("cancel").disabled = busy || !!mcpTool && !mcpTool.editable;
     if (doc.tool !== "measure") button("apply").disabled = busy || !!mcpTool && !mcpTool.editable || !(doc.sketchTool?.ready ?? doc.solidTool?.ready ?? doc.exportTool?.ready);
   }
@@ -2018,11 +2020,13 @@ export async function startEditor() {
     },
     exportActions(key) {
       const doc = activeDocument;
-      if (!doc || busy || pendingPreview || doc.tool || !exportTarget(doc, key)) return [];
-      return [
-        { label: "Export Solid…", run: () => beginExport("solid", key) },
-        { label: "Export Mesh…", run: () => beginExport("mesh", key) },
-      ];
+      if (!doc || busy || pendingPreview || doc.tool) return [];
+      const target = exportTarget(doc, key);
+      if (!target) return [];
+      const actions = [{ label: "Export Mesh…", run: () => beginExport("mesh", key) }];
+      if (exportContents(doc, { type: "selected", targets: [target] }).solid)
+        actions.unshift({ label: "Export Solid…", run: () => beginExport("solid", key) });
+      return actions;
     },
     partActions(key) {
       const [path,member]=key.split("#");const id=member??path;

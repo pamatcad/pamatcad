@@ -229,7 +229,7 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
       .catch((failure) => console.error("Could not connect the application menu", failure));
   }
   return {
-    setBusy(busy: boolean, hasDocument = true, saved = false, undoLabel?: string | null, redoLabel?: string | null, canExport = hasDocument, canImportMesh = false) {
+    setBusy(busy: boolean, hasDocument = true, saved = false, undoLabel?: string | null, redoLabel?: string | null, canExport = hasDocument, canImportMesh = false, canExportSolid = false) {
       undo.disabled = !undoLabel;
       redo.disabled = !redoLabel;
       undo.title = undoLabel ? `Undo ${undoLabel}` : "Undo";
@@ -240,12 +240,12 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
         item.hidden = id === "upload" || id === "download" ? native : id === "close" ? saved : !saved;
         item.disabled = busy || (id !== "upload" && !hasDocument);
       }
-      if(native){const input={busy,hasDocument,saved,canExport,canImportMesh,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
+      if(native){const input={busy,hasDocument,saved,canExport,canExportSolid,canImportMesh,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
 
       newScene.disabled = resetUi.disabled = settings.disabled = busy;
       importSolid.disabled = busy || !hasDocument;
       importMesh.disabled = !canImportMesh;
-      nav.querySelector<HTMLButtonElement>("#menu-export-solid")!.disabled = busy || !canExport;
+      nav.querySelector<HTMLButtonElement>("#menu-export-solid")!.disabled = busy || !canExportSolid;
       nav.querySelector<HTMLButtonElement>("#menu-export-web")!.disabled = busy || !canExport;
       nav.querySelector<HTMLButtonElement>("#menu-export-mesh")!.disabled = busy || !canExport;
       nav.querySelector<HTMLButtonElement>("#menu-open")!.disabled = busy;
