@@ -8,7 +8,7 @@ Import bodies from STEP or OCCT BREP into the current document.
 
 # Description
 
-Choose **File → Import Solid…** and select a STEP or BREP file. Import creates a timeline feature and embeds the source in the document archive. The original file can be moved or removed after import.
+Choose **Edit → Import → Solid…** and select a STEP or BREP file. Import creates a timeline feature and embeds the source in the document archive. The original file can be moved or removed after import.
 
 # Scope
 
@@ -45,4 +45,4 @@ Reject unreadable files, files without solids, and invalid outputs without publi
 - Verify that a multi-solid STEP with a cavity whose shell closure is lost during face unification imports all solids. Check that post-unification repair preserves the affected solid's volume and merged face count on cache-free replay.
 - Damage the embedded source with the evaluated cache still present. Verify the import reports an error, dependent output is unavailable, and a later independent feature evaluates.
 - Import identical bytes twice and verify both features replay from one archive member. Delete both features in succession and verify the source is removed after the last reference.
-- Check File → Import Solid in the desktop menu. In the browser, choose a STEP file and verify that the timeline and body list update. Cancel the file picker without changing the model.
+- Check Edit → Import → Solid in the desktop menu. In the browser, choose a STEP file and verify that the timeline and body list update. Cancel the file picker without changing the model.

@@ -7,6 +7,7 @@ import { library, uid, manager } from "./library";
 import { display, simulate } from "./display";
 
 export class CamWorkspace {
+  ready?: Promise<void>;
   private doc?: DocumentView;
   private tree = document.getElementById("cam-tree")!;
   private state: CamState = { groups: [] };
@@ -43,9 +44,10 @@ export class CamWorkspace {
     this.message = "";
     this.view.setCam();
     const token = ++this.serial;
+    this.ready = undefined;
     if (!doc) return;
     this.render();
-    void doc.scene.cam
+    this.ready = doc.scene.cam
       .state()
       .then((state) => {
         if (token !== this.serial) return;

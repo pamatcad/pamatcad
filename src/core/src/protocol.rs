@@ -710,10 +710,22 @@ pub enum Operation {
     MeshImport { inputs: MeshImport, resolved: Option<PlacementMatrix> },
     #[serde(rename="meshMove")]
     MeshMove { inputs: MeshMove, resolved: Option<PlacementMatrix> },
+    #[serde(rename="cutWithPins")]
+    CutWithPins { inputs: CutWithPins, depth: Option<f64> },
     #[serde(rename="membraneSlot")]
-    MembraneSlot { inputs: MembraneSlot },
+    MembraneSlot {
+        inputs: MembraneSlot,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        warning: Option<String>,
+    },
     #[serde(rename="branchedSlot")]
-    BranchedSlot { inputs: BranchedSlot },
+    BranchedSlot {
+        inputs: BranchedSlot,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        warning: Option<String>,
+    },
     #[serde(rename="meshTessellate")]
     MeshTessellate { inputs: MeshTessellate },
     #[serde(rename="meshPointsToPlane")]
@@ -823,6 +835,12 @@ pub struct Feature {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FeaturePreview {
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub pin_seam: Option<Vec<[f64;3]>>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub pin_mesh: Option<Vec<PinMeshPreview>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sketch: Option<SketchProxy>,
@@ -919,6 +937,7 @@ pub enum TimelineEntry {
     #[serde(rename="meshPointsToPlane")] MeshPointsToPlane {id:String},
     #[serde(rename="meshParallelPlanes")] MeshParallelPlanes {id:String},
     #[serde(rename="meshSimplify")] MeshSimplify {id:String},
+    #[serde(rename="cutWithPins")] CutWithPins {id:String},
     #[serde(rename="membraneSlot")] MembraneSlot {id:String},
     #[serde(rename="branchedSlot")] BranchedSlot {id:String},
     #[serde(rename="meshTessellate")] MeshTessellate {id:String},
@@ -942,7 +961,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshSimplify {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -955,6 +974,7 @@ impl Feature {
             Operation::MeshPointsToPlane { .. } => TimelineEntry::MeshPointsToPlane { id:self.id.clone() },
             Operation::MeshParallelPlanes { .. } => TimelineEntry::MeshParallelPlanes { id:self.id.clone() },
             Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
+            Operation::CutWithPins { .. } => TimelineEntry::CutWithPins { id:self.id.clone() },
             Operation::MembraneSlot { .. } => TimelineEntry::MembraneSlot { id:self.id.clone() },
             Operation::BranchedSlot { .. } => TimelineEntry::BranchedSlot { id:self.id.clone() },
             Operation::MeshTessellate { .. } => TimelineEntry::MeshTessellate { id:self.id.clone() },
@@ -1495,6 +1515,7 @@ api! {
     MeshPointsToPlane(ModelingRequest<MeshPointsToPlane>) -> FeatureResult = "mesh.pointsToPlane",
     MeshParallelPlanes(ModelingRequest<MeshParallelPlanes>) -> FeatureResult = "mesh.parallelPlanes",
     MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
+    CutWithPins(ModelingRequest<CutWithPins>) -> FeatureResult = "body.cutWithPins",
     MembraneSlot(ModelingRequest<MembraneSlot>) -> FeatureResult = "support.membraneSlot",
     BranchedSlot(ModelingRequest<BranchedSlot>) -> FeatureResult = "support.branchedSlot",
     MeshTessellate(ModelingRequest<MeshTessellate>) -> FeatureResult = "mesh.tessellate",
@@ -1607,7 +1628,7 @@ pub fn typescript() -> String {
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), MembraneSlot::decl(), BranchedSlot::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), SupportOutput::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), SupportCutoffPlane::decl(), CutSurface::decl(), PinStyle::decl(), PinMeshPreview::decl(), CutWithPins::decl(), MembraneSlot::decl(), BranchedSlot::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         helical::helical_declarations().join("\nexport "),

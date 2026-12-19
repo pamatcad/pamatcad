@@ -7,9 +7,13 @@
   border-bottom: 1px solid var(--border);
   background: var(--panel-background);
 }
-#document-home { padding: 4px; min-width: 28px; flex-shrink: 0; }
-#document-home img { width: 20px; height: 20px; display: block; }
-#document-tabs { display: flex; min-width: 0; overflow-x: auto; gap: 3px; }
+#document-home, #project-website { padding: 4px; min-width: 28px; flex-shrink: 0; }
+#document-home img, #project-website img { width: 20px; height: 20px; display: block; }
+#project-website { display: grid; place-items: center; margin-left: auto; border-radius: 3px; }
+#project-website:hover { background: var(--hover-background); }
+.document-tabs-viewport { display: flex; flex: 1; min-width: 0; }
+#document-tabs { display: flex; min-width: 0; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; gap: 3px; }
+#document-tabs::-webkit-scrollbar { display: none; }
 .document-tab-group { position: relative; display: flex; align-items: stretch; flex-shrink: 0; border-bottom: 2px solid transparent; }
 .document-tab-group[data-active="true"] { border-bottom-color: var(--accent-border); background: var(--active-background); color: var(--on-accent); }
 .document-tab-group [role="tab"] { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; user-select: none; touch-action: none; }

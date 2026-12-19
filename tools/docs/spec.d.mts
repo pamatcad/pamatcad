@@ -1,5 +1,7 @@
 import type { Token } from "marked";
 
+export function isSpecDetailLink(file: string, fragment?: string): boolean;
+
 export function readSpec(file: string): {
   title: string;
   sections: Map<string, Token[]>;

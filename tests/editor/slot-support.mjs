@@ -39,6 +39,12 @@ export async function testSlotSupport(browser) {
       }
       const bodies=await scene.bodies.all();
       await core.mesh.tessellate({bodies:[{sceneId:scene.id,id:bodies[1].id}],keepOriginalBody:false});
+      const scan=["o Scan"];
+      for(const x of [74,94]) for(const [y,z] of [[-15,0],[15,0],[15,10],[-15,10]])
+        scan.push("v "+x+" "+y+" "+z);
+      scan.push("f 1 2 3 4","f 5 8 7 6");
+      await core.mesh.import({sceneId:scene.id,filename:"scan.obj",format:"obj",base64:btoa(scan.join("\\n"))});
+      await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.yz,offset:0});
       return "slot fixture ready";
     `);
     await page.locator("#js").press("Enter");
@@ -51,13 +57,13 @@ export async function testSlotSupport(browser) {
       await page.waitForFunction(()=>document.querySelector("#slot-error")?.textContent || document.querySelector("#apply")?.disabled===false);
       assert.equal(await page.locator("#slot-error").textContent(),"");
     };
-    const capture = async name => {
+    const capture = async (name,x=0) => {
       if (!process.env.PAMATCAD_TEST_REPORT_DIR) return;
-      await page.evaluate(async () => {
-        window.slotView.restoreView({mode:"orthographic",position:[5,-7,65],target:[0,0,5],up:[0,1,0],span:60,zoom:1});
+      await page.evaluate(async x => {
+        window.slotView.restoreView({mode:"orthographic",position:[x+5,-7,65],target:[x,0,5],up:[0,1,0],span:60,zoom:1});
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
-      });
+      },x);
       await page.screenshot({path:resolve(process.env.PAMATCAD_TEST_REPORT_DIR,name+".png")});
     };
     const close = async button => {
@@ -86,17 +92,43 @@ export async function testSlotSupport(browser) {
       assert.match(await page.locator("#pick-slot-points .extrude-pick-label").textContent(),/4$/);
     };
     await page.locator("#membraneSlot").click();
+    assert.equal(await page.locator("#slot-output").inputValue(),"solid");
     await sample(0,true);
+    await ready();
+    assert.ok(await page.locator("#slot-warning").isHidden());
+    await page.locator("#pick-slot-cutoff").click();
+    await page.locator("#construction-tab").click();
+    await page.locator("#object-list").getByRole("button",{name:"Offset plane 1",exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector("#slot-error")?.textContent.includes("more opening points"));
+    assert.ok(await page.locator("#apply").isDisabled());
+    const extra=await wall(0,-1);
+    await page.mouse.click(...await extra(0));
+    await ready();
+    assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Offset plane/i);
+    assert.ok(await page.evaluate(()=>window.slotView.preview.children.every(node=>!node.proxy || node.proxy.positions.every((v,i)=>i%3!==0||v<=1e-4))));
+    await page.locator("#clear-slot-cutoff").click();
+    await ready();
+    assert.ok(await page.evaluate(()=>window.slotView.preview.children.some(node=>node.proxy?.positions.some((v,i)=>i%3===0&&v>9))));
+    // A solid wall defines an infinite plane; selecting it must not change the body lock.
+    await page.locator("#pick-slot-cutoff").click();
+    const solidCutoff=await wall(0,1);
+    await page.mouse.click(...await solidCutoff(0));
+    await ready();
+    assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/face/i);
+    await page.locator("#clear-slot-cutoff").click();
     await ready();
     assert.equal(await page.locator("#slot-tab-width").isVisible(),false);
     await page.locator("#slot-separation").selectOption("tabs");
     await ready();
     assert.equal(await page.locator("#slot-plane").isVisible(),false);
     await capture("membrane-slot");
+    await page.locator("#slot-output").selectOption("mesh");
+    await ready();
     await page.locator("#clear-slot-points").click();
     assert.ok(await page.locator("#apply").isDisabled());
     await close("cancel");
     await page.locator("#branchedSlot").click();
+    assert.equal(await page.locator("#slot-output").inputValue(),"solid");
     await sample(0,false,true);
     await page.locator("#pick-slot-walls").click();
     for (const sign of [-1,1]) {
@@ -116,7 +148,15 @@ export async function testSlotSupport(browser) {
     await page.locator('.timeline-feature[data-icon="branchedSlot"]').click({button:"right"});
     await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
     await ready();
+    assert.equal(await page.locator("#slot-output").inputValue(),"solid");
     assert.match(await page.locator("#pick-slot-walls .extrude-pick-label").textContent(),/4$/);
+    await page.locator("#slot-output").selectOption("mesh");
+    await ready();
+    await close("apply");
+    await page.locator('.timeline-feature[data-icon="branchedSlot"]').click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await ready();
+    assert.equal(await page.locator("#slot-output").inputValue(),"mesh");
     await close("cancel");
     await page.locator("#branchedSlot").click();
     await sample(42);
@@ -132,7 +172,25 @@ export async function testSlotSupport(browser) {
     await page.mouse.click(...await at(-8));
     assert.match(await page.locator("#pick-slot-walls .extrude-pick-label").textContent(),/1$/);
     await ready();
+    await page.locator("#pick-slot-cutoff").click();
+    await page.mouse.click(...await at(0));
+    await ready();
+    assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Polygon/);
     await close("apply");
+    await page.locator('.timeline-feature[data-icon="branchedSlot"]').last().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await ready();
+    assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Polygon/);
+    await close("cancel");
+    await page.locator("#membraneSlot").click();
+    await sample(84);
+    await ready();
+    assert.ok(await page.locator("#slot-warning").isVisible());
+    assert.match(await page.locator("#slot-warning").textContent(),/incomplete.*5%/);
+    await capture("scan-support",84);
+    await page.locator("#clear-slot-points").click();
+    assert.ok(await page.locator("#slot-warning").isHidden());
+    await close("cancel");
     assert.deepEqual(errors,[]);
     console.log("Slot support sampling, locking, face picking, paint, erase, preview and editing passed");
   } catch (error) {

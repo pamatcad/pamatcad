@@ -6,7 +6,7 @@ import { initSettings, type ViewportSettings } from "./settings";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
+export function initMenu(actions: { materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -15,10 +15,6 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
       <div class="menu-items" id="file-menu-items">
         <button id="menu-new" type="button" data-action="new">New</button>
         <button id="menu-open" type="button" data-action="open">Open</button>
-        <button id="menu-import-solid" type="button" data-action="importSolid">Import Solid…</button>
-        <button id="menu-export-solid" type="button" data-action="exportSolid">Export Solid…</button>
-        <button id="menu-export-mesh" type="button" data-action="exportMesh">Export Mesh…</button>
-        <button id="menu-export-web" type="button" data-action="exportWeb">Export as webpage…</button>
         <button id="menu-upload" type="button" data-action="upload">Upload...</button>
         <button id="menu-save-as" type="button" data-action="saveAs">Save as...</button>
         <button id="menu-rename" type="button" data-action="rename">Rename...</button>
@@ -34,11 +30,26 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
       <div class="menu-items" id="edit-menu-items">
         <button type="button" data-action="undo" disabled>Undo</button>
         <button type="button" data-action="redo" disabled>Redo</button>
+        <details>
+          <summary aria-controls="import-menu-items" aria-expanded="false">Import <span aria-hidden="true">›</span></summary>
+          <div class="menu-items" id="import-menu-items">
+            <button id="menu-import-solid" type="button" data-action="importSolid">Solid…</button>
+            <button id="menu-import-mesh" type="button" data-action="importMesh">Mesh…</button>
+          </div>
+        </details>
+        <details>
+          <summary aria-controls="export-menu-items" aria-expanded="false">Export <span aria-hidden="true">›</span></summary>
+          <div class="menu-items" id="export-menu-items">
+            <button id="menu-export-solid" type="button" data-action="exportSolid">Solid…</button>
+            <button id="menu-export-mesh" type="button" data-action="exportMesh">Mesh…</button>
+          </div>
+        </details>
       </div>
     </details>
     <details>
       <summary aria-controls="tools-menu-items" aria-expanded="false">Tools</summary>
       <div class="menu-items" id="tools-menu-items">
+        <button id="menu-export-web" type="button" data-action="exportWeb">Export as webpage…</button>
         <button type="button" data-action="dependency-graph">View dependency graph</button>
         <button type="button" data-action="cache-breakdown">Cache breakdown</button>
         <details>
@@ -69,6 +80,7 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
   const redo = nav.querySelector<HTMLButtonElement>('[data-action="redo"]')!;
   const newScene = nav.querySelector<HTMLButtonElement>("#menu-new")!;
   const importSolid = nav.querySelector<HTMLButtonElement>("#menu-import-solid")!;
+  const importMesh = nav.querySelector<HTMLButtonElement>("#menu-import-mesh")!;
   const resetUi = nav.querySelector<HTMLButtonElement>("#menu-reset-ui")!;
   const settings = nav.querySelector<HTMLButtonElement>("#menu-settings")!;
   const showSettings = initSettings(actions.materials, actions.evaluateLength, actions.applyViewport);
@@ -98,19 +110,20 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
   });
   const error = about.querySelector<HTMLElement>("#about-error")!;
   if (native) {
-    about.addEventListener("click", async (event) => {
-      const link = (event.target as Element).closest("a");
-      if (!link) return;
-      event.preventDefault();
-      error.hidden = true;
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("open_project", { url: link.href });
-      } catch (failure) {
-        error.textContent = "Could not open the project link: " + String(failure);
-        error.hidden = false;
-      }
-    });
+    for (const link of document.querySelectorAll<HTMLAnchorElement>("#about a, #project-website")) {
+      link.addEventListener("click", async (event) => {
+        event.preventDefault();
+        error.hidden = true;
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("open_project", { url: link.href });
+        } catch (failure) {
+          const message = about.contains(link) ? error : document.getElementById("status")!;
+          message.textContent = "Could not open the project link: " + String(failure);
+          message.hidden = false;
+        }
+      });
+    }
   }
 
   const closeMenus = () => { for (const menu of menus) menu.open = false; };
@@ -123,6 +136,7 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
     if (id === "new" && !newScene.disabled) actions.newScene();
     if (id === "open" && !newScene.disabled) actions.open();
     if (id === "importSolid" && !importSolid.disabled) actions.importSolid();
+    if (id === "importMesh" && !importMesh.disabled) actions.importMesh();
     if ((id === "exportSolid" || id === "exportMesh" || id === "exportWeb") && !nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!.disabled) actions[id]();
     if (["upload","saveAs","rename","delete","close","download"].includes(id)) {
       const control=nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`);
@@ -215,17 +229,22 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
       .catch((failure) => console.error("Could not connect the application menu", failure));
   }
   return {
-    setBusy(busy: boolean, hasDocument = true, saved = false, undoLabel?: string | null, redoLabel?: string | null, canExport = hasDocument) {
+    setBusy(busy: boolean, hasDocument = true, saved = false, undoLabel?: string | null, redoLabel?: string | null, canExport = hasDocument, canImportMesh = false) {
       undo.disabled = !undoLabel;
       redo.disabled = !redoLabel;
       undo.title = undoLabel ? `Undo ${undoLabel}` : "Undo";
       redo.title = redoLabel ? `Redo ${redoLabel}` : "Redo";
       const save=nav.querySelector<HTMLButtonElement>("#menu-save")!;save.textContent=saved?"Save":"Save...";
-      for(const id of ["upload","saveAs","rename","delete","close","download"]){const item=nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!;item.hidden=id==="upload"?native:id==="close"?saved:!saved||(id==="download"&&native);item.disabled=busy||(id!=="upload"&&!hasDocument);}
-      if(native){const input={busy,hasDocument,saved,canExport,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
+      for (const id of ["upload", "saveAs", "rename", "delete", "close", "download"]) {
+        const item = nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!;
+        item.hidden = id === "upload" || id === "download" ? native : id === "close" ? saved : !saved;
+        item.disabled = busy || (id !== "upload" && !hasDocument);
+      }
+      if(native){const input={busy,hasDocument,saved,canExport,canImportMesh,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
 
       newScene.disabled = resetUi.disabled = settings.disabled = busy;
       importSolid.disabled = busy || !hasDocument;
+      importMesh.disabled = !canImportMesh;
       nav.querySelector<HTMLButtonElement>("#menu-export-solid")!.disabled = busy || !canExport;
       nav.querySelector<HTMLButtonElement>("#menu-export-web")!.disabled = busy || !canExport;
       nav.querySelector<HTMLButtonElement>("#menu-export-mesh")!.disabled = busy || !canExport;

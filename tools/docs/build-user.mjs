@@ -3,8 +3,9 @@ import { basename, dirname, extname, posix, relative, resolve, sep } from "node:
 import { fileURLToPath } from "node:url";
 import { marked } from "marked";
 import { escape, readModel, variantKeys } from "../../sdk/reference/model.mjs";
-import { publish } from "./output.mjs";
-import { readSpec, readVariants } from "./spec.mjs";
+import { copySource, headingId, publish, repositoryReference } from "./output.mjs";
+import { referenceNotice, themeCss } from "./appearance.mjs";
+import { isSpecDetailLink, readSpec, readVariants } from "./spec.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -14,12 +15,14 @@ const typeDir = resolve(docs, "api/type");
 const model = readModel(resolve(root, "sdk/javascript/dist"));
 const layout = readFileSync(resolve(here, "user.html"), "utf8");
 const files = new Map([
+  ["theme.css", themeCss],
   ["assets/guide.css", readFileSync(resolve(here, "user.css"))],
   ["assets/logo-letters.svg", readFileSync(resolve(docs, "media/logo-letters.svg"))],
 ]);
 const home = resolve(docs, "user/index.md");
 const pages = new Map([[home, "index.html"]]);
 const specs = new Map();
+const headingIds = new Map();
 const operations = [];
 
 function spec(file) {
@@ -55,28 +58,35 @@ const slug = text => text.toLowerCase().trim().replace(/[^\p{L}\p{N}_ -]/gu, "")
 
 function render(tokens, source, url, { choices = false, stack = [] } = {}) {
   if (!tokens?.length) return "";
+  if (!headingIds.has(url)) headingIds.set(url, new Set(["main"]));
   const renderer = new marked.Renderer();
   renderer.html = token => escape(token.text);
   renderer.heading = function (t) {
-    return '<h' + t.depth + ' id="' + escape(slug(t.text)) + '">' + this.parser.parseInline(t.tokens) + '</h' + t.depth + '>';
+    return '<h' + t.depth + ' id="' + escape(headingId(t.text, headingIds.get(url))) + '">' + this.parser.parseInline(t.tokens) + '</h' + t.depth + '>';
   };
   function reference(href) {
     const [path, fragment] = href.split("#");
     const target = resolve(dirname(source), decodeURIComponent(path));
-    if (!target.startsWith(docs + sep) || !existsSync(target)) throw new Error(source + ": unresolved link " + href);
+    if (!repositoryReference(root, target)) throw new Error(source + ": unresolved link " + href);
     return { target, fragment };
   }
   renderer.link = function (t) {
     if (/^(https?:\/\/|mailto:|#)/i.test(t.href)) return marked.Renderer.prototype.link.call(this, t);
     const { target, fragment } = reference(t.href);
-    if (!pages.has(target)) {
-      if (extname(target) !== ".md") throw new Error(source + ": expected Markdown link " + t.href);
+    if (extname(target) !== ".md") {
+      const asset = !fragment && copySource(root, target, files);
+      if (!asset) throw new Error(source + ": unresolved link " + t.href);
+      return marked.Renderer.prototype.link.call(this, { ...t, href: local(url, asset) });
+    }
+    const key = isSpecDetailLink(target, fragment) ? target + "#specification" : target;
+    if (!pages.has(key)) {
+      const path = target.startsWith(docs + sep) ? relative(docs, target) : "repository/" + relative(root, target);
       const dest = target.startsWith(typeDir + sep) && basename(target) === "spec.md"
         ? "types/" + basename(dirname(target)) + "/index.html"
-        : "topics/" + relative(docs, target).split(sep).join("/").slice(0, -3) + "/index.html";
-      pages.set(target, dest);
+        : "topics/" + path.split(sep).join("/").slice(0, -3) + (key !== target ? "-full" : "") + "/index.html";
+      pages.set(key, dest);
     }
-    const href = local(url, pages.get(target)) + (fragment ? "#" + fragment : "");
+    const href = local(url, pages.get(key)) + (fragment ? "#" + fragment : "");
     return marked.Renderer.prototype.link.call(this, { ...t, href });
   };
   // A standalone link to a type's variants in parameter prose expands its choices in place.
@@ -98,8 +108,8 @@ function render(tokens, source, url, { choices = false, stack = [] } = {}) {
 }
 function writePage(url, title, content) {
   const toRoot = posix.relative(posix.dirname(url), ".");
-  const values = { root: toRoot ? toRoot + "/" : "", title: escape(title), content };
-  files.set(url, layout.replace(/\{\{(root|title|content)\}\}/g, (_, key) => values[key]));
+  const values = { root: toRoot ? toRoot + "/" : "", title: escape(title), content, notice: referenceNotice };
+  files.set(url, layout.replace(/\{\{(root|title|content|notice)\}\}/g, (_, key) => values[key]));
 }
 
 const homeTokens = marked.lexer(readFileSync(home, "utf8"));
@@ -121,16 +131,18 @@ writePage("index.html", homeTitle, '<article class="landing">' + homeBody + '</a
 
 for (const op of operations) {
   const { source, url, title, sections } = op;
+  headingIds.set(url, new Set(["main", "short-description", "description", "parameters", "topology"]));
   const back = local(url, "index.html");
   const icon = op.icon ? '<img class="command-icon" width="32" height="32" src="' + escape(local(url, op.icon)) + '" alt="">' : "";
   const figure = op.illustration ? '<figure><img width="512" height="256" src="' + escape(local(url, op.illustration)) +
     '" alt="' + escape(title + ' illustration') + '"></figure>' : "";
-  const header = '<header class="operation-head"><div>' + icon + '<h1>' + escape(title) + '</h1><div class="lead">' +
+  const header = '<header class="operation-head"><div>' + icon + '<h1>' + escape(title) + '</h1><div class="lead" id="short-description">' +
     render(sections.get("Short Description"), source, url) + '</div></div>' + figure + '</header>';
   const description = sections.get("Description");
   const first = description.findIndex(t => t.type !== "space");
+  const intro = render([description[first]], source, url);
   const more = render(description.slice(first + 1), source, url).trim();
-  let body = '<section id="description"><h2>Description</h2>' + render([description[first]], source, url) +
+  let body = '<section id="description"><h2>Description</h2>' + intro +
     (more ? '<details class="fold"><summary>Full description</summary>' + more + '</details>' : "") + '</section>';
   const parameters = resolve(dirname(source), "user-parameters.md");
   if (existsSync(parameters)) {
@@ -144,17 +156,21 @@ for (const op of operations) {
   writePage(url, title, '<article><a class="back" href="' + back + '">← User guide</a>' + header + body + '</article>');
 }
 // Linked documents are added as they are encountered, including links from other topics.
-for (const [source, url] of pages) {
+for (const [key, url] of pages) {
   if (files.has(url)) continue;
+  const fullSpec = key.endsWith("#specification");
+  const source = fullSpec ? key.slice(0, -"#specification".length) : key;
   let title, body;
   if (source.startsWith(typeDir + sep) && basename(source) === "spec.md") {
     const entry = spec(source);
     title = entry.title;
+    headingIds.set(url, new Set(["main", ...[...entry.sections.keys()].filter(key => key !== "Name").map(slug)]));
     body = '<h1>' + escape(title) + '</h1>' + [...entry.sections].filter(([key]) => key !== "Name").map(([key, tokens]) =>
       '<section id="' + slug(key) + '"><h2>' + escape(key) + '</h2>' + render(tokens, source, url) + '</section>').join("");
   } else {
     const tokens = marked.lexer(readFileSync(source, "utf8"));
-    title = tokens.find(t => t.type === "heading" && t.depth === 1)?.text;
+    title = fullSpec ? spec(source).title + " — specification" : tokens.find(t => t.type === "heading" && t.depth === 1)?.text ??
+      (basename(source) === "user-parameters.md" ? spec(resolve(dirname(source), "spec.md")).title + " parameters" : undefined);
     if (!title) throw new Error(source + ": missing page title");
     body = render(tokens, source, url);
   }

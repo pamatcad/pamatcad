@@ -89,15 +89,38 @@ export async function testMesh(browser,url) {
   try{
     await page.goto(url);
     await page.locator("#loading-screen").waitFor({state:"hidden"});
-    await page.locator("#workbench").click();
-    await page.getByRole("menuitemradio",{name:"Mesh",exact:true}).click();
-    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit","Reconstruction"]);
     const importButton=page.locator("#pattern-meshImport");
     const file={name:"sheet.obj",mimeType:"text/plain",buffer:Buffer.from("o Panel\nv 30 10 5\nv 40 10 5\nv 30 20 5\nf 1 2 3")};
     const ready=()=>page.waitForFunction(()=>document.querySelector("#apply")?.disabled===false);
     const closed=()=>page.locator("#tool-panel").waitFor({state:"hidden"});
     const open=async()=>{await importButton.click();await page.locator("#mesh-file").setInputFiles(file);await ready();};
     const entry=page.getByRole("button",{name:"Import Mesh 1 timeline feature"});
+    const solidImport=page.locator('#solid-ribbon [aria-label="Create"]').getByRole("button",{name:"Import Mesh",exact:true});
+    assert.equal(await solidImport.locator("img").getAttribute("src"),await importButton.locator("img").getAttribute("src"));
+    for (const source of ["ribbon","menu","overflow"]) {
+      if (source==="ribbon") await solidImport.click();
+      else if (source==="overflow") {
+        await page.setViewportSize({width:760,height:700});
+        await page.locator("#solid-ribbon .section-caption").filter({hasText:/^Create$/}).click();
+        await page.locator("#ribbon-overflow-menu #solid-meshImport").click();
+      }
+      else {
+        await page.locator('[aria-controls="edit-menu-items"]').click();
+        await page.locator('[aria-controls="import-menu-items"]').click();
+        await page.locator("#import-menu-items").getByRole("button",{name:"Mesh…",exact:true}).click();
+      }
+      await page.locator("#mesh-file").setInputFiles(file);
+      await ready();
+      assert.equal(await page.locator("#workbench").getAttribute("aria-label"),"Workbench: Solid");
+      assert.ok(await page.locator("#mesh-center").isVisible());
+      assert.ok(await page.locator("#menu-import-mesh").isDisabled());
+      assert.equal(await page.locator("#solid-meshImport").getAttribute("aria-pressed"),"true");
+      await page.locator("#cancel").click();await closed();assert.equal(await entry.count(),0);
+    }
+    await page.setViewportSize({width:1440,height:900});
+    await page.locator("#workbench").click();
+    await page.getByRole("menuitemradio",{name:"Mesh",exact:true}).click();
+    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit","Reconstruction"]);
     await open();
     await page.locator("#cancel").click();await closed();assert.equal(await entry.count(),0);
     await open();await page.locator("#mesh-center").click();

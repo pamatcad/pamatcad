@@ -8,10 +8,41 @@ export function initDocumentTabs(actions: {
   reorder(id: string, beforeId: string | null): void;
 }) {
   const tabs = document.getElementById("document-tabs")!;
+  const tabViewport = tabs.parentElement!;
+  const [left, right] = tabViewport.querySelectorAll<HTMLButtonElement>(".document-scroll");
   let drag: { id: string; pointer: number; startX: number; x: number; y: number; started: boolean; beforeId: string | null } | undefined;
   let frame = 0;
   let suppressClick = false;
   let preserveScroll = false;
+
+  function updateScrollControls() {
+    left.hidden = right.hidden = tabs.scrollWidth <= tabViewport.clientWidth;
+    left.setAttribute("aria-disabled", String(tabs.scrollLeft <= 0));
+    right.setAttribute("aria-disabled", String(tabs.scrollLeft + tabs.clientWidth >= tabs.scrollWidth - 1));
+  }
+
+  new ResizeObserver(updateScrollControls).observe(tabViewport);
+  tabs.onscroll = updateScrollControls;
+  tabs.addEventListener("wheel", event => {
+    if (left.hidden || !event.deltaY || event.deltaX || event.ctrlKey) return;
+    event.preventDefault();
+    tabs.scrollLeft += event.deltaY;
+  }, { passive: false });
+  for (const control of [left, right]) {
+    control.onclick = () => {
+      const step = tabs.firstElementChild!.clientWidth;
+      tabs.scrollLeft += (control === left ? -1 : 1) * Math.max(step, tabs.clientWidth - step);
+    };
+  }
+  left.onkeydown = right.onkeydown = event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
+    event.preventDefault();
+    const step = tabs.firstElementChild!.clientWidth;
+    if (event.key === "Home") tabs.scrollLeft = 0;
+    else if (event.key === "End") tabs.scrollLeft = tabs.scrollWidth;
+    else if (event.key === "PageUp" || event.key === "PageDown") tabs.scrollLeft += event.key === "PageUp" ? -tabs.clientWidth : tabs.clientWidth;
+    else tabs.scrollLeft += event.key === "ArrowLeft" ? -step : step;
+  };
 
   function clearDrag() {
     const pointer = drag?.pointer;
@@ -183,7 +214,8 @@ export function initDocumentTabs(actions: {
       }
       const activeButton = buttons.find((tab) => tab.dataset.document === active);
       if (structureChanged && hadFocus) (buttons.find((tab) => tab.dataset.document === focused) ?? activeButton)?.focus({ preventScroll: true });
-      if (!preserveScroll && (structureChanged || activeChanged)) activeButton?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (structureChanged) updateScrollControls();
+      if (!preserveScroll && (structureChanged || activeChanged)) activeButton?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
       const viewport = document.getElementById("viewport")!;
       if (active) viewport.setAttribute("aria-labelledby", "document-tab-" + active);
       else viewport.removeAttribute("aria-labelledby");

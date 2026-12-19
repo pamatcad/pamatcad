@@ -83,7 +83,8 @@ fn show_main_window(app: tauri::AppHandle) -> tauri::Result<()> {
 #[tauri::command]
 fn open_project(url: &str) -> Result<(), String> {
     if !matches!(url,
-        "https://github.com/pamatcad/pamatcad"
+        "https://pamatcad.com/"
+        | "https://github.com/pamatcad/pamatcad"
         | "https://github.com/pamatcad/pamatcad/blob/main/LICENSE"
         | "https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md"
     ) {
@@ -333,7 +334,7 @@ fn finish_smoke(app: tauri::AppHandle, success: bool, report: String) {
 }
 
 #[tauri::command]
-fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, can_export: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
+fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved: bool, can_export: bool, can_import_mesh: bool, undo_enabled: bool, redo_enabled: bool) -> Result<(), String> {
     let menu = app.menu().ok_or("Application menu is unavailable")?;
     let edit = menu.get("edit").ok_or("Edit menu is unavailable")?;
     let edit = edit.as_submenu().ok_or("Edit menu is not a submenu")?;
@@ -342,17 +343,33 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
         item.as_menuitem().ok_or("History action is not a menu item")?
             .set_enabled(enabled).map_err(|error| error.to_string())?;
     }
+    for (group, actions) in [
+        ("import", [("importSolid", !busy && has_document), ("importMesh", can_import_mesh)]),
+        ("export", [("exportSolid", !busy && can_export), ("exportMesh", !busy && can_export)]),
+    ] {
+        let item = edit.get(group).ok_or("Edit submenu is unavailable")?;
+        let submenu = item.as_submenu().ok_or("Expected an Edit submenu")?;
+        for (id, enabled) in actions {
+            let action = submenu.get(id).ok_or("Geometry action is unavailable")?;
+            action.as_menuitem().ok_or("Geometry action is not a menu item")?
+                .set_enabled(enabled).map_err(|error| error.to_string())?;
+        }
+    }
+    let tools = menu.get("tools").ok_or("Tools menu is unavailable")?;
+    let tools = tools.as_submenu().ok_or("Tools menu is not a submenu")?;
+    let export = tools.get("exportWeb").ok_or("Web export is unavailable")?;
+    export.as_menuitem().ok_or("Web export is not a menu item")?
+        .set_enabled(!busy && has_document && can_export).map_err(|error| error.to_string())?;
     let item = menu.get("file").ok_or("File menu is unavailable")?;
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
     for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
-    let mut entries = vec![("new", "New"), ("open", "Open"), ("importSolid", "Import Solid…"),
-        ("exportSolid", "Export Solid…"), ("exportMesh", "Export Mesh…"), ("exportWeb", "Export as webpage…"), ("save", if saved { "Save" } else { "Save..." })];
+    let mut entries = vec![("new", "New"), ("open", "Open"),
+        ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
     entries.push(("settings", "Settings"));
     for (id, text) in entries {
-        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"))
-            && (!matches!(id, "exportSolid" | "exportMesh" | "exportWeb") || can_export);
+        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"));
         let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
         file.append(&item).map_err(|e|e.to_string())?;
     }
@@ -534,10 +551,6 @@ fn main() {
             let file = SubmenuBuilder::with_id(app, "file", "File")
                 .text("new", "New")
                 .text("open", "Open…")
-                .text("importSolid", "Import Solid…")
-                .text("exportSolid", "Export Solid…")
-                .text("exportMesh", "Export Mesh…")
-                .text("exportWeb", "Export as webpage…")
                 .text("save", "Save…")
                 .text("settings", "Settings")
                 .build()?;
@@ -550,7 +563,8 @@ fn main() {
                 .text("screenshot-viewport-ui", "Viewport with UI")
                 .text("screenshot-viewport", "Viewport without UI")
                 .build()?;
-            let tools = SubmenuBuilder::new(app, "Tools")
+            let tools = SubmenuBuilder::with_id(app, "tools", "Tools")
+                .text("exportWeb", "Export as webpage…")
                 .text("dependency-graph", "View dependency graph")
                 .text("cache-breakdown", "Cache breakdown")
                 .item(&screenshots).build()?;
@@ -568,8 +582,18 @@ fn main() {
             };
             let undo = tauri::menu::MenuItem::with_id(app, "undo", "Undo", false, None::<&str>)?;
             let redo = tauri::menu::MenuItem::with_id(app, "redo", "Redo", false, None::<&str>)?;
+            let import = SubmenuBuilder::with_id(app, "import", "Import")
+                .text("importSolid", "Solid…")
+                .text("importMesh", "Mesh…")
+                .build()?;
+            let export = SubmenuBuilder::with_id(app, "export", "Export")
+                .text("exportSolid", "Solid…")
+                .text("exportMesh", "Mesh…")
+                .build()?;
             let edit = SubmenuBuilder::with_id(app, "edit", "Edit")
                 .items(&[&undo, &redo])
+                .separator()
+                .items(&[&import, &export])
                 .separator()
                 .cut()
                 .copy()
@@ -589,7 +613,7 @@ fn main() {
                 });
                 return;
             }
-            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

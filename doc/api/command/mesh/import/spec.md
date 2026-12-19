@@ -34,6 +34,8 @@ Store indexed triangles as one binary archive asset. Replay and edit use the emb
 Reject malformed geometry, invalid indices, missing components and unsupported required 3MF extensions. Preserve the committed scene on failed import.
 
 # Test cases
+Open Import Mesh from Edit → Import → Mesh… and from Create in the Solid and Mesh workbenches. Verify the same file and placement controls, availability and cancellation without switching workbenches.
+
 Hover over Import Mesh in the Mesh ribbon and verify the expanded tooltip shows the command description and illustration.
 
 Import both STL encodings, multi-object OBJ, and transformed 3MF components. Verify units, initial and centered bounds, one entry after positioning, cancellation, separate body icons, timeline editing, replay and save/open without the source. Verify archive cleanup.

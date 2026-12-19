@@ -20,7 +20,7 @@ export async function testWebExport(browser, url) {
     await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
     const dialog = page.locator("#publish");
     const customization = dialog.locator("summary", {hasText:"Customization"});
-    await page.locator('[aria-controls="file-menu-items"]').click();
+    await page.locator('[aria-controls="tools-menu-items"]').click();
     await page.locator("#menu-export-web").click();
     await customization.waitFor();
     const target = dialog.getByLabel("Export for");
@@ -51,7 +51,7 @@ export async function testWebExport(browser, url) {
     `);
     await js.press("Enter");
     await page.locator("#console-output").getByText("Web fixture ready").waitFor();
-    await page.locator('[aria-controls="file-menu-items"]').click();
+    await page.locator('[aria-controls="tools-menu-items"]').click();
     await page.locator("#menu-export-web").click();
     await dialog.locator('[name="title"]').fill("Plate");
     await dialog.locator("textarea").fill("Test <model>");
@@ -109,7 +109,7 @@ export async function testWebExport(browser, url) {
       assert.equal(hashes[name], createHash("sha256").update(files[name]).digest("hex"));
     }
     const openDialog = async () => {
-      await page.locator('[aria-controls="file-menu-items"]').click();
+      await page.locator('[aria-controls="tools-menu-items"]').click();
       await page.locator("#menu-export-web").click();
       assert.equal(await dialog.locator('[name="title"]').inputValue(), "Plate");
       assert.equal(await height.getByLabel("Default").inputValue(), "12");

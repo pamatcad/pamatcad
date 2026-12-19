@@ -10,12 +10,13 @@ export type SelectionItem =
   | { kind: "sketchCurve"; ref: LineRef }
   | { kind: "edge"; ref: EdgeRef }
   | { kind: "vertex"; ref: VertexRef }
-  | { kind: "body"; id: string; booleanTool?: boolean }
+  | { kind: "body"; id: string; booleanTool?: boolean; triangle?: number }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string };
-export type SelectionFilter = "slotSamples" | "slotWalls" | "paintTriangles" | "meshSamples" | "parts" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "shellFaces" | "measure" | "none";
+export type SelectionFilter = "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "shellFaces" | "measure" | "none";
 
 export function selectionKey(item: SelectionItem): string {
+  if (item.kind === "body" && item.triangle !== undefined) return "triangle:" + item.id + ":" + item.triangle;
   if ("id" in item) return item.kind + ":" + item.id;
   if (item.kind === "point") return "point:" + item.ref.id;
   if (item.kind === "sketchPoint") return "sketchPoint:" + item.ref.sketchId + ":" + item.ref.id;
@@ -36,6 +37,7 @@ export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
   return filter === "all" ||
     (filter === "slotSamples" && item.kind === "body") ||
     (filter === "slotWalls" && item.kind === "face") ||
+    (filter === "slotCutoff" && (item.kind === "plane" || item.kind === "face" || item.kind === "body" && item.triangle !== undefined)) ||
     ((filter === "slotSamples" || filter === "meshSamples") && item.kind === "point" && item.ref.sceneId === "preview") ||
     (filter === "planarSketches" && ["sketchCurve", "sketch"].includes(item.kind)) ||
     (filter === "measure" && ["point", "sketchPoint", "vertex", "edge", "face"].includes(item.kind)) ||

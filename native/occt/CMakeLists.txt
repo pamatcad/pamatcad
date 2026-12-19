@@ -21,7 +21,7 @@ if(EMSCRIPTEN)
   add_compile_options(-fexceptions)
 endif()
 
-add_library(pamatcad_occt STATIC bridge.cpp cam.cpp fillet.cpp chamfer.cpp offset_face.cpp shell.cpp extrusion.cpp revolution.cpp sweep.cpp helical.cpp thread.cpp loft.cpp construction.cpp boolean.cpp scene_io.cpp support.cpp proxy.cpp sketch.cpp intersect_sketch.cpp measure.cpp)
+add_library(pamatcad_occt STATIC bridge.cpp cam.cpp fillet.cpp chamfer.cpp offset_face.cpp shell.cpp extrusion.cpp revolution.cpp sweep.cpp helical.cpp thread.cpp loft.cpp construction.cpp boolean.cpp cut_with_pins.cpp scene_io.cpp support.cpp proxy.cpp sketch.cpp intersect_sketch.cpp measure.cpp)
 target_compile_features(pamatcad_occt PRIVATE cxx_std_17)
 target_include_directories(pamatcad_occt SYSTEM PRIVATE "${occt_install}/include/opencascade")
 if(TARGET occt_build)
@@ -32,7 +32,7 @@ install(DIRECTORY "${occt_install}/lib/" DESTINATION lib
   FILES_MATCHING PATTERN "*.a" PATTERN "*.lib")
 
 
-target_sources(pamatcad_occt PRIVATE ../mesh/simplify.cpp
+target_sources(pamatcad_occt PRIVATE ../mesh/simplify.cpp ../mesh/cut_with_pins.cpp
   "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp"
   "${meshoptimizer_SOURCE_DIR}/src/allocator.cpp")
 target_include_directories(pamatcad_occt PRIVATE "${meshoptimizer_SOURCE_DIR}/src")

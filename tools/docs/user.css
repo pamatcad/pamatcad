@@ -1,71 +1,66 @@
-:root {
-  color-scheme: light;
-  --ink: #203e49;
-  --text: #314d56;
-  --muted: #536973;
-  --teal: #216b66;
-  --line: #d4e1e0;
-  --wash: #f2f7f6;
-  font: 16px/1.6 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--text);
-  background: #fff;
-}
-* { box-sizing: border-box }
-body, figure { margin: 0 }
+figure { margin: 0 }
 img { max-width: 100%; height: auto; display: block }
-a { color: var(--teal); text-underline-offset: .18em }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px }
-.skip { position: absolute; left: 1rem; top: -5rem; background: white; padding: .4rem; z-index: 1 }
+.skip { position: absolute; left: 1rem; top: -5rem; background: var(--panel-background); padding: .4rem; z-index: 1 }
 .skip:focus { top: .3rem }
-.mast { border-bottom: 1px solid var(--line) }
-.mast nav, main { max-width: 1080px; margin-inline: auto; padding-inline: clamp(20px, 5vw, 60px) }
-.mast nav { min-height: 70px; display: flex; align-items: center; gap: 1.2rem }
-.home { border-left: 1px solid var(--line); padding-left: 1.25rem; color: var(--text); text-decoration: none; font-size: .92rem }
-main { padding-block: clamp(30px, 5vw, 70px) 90px }
-main article { overflow-wrap: anywhere }
-h1, h2, h3 { color: var(--ink); line-height: 1.16; text-wrap: balance }
-h1 { font-size: clamp(2rem, 5.2vw, 3.6rem); letter-spacing: -.05em; margin: .2em 0 .32em; font-weight: 680 }
-h2 { font-size: clamp(1.45rem, 2.5vw, 1.95rem); letter-spacing: -.032em; margin: 0 0 .65em }
-h3 { font-size: 1.1rem; letter-spacing: -.015em; margin: 1.6em 0 .55em }
+.mast { border-bottom: 1px solid var(--border); background: var(--panel-background) }
+.mast nav, main { max-width: 1080px; margin-inline: auto; padding-inline: clamp(12px, 3vw, 30px) }
+.mast nav { min-height: 52px; display: flex; align-items: center; gap: 14px }
+.home { border-left: 1px solid var(--border); padding-left: 14px; color: var(--foreground-muted); text-decoration: none; font-size: .87rem }
+.home:hover { color: var(--primary) }
+main { padding-block: 16px 72px }
+main > .reference-notice { margin-bottom: 12px; background: var(--panel-background) }
+main article { padding: clamp(20px, 4vw, 46px); overflow-wrap: anywhere; background: var(--panel-background); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--panel-shadow) }
+h1, h2, h3 { color: var(--foreground-strong); line-height: 1.25; text-wrap: balance }
+h1 { font-size: clamp(1.9rem, 4vw, 2.65rem); letter-spacing: -.025em; margin: .15em 0 .4em; font-weight: 600 }
+h2 { font-size: clamp(1.35rem, 2.5vw, 1.65rem); letter-spacing: -.015em; margin: 0 0 .65em; font-weight: 600 }
+h3 { font-size: 1.1rem; font-weight: 600; margin: 1.5em 0 .55em }
 p, ul, ol { max-width: 74ch }
 p { margin: .5em 0 .75em }
-.landing > h1 + p, .lead { font-size: 1.1rem; color: var(--muted); max-width: 60ch }
-.landing > h2 { border-top: 1px solid var(--line); padding-top: 1.2em; margin-top: clamp(36px, 6vw, 70px) }
-.catalog { display: grid; gap: 1rem }
-.card { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: clamp(20px, 4vw, 40px); border: 1px solid var(--line); border-radius: .6rem; background: var(--wash) }
-.card:hover, .card:focus-within { border-color: var(--teal) }
+.landing > h1 + p, .lead { font-size: 1.05rem; color: var(--foreground-muted); max-width: 60ch }
+.landing > h2 { border-top: 1px solid var(--border); padding-top: 1em; margin-top: clamp(28px, 4vw, 42px) }
+.catalog { display: grid; gap: 10px }
+.card { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: clamp(14px, 2.6vw, 24px); border: 1px solid var(--border); border-radius: 8px; background: var(--field-background) }
+.card:hover, .card:focus-within { border-color: var(--accent-border); background: var(--hover-background) }
 .card-copy { flex: 1; min-width: 0 }
-.card h3 { font-size: 1.45rem; margin: .65em 0 .4em }
+.card h3 { font-size: 1.25rem; margin: .5em 0 .3em }
 .card a { text-decoration: none }
-.card h3 a::after { content: ""; position: absolute; inset: 0 }
+.card h3 a::after { content: ""; position: absolute; inset: 0; border-radius: 8px }
 .card p { margin: 0 }
 .card p a { position: relative; text-decoration: underline }
 .card h3 span { font-size: 1rem; white-space: nowrap }
-.card-art { width: min(34%, 270px) }
+/* Original artwork is retained on a light drawing surface in both themes. */
+.card-art { width: min(34%, 260px); background: var(--art-background); border-radius: 5px }
+.card-copy > img, .command-icon { box-sizing: content-box; background: var(--art-background); border-radius: 4px; padding: 3px }
 .back { font-size: .85rem; display: inline-block; margin-bottom: 1.1rem }
-.operation-head { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(20px, 4vw, 48px); align-items: center; margin-bottom: 2.5rem }
-.operation-head h1 { font-size: clamp(2rem, 4vw, 2.85rem); margin-top: .35em }
-.operation-head figure { background: var(--wash); padding: .75rem; border-radius: .5rem }
-article > section { padding-top: 1.5rem; margin-top: 1.8rem; border-top: 1px solid var(--line) }
+.operation-head { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(16px, 3vw, 36px); align-items: center; margin-bottom: 1.8rem }
+.operation-head h1 { font-size: clamp(1.9rem, 3.5vw, 2.4rem); margin-top: .35em }
+.operation-head figure { background: var(--art-background); padding: .75rem; border: 1px solid var(--border); border-radius: 6px }
+article > section { padding-top: 1.3rem; margin-top: 1.5rem; border-top: 1px solid var(--border) }
 #parameters { max-width: 78ch }
 details { max-width: 76ch }
-summary { color: var(--teal); cursor: pointer; font-weight: 600 }
+summary { color: var(--primary); cursor: pointer; font-weight: 600 }
 .fold { margin-top: .7em }
-.fold > summary { padding: .2rem 0 }
-.choice { background: #fff; border: 1px solid var(--line); border-radius: .35rem; margin: .4rem 0 }
-.choice > summary { padding: .55rem .9rem }
-.choice[open] > summary { background: var(--wash) }
-.choice > div { padding: .3rem .95rem .5rem }
-.group-label { font-weight: 600; margin-top: 1rem; font-size: .92rem }
-code { font: .87em/1.45 ui-monospace, monospace; overflow-wrap: anywhere }
-table { border-collapse: collapse }
-th, td { padding: .55rem .75rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
+.fold > summary { padding: .3rem .5rem; border-radius: 4px }
+.fold > summary:hover, .choice > summary:hover { background: var(--hover-background) }
+.choice { background: var(--field-background); border: 1px solid var(--border); border-radius: 5px; margin: .4rem 0; overflow: hidden }
+.choice > summary { padding: .5rem .85rem }
+.choice[open] > summary { background: var(--selection-background); color: var(--selection-foreground); border-bottom: 1px solid var(--border) }
+.choice > div { padding: .3rem .9rem .5rem }
+.group-label { font-weight: 600; margin-top: .9rem; font-size: .92rem }
+code { font: .87em/1.45 var(--mono-font-family); overflow-wrap: anywhere }
+p code, li code { background: var(--hover-background); padding: .08em .26em; border-radius: 3px }
+pre { padding: 12px 15px; background: var(--field-background); border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere }
+table { border-collapse: collapse; max-width: 100% }
+th, td { padding: .5rem .7rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top }
 @media (max-width: 640px) {
-  .mast nav { min-height: 56px }
+  .mast nav { min-height: 48px }
   .brand img { width: 120px }
+  main { padding-block: 10px 40px }
+  main article { padding: 16px }
   .operation-head { grid-template-columns: 1fr }
   .operation-head figure { max-width: 380px }
-  .card { gap: 1rem; flex-direction: column-reverse; align-items: start }
+  .card { gap: 12px; flex-direction: column; align-items: start }
   .card-art { width: min(100%, 250px) }
   .choice > div { padding-inline: .6rem }
+  table { display: block; overflow-x: auto }
 }

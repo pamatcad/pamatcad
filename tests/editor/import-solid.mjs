@@ -30,11 +30,12 @@ export async function testImportSolid(browser, url) {
       }
       throw new Error("Could not export a STEP test fixture: " + output.lastElementChild?.textContent);
     });
-    const menu = page.locator('[aria-controls="file-menu-items"]');
+    const menu = page.locator('[aria-controls="edit-menu-items"]');
     const choose = async () => {
       await menu.click();
+      await page.locator('[aria-controls="import-menu-items"]').click();
       const chooser = page.waitForEvent("filechooser");
-      await page.getByRole("button", {name: "Import Solid…", exact: true}).click();
+      await page.locator("#import-menu-items").getByRole("button", {name: "Solid…", exact: true}).click();
       return chooser;
     };
     const cancelled = await choose();

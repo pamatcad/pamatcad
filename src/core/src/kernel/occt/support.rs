@@ -1,0 +1,165 @@
+use super::*;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct SupportSpan {
+    pub wall: [f64; 2],
+    pub inner: [f64; 2],
+    pub slope: [f64; 2],
+    pub first: i32,
+    pub end: i32,
+    pub contact: i32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub(crate) struct WallCut {
+    pub a: [f64; 2],
+    pub b: [f64; 2],
+    pub slope: [f64; 2],
+    pub circle: [f64; 3],
+}
+
+impl Shape {
+    pub(crate) fn clip_support(&self, frame: Frame) -> Result<Self> {
+        unsafe extern "C" {
+            fn pamat_clip_support(shape: *const c_void, origin: *const f64, normal: *const f64,
+                output: *mut *mut c_void, error: *mut c_char, size: usize) -> i32;
+        }
+        let mut output = std::ptr::null_mut();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_clip_support(self.raw.as_ptr(), frame.origin.as_ptr(), frame.normal.as_ptr(),
+                &mut output, error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        NonNull::new(output).map(Self::from_raw)
+            .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "No clipped support returned"))
+    }
+
+    pub(crate) fn support_outline(points: &[[f64; 2]]) -> Result<Vec<[f64; 2]>> {
+        unsafe extern "C" {
+            fn pamat_support_outline(
+                points: *const [f64; 2],
+                count: usize,
+                emit: extern "C" fn(*mut c_void, f64, f64),
+                context: *mut c_void,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        extern "C" fn emit(context: *mut c_void, x: f64, y: f64) {
+            unsafe {
+                (*context.cast::<Vec<[f64; 2]>>()).push([x, y]);
+            }
+        }
+        let mut path = vec![];
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_support_outline(
+                points.as_ptr(),
+                points.len(),
+                emit,
+                (&mut path as *mut Vec<_>).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        Ok(path)
+    }
+
+    pub(crate) fn support_section(
+        &self,
+        frame: Frame,
+        z: f64,
+        slots: &[usize],
+    ) -> Result<Vec<(WallCut, bool)>> {
+        unsafe extern "C" {
+            fn pamat_support_section(
+                shape: *const c_void,
+                frame: *const [f64; 3],
+                z: f64,
+                slots: *const usize,
+                count: usize,
+                emit: extern "C" fn(*mut c_void, *const WallCut, i32),
+                context: *mut c_void,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        extern "C" fn emit(context: *mut c_void, cut: *const WallCut, selected: i32) {
+            unsafe {
+                (*context.cast::<Vec<(WallCut, bool)>>()).push((*cut, selected != 0));
+            }
+        }
+        let mut cuts = Vec::new();
+        let mut error = [0; 1024];
+        let axes = [frame.origin, frame.u, frame.v, frame.normal];
+        let status = unsafe {
+            pamat_support_section(
+                self.raw.as_ptr(),
+                axes.as_ptr(),
+                z,
+                slots.as_ptr(),
+                slots.len(),
+                emit,
+                (&mut cuts as *mut Vec<_>).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        Ok(cuts)
+    }
+
+    pub(crate) fn support_solid(
+        frame: Frame,
+        rings: &[Vec<SupportSpan>],
+        circles: &[[f64; 3]],
+        dimensions: [f64; 5],
+    ) -> Result<Self> {
+        unsafe extern "C" {
+            fn pamat_support_solid(
+                frame: *const [f64; 3],
+                spans: *const SupportSpan,
+                sizes: *const usize,
+                circles: *const [f64; 3],
+                count: usize,
+                dimensions: *const f64,
+                output: *mut *mut c_void,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        let axes = [frame.origin, frame.u, frame.v, frame.normal];
+        let sizes: Vec<_> = rings.iter().map(Vec::len).collect();
+        let spans: Vec<_> = rings.iter().flatten().copied().collect();
+        assert_eq!(rings.len(), circles.len());
+        let mut output = std::ptr::null_mut();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_support_solid(
+                axes.as_ptr(),
+                spans.as_ptr(),
+                sizes.as_ptr(),
+                circles.as_ptr(),
+                rings.len(),
+                dimensions.as_ptr(),
+                &mut output,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        NonNull::new(output)
+            .map(Self::from_raw)
+            .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "No support solid returned"))
+    }
+}

@@ -78,6 +78,7 @@ impl Engine {
     }
 }
 mod support;
+mod cut_with_pins;
 
 fn changes(operation: Operation) -> Result<ProposedChanges> {
     Ok(ProposedChanges {
@@ -335,8 +336,15 @@ impl Operation {
                     })
                     .collect()
             }
-            Self::MembraneSlot { inputs: MembraneSlot { output: Some(source), .. } }
-            | Self::BranchedSlot { inputs: BranchedSlot { output: Some(source), .. } } => {
+            Self::CutWithPins { inputs, .. } => {
+                let Some(source) = &inputs.mesh_asset else { return vec![] };
+                (0..source.bodies.len()).map(|index| {
+                    let key = if index == 0 { inputs.body.id.clone() } else { format!("mesh-{id}-{index}") };
+                    (key, PlacedMesh { source: source.clone(), index, matrix: IDENTITY, revision: revision.into() })
+                }).collect()
+            }
+            Self::MembraneSlot { inputs: MembraneSlot { mesh_asset: Some(source), .. }, .. }
+            | Self::BranchedSlot { inputs: BranchedSlot { mesh_asset: Some(source), .. }, .. } => {
                 vec![(format!("mesh-{id}-0"), PlacedMesh {
                     source: source.clone(), index: 0, matrix: IDENTITY, revision: revision.into(),
                 })]
@@ -426,6 +434,10 @@ impl Operation {
                 id: id.clone(),
             })
             .collect();
+        if let Self::CutWithPins { inputs, .. } = self {
+            let refs: Vec<BodyRef> = refs;
+            return refs.into_iter().partition(|r| r.id != inputs.body.id);
+        }
         if matches!(self, Self::MeshSimplify { .. })
             || matches!(self,Self::MeshMove{inputs:input,..} if !input.copy)
         {
@@ -454,7 +466,7 @@ impl Scene {
                 TimelineEntry::MeshImport { .. }
                     | TimelineEntry::MeshMove { .. }
                     | TimelineEntry::MeshSimplify { .. }
-                    | TimelineEntry::MembraneSlot { .. }
+                    | TimelineEntry::CutWithPins { .. } | TimelineEntry::MembraneSlot { .. }
                     | TimelineEntry::BranchedSlot { .. }
                     | TimelineEntry::MeshTessellate { .. }
             ) {

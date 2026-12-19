@@ -1,4 +1,5 @@
 import type { DocumentParameter } from "@pamatcad/sdk";
+import { shortcutAction } from "./shortcuts";
 import "./formula-autocomplete.css";
 
 type Suggestion = Pick<DocumentParameter, "name" | "unit"> & Partial<Pick<DocumentParameter, "computed">>;
@@ -165,12 +166,15 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
   input.addEventListener("blur", () => { request++; close(); });
   input.addEventListener("input", () => { resize(); if (!accepting) { forced = false; render(); } }, { capture: true });
   input.addEventListener("click", () => { if (!accepting) render(); });
-  input.addEventListener("keyup", event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) render(); });
-  input.addEventListener("keydown", event => {
+  const handleKey = (event: KeyboardEvent) => {
     if (event.isComposing) return;
-    if (event.ctrlKey && event.code === "Space") {
+    if (shortcutAction(event) === "autocomplete") {
       event.preventDefault(); event.stopImmediatePropagation();
       forced = true; void load(); return;
+    }
+    if (event.type === "keyup") {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) render();
+      return;
     }
     if (!list.isConnected) return;
     if (event.key === "Tab" && input.closest(".sketch-live-dimensions") && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -184,7 +188,9 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
       else if (event.key === "Enter" || event.key === "Tab") accept(selected);
       else { selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length; activate(); }
     }
-  }, { capture: true });
+  };
+  input.addEventListener("keydown", handleKey, { capture: true });
+  input.addEventListener("keyup", handleKey);
   input.addEventListener("beforeinput", event => {
     if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") event.preventDefault();
   });

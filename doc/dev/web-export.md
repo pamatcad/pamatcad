@@ -2,7 +2,7 @@
 
 ## Scope
 
-File → Export as webpage… and CLI publication of a static HTML configurator. No timeline operation or server-side CAD service.
+Tools → Export as webpage… and CLI publication of a static HTML configurator. No timeline operation or server-side CAD service.
 
 ## Intent
 

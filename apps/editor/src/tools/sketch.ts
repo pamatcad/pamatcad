@@ -1966,9 +1966,6 @@ export class SketchTool {
       if (e.defaultPrevented || e.target instanceof Element && e.target.closest("dialog, .sketch-popup, .sketch-dimension-input")) {
         return;
       }
-      if (e.key.toLowerCase() === "d" && !e.ctrlKey && !e.metaKey && !e.altKey && !this.pickingSupport && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))) {
-        e.preventDefault(); this.choose("dimension"); return;
-      }
       if ((e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']"))) {
         if (this.selected.size && !this.pending && !this.pickingSupport) {
           e.preventDefault();

@@ -194,6 +194,24 @@ pub enum SupportSurfaces {
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum SupportOutput {
+    Solid,
+    #[default]
+    Mesh,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum SupportCutoffPlane {
+    Plane { plane: PlaneRef },
+    Face { face: FaceRef },
+    Triangle { body: BodyRef, triangle: usize },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MembraneSlot {
@@ -201,13 +219,19 @@ pub struct MembraneSlot {
     pub points: Vec<[f64; 3]>,
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutoff_plane: Option<SupportCutoffPlane>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub thickness: Option<Formula<LengthUnit>>,
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separation: Option<SupportSeparation>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub output: SupportOutput,
     #[serde(skip)]
     #[ts(skip)]
-    pub(crate) output: Option<Arc<MeshAsset>>,
+    pub(crate) mesh_asset: Option<Arc<MeshAsset>>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -216,6 +240,9 @@ pub struct MembraneSlot {
 pub struct BranchedSlot {
     pub body: BodyRef,
     pub points: Vec<[f64; 3]>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutoff_plane: Option<SupportCutoffPlane>,
     pub surfaces: SupportSurfaces,
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,7 +253,78 @@ pub struct BranchedSlot {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separation: Option<SupportSeparation>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub output: SupportOutput,
     #[serde(skip)]
     #[ts(skip)]
-    pub(crate) output: Option<Arc<MeshAsset>>,
+    pub(crate) mesh_asset: Option<Arc<MeshAsset>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum PinStyle {
+    #[default]
+    Round,
+    Triangle,
+    Square,
+    // Preserve the original rectangular connector when replaying old files.
+    #[ts(skip)]
+    #[cfg_attr(feature = "api-schema", schemars(skip))]
+    Rectangle,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum CutSurface {
+    #[default]
+    Exact,
+    Smoothed,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CutWithPins {
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub pin_style: PinStyle,
+    #[ts(skip)]
+    #[cfg_attr(feature = "api-schema", schemars(skip))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_height: Option<Formula<LengthUnit>>,
+    pub body: BodyRef,
+    pub points: Vec<[f64; 3]>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_size: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Formula<AngleUnit>>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Formula<LengthUnit>>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub surface: CutSurface,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub reverse: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) mesh_asset: Option<Arc<MeshAsset>>,
+}
+
+/// Half-open runs of original triangles and world-space corners of new facets.
+#[derive(Clone, Debug, Serialize, TS)]
+pub struct PinMeshPreview {
+    pub runs: Vec<u32>,
+    pub shift: [f64; 3],
+    // Base64-encoded little-endian float32 XYZ triples in triangle order.
+    pub corners: String,
 }

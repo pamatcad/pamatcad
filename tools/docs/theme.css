@@ -1,0 +1,25 @@
+:root {
+  font: 15px/1.6 var(--font-family);
+  color: var(--foreground);
+  background: var(--home-background);
+  accent-color: var(--primary);
+  --panel-shadow: 0 5px 18px color-mix(in srgb, var(--shadow) 8%, transparent), 0 1px 3px color-mix(in srgb, var(--shadow) 5%, transparent);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+a { color: var(--primary); text-underline-offset: .18em }
+:is(a, input, select, summary):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px }
+code, pre, kbd { font-family: var(--mono-font-family) }
+.reference-notice {
+  display: grid; gap: 2px; margin-bottom: 24px; padding: 10px 14px;
+  border: 1px solid var(--border); border-left: 3px solid var(--accent-border); border-radius: 5px;
+  background: var(--field-background); color: var(--foreground-muted); font-size: .85rem; line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reference-notice strong { color: var(--foreground-strong); font-weight: 600 }
+.source-index { max-width: 860px; margin: 24px auto; padding: 24px; background: var(--panel-background); border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere }
+.source-index h1 { font-size: 1.5rem; color: var(--foreground-strong); font-weight: 600 }
+@media (max-width: 640px) {
+  .source-index { margin: 10px; padding: 16px }
+  .reference-notice { margin-bottom: 18px }
+}

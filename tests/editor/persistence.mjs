@@ -6,6 +6,7 @@ export async function testPersistence(browser,url) {
   page.on("pageerror",error=>console.error(error));
   try {
     await page.goto(url);await page.waitForFunction(()=>document.getElementById("loading-screen").hidden);
+    assert.equal(await page.locator(".menubar #runtime").count(),0);
     await page.addScriptTag({path:"tests/editor/persistence.js"});
     const download=page.waitForEvent("download",{timeout:60000});
     const [result,file]=await Promise.all([page.evaluate(()=>testPersistenceEditor()),download]);
@@ -60,23 +61,35 @@ export async function testPersistence(browser,url) {
       window.persistencePut=IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put=function(value,...args){if(this.name==="files"&&value.kind==="autosave")throw new DOMException("Simulated quota exhaustion","QuotaExceededError");return window.persistencePut.call(this,value,...args);};
     });
+    let recoveryCopy;
     try {
       await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"14"});return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value;`);
       await page.waitForFunction(()=>document.getElementById("console-output").textContent.includes("Autosave failed:"));
       await flush();assert.deepEqual(await stored(),before,"Failed storage write preserves the previous archive");
       await run(`return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value;`);
       await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-320)<1e-6);
+      const name=await page.evaluate(async id=>(await persistenceStoredFile(id)).name,result.recovery);
+      await page.locator('#web-menu summary[aria-controls="file-menu-items"]').click();
+      [recoveryCopy]=await Promise.all([page.waitForEvent("download"),page.locator("#menu-download").click()]);
+      assert.equal(recoveryCopy.suggestedFilename(),name+".pamatcad");
+      assert.equal(await page.locator("#menu-save").textContent(),"Save...");
+      assert.deepEqual(await stored(),before,"Download preserves the last successful autosave");
     } finally {await page.evaluate(()=>{IDBObjectStore.prototype.put=window.persistencePut;delete window.persistencePut;});}
     await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"15"});return "Storage recovered";`);
     await flush();assert.notDeepEqual(await stored(),before,"Later writes recover after storage failure");
 
-    // Upload the downloaded archive; it enters Autosave until explicitly saved.
-    const tabs=await page.locator('#document-tabs [role="tab"]').count();
-    const upload=async()=>{
+    const upload=async(archive=file)=>{
       const chooser=page.waitForEvent("filechooser");
       await page.evaluate(()=>document.getElementById("menu-upload").click());
-      await (await chooser).setFiles(await file.path());
+      await (await chooser).setFiles(await archive.path());
     };
+    await upload(recoveryCopy);
+    await page.waitForFunction(id=>document.querySelector('#document-tabs [aria-selected="true"]').dataset.document!==id&&!document.getElementById("js").disabled,recoveryTab);
+    await run(`return (await (await scene.bodies.get(${JSON.stringify(result.body)})).properties()).volume.value;`);
+    await page.waitForFunction(()=>Math.abs(Number(document.querySelector("#console-output > :last-child")?.textContent)-320)<1e-6);
+
+    // Upload the downloaded saved file; it enters Autosave until explicitly saved.
+    const tabs=await tabCount();
     await upload();
     await page.waitForFunction(count=>document.querySelectorAll('#document-tabs [role="tab"]').length>count&&!document.getElementById("js").disabled,tabs);
     await run(`return (await (await scene.bodies.get(${JSON.stringify(result.savedBody)})).properties()).volume.value;`);
@@ -118,6 +131,9 @@ export async function testPersistence(browser,url) {
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
     const original=(await storedByName('Stored model'))[0];assert.ok(original.parent&&original.parent!=='root');
     assert.equal(await page.locator('#menu-save').textContent(),'Save');assert.equal(await page.locator('#menu-close').isHidden(),true);
+    await page.locator('#web-menu summary[aria-controls="file-menu-items"]').click();
+    const [savedCopy]=await Promise.all([page.waitForEvent("download"),page.locator("#menu-download").click()]);
+    assert.equal(savedCopy.suggestedFilename(),"Stored model.pamatcad");
     await run(`await scene.parameters.update(${JSON.stringify(result.savedParameter)},{formula:"16"});return "Changed saved document";`);
     await page.evaluate(()=>{window.originalStorePut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,...args){if(this.name==='files'&&value.kind==='manual')throw new DOMException('Simulated full store','QuotaExceededError');return window.originalStorePut.call(this,value,...args);};});
     try {

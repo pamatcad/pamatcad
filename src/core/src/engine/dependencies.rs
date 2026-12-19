@@ -357,21 +357,39 @@ impl Engine {
                     }
                     for b in &stored.data.affected_solids {writers.insert(b.id.clone(),id.clone());}
                 }
-                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MeshTessellate{id} => {
+                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MeshTessellate{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
-                    let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
+                    let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.affected_solids).chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
                     let kind=match &feature.operation {
-                        Operation::MembraneSlot { inputs } => {
+                        Operation::CutWithPins { inputs, .. } => {
+                            let sources = if mesh_writers.contains_key(&inputs.body.id) { &mesh_writers } else { &writers };
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", sources);
+                            construction_inputs(&mut graph, &serde_json::to_value(inputs).unwrap(), id, "inputs", sources, &scene.face_topology, input_faces);
+                            "cutWithPins"
+                        }
+                        Operation::MembraneSlot { inputs, .. } => {
                             let sources = if mesh_writers.contains_key(&inputs.body.id) { &mesh_writers } else { &writers };
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", sources);
                             construction_inputs(&mut graph, &serde_json::json!({"thickness": inputs.thickness, "separation": inputs.separation}), id, "inputs", sources, &scene.face_topology, input_faces);
+                            if let Some(cutoff) = &inputs.cutoff_plane {
+                                match cutoff {
+                                    SupportCutoffPlane::Triangle { body, .. } => body_input(&mut graph, &body.id, id, "cutoffPlane", "inputs.cutoffPlane.body", &mesh_writers),
+                                    _ => construction_inputs(&mut graph, &serde_json::to_value(cutoff).unwrap(), id, "inputs.cutoffPlane", &writers, &scene.face_topology, input_faces),
+                                }
+                            }
                             "membraneSlot"
                         }
-                        Operation::BranchedSlot { inputs } => {
+                        Operation::BranchedSlot { inputs, .. } => {
                             let sources = if mesh_writers.contains_key(&inputs.body.id) { &mesh_writers } else { &writers };
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", sources);
                             construction_inputs(&mut graph, &serde_json::json!({"thickness": inputs.thickness, "separation": inputs.separation, "surfaces": inputs.surfaces, "branchSpacing": inputs.branch_spacing}), id, "inputs", sources, &scene.face_topology, input_faces);
+                            if let Some(cutoff) = &inputs.cutoff_plane {
+                                match cutoff {
+                                    SupportCutoffPlane::Triangle { body, .. } => body_input(&mut graph, &body.id, id, "cutoffPlane", "inputs.cutoffPlane.body", &mesh_writers),
+                                    _ => construction_inputs(&mut graph, &serde_json::to_value(cutoff).unwrap(), id, "inputs.cutoffPlane", &writers, &scene.face_topology, input_faces),
+                                }
+                            }
                             "branchedSlot"
                         }
                         Operation::MeshTessellate { inputs } => {
@@ -404,7 +422,7 @@ impl Engine {
                         definition_version: fingerprint(&serde_json::to_value(&feature.operation).unwrap()),
                         outputs: outputs.clone(), diagnostics: vec![],
                     });
-                    let outputs_by_body=if matches!(entry,TimelineEntry::ImportSolid{..}){&mut writers}else{&mut mesh_writers};
+                    let outputs_by_body=if feature.new_solids.is_empty() { &mut mesh_writers } else { &mut writers };
                     for body in &outputs { outputs_by_body.insert(body.id.clone(), id.clone()); }
                 }
                 TimelineEntry::Boolean { id } => {
@@ -598,7 +616,7 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -935,7 +953,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

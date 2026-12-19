@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <title>Cut with Pins</title>
+  <g stroke-width="1.25">
+    <path class="icon-surface-fill icon-solid-edge" fill="#ced3d5" stroke="#65727b" d="m3 7 13-5 13 5v6l-13 5-13-5Z"/>
+    <path class="icon-preview-fill icon-solid-edge" fill="#aebec3" stroke="#65727b" d="m3 7 13 5v6L3 13Z"/>
+    <path class="icon-solid-edge" stroke="#65727b" d="m16 12 13-5"/>
+    <path class="icon-surface-fill icon-solid-edge" fill="#ced3d5" stroke="#65727b" d="m3 20 13-5 13 5v5l-13 5-13-5Z"/>
+    <path class="icon-preview-fill icon-solid-edge" fill="#aebec3" stroke="#65727b" d="m3 20 13 5v5L3 25Z"/>
+    <path class="icon-solid-edge" stroke="#65727b" d="m16 25 13-5"/>
+    <path class="icon-selection-fill icon-selection-edge" fill="#c0d8cc" stroke="#487561" d="m12 20 1-6h6l1 6c0 2-8 2-8 0Z"/>
+    <ellipse class="icon-selection-fill icon-selection-edge" fill="#c0d8cc" stroke="#487561" cx="16" cy="14" rx="3" ry="1.2"/>
+  </g>
+</svg>

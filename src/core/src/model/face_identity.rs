@@ -31,6 +31,7 @@ pub(crate) enum GeneratedFaceRole {
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
     Helical { feature: String, surface: String },
+    Support { feature: String, slot: usize, count: usize },
     Imported { feature: String, body: String, slot: usize },
     Loft { feature: String, first: FaceProfile, last: FaceProfile, panel: Option<usize>, panels: usize },
     Pattern { feature: String, origin: String },
@@ -58,7 +59,7 @@ pub(crate) enum FaceDefinition {
 impl FaceDefinition {
     pub(crate) fn feature(&self) -> &str {
         match self {
-            Self::Helical { feature, .. } | Self::Imported { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
+            Self::Helical { feature, .. } | Self::Imported { feature, .. } | Self::Support { feature, .. } | Self::Loft { feature, .. } | Self::Pattern { feature, .. } | Self::Fillet { feature, .. } | Self::Chamfer { feature, .. }
             | Self::Shell { feature, .. } | Self::SplitBody { feature, .. } | Self::Boolean { feature, .. } | Self::Generated { feature, .. }
             | Self::GeneratedPart { feature, .. }
             | Self::Derived { feature, .. } => feature,
@@ -128,7 +129,7 @@ impl FaceTopology {
             .filter(|k| {
                 matches!(
                     self.definitions.get(k),
-                    Some(FaceDefinition::Helical { .. } | FaceDefinition::Imported { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. } | FaceDefinition::Boolean { .. })
+                    Some(FaceDefinition::Helical { .. } | FaceDefinition::Imported { .. } | FaceDefinition::Support { .. } | FaceDefinition::Loft { .. } | FaceDefinition::Pattern { .. } | FaceDefinition::Generated { .. } | FaceDefinition::GeneratedPart { .. } | FaceDefinition::Fillet { .. } | FaceDefinition::Chamfer { .. } | FaceDefinition::Shell { .. } | FaceDefinition::SplitBody { .. } | FaceDefinition::Boolean { .. })
                 )
             })
             .collect()
@@ -223,6 +224,18 @@ impl FaceTopology {
         }
         let (profiles, double) = scene.face_profiles(&feature.operation)?;
         for body in bodies {
+            if matches!(feature.operation, Operation::MembraneSlot { .. } | Operation::BranchedSlot { .. }) {
+                // Both commands produce one indexed solid. Invalidate old slots
+                // if editing the branch or tab layout changes the face count.
+                let slots = body.shape.face_ids(None)?;
+                let count = slots.len();
+                for slot in slots {
+                    next.insert(FaceDefinition::Support {
+                        feature: feature.id.clone(), slot, count,
+                    }, vec![(body.reference.id.clone(), slot)])?;
+                }
+                continue;
+            }
             if matches!(feature.operation, Operation::ImportSolid { .. }) {
                 for slot in body.shape.face_ids(None)? {
                     let body = body.reference.id.clone();
@@ -302,7 +315,7 @@ impl FaceTopology {
                     }
                     continue;
                 }
-                if matches!(feature.operation, Operation::SplitBody { .. }) {
+                if matches!(feature.operation, Operation::SplitBody { .. } | Operation::CutWithPins { .. }) {
                     let piece = body.reference.id.clone();
                     let locations = body.shape.face_ids(Some(slots.clone()))?.into_iter()
                         .map(|slot| (piece.clone(), slot)).collect();
@@ -576,7 +589,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshParallelPlanes {..} | Operation::MeshSimplify {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
+            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshParallelPlanes {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

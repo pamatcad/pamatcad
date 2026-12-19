@@ -18,6 +18,9 @@ pub enum ErrorCode {
 pub struct CoreError {
     pub code: ErrorCode,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highlight: Option<Vec<[f64; 3]>>,
 }
 
 impl CoreError {
@@ -25,6 +28,7 @@ impl CoreError {
         Self {
             code,
             message: message.into(),
+            highlight: None,
         }
     }
 }

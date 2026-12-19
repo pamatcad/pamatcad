@@ -4,6 +4,12 @@ import { marked } from "marked";
 const required = ["Name", "Short Description", "Description"];
 const published = [...required, "Topology", "Variants"];
 
+// Keep the curated operation pages, but allow deep links into the full specification.
+export function isSpecDetailLink(file, fragment) {
+  return !!fragment && /[/\\]api[/\\]command[/\\].+[/\\]spec\.md$/.test(file) &&
+    !["description", "short-description", "topology"].includes(fragment);
+}
+
 export function readSpec(file) {
   const sections = new Map();
   let current;

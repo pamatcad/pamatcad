@@ -56,6 +56,7 @@ function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, 
 export class Core {
   readonly materials;
   readonly scene;
+  readonly body;
   readonly support;
   readonly mesh;
   readonly solid;
@@ -168,6 +169,10 @@ export class Core {
     function splitBody(command: SplitBody, execution?: {preview?: boolean; editFeature?: string}) {
       return transport.request("solid.splitBody", {...command, ...execution});
     }
+    this.body = {
+      cutWithPins: (command: import("./generated/protocol.js").CutWithPins, execution?: Execution) =>
+        transport.request("body.cutWithPins", {...command, ...execution}),
+    };
     this.support = {
       membraneSlot: (command: import("./generated/protocol.js").MembraneSlot, execution?: Execution) =>
         transport.request("support.membraneSlot", {...command, ...execution}),

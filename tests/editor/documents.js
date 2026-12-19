@@ -54,8 +54,14 @@ async function testDocumentEditor() {
     await wait(() => find("loading-screen").hidden && !find("new-sketch").disabled, "Ready for document checks");
     check(find("loading-screen").hidden && !document.body.hasAttribute("data-loading"),
       "Loading screen should finish after editor initialization");
-    check(find("menu-import-solid")?.textContent === "Import Solid…", "File menu should offer Import Solid");
-    check(find("menu-export-web")?.textContent === "Export as webpage…", "File menu should offer web export");
+    for (const group of ["import", "export"]) {
+      const submenu = find("edit-menu-items").querySelector(`#${group}-menu-items`);
+      check(submenu?.querySelector(`#menu-${group}-solid`)?.textContent === "Solid…" &&
+        submenu.querySelector(`#menu-${group}-mesh`)?.textContent === "Mesh…", `Edit should offer solid and mesh ${group}`);
+    }
+    check(find("tools-menu-items").firstElementChild === find("menu-export-web") &&
+      find("menu-export-web")?.textContent === "Export as webpage…" && !find("file-menu-items").querySelector('[data-action="exportWeb"]'),
+      "Web export should appear first in Tools and be absent from File");
     find("menu-export-web").click();
     await wait(() => find("publish")?.open, "Open web export");
     check(find("destination").hidden !== native, "Only desktop offers a folder destination");

@@ -547,6 +547,7 @@ impl Engine {
                 Err(CoreError::new(ErrorCode::InvalidParameter, "Add at least two planes")),
             Request::MeshParallelPlanes(input) => self.execute_modeling(session,input).map(Response::MeshParallelPlanes),
             Request::MeshSimplify(input) => self.execute_modeling(session,input).map(Response::MeshSimplify),
+            Request::CutWithPins(input) => self.execute_modeling(session,input).map(Response::CutWithPins),
             Request::MembraneSlot(input) => self.execute_modeling(session,input).map(Response::MembraneSlot),
             Request::BranchedSlot(input) => self.execute_modeling(session,input).map(Response::BranchedSlot),
             Request::MeshTessellate(input) => self.execute_modeling(session,input).map(Response::MeshTessellate),

@@ -1,3 +1,5 @@
+mod cut_with_pins;
+pub(crate) use cut_with_pins::{PinCut, PinMeshSplit};
 mod cam;
 mod fillet;
 mod chamfer;
@@ -9,6 +11,8 @@ mod revolve;
 mod helical;
 mod sweep;
 mod loft;
+mod support;
+pub(crate) use support::SupportSpan;
 pub(crate) use sweep::SweepOptions;
 mod construction;
 mod intersect_sketch;

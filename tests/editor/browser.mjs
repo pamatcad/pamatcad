@@ -29,11 +29,13 @@ import { testToolInputs } from "./tool-inputs.mjs";
 import { testPersistence } from "./persistence.mjs";
 import { testMaterials, testMaterialLighting } from "./materials.mjs";
 import { testSettings } from "./settings.mjs";
+import { testShortcuts } from "./shortcuts.mjs";
 import { testMeasure } from "./measure.mjs";
 import { testIntersectSketch } from "./intersect-sketch.mjs";
 import { testBoolean } from "./boolean.mjs";
 import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
+import { testCutWithPins } from "./cut-with-pins.mjs";
 import { testSlotSupport } from "./slot-support.mjs";
 import { testMesh } from "./mesh.mjs";
 import { testImportSolid } from "./import-solid.mjs";
@@ -70,6 +72,7 @@ try {
     args: ["--enable-unsafe-swiftshader"],
   });
   if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
+  else if(process.env.PAMATCAD_EDITOR_TEST==="cut-with-pins") await testCutWithPins(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
@@ -92,6 +95,8 @@ try {
     await testMaterialLighting(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "materials") {
     await testMaterials(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "shortcuts") {
+    await testShortcuts(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "settings") {
     await testSettings(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "measure") {
@@ -336,7 +341,9 @@ try {
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterialLighting(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterials(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSettings(browser, "http://127.0.0.1:" + server.address().port);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testShortcuts(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testCutWithPins(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSlotSupport(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);

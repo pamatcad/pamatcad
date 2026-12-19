@@ -3,10 +3,8 @@
 - File
   - New — creates a document in a new tab.
   - Open — opens the [store browser](index.md#home-and-store-browser) in an open-document modal.
-  - Import Solid… — adds STEP or BREP solids to the current document and embeds their source. See [Import Solid](../api/command/solid/import/spec.md).
-  - Export Solid… and Export Mesh… — save all, selected, or visible bodies. The Navigator offers both commands for selected bodies and parts. See [Export geometry](../api/command/scene/export/spec.md).
-  - [Export as webpage…](../dev/web-export.md) — publish a configurable document as a static website.
   - Upload... — web only; selects a `.pamatcad` file from the device.
+  - Download... — web only; downloads a `.pamatcad` copy of the active document, including its latest committed edits, whether autosaved or manually saved.
   - Document actions follow the above items and depend on the active document:
     - Autosave, on both platforms:
       - Save... — opens the store browser in save mode to choose a destination folder and filename.
@@ -16,11 +14,16 @@
       - Save as... — opens the store browser in save mode.
       - Rename... — renames the file in its current folder.
       - Delete... — asks for confirmation, then deletes the file and closes it.
-      - Download... — web only; downloads a `.pamatcad` copy.
   - Settings - see [Settings](top_menu/settings.md)
 - Edit
   - Undo and Redo — reverse or reapply the latest document action.
+  - Import
+    - [Solid…](../api/command/solid/import/spec.md) — adds STEP or BREP solids to the current document and embeds their source.
+    - [Mesh…](../api/command/mesh/import/spec.md) — opens the same Import Mesh tool as Solid → Create and Mesh → Create.
+  - Export
+    - [Solid… and Mesh…](../api/command/scene/export/spec.md) — save all, selected, or visible bodies. The Navigator offers both commands for selected bodies and parts.
 - Tools
+  - [Export as webpage…](../dev/web-export.md) — publish a configurable document as a static website.
   - Capture screenshot — PNG at the display's native pixel density, with menus closed; browser download on web, Save As on desktop.
     - Full app — document tab bar through status bar, including docked panels.
     - Viewport with UI — viewport including tool dialogs, handles and navigation controls.
@@ -35,6 +38,7 @@ Ctrl/Cmd+O invokes Open; Ctrl/Cmd+S invokes Save... for an autosaved document an
 
 - Verify action order, labels and availability for autosaved/saved documents on desktop and web, including shortcuts and the transition after a successful save.
 - Verify destination selection, in-place Save/Rename, confirmed Delete, autosave discard on Close, and web Upload/Download. Cancellation or failure preserves the open document and existing files; download leaves its storage association unchanged.
+- After an autosave fails for lack of space, download and reopen the copy. Verify it contains the latest edits and the previous autosave remains intact.
 - Exercise the shared [store-browser checks](index.md#store-browser-checks).
 
 ## Screenshot checks

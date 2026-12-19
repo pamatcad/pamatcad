@@ -1,4 +1,5 @@
 import type { Core, Currency, SceneUnits } from "@pamatcad/sdk";
+import { initShortcutSettings } from "./shortcuts";
 import { automaticTheme, systemAppearance, hexColor, readThemes, themesKey, builtInThemes, editorTheme, ribbonKeys, ribbonRoles, type RibbonTheme } from "./theme";
 import "./settings.css";
 
@@ -217,6 +218,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
             <button type="button" class="settings-page" aria-current="page" aria-controls="settings-units">Units</button>
             <button type="button" class="settings-page" aria-controls="settings-viewport">Viewport</button>
             <button type="button" class="settings-page" aria-controls="settings-themes">Themes</button>
+            <button type="button" class="settings-page" aria-controls="settings-shortcuts">Keyboard shortcuts</button>
           </details>
           <details open>
             <summary>Modeling</summary>
@@ -245,6 +247,10 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
                 <label><span>Grid base</span><select name="grid-base"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label>
               </fieldset>
             </details>
+          </section>
+          <section id="settings-shortcuts" aria-labelledby="settings-shortcuts-title" hidden>
+            <h3 id="settings-shortcuts-title">Keyboard shortcuts</h3>
+            <p>Click a shortcut and press the new keys. You can also double-tap Shift, Ctrl, Alt (Option), Space or Cmd (Mac). Escape cancels recording. Workspace shortcuts take priority over global shortcuts.</p>
           </section>
           <section id="settings-themes" aria-labelledby="settings-themes-title" hidden>
             <h3 id="settings-themes-title">Themes</h3>
@@ -284,6 +290,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     </form>`;
   const form = dialog.querySelector("form")!;
   const theme = initThemeSettings(form.querySelector("#settings-themes")!);
+  const shortcuts = initShortcutSettings(form.querySelector("#settings-shortcuts")!);
   const fields = {
     length: form.querySelector<HTMLSelectElement>('[name="length"]')!,
     angle: form.querySelector<HTMLSelectElement>('[name="angle"]')!,
@@ -318,9 +325,9 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
       const sections = [...panel.querySelectorAll<HTMLDetailsElement>(".settings-section")].map(details => {
         const summary = searchableLabel(details.querySelector("summary")!);
         const sectionWords = [...title.words, ...label.words, ...heading.words, ...summary.words];
-        const controls = [...details.querySelectorAll<HTMLElement>("label, .theme-color")].map(row => {
+        const controls = [...details.querySelectorAll<HTMLElement>("label, .theme-color, .shortcut-row")].map(row => {
           const label = searchableLabel(row.querySelector("span")!);
-          return {row, label, words: [...sectionWords, ...label.words]};
+          return {row, label, words: [...sectionWords, ...words(row.dataset.ribbonSection ?? ""), ...label.words]};
         });
         return {details, summary, words: sectionWords, controls};
       });
@@ -399,6 +406,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     material.value = satinId;
     setViewportDraft(viewportDefaults);
     theme.reset();
+    shortcuts.reset();
     error.hidden = true;
     notice.textContent = "Defaults restored. Save to apply.";
     notice.hidden = false;
@@ -427,6 +435,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
       if (material.value === satinId) localStorage.removeItem(materialKey);
       else if (material.value) localStorage.setItem(materialKey, material.value);
       theme.save();
+      shortcuts.save();
       applyViewport(viewport);
       dialog.close();
     } catch (failure) {
@@ -443,6 +452,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     setDraft(readDefaultUnits());
     setViewportDraft(readViewportSettings());
     theme.open();
+    shortcuts.open();
     search.value = "";
     updateSearch();
     expandables.forEach((details, index) => { details.open = initialExpansion[index]; });

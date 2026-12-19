@@ -30,9 +30,10 @@ export async function testGeometryExport(browser, url) {
       await target.click({button: "right"});
       await page.getByRole("menuitem", {name, exact: true}).click();
     };
-    const file = async name => {
-      await page.locator('[aria-controls="file-menu-items"]').click();
-      await page.getByRole("button", {name, exact: true}).click();
+    const exportMenu = async name => {
+      await page.locator('[aria-controls="edit-menu-items"]').click();
+      await page.locator('[aria-controls="export-menu-items"]').click();
+      await page.locator("#export-menu-items").getByRole("button", {name, exact: true}).click();
     };
     const download = async extension => {
       const downloaded = page.waitForEvent("download");
@@ -77,22 +78,22 @@ export async function testGeometryExport(browser, url) {
     assert.equal([...obj.matchAll(/^o /gm)].length, 1);
     assert.match(obj, /^v 40 /m);
 
-    await file("Export Mesh…");
+    await exportMenu("Mesh…");
     assert.equal(await page.locator("#export-format").inputValue(), "obj");
     await page.locator("#export-scope").selectOption("all");
     assert.equal([...(await download("obj")).matchAll(/^o /gm)].length, 3);
 
     await page.locator("#object-list").getByRole("button", {name: "Hide Bracket · 1", exact: true}).click();
-    await file("Export Mesh…");
+    await exportMenu("Mesh…");
     await page.locator("#export-scope").selectOption("visible");
     assert.equal([...(await download("obj")).matchAll(/^o /gm)].length, 2);
 
-    await file("Export Solid…");
+    await exportMenu("Solid…");
     await page.locator("#export-scope").selectOption("selected");
     await page.locator("#export-step").selectOption("ap214");
     const step = await download("step");
     assert.match(step, /AUTOMOTIVE_DESIGN/);
     assert.match(step, /Bracket/);
-    console.log("Geometry export: Navigator multi-selection, part overlap, File scopes, formats, mesh options and downloads passed");
+    console.log("Geometry export: Navigator multi-selection, part overlap, Edit → Export scopes, formats, mesh options and downloads passed");
   } finally { await page.close(); }
 }

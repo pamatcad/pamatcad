@@ -95,7 +95,11 @@ The ribbon is a floating card at the upper left of the working area; the navigat
 
 When space is limited, cap the visible icon columns across sections, retaining leading commands in their original order. Trailing commands appear under the section caption dropdown. Stop at three columns; naturally smaller sections retain their natural size. If this still cannot fit, move whole sections, from right to left, into the tall More button. Its popup groups all commands by section. Growing the window restores the original order and full contents. Active and disabled states, tooltips, keyboard access and command behavior are identical in the ribbon and its dropdowns.
 
-Ribbon popups keep a 6px gap below the card. Shift them left when needed to preserve view-cube clearance; only place them below the protected area if there is not enough horizontal space.
+Workbench and overflow menus keep a 6px gap below the card. Shift them left when needed to preserve view-cube clearance; only place them below the protected area if there is not enough horizontal space.
+
+Use [Command search](top_menu/settings.md#keyboard-shortcuts) (default Double Shift) to search the current ribbon. The pointer starts 10 px inside the popup’s top-left corner, adjusted to fit the window. Type a case-insensitive prefix to list enabled commands in order, including overflow. Each sketch variant has its own row. Click a match or use ↑/↓ and Enter. Escape or moving the pointer outside the popup dismisses search without changing the active tool.
+
+Verify Sketch `re` lists three rectangles followed by Remove, `circle` five circles and `ar` two arcs. Check placement at window edges, a stationary popup during hover, click and keyboard activation, dismissal, empty results, disabled and overflow commands, and workbench changes. Holding Shift, using it with other keys or mouse gestures, editing text and recording shortcuts must not open search.
 
 Overflow tooltips sit outside the command grid: to its left when there is room, otherwise below or above the popup.
 
@@ -116,6 +120,7 @@ Currently the sections, starting from ribbon configurations, are:
     - New sketch
     - Extrude
     - Revolve
+    - [Import Mesh](../api/command/mesh/import/spec.md)
 - Sketch - see [Sketches and sketch workbench](sketches.md)
   - Geometry
     - Point

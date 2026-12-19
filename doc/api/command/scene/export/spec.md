@@ -33,7 +33,7 @@ The existing optional `bodies` list selects flat body geometry and cannot be com
 
 ## Preview, results and effects
 
-Returns a file as bytes and a media type. The editor saves one file and remembers the last successfully exported mesh format. The Navigator uses the clicked row or its current multi-selection. File adds the scope selector.
+Returns a file as bytes and a media type. The editor saves one file and remembers the last successfully exported mesh format. The Navigator uses the clicked row or its current multi-selection. Edit → Export adds the scope selector.
 
 ## Topology and references
 
@@ -48,7 +48,7 @@ Return an error for an empty scope, missing target, incompatible format options,
 - Round-trip both STEP schemas and both BREP encodings with multiple solids, checking volume and placement.
 - Export a nested, repeated assembly using overlapping selected targets, exact occurrence targets, and hidden occurrences. Check exported placement, body count, and STEP assembly names.
 - Read binary and text STL, indexed OBJ, and a 3MF package. Check body separation, millimeter coordinates, 3MF topology, repeatability, and greater refinement on curved geometry with tighter deviations.
-- Open both Navigator commands on a body multi-selection, and both File commands. Verify the scope selector, mesh controls, downloads, and format persistence.
+- Open both Navigator commands on a body multi-selection, and both Edit → Export commands. Verify the scope selector, mesh controls, downloads, and format persistence.
 
 ## History
 

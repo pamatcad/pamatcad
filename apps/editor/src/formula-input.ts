@@ -17,7 +17,7 @@ export class FormulaInput {
   private showComputedWhenFocused = false;
 
   constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, private changed: () => void,
-    private options: { sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
+    private options: { optional?: boolean; sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
     this.formula = input.value;
     this.error = options.error ?? document.createElement("small");
     if (!options.error) {
@@ -75,6 +75,7 @@ export class FormulaInput {
       const version = this.version;
       queueMicrotask(() => {
         // Removing an inline editor also blurs it; cancellation must not validate it.
+        if (this.options.optional && !field.value.trim()) return;
         if (version === this.version && !this.valid && field.isConnected && document.activeElement !== field) void this.evaluate().catch(() => {});
       });
     });

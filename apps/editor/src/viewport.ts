@@ -153,7 +153,9 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       flatShading: isMesh,
       side: T.DoubleSide,
       roughness: isMesh ? 0.94 : 0.82,
-      polygonOffset: true,
+      // Only CAD edges use a separate pass. Biasing the mesh fill lets
+      // steep, thin triangles show through adjacent faces at the cut rim.
+      polygonOffset: !isMesh,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
@@ -239,13 +241,29 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       }
       return (item.kind === "face" || item.kind === "edge") && item.ref.bodyId === this.proxy.body.id;
     });
-    const selectedBody = selection.find(item => item.kind === "body" && item.id === this.proxy.body.id);
+    const selectedBody = selection.find(item => item.kind === "body" && item.triangle === undefined && item.id === this.proxy.body.id);
     const whole = !!selectedBody;
     this.userData.booleanTool = selectedBody?.kind === "body" && selectedBody.booleanTool;
     this.userData.selected = whole;
     const selected = new Set(this.picks.map(selectionKey));
     this.geometry.clearGroups();
-    if (painted?.size) {
+    const polygons = selection.filter(item => item.kind === "body" && item.id === this.proxy.body.id && item.triangle !== undefined);
+    const triangleHover = this.hover?.kind === "body" ? this.hover.triangle : undefined;
+    if (polygons.length || triangleHover !== undefined) {
+      const selectedTriangles = new Set(painted);
+      for (const item of polygons) if (item.kind === "body") selectedTriangles.add(item.triangle!);
+      const indices = new Set(selectedTriangles);
+      if (triangleHover !== undefined) indices.add(triangleHover);
+      let start = 0;
+      for (const index of [...indices].sort((a,b) => a-b)) {
+        const offset = index*3;
+        if (offset >= this.proxy.triangles.length) continue;
+        if (offset > start) this.geometry.addGroup(start,offset-start,0);
+        this.geometry.addGroup(offset,3,selectedTriangles.has(index) ? 1 : 2);
+        start = offset+3;
+      }
+      if (start < this.proxy.triangles.length) this.geometry.addGroup(start,this.proxy.triangles.length-start,0);
+    } else if (painted?.size) {
       let start = 0;
       for (const index of [...painted].sort((a,b) => a-b)) {
         const offset = index*3;
@@ -725,7 +743,7 @@ export class Viewport {
     const bodies = this.filter === "offsetFace"
       ? [...this.bodies.children.filter(body => body.visible), ...this.preview.children.filter(body => body.visible)]
       : this.bodies.children.filter((body) => body.visible ||
-      (!["all", "support", "measure"].includes(this.filter) && body instanceof SolidDisplay &&
+      (!["all", "support", "measure", "slotCutoff"].includes(this.filter) && body instanceof SolidDisplay &&
         this.occurrenceVisible(body) && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
@@ -801,6 +819,14 @@ export class Viewport {
     const sketch = ["all", "profiles", "regions"].includes(this.filter)
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.sketch)), false)[0] : undefined;
     const nearest = hits[0];
+    if (this.filter === "slotCutoff") {
+      const datum = this.ray.intersectObjects(this.construction.children.filter(node =>
+        node.visible && !node.userData.contextOnly && node.userData.plane !== undefined), false)[0];
+      if (datum && (!nearest || datum.distance < nearest.distance - tolerance))
+        return {kind:"plane", id:datum.object.userData.plane};
+      if (nearest?.object instanceof SolidDisplay && nearest.object.proxy.meshName !== undefined && nearest.faceIndex != null)
+        return {kind:"body", id:nearest.object.proxy.body.id, triangle:nearest.faceIndex};
+    }
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
     if(this.filter==="curves"||this.filter==="all"){
       const curve=this.ray.intersectObjects(this.helices.children.filter(h=>h.visible&&!h.userData.preview&&!h.userData.contextOnly),false)[0];
@@ -1265,7 +1291,7 @@ export class Viewport {
     for(const node of this.helices.children)if(!node.userData.preview)node.visible=this.occurrenceVisible(node)&&this.referenceVisible(node.userData.item.id);
     for (const node of this.sketches.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch);
     for (const node of this.sketchCurves.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
-    for (const node of this.construction.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.plane);
+    for (const node of this.construction.children) node.visible = this.occurrenceVisible(node) && (this.filter === "slotCutoff" || this.referenceVisible(node.userData.plane) || (["slotSamples", "slotWalls", "paintTriangles"].includes(this.filter) && this.selection.some(item => item.kind === "plane" && item.id === node.userData.plane)));
   }
   setThreadAnnotations(items: import("@pamatcad/sdk").ThreadAnnotation[]) {
     for (const solid of this.bodies.children) {
@@ -1737,12 +1763,15 @@ export class Viewport {
     this.setVisibility(this.hidden);
   }
   setIntersectionPreview(proxy?: SketchProxy) {
+    this.setDraftLines(proxy?.curves ?? [], this.theme.colors.highlight);
+  }
+  setDraftLines(curves: {points: WorldPoint[]}[], color: T.ColorRepresentation) {
     discard(this.draft);
-    for (const curve of proxy?.curves ?? []) {
+    for (const curve of curves) {
       const positions: number[] = [];
       for (let i = 1; i < curve.points.length; i++) positions.push(...curve.points[i-1], ...curve.points[i]);
       const line = new LineSegments2(new LineSegmentsGeometry().setPositions(positions),
-        new LineMaterial({ color: this.theme.colors.highlight, linewidth: 2, depthTest: false }));
+        new LineMaterial({ color, linewidth: 2, depthTest: false }));
       line.renderOrder = 2;
       this.place(line, this.occurrences.find(item => item.path === this.activePath));
       this.draft.add(line);

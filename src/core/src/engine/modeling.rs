@@ -1,7 +1,7 @@
 use super::Engine;
 use crate::{
     error::{CoreError, ErrorCode, Result},
-    kernel::Shape,
+    kernel::{PinMeshSplit, Shape},
     model::{Body, Scene},
     protocol::{
         BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult,
@@ -18,6 +18,7 @@ pub(super) struct PreviewOverlay {
     shapes: BTreeMap<String, Shape>,
     face_keys: BTreeMap<String, BTreeMap<usize, Vec<String>>>,
     reusable: Option<ReusablePreview>,
+    pin_split: Option<PinMeshSplit>,
 }
 
 struct ReusablePreview {
@@ -33,6 +34,10 @@ pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::Deserial
     fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
     fn operation(self) -> Operation;
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges>;
+    fn evaluate_preview(self, scene: &Scene, previous: &mut Option<PinMeshSplit>) -> Result<ProposedChanges> {
+        *previous = None;
+        self.evaluate(scene)
+    }
 }
 
 #[derive(Clone)]
@@ -60,7 +65,7 @@ impl ProposedChanges {
             .collect()
     }
 
-    fn preview(self, scene: &Scene, revision: String) -> Result<(FeaturePreview, PreviewOverlay)> {
+    fn preview(self, scene: &Scene, revision: String, mut pin_split: Option<PinMeshSplit>) -> Result<(FeaturePreview, PreviewOverlay)> {
         let affected_solids = self.affected_solids();
         let mut shapes = BTreeMap::new();
         let mut face_keys = BTreeMap::<String, BTreeMap<usize, Vec<String>>>::new();
@@ -121,6 +126,8 @@ impl ProposedChanges {
         let meshes=self.operation.placed_meshes(scene,&format!("preview-{revision}"),&revision);
         let (new_meshes,affected_meshes)=self.operation.mesh_refs(scene,&meshes);
         let result = FeaturePreview {
+            pin_seam: pin_split.as_ref().map(|split|split.seam.clone()),
+            pin_mesh: pin_split.as_mut().filter(|split|!split.preview.is_empty()).map(|split| std::mem::take(&mut split.preview)),
             sketch: self.intersection.map(|geometry| geometry.proxy(
                 crate::protocol::SketchRef { scene_id: scene.data.id.clone(), id: format!("preview-{revision}") }, true)),
             new_meshes, affected_meshes,
@@ -131,7 +138,7 @@ impl ProposedChanges {
             affected_solids,
             removed_solids: self.removed,
         };
-        Ok((result, PreviewOverlay { revision, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None }))
+        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None }))
     }
 }
 
@@ -231,9 +238,9 @@ impl Engine {
             std::borrow::Cow::Borrowed(_) => None,
         };
         let preview = request.preview.unwrap_or(false);
-        if preview {
-            self.previews.remove(&(session, scene_id.clone()));
-        }
+        let mut pin_split = if preview {
+            self.previews.remove(&(session, scene_id.clone())).and_then(|overlay| overlay.pin_split)
+        } else { None };
         let reuse_key = if C::REUSE_PREVIEW {
             self.timelines.get(&scene_id).and_then(|doc| {
                 serde_json::to_vec(&(&request.edit_feature, &command)).ok().map(|bytes| (doc.revision, bytes))
@@ -262,7 +269,12 @@ impl Engine {
             cached.changes
         } else {
             let base = input.as_ref().unwrap_or(self.scene(&scene_id)?);
-            let changes = command.evaluate(scoped.as_ref().unwrap_or(base))?;
+            let source = scoped.as_ref().unwrap_or(base);
+            let changes = if preview {
+                command.evaluate_preview(source, &mut pin_split)?
+            } else {
+                command.evaluate(source)?
+            };
             self.modeling_evaluations += 1;
             changes
         };
@@ -272,7 +284,7 @@ impl Engine {
                 document_revision, command, changes: changes.clone(),
             });
             let source = input.as_ref().unwrap_or(self.scene(&scene_id)?);
-            let (result, mut overlay) = changes.preview(source, self.next_revision.to_string())?;
+            let (result, mut overlay) = changes.preview(source, self.next_revision.to_string(), pin_split)?;
             overlay.reusable = reusable;
             self.previews.insert(session_key, overlay);
             return Ok(FeatureResult::Preview(result));

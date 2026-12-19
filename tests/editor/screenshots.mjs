@@ -21,6 +21,8 @@ export async function testScreenshots(browser, url) {
       const tools = page.locator('#web-menu > details > summary').filter({ hasText: /^Tools$/ });
       await tools.click();
       await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator(':focus').textContent(), "Export as webpage…");
+      await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator(':focus').textContent(), "View dependency graph");
       await page.keyboard.press("ArrowDown");
       assert.equal(await page.locator(':focus').textContent(), "Cache breakdown");

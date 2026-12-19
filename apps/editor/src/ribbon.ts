@@ -1,11 +1,12 @@
 import formulaIcon from "./icons/formula.svg?raw";
 import parametersIcon from "./icons/parameters.svg?raw";
 import { bindRibbonPaints, editorTheme, ribbonImage } from "./theme";
+import { registerRibbonShortcuts } from "./shortcuts";
 import solidIcon from "./icons/scene.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
 import type { ConstraintKind } from "@pamatcad/sdk";
 import type { SketchTool } from "./tools/sketch";
-import type { SketchToolName } from "./tools/sketch-geometry";
+import { variants, type SketchToolName } from "./tools/sketch-geometry";
 
 import meshIcon from "./icons/mesh-body.svg?url";
 import camIcon from "./icons/cam.svg?url";
@@ -23,7 +24,8 @@ const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric
 const editing: (SketchToolName | "intersectSketch")[] = ["dimension", "project", "intersectSketch", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
 const title = (name: string) => name === "3d" ? "3D" : name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
-export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void, currentSketch: () => SketchTool | undefined) {
+export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void,
+  currentSketch: () => SketchTool | undefined, runShortcut: (command: HTMLButtonElement) => void) {
   const selector = root.querySelector<HTMLButtonElement>("#workbench")!;
   const workbenchIcon = root.querySelector<HTMLImageElement>("#workbench-icon")!;
   const workbenchName = root.querySelector<HTMLElement>("#workbench-name")!;
@@ -45,11 +47,12 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     const size = parseFloat(getComputedStyle(viewport).getPropertyValue("--gizmo-size")) || 120;
     return { left: Math.min(view.right - size, controls.left), bottom: Math.max(view.top + size, controls.bottom) };
   };
-  const positionMenu = (menu: HTMLElement, anchor: HTMLElement) => {
+  const positionMenu = (menu: HTMLElement, anchor?: HTMLElement) => {
     const gizmo = gizmoBounds();
     const besideGizmo = gizmo.left - 32 - menu.offsetWidth;
     const rightLimit = Math.min(innerWidth - menu.offsetWidth - 8, besideGizmo >= 8 ? besideGizmo : Infinity);
-    const left = Math.max(8, Math.min(anchor.getBoundingClientRect().left, rightLimit));
+    const preferred = anchor ? anchor.getBoundingClientRect().left : (innerWidth - menu.offsetWidth) / 2;
+    const left = Math.max(8, Math.min(preferred, rightLimit));
     let top = root.getBoundingClientRect().bottom + 6;
     if (besideGizmo < 8) top = Math.max(top, gizmo.bottom + 32);
     menu.style.left = left + "px";
@@ -220,6 +223,105 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       columns: tools.classList.contains("ribbon-icon-tools") ? Math.ceil(commands.length / 2) : 0,
       visibleCount: commands.length };
   });
+  registerRibbonShortcuts(sections);
+  const search = root.querySelector<HTMLElement>("#ribbon-search")!;
+  const input = search.querySelector("input")!;
+  const results = search.querySelector<HTMLElement>("#ribbon-results")!;
+  const empty = search.querySelector<HTMLElement>("[role=status]")!;
+  const matches: { command: HTMLButtonElement; variant?: number }[] = [];
+  let selected = 0;
+  let previousFocus: HTMLElement | null = null;
+  let pointer: { x: number; y: number } | undefined;
+  let searchOrigin: typeof pointer;
+  for (const type of ["pointermove", "pointerdown"] as const) {
+    document.addEventListener(type, event => {
+      pointer = { x: event.clientX, y: event.clientY };
+      // The first move can land outside before the new popup receives pointerenter.
+      if (!search.hidden && !search.contains(event.target as Node)) closeSearch();
+    }, true);
+  }
+  const positionSearch = () => {
+    if (!searchOrigin) return positionMenu(search);
+    search.style.left = Math.max(0, Math.min(searchOrigin.x - 10, innerWidth - search.offsetWidth)) + "px";
+    search.style.top = Math.max(0, Math.min(searchOrigin.y - 10, innerHeight - search.offsetHeight)) + "px";
+  };
+  const selectMatch = (index: number, scroll = true) => {
+    results.children[selected]?.setAttribute("aria-selected", "false");
+    selected = index;
+    const row = results.children[index];
+    if (!row) {
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    row.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", row.id);
+    if (scroll) row.scrollIntoView({ block: "nearest" });
+  };
+  const updateSearch = () => {
+    const prefix = input.value.trim().toLowerCase();
+    results.replaceChildren();
+    matches.length = 0;
+    for (const section of sections) {
+      if (!prefix || section.host.hidden) continue;
+      for (const command of section.commands) {
+        const label = command.dataset.tooltip ?? command.textContent.trim();
+        if (command.disabled || !label.toLowerCase().startsWith(prefix)) continue;
+        const tool = command.dataset.tool as SketchToolName | undefined;
+        const names = tool && variants[tool].length > 1 ? variants[tool] : [undefined];
+        names.forEach((name, index) => {
+          const row = document.createElement("div");
+          const rowIndex = matches.length;
+          row.id = "ribbon-result-" + rowIndex;
+          row.setAttribute("role", "option");
+          row.textContent = name ? label + " — " + name : label;
+          row.onpointermove = () => { if (selected !== rowIndex) selectMatch(rowIndex, false); };
+          row.onpointerdown = event => event.preventDefault(); // Keep focus in the search field until click.
+          row.onclick = () => runMatch(rowIndex);
+          results.append(row);
+          matches.push({ command, variant: name ? index : undefined });
+        });
+      }
+    }
+    results.hidden = !matches.length;
+    empty.hidden = !prefix || !!matches.length;
+    input.setAttribute("aria-expanded", String(!results.hidden));
+    positionSearch();
+    selectMatch(0);
+  };
+  const closeSearch = () => {
+    if (search.hidden) return;
+    search.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    if (document.activeElement === input) {
+      input.blur();
+      previousFocus?.focus({ preventScroll: true });
+    }
+    previousFocus = null;
+  };
+  const runMatch = (index: number) => {
+    const { command, variant } = matches[index];
+    closeSearch();
+    if (command.disabled) return;
+    if (variant !== undefined) currentSketch()?.choose(command.dataset.tool as SketchToolName, variant);
+    else runShortcut(command);
+  };
+  search.onpointerleave = closeSearch;
+  input.onblur = closeSearch;
+  window.addEventListener("blur", closeSearch);
+  input.oninput = updateSearch;
+  input.onkeydown = event => {
+    event.stopPropagation();
+    if (event.isComposing || !["Escape", "Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === "Escape") return closeSearch();
+    if (!matches.length) return;
+    if (event.key !== "Enter") {
+      selectMatch((selected + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+      return;
+    }
+    runMatch(selected);
+  };
+
   let popupTrigger: HTMLButtonElement | undefined;
   const closeOverflow = (restoreFocus = false) => {
     if (popup.hidden) return;
@@ -315,6 +417,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     more.classList.toggle("has-active-command", activeCollapsed);
   };
   const layout = () => {
+    if (!search.hidden) positionSearch();
     closeWorkbenchMenu(workbenchMenu.contains(document.activeElement));
     closeOverflow(popup.contains(document.activeElement));
     const focused = document.activeElement;
@@ -367,9 +470,19 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
   window.addEventListener("resize", scheduleLayout);
 
   return {
+    openSearch() {
+      if (selector.disabled || !search.hidden) return;
+      searchOrigin = pointer;
+      search.style.maxHeight = "";
+      input.value = "";
+      search.hidden = false;
+      updateSearch();
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      input.focus({ preventScroll: true });
+    },
     render(workbench: Workbench, tool: SketchTool | undefined, busy: boolean, hasDocument: boolean) {
       const changed = selector.value !== workbench;
-      if (changed || busy || !hasDocument) { closeWorkbenchMenu(); closeOverflow(); }
+      if (changed || busy || !hasDocument) { closeWorkbenchMenu(); closeOverflow(); closeSearch(); }
       selector.value = workbench;
       selector.disabled = busy || !hasDocument;
       selector.setAttribute("aria-label", "Workbench: " + title(workbench));

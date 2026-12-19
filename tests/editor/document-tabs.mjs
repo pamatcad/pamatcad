@@ -98,10 +98,44 @@ export async function testDocumentTabs(browser, url) {
     assert.equal(await page.locator("#width").inputValue(), "23 mm", "Draft survives reorder, switching and closing another tab");
 
     await page.setViewportSize({ width: 800, height: 840 });
+    const tabs = page.locator("#document-tabs");
+    const left = page.getByRole("button", { name: "Scroll document tabs left" });
+    const right = page.getByRole("button", { name: "Scroll document tabs right" });
+    const globe = page.locator("#project-website");
+    const fixed = await globe.boundingBox();
+    assert.equal(await left.isVisible(), false);
+    assert.equal(await right.isVisible(), false);
     for (let index = 0; index < 10; index++) await create();
     const beforeScroll = await order();
     const moved = beforeScroll.at(-1);
-    const strip = await page.locator("#document-tabs").boundingBox();
+    await left.waitFor();
+    await right.waitFor();
+    assert.deepEqual(await globe.boundingBox(), fixed);
+    assert.equal(await tabs.evaluate(el => getComputedStyle(el).scrollbarWidth), "none");
+    const end = await tabs.evaluate(el => el.scrollWidth - el.clientWidth);
+    assert.ok(end > 0);
+    await left.click();
+    assert.ok(await tabs.evaluate(el => el.scrollLeft) < end);
+    await left.press("Home");
+    await page.waitForFunction(() => document.querySelector(".document-scroll").getAttribute("aria-disabled") === "true");
+    await tabs.hover();
+    await page.mouse.wheel(0, 80);
+    await page.waitForFunction(() => document.querySelector("#document-tabs").scrollLeft > 0);
+    const offset = await tabs.evaluate(el => el.scrollLeft);
+    await right.click();
+    assert.ok(await tabs.evaluate(el => el.scrollLeft) > offset);
+    assert.equal(await active(), moved);
+
+    // The tabs should fit once the space taken by the arrows is reclaimed.
+    const extra = await tabs.evaluate(el => el.scrollWidth - el.parentElement.clientWidth);
+    await page.setViewportSize({ width: 800 + extra + 2, height: 840 });
+    await left.waitFor({ state: "hidden" });
+    await right.waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 800, height: 840 });
+    await right.press("End");
+    await page.waitForFunction(() => document.querySelector(".document-scroll:last-child").getAttribute("aria-disabled") === "true");
+    assert.deepEqual(await globe.boundingBox(), fixed);
+    const strip = await tabs.boundingBox();
     await beginDrag(moved, strip.x + 1, strip.y + strip.height / 2);
     await page.waitForFunction(() => document.querySelector("#document-tabs").scrollLeft <= 1);
     await page.mouse.up();
