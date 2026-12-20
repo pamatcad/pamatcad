@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Branched Bottom Support</title>
+  <path d="M3 3h26v4H3zM2 28H30" fill="#91b2c5" stroke="#456579" stroke-width="1.5"/>
+  <path d="M14 12H18V22L23 27H9L14 22Z" fill="#ffdb83" stroke="#996422" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M6 7Q6 13 16 15Q26 13 26 7M16 7V14" fill="none" stroke="#996422" stroke-width="2.5"/>
+</svg>

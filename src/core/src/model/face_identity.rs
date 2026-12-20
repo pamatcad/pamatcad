@@ -31,7 +31,11 @@ pub(crate) enum GeneratedFaceRole {
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceDefinition {
     Helical { feature: String, surface: String },
-    Support { feature: String, slot: usize, count: usize },
+    Support {
+        feature: String, slot: usize, count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        piece: Option<String>,
+    },
     Imported { feature: String, body: String, slot: usize },
     Loft { feature: String, first: FaceProfile, last: FaceProfile, panel: Option<usize>, panels: usize },
     Pattern { feature: String, origin: String },
@@ -224,14 +228,15 @@ impl FaceTopology {
         }
         let (profiles, double) = scene.face_profiles(&feature.operation)?;
         for body in bodies {
-            if matches!(feature.operation, Operation::MembraneSlot { .. } | Operation::BranchedSlot { .. }) {
-                // Both commands produce one indexed solid. Invalidate old slots
-                // if editing the branch or tab layout changes the face count.
+            if matches!(feature.operation, Operation::MembraneSlot { .. } | Operation::BranchedSlot { .. } | Operation::MembraneBottom { .. } | Operation::BranchedBottom { .. } | Operation::MembraneSide { .. } | Operation::BranchedSide { .. }) {
+                // Preserve existing single-body keys. Distinguish equal face
+                // slots on pieces separated by a base-plane cut.
                 let slots = body.shape.face_ids(None)?;
                 let count = slots.len();
                 for slot in slots {
                     next.insert(FaceDefinition::Support {
                         feature: feature.id.clone(), slot, count,
+                        piece: (bodies.len() > 1).then(|| body.reference.id.clone()),
                     }, vec![(body.reference.id.clone(), slot)])?;
                 }
                 continue;
@@ -589,7 +594,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshParallelPlanes {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
+            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshParallelPlanes {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

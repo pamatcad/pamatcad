@@ -29,6 +29,9 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Link this CLI into /usr/local/bin for use from any directory.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    InstallCli,
     /// Run the native core over WebSocket JSON-RPC.
     Serve {
         #[arg(long, default_value = "ws", value_parser = ["ws"])]
@@ -71,8 +74,56 @@ enum Command {
     },
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn install_cli(prompt: bool) -> Result<bool, Box<dyn std::error::Error>> {
+    use pamatcad_host::cli_install;
+    use std::io::{IsTerminal, Write};
+    if prompt && (!io::stdin().is_terminal() || !io::stdout().is_terminal()
+        || !io::stderr().is_terminal() || !cli_install::should_remind()) {
+        return Ok(false);
+    }
+    let source = match cli_install::installation_status(false) {
+        Ok(Some(path)) => path,
+        _ if prompt => return Ok(false),
+        Ok(None) => {
+            println!("The pamatcad command is already installed.");
+            return Ok(true);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let manual = cli_install::manual_install_command(&source);
+    if prompt {
+        eprintln!("Make pamatcad available from any directory? Keep the executable in a stable location.");
+        eprintln!("Alternatively, run this command in your terminal:\n{manual}");
+        eprint!("[i] Install, [Enter] Remind me later, [d] Don't remind me: ");
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "i" | "install" => (),
+            "d" => {
+                cli_install::disable_reminders()?;
+                return Ok(false);
+            }
+            _ => return Ok(false),
+        }
+    }
+    match cli_install::install_cli(false) {
+        Ok(message) => println!("{message}"),
+        Err(error) => {
+            eprintln!("{error}\nAlternatively, run this command in your terminal:\n{manual}");
+            std::process::exit(1);
+        }
+    }
+    Ok(true)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if env::args_os().len() == 1 && install_cli(true)? {
+        return Ok(());
+    }
     let Some(command) = Arguments::parse().command else {
         for line in LONG_VERSION.lines().skip(1) {
             println!("{line}");
@@ -80,6 +131,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     match command {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Command::InstallCli => { install_cli(false)?; }
         Command::Serve { listen, .. } => pamatcad_host::serve(listen).await?,
         Command::Mcp { headless: true } => {
             pamatcad_host::mcp::serve_stdio(pamatcad_host::Host::default(), |_| {}).await?;

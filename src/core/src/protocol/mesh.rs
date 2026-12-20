@@ -264,6 +264,57 @@ pub struct BranchedSlot {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+pub enum BranchDirection {
+    #[default]
+    Perpendicular,
+    Parallel,
+}
+
+fn solid_output() -> SupportOutput { SupportOutput::Solid }
+
+macro_rules! path_support {
+    ($name:ident, $($field:ident: $ty:ty),+) => {
+        #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+        #[derive(Clone, Debug, Serialize, Deserialize, TS)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name {
+            pub body: BodyRef,
+            pub points: Vec<[f64; 3]>,
+            pub surfaces: SupportSurfaces,
+            #[ts(optional)]
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub base_plane: Option<SupportCutoffPlane>,
+            #[ts(optional)]
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub thickness: Option<Formula<LengthUnit>>,
+            #[ts(optional)]
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub separation: Option<SupportSeparation>,
+            $(
+                #[ts(optional)]
+                #[serde(skip_serializing_if = "Option::is_none")]
+                pub $field: Option<$ty>,
+            )+
+            #[serde(default = "solid_output")]
+            #[ts(optional, as = "Option<SupportOutput>")]
+            pub output: SupportOutput,
+            #[serde(skip)]
+            #[ts(skip)]
+            pub(crate) mesh_asset: Option<Arc<MeshAsset>>,
+        }
+    };
+}
+
+path_support!(MembraneBottom, bottom_extension: Formula<LengthUnit>);
+path_support!(BranchedBottom, bottom_extension: Formula<LengthUnit>,
+    branch_direction: BranchDirection, branch_count: u32, branch_spacing: Formula<LengthUnit>);
+path_support!(MembraneSide, base_extension: Formula<LengthUnit>, end_width: Formula<LengthUnit>, flip: bool);
+path_support!(BranchedSide, base_extension: Formula<LengthUnit>, end_width: Formula<LengthUnit>, flip: bool,
+    branch_direction: BranchDirection, branch_count: u32, branch_spacing: Formula<LengthUnit>);
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
 pub enum PinStyle {
     #[default]
     Round,

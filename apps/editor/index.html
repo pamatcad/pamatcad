@@ -136,6 +136,10 @@
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Support">
             <button id="membraneSlot" data-tooltip-command="support.membraneSlot" data-tooltip="Membrane Slot Support" aria-label="Membrane Slot Support" disabled><img alt="" /><span class="ribbon-command-label">Membrane Slot Support</span></button>
             <button id="branchedSlot" data-tooltip-command="support.branchedSlot" data-tooltip="Branched Slot Support" aria-label="Branched Slot Support" disabled><img alt="" /><span class="ribbon-command-label">Branched Slot Support</span></button>
+            <button id="membraneBottom" data-tooltip-command="support.membraneBottom" data-tooltip="Membrane Bottom Support" aria-label="Membrane Bottom Support" disabled><img alt="" /><span class="ribbon-command-label">Membrane Bottom Support</span></button>
+            <button id="branchedBottom" data-tooltip-command="support.branchedBottom" data-tooltip="Branched Bottom Support" aria-label="Branched Bottom Support" disabled><img alt="" /><span class="ribbon-command-label">Branched Bottom Support</span></button>
+            <button id="membraneSide" data-tooltip-command="support.membraneSide" data-tooltip="Membrane Side Support" aria-label="Membrane Side Support" disabled><img alt="" /><span class="ribbon-command-label">Membrane Side Support</span></button>
+            <button id="branchedSide" data-tooltip-command="support.branchedSide" data-tooltip="Branched Side Support" aria-label="Branched Side Support" disabled><img alt="" /><span class="ribbon-command-label">Branched Side Support</span></button>
           </div><span>Support</span></div>
         </div>
         <div id="sketch-ribbon" class="workbench-tools" hidden></div>
@@ -594,6 +598,12 @@
           <p id="slot-warning" class="loft-hint" role="status" hidden></p>
           <label class="extrude-row"><span>Output</span><select id="slot-output"><option value="solid">Solid</option><option value="mesh">Mesh</option></select></label>
           <label class="extrude-row formula-field"><span>Thickness</span><textarea rows="1" id="slot-thickness">2 mm</textarea></label>
+          <label class="extrude-row formula-field" hidden><span>Bottom extension</span><textarea rows="1" id="slot-bottom-extension">3 mm</textarea></label>
+          <label class="extrude-row formula-field" hidden><span>Base extension</span><textarea rows="1" id="slot-base-extension">10 mm</textarea></label>
+          <label class="extrude-row formula-field" hidden><span>End width</span><textarea rows="1" id="slot-end-width">5 mm</textarea></label>
+          <label class="tessellate-keep" hidden><input type="checkbox" id="slot-flip" />Flip direction</label>
+          <label class="extrude-row" hidden><span>Branch direction</span><select id="slot-direction"><option value="perpendicular">Perpendicular</option><option value="parallel">Parallel</option></select></label>
+          <label class="extrude-row" hidden><span>Branch count</span><input type="number" id="slot-count" value="3" min="2" max="32" step="1" /></label>
           <label class="extrude-row formula-field"><span>Branch spacing</span><textarea rows="1" id="slot-branch-spacing">3 mm</textarea></label>
         </section>
         <section class="extrude-section"><h3>Separation</h3>

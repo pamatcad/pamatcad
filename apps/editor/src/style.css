@@ -1421,6 +1421,13 @@ dialog:has(button.destructive) h2::before { background: var(--error); }
 .timeline-dialog .error { color: var(--error); }
 .timeline-dialog .error:empty { display: none; }
 .confirmation p { white-space: pre-wrap; overflow-wrap: anywhere; }
+dialog.cli-install { width: min(500px, 94vw); }
+.cli-install textarea {
+  display: block; width: 100%; padding: 8px; margin-top: 8px; resize: vertical;
+  font: 13px/1.4 monospace; color: var(--foreground); background: var(--field-background);
+  border: 1px solid var(--field-border); border-radius: 4px; user-select: text;
+}
+.cli-install [data-install] { color: var(--on-primary); background: var(--primary); }
 dialog:is(.timeline-dialog, .confirmation, .store-name-dialog, #about) :is(.actions, footer, .about-actions) {
   display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 12px 18px;
   border-top: 1px solid var(--border); margin: 18px -18px 0;

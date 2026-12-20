@@ -34,6 +34,10 @@ async function start() {
   screen.setAttribute("aria-busy", "false");
   screen.hidden = true;
   delete document.body.dataset.loading;
+  if (import.meta.env.MODE === "desktop") {
+    void import("./cli-install").then(({ initCliInstall }) => initCliInstall())
+      .catch(error => console.error("Could not check the pamatcad command", error));
+  }
 }
 
 void start().catch((error: unknown) => {

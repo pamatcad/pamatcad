@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod cli_install;
 pub mod web_export;
 pub mod mcp;
 mod rpc;

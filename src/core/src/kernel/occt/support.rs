@@ -162,4 +162,47 @@ impl Shape {
             .map(Self::from_raw)
             .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "No support solid returned"))
     }
+
+    pub(crate) fn path_support(
+        source: Option<&Self>, selection: &[usize], mesh: &[[[f64; 3]; 3]],
+        frame: Frame, points: &[[f64; 3]], settings: [f64; 11],
+    ) -> Result<(Vec<Self>,Vec<crate::protocol::ConstructionGuide>)> {
+        use crate::protocol::ConstructionGuide;
+        unsafe extern "C" {
+            fn pamat_path_support(
+                source: *const c_void, selection: *const usize, selected: usize,
+                mesh: *const [[f64; 3]; 3], triangles: usize,
+                frame: *const [f64; 3], points: *const [f64; 3], count: usize,
+                settings: *const f64, emit: extern "C" fn(*mut c_void,*const [[f64;3];3]),
+                context: *mut c_void, piece: extern "C" fn(*mut c_void, *mut c_void),
+                pieces: *mut c_void, error: *mut c_char, size: usize,
+            ) -> i32;
+        }
+        extern "C" fn emit(context: *mut c_void, sample: *const [[f64;3];3]) {
+            unsafe {
+                let [origin,direction,radial]=*sample;
+                (*context.cast::<Vec<ConstructionGuide>>()).push(ConstructionGuide{origin,direction,radial});
+            }
+        }
+        extern "C" fn receive(context: *mut c_void, raw: *mut c_void) {
+            unsafe {
+                (*context.cast::<Vec<Shape>>()).push(Shape::from_raw(NonNull::new(raw).unwrap()));
+            }
+        }
+        let mut guide=Vec::new();
+        let axes = [frame.origin, frame.u, frame.v, frame.normal];
+        let mut pieces=Vec::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_path_support(source.map_or(std::ptr::null(), |s| s.raw.as_ptr()), selection.as_ptr(),
+                selection.len(), mesh.as_ptr(), mesh.len(), axes.as_ptr(), points.as_ptr(),
+                points.len(), settings.as_ptr(), emit, (&mut guide as *mut Vec<_>).cast(),
+                receive, (&mut pieces as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
+        };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        if pieces.is_empty() {
+            return Err(CoreError::new(ErrorCode::InvalidParameter, "Base plane removes the entire support"));
+        }
+        Ok((pieces,guide))
+    }
 }

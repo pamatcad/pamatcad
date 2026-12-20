@@ -112,7 +112,8 @@ export async function testSlotSupport(browser) {
     // A solid wall defines an infinite plane; selecting it must not change the body lock.
     await page.locator("#pick-slot-cutoff").click();
     const solidCutoff=await wall(0,1);
-    await page.mouse.click(...await solidCutoff(0));
+    // Stay clear of the XZ datum displayed while choosing a plane.
+    await page.mouse.click(...await solidCutoff(6));
     await ready();
     assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/face/i);
     await page.locator("#clear-slot-cutoff").click();
@@ -177,7 +178,7 @@ export async function testSlotSupport(browser) {
     await ready();
     assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Polygon/);
     await close("apply");
-    await page.locator('.timeline-feature[data-icon="branchedSlot"]').last().click({button:"right"});
+    await page.locator('.timeline-feature[data-icon="branchedSlot"]').nth(1).click({button:"right"});
     await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
     await ready();
     assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Polygon/);
@@ -191,8 +192,75 @@ export async function testSlotSupport(browser) {
     await page.locator("#clear-slot-points").click();
     assert.ok(await page.locator("#slot-warning").isHidden());
     await close("cancel");
+    await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const base=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await base.primitives.add("rectangle",{from:[110,-20],to:[150,20]});
+      await base.complete();
+      await core.solid.extrude(await base.regions.only(),{start:{type:"offset",offset:12},length1:28,mode:"newBody"});
+      await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:11});
+      return "overhang ready";
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>document.querySelector("#console-output > :last-child")?.textContent==="overhang ready" && !document.querySelector("#js").disabled);
+    await page.locator("#toggle-output").click();
+    for(const kind of ["membraneBottom","branchedBottom","membraneSide","branchedSide"]){
+      await page.locator("#"+kind).click();
+      assert.equal(await page.locator("#slot-output").inputValue(),"solid");
+      assert.equal(await page.locator("#slot-flip").isVisible(),kind.endsWith("Side"));
+      assert.equal(await page.locator("#slot-bottom-extension").isVisible(),kind.endsWith("Bottom"));
+      assert.equal(await page.locator("#slot-count").isVisible(),kind.startsWith("branched"));
+      assert.match(await page.locator("#pick-slot-cutoff").textContent(),/XY/);
+      const side=kind.endsWith("Side");
+      await page.evaluate(async side=>{
+        window.slotView.restoreView({mode:"orthographic",position:side?[210,0,24]:[130,0,-55],
+          target:side?[150,0,24]:[130,0,12],up:side?[0,0,1]:[0,1,0],span:60,zoom:1});
+        await new Promise(requestAnimationFrame);
+      },side);
+      const pick=async d=>page.evaluate(p=>window.slotView.projectToClient(p).slice(0,2),
+        side?[150,0,24+d]:[130+d,0,12]);
+      for(const d of [-10,10])await page.mouse.click(...await pick(d));
+      await page.locator("#pick-slot-walls").click();
+      await page.mouse.click(...await pick(0));
+      await ready();
+      if(process.env.PAMATCAD_TEST_REPORT_DIR){
+        await page.evaluate(async side=>{
+          window.slotView.restoreView({mode:"orthographic",position:side?[182,-70,38]:[190,-19,0],
+            target:side?[151,0,17]:[130,0,7],up:[0,0,1],span:side?48:26,zoom:1});
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+        },side);
+        await page.screenshot({path:resolve(process.env.PAMATCAD_TEST_REPORT_DIR,kind+".png")});
+      }
+      if(kind==="branchedBottom"){
+        await page.locator("#pick-slot-cutoff").click();
+        await page.locator("#construction-tab").click();
+        await page.locator("#object-list").getByRole("button",{name:"Offset plane 2",exact:true}).click();
+        await ready();
+        const pieceCount=()=>page.evaluate(()=>window.slotView.preview.children.filter(n=>n.proxy).length);
+        assert.equal(await pieceCount(),3);
+        await page.locator("#slot-direction").selectOption("parallel");
+        await ready();
+        assert.equal(await pieceCount(),6);
+        await page.locator("#slot-output").selectOption("mesh");
+        await ready();
+        assert.equal(await pieceCount(),6);
+      }
+      if(kind==="branchedSide"){
+        await page.locator("#slot-direction").selectOption("parallel");
+        await ready();
+        if(process.env.PAMATCAD_TEST_REPORT_DIR)
+          await page.screenshot({path:resolve(process.env.PAMATCAD_TEST_REPORT_DIR,"branchedSide-parallel.png")});
+        await close("apply");
+        await page.locator('.timeline-feature[data-icon="branchedSide"]').click({button:"right"});
+        await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+        await ready();
+        assert.equal(await page.locator("#slot-direction").inputValue(),"parallel");
+        await close("cancel");
+      }else await close("cancel");
+    }
     assert.deepEqual(errors,[]);
-    console.log("Slot support sampling, locking, face picking, paint, erase, preview and editing passed");
+    console.log("Slot, bottom and side support picking, previews and editing passed");
   } catch (error) {
     console.error(errors,await page.locator("#tool-panel").innerText(),await page.locator("#console-output > :last-child").allTextContents());
     throw error;

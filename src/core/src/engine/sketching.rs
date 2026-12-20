@@ -1001,7 +1001,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1071,6 +1071,10 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::CutWithPins { inputs,.. } => inputs.scene_id(),
             Operation::MembraneSlot { inputs,.. } => inputs.scene_id(),
             Operation::BranchedSlot { inputs,.. } => inputs.scene_id(),
+            Operation::MembraneBottom { inputs,.. } => inputs.scene_id(),
+            Operation::BranchedBottom { inputs,.. } => inputs.scene_id(),
+            Operation::MembraneSide { inputs,.. } => inputs.scene_id(),
+            Operation::BranchedSide { inputs,.. } => inputs.scene_id(),
             Operation::MeshTessellate { inputs,.. } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
             Operation::Move { inputs, .. } => Ok(&inputs.scene_id),
@@ -1115,6 +1119,10 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::CutWithPins { inputs,.. } => inputs.evaluate(scene),
             Operation::MembraneSlot { inputs,.. } => inputs.evaluate(scene),
             Operation::BranchedSlot { inputs,.. } => inputs.evaluate(scene),
+            Operation::MembraneBottom { inputs,.. } => inputs.evaluate(scene),
+            Operation::BranchedBottom { inputs,.. } => inputs.evaluate(scene),
+            Operation::MembraneSide { inputs,.. } => inputs.evaluate(scene),
+            Operation::BranchedSide { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshTessellate { inputs,.. } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
             Operation::Move { inputs, .. } => inputs.evaluate(scene),

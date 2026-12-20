@@ -376,33 +376,25 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn install_cli() -> &'static str {
-    let cli = std::path::Path::new("/Applications/PamatCAD.app/Contents/MacOS/pamatcad");
-    let link = std::path::Path::new("/usr/local/bin/pamatcad");
-    if !cli.is_file() {
-        return "Move PamatCAD.app from the release DMG to Applications first.";
-    }
-    if link.read_link().as_deref().ok() == Some(cli) {
-        return "The pamatcad command is already installed.";
-    }
-    if link.symlink_metadata().is_ok() {
-        return "/usr/local/bin/pamatcad already exists. Move it before installing the CLI.";
-    }
-    // Both paths are fixed. Never replace another installation.
-    let script = format!(
-        r#"do shell script "/bin/mkdir -p /usr/local/bin && /bin/ln -sh {} {}" with administrator privileges"#,
-        cli.display(), link.display()
-    );
-    if std::os::unix::fs::symlink(cli, link).is_ok()
-        || std::process::Command::new("/usr/bin/osascript")
-            .args(["-e", &script])
-            .status()
-            .is_ok_and(|status| status.success())
+#[tauri::command]
+async fn cli_install(window: tauri::WebviewWindow, action: String) -> Result<Option<String>, String> {
+    if window.label() != "main" { return Err("Only the main editor can install the CLI.".into()); }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return tauri::async_runtime::spawn_blocking(move || {
+        use pamatcad_host::cli_install;
+        match action.as_str() {
+            "remind" if cfg!(feature = "editor-smoke") || !cli_install::should_remind() => Ok(None),
+            "remind" | "check" => cli_install::installation_status(true)
+                .map(|path| path.map(|source| cli_install::manual_install_command(&source))),
+            "install" => cli_install::install_cli(true).map(Some),
+            "never" => cli_install::disable_reminders().map(|_| None).map_err(|e| e.to_string()),
+            _ => Err("Unknown CLI installation action.".into()),
+        }
+    }).await.map_err(|e| e.to_string())?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        "Installed /usr/local/bin/pamatcad. Try pamatcad -V in Terminal."
-    } else {
-        "Could not install /usr/local/bin/pamatcad."
+        let _ = action;
+        Ok(None)
     }
 }
 
@@ -417,7 +409,7 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -460,6 +452,7 @@ fn main() {
         });
     #[cfg(not(feature = "editor-smoke"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        cli_install,
         confirm_discard,
         exit_editor,
         list_fonts,
@@ -567,7 +560,10 @@ fn main() {
                 .text("exportWeb", "Export as webpage…")
                 .text("dependency-graph", "View dependency graph")
                 .text("cache-breakdown", "Cache breakdown")
-                .item(&screenshots).build()?;
+                .item(&screenshots);
+            #[cfg(target_os = "linux")]
+            let tools = tools.separator().text("install-cli", "Install Command Line Tools…");
+            let tools = tools.build()?;
             let menu = MenuBuilder::new(app);
             #[cfg(target_os = "macos")]
             let menu = {
@@ -604,13 +600,8 @@ fn main() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            #[cfg(target_os = "macos")]
             if id == "install-cli" {
-                use tauri_plugin_dialog::DialogExt;
-                let app = app.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    app.dialog().message(install_cli()).show(|_| {});
-                });
+                let _ = app.emit_to("main", "install-cli", ());
                 return;
             }
             if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |

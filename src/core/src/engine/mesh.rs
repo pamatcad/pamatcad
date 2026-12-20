@@ -344,10 +344,14 @@ impl Operation {
                 }).collect()
             }
             Self::MembraneSlot { inputs: MembraneSlot { mesh_asset: Some(source), .. }, .. }
-            | Self::BranchedSlot { inputs: BranchedSlot { mesh_asset: Some(source), .. }, .. } => {
-                vec![(format!("mesh-{id}-0"), PlacedMesh {
-                    source: source.clone(), index: 0, matrix: IDENTITY, revision: revision.into(),
-                })]
+            | Self::BranchedSlot { inputs: BranchedSlot { mesh_asset: Some(source), .. }, .. }
+            | Self::MembraneBottom { inputs: MembraneBottom { mesh_asset: Some(source), .. }, .. }
+            | Self::BranchedBottom { inputs: BranchedBottom { mesh_asset: Some(source), .. }, .. }
+            | Self::MembraneSide { inputs: MembraneSide { mesh_asset: Some(source), .. }, .. }
+            | Self::BranchedSide { inputs: BranchedSide { mesh_asset: Some(source), .. }, .. } => {
+                (0..source.bodies.len()).map(|index| (format!("mesh-{id}-{index}"), PlacedMesh {
+                    source: source.clone(), index, matrix: IDENTITY, revision: revision.into(),
+                })).collect()
             }
             Self::MeshTessellate { inputs } => {
                 let Some(source) = &inputs.output else {
@@ -467,7 +471,7 @@ impl Scene {
                     | TimelineEntry::MeshMove { .. }
                     | TimelineEntry::MeshSimplify { .. }
                     | TimelineEntry::CutWithPins { .. } | TimelineEntry::MembraneSlot { .. }
-                    | TimelineEntry::BranchedSlot { .. }
+                    | TimelineEntry::BranchedSlot { .. } | TimelineEntry::MembraneBottom { .. } | TimelineEntry::BranchedBottom { .. } | TimelineEntry::MembraneSide { .. } | TimelineEntry::BranchedSide { .. }
                     | TimelineEntry::MeshTessellate { .. }
             ) {
                 continue;

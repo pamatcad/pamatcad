@@ -178,6 +178,14 @@ export class Core {
         transport.request("support.membraneSlot", {...command, ...execution}),
       branchedSlot: (command: import("./generated/protocol.js").BranchedSlot, execution?: Execution) =>
         transport.request("support.branchedSlot", {...command, ...execution}),
+      membraneBottom: (command: import("./generated/protocol.js").MembraneBottom, execution?: Execution) =>
+        transport.request("support.membraneBottom", {...command, ...execution}),
+      branchedBottom: (command: import("./generated/protocol.js").BranchedBottom, execution?: Execution) =>
+        transport.request("support.branchedBottom", {...command, ...execution}),
+      membraneSide: (command: import("./generated/protocol.js").MembraneSide, execution?: Execution) =>
+        transport.request("support.membraneSide", {...command, ...execution}),
+      branchedSide: (command: import("./generated/protocol.js").BranchedSide, execution?: Execution) =>
+        transport.request("support.branchedSide", {...command, ...execution}),
     };
     this.mesh = {
       import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),

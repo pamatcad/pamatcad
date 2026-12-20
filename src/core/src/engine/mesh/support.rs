@@ -1,4 +1,5 @@
-//! Slot supports sweep wall attachments around a fitted planar membrane.
+//! Shared support settings and output, plus planar slot construction.
+mod path;
 use super::*;
 use crate::{
     cam::geometry::{area, dist, join, polygons},
@@ -24,7 +25,7 @@ impl ModelingCommand for MembraneSlot {
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
         let dims = Dimensions::resolve(scene, &mut self.thickness, &mut self.separation, None)?;
         let (shape, warning) = generate(scene, &self.body, &self.points, None, dims, self.cutoff_plane.as_ref())?;
-        output(self.operation(), shape, warning)
+        output(self.operation(), vec![shape], warning)
     }
 }
 impl ModelingCommand for BranchedSlot {
@@ -47,42 +48,46 @@ impl ModelingCommand for BranchedSlot {
         )?;
         let (shape, warning) =
             generate(scene, &self.body, &self.points, Some(&self.surfaces), dims, self.cutoff_plane.as_ref())?;
-        output(self.operation(), shape, warning)
+        output(self.operation(), vec![shape], warning)
     }
 }
 
 fn output(
     mut operation: Operation,
-    shape: Shape,
+    shapes: Vec<Shape>,
     warning: Option<String>,
 ) -> Result<ProposedChanges> {
-    let (kind, asset, message, name) = match &mut operation {
-        Operation::MembraneSlot { inputs, warning } => (
-            inputs.output,
-            &mut inputs.mesh_asset,
-            warning,
-            "Membrane Slot Support",
-        ),
-        Operation::BranchedSlot { inputs, warning } => (
-            inputs.output,
-            &mut inputs.mesh_asset,
-            warning,
-            "Branched Slot Support",
-        ),
+    let (kind, asset, name) = match &mut operation {
+        Operation::MembraneSlot { inputs, warning: message } => {
+            *message = warning;
+            (inputs.output, &mut inputs.mesh_asset, "Membrane Slot Support")
+        }
+        Operation::BranchedSlot { inputs, warning: message } => {
+            *message = warning;
+            (inputs.output, &mut inputs.mesh_asset, "Branched Slot Support")
+        }
+        Operation::MembraneBottom { inputs, .. } =>
+            (inputs.output, &mut inputs.mesh_asset, "Membrane Bottom Support"),
+        Operation::BranchedBottom { inputs, .. } =>
+            (inputs.output, &mut inputs.mesh_asset, "Branched Bottom Support"),
+        Operation::MembraneSide { inputs, .. } =>
+            (inputs.output, &mut inputs.mesh_asset, "Membrane Side Support"),
+        Operation::BranchedSide { inputs, .. } =>
+            (inputs.output, &mut inputs.mesh_asset, "Branched Side Support"),
         _ => unreachable!(),
     };
-    *message = warning;
     if kind == SupportOutput::Mesh {
         let quality = ExportMeshQuality {
             surface_deviation_mm: 0.005,
             angular_deviation_degrees: 5.,
         };
-        let body = tessellate_body(&shape, name.into(), Some(&quality))?;
-        *asset = Some(Arc::new(MeshAsset { bodies: vec![body] }));
+        let bodies = shapes.iter().map(|shape| tessellate_body(shape, name.into(), Some(&quality)))
+            .collect::<Result<Vec<_>>>()?;
+        *asset = Some(Arc::new(MeshAsset { bodies }));
         changes(operation)
     } else {
         let mut result = changes(operation)?;
-        result.created.push(shape);
+        result.created = shapes;
         Ok(result)
     }
 }
@@ -801,8 +806,8 @@ fn rim(path: &[P], inner: &[P], walls: &WallSections, dims: &Dimensions) -> Resu
 
 // Resolve the reference in active-part coordinates and orient the normal
 // toward the strict majority of the original (not projected) samples.
-fn cutoff_frame(scene: &Scene, cutoff: &SupportCutoffPlane, points: &[[f64; 3]]) -> Result<PlaneFrame> {
-    let frame = match cutoff {
+fn support_plane(scene: &Scene, cutoff: &SupportCutoffPlane) -> Result<PlaneFrame> {
+    Ok(match cutoff {
         SupportCutoffPlane::Plane { plane } => scene.plane(plane)?.frame,
         SupportCutoffPlane::Face { face } => {
             let (body, slot) = scene.resolve_face(face)?;
@@ -819,7 +824,11 @@ fn cutoff_frame(scene: &Scene, cutoff: &SupportCutoffPlane, points: &[[f64; 3]])
             let [a, b, c] = indices.map(|i| vector(mesh.matrix, geometry.points[i as usize], true));
             plane(a, cross(sub(b, a), sub(c, a)), None)?
         }
-    };
+    })
+}
+
+fn cutoff_frame(scene: &Scene, cutoff: &SupportCutoffPlane, points: &[[f64; 3]]) -> Result<PlaneFrame> {
+    let frame = support_plane(scene, cutoff)?;
     let (mut positive, mut negative) = (0, 0);
     for &p in points {
         let d = dot(sub(p, frame.origin), frame.normal);

@@ -73,7 +73,7 @@ import { initRibbon, type Workbench } from "./ribbon";
 import { initParameters } from "./parameters";
 import { initTooltips } from "./tooltips";
 import { CutWithPinsTool } from "./tools/cut-with-pins";
-import { SlotSupportTool } from "./tools/slot-support";
+import { SlotSupportTool, supportKinds, isSupport, type SupportKind } from "./tools/slot-support";
 import { initTimeline, featureIcons } from "./timeline";
 import { initInspectors } from "./inspectors";
 
@@ -127,7 +127,7 @@ type EditorDocument = {
   hiddenObjects: Set<string>;
   autoHiddenSolids?: Set<string>;
   shownOriginals?: Set<string>;
-  tool?: "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | "membraneSlot" | "branchedSlot" | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
+  tool?: "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -233,7 +233,8 @@ function controls() {
   button("loft").disabled = button("extrude").disabled;
   button("sweep").disabled = button("extrude").disabled;
   button("fillet").disabled = button("extrude").disabled || !doc?.proxies.size;
-  button("cutWithPins").disabled = button("membraneSlot").disabled = button("branchedSlot").disabled = button("fillet").disabled;
+  button("cutWithPins").disabled = button("fillet").disabled;
+  for (const kind of supportKinds) button(kind).disabled = button("fillet").disabled;
   button("meshTessellate").disabled = button("extrude").disabled ||
     ![...doc?.proxies.values() ?? []].some(p => p.meshName === undefined);
   button("meshPointsToPlane").disabled = button("pattern-meshMove").disabled;
@@ -255,7 +256,7 @@ function controls() {
   }
   for (const [id, name] of [
     ["new-sketch", "sketch"],
-    ["extrude", "extrude"], ["revolve", "revolve"], ["helix","helix"], ["coil","coil"], ["thread","thread"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["cutWithPins", "cutWithPins"], ["membraneSlot", "membraneSlot"], ["branchedSlot", "branchedSlot"], ["meshTessellate", "meshTessellate"], ["meshPointsToPlane", "meshPointsToPlane"], ["meshParallelPlanes", "meshParallelPlanes"], ["meshSimplify", "meshSimplify"], ["shell", "shell"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"], ["boolean", "boolean"], ["measure", "measure"],
+    ["extrude", "extrude"], ["revolve", "revolve"], ["helix","helix"], ["coil","coil"], ["thread","thread"], ["sweep", "sweep"], ["loft","loft"], ["fillet", "fillet"], ["chamfer", "chamfer"], ["cutWithPins", "cutWithPins"], ...supportKinds.map(kind => [kind,kind] as const), ["meshTessellate", "meshTessellate"], ["meshPointsToPlane", "meshPointsToPlane"], ["meshParallelPlanes", "meshParallelPlanes"], ["meshSimplify", "meshSimplify"], ["shell", "shell"], ["offsetFace", "offsetFace"], ["splitBody", "splitBody"], ["boolean", "boolean"], ["measure", "measure"],
   ]) {
     button(id).setAttribute("aria-pressed", String(doc?.tool === name));
   }
@@ -637,7 +638,7 @@ async function updateTimelineHighlight(doc: EditorDocument) {
     else if (planes.some(object => object.reference.id === id)) items.push({ kind: "plane", id });
   } else {
     try {
-      if(type==="cutWithPins" || type==="meshImport" || type==="meshMove" || type==="meshSimplify" || type==="meshTessellate" || type==="membraneSlot" || type==="branchedSlot"){
+      if(type==="cutWithPins" || type==="meshImport" || type==="meshMove" || type==="meshSimplify" || type==="meshTessellate" || isSupport(type)){
         const feature=await doc.scene.features.get(id);
         if(doc.timelineHighlight===highlight) for(const body of [...feature.newMeshes??[],...feature.affectedMeshes??[]]){
           if(doc.proxies.has(body.id))items.push({kind:"body",id:body.id});
@@ -1244,7 +1245,7 @@ function changeVisibility(id: string | undefined, visible: boolean) {
 
 function openPanel(name: NonNullable<EditorDocument["tool"]>) {
   const panel = el("tool-panel");
-  const support = name === "membraneSlot" || name === "branchedSlot";
+  const support = isSupport(name);
   const template = el<HTMLTemplateElement>((support ? "slotSupport" : name) + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
   if (support) panel.querySelector("h2")!.textContent = el(name).dataset.tooltip!;
@@ -1494,7 +1495,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   else await work(open, false, editId ? "Could not open sketch edit" : undefined);
 }
 
-async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | "membraneSlot" | "branchedSlot" | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
+async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToPlane" | "meshParallelPlanes" | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", editId?: string, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
   const doc = activeDocument;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
@@ -1577,7 +1578,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
         },curve(points){if(activeDocument===doc)viewport.setHelices(doc.scene.construction.helices,points);}})
       : kind === "cutWithPins"
       ? new CutWithPinsTool(el("tool-panel"), doc.scene, transport, doc.proxies, callbacks)
-      : kind === "membraneSlot" || kind === "branchedSlot"
+      : isSupport(kind)
       ? new SlotSupportTool(kind, el("tool-panel"), doc.scene, transport, doc.proxies, callbacks)
       : kind === "meshPointsToPlane" || kind === "meshParallelPlanes"
       ? new MeshPointsToPlaneTool(kind, el("tool-panel"), doc.scene, transport, {
@@ -1617,7 +1618,7 @@ async function beginSolid(kind: "extrude" | "revolve" | "loft" | "helix" | "coil
       try { if (saved) await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { if(saved) doc.activePartPath=saved.activePartPath; await refresh(); }
       if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.navigatorSelection = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
-      status(`${kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || kind === "membraneSlot" || kind === "branchedSlot" ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || isSupport(kind) ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -1858,7 +1859,7 @@ export async function startEditor() {
   }
   document.querySelector("#sweep img")!.outerHTML = sweepIcon;
   document.querySelector("#fillet img")!.outerHTML = filletIcon;
-  for (const kind of ["cutWithPins", "membraneSlot", "branchedSlot"] as const) {
+  for (const kind of ["cutWithPins", ...supportKinds] as const) {
     document.querySelector("#"+kind+" img")!.outerHTML = featureIcons[kind];
     button(kind).onclick = () => { void beginSolid(kind); };
   }
@@ -2162,7 +2163,7 @@ export async function startEditor() {
       if (type === "construction") { void beginSolid("construction", id); return; }
       if (type === "pattern" || type === "move" || type === "mirror" || type==="meshImport" || type==="meshMove") { void beginSolid("pattern", id); return; }
       if (type === "fillet") { void beginSolid("fillet", id); return; }
-      if (type === "cutWithPins" || type === "membraneSlot" || type === "branchedSlot") { void beginSolid(type,id); return; }
+      if (type === "cutWithPins" || isSupport(type)) { void beginSolid(type,id); return; }
       if (type === "meshTessellate") { void beginSolid("meshTessellate", id); return; }
       if (type === "meshPointsToPlane" || type === "meshParallelPlanes") { void beginSolid(type, id); return; }
       if (type === "meshSimplify") { void beginSolid("meshSimplify", id); return; }
@@ -2306,7 +2307,7 @@ export async function startEditor() {
         doc.sketchTool.escape();
       } else if (!busy) void cancelTool();
     }
-    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "loft" || doc?.tool === "helix" || doc?.tool === "coil" || doc?.tool === "thread" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "chamfer" || doc?.tool === "cutWithPins" || doc?.tool === "membraneSlot" || doc?.tool === "branchedSlot" || doc?.tool === "meshTessellate" || doc?.tool === "meshSimplify" || doc?.tool === "shell" || doc?.tool === "offsetFace" || doc?.tool === "pattern" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
+    if (e.key === "Enter" && (doc?.tool === "extrude" || doc?.tool === "revolve" || doc?.tool === "loft" || doc?.tool === "helix" || doc?.tool === "coil" || doc?.tool === "thread" || doc?.tool === "sweep" || doc?.tool === "fillet" || doc?.tool === "chamfer" || doc?.tool === "cutWithPins" || isSupport(doc?.tool) || doc?.tool === "meshTessellate" || doc?.tool === "meshSimplify" || doc?.tool === "shell" || doc?.tool === "offsetFace" || doc?.tool === "pattern" || doc?.tool === "construction") && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); button("apply").click(); }
   };
   document.addEventListener("keydown", handleShortcut);
   document.addEventListener("keyup", handleShortcut);
