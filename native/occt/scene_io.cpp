@@ -167,11 +167,15 @@ extern "C" int pamat_write_brep(const PamatShape* const* shapes, size_t count, i
     }, error, error_size);
 }
 
-double mesh_for_display(const TopoDS_Shape& copy) {
+static bool parallel_mesh(size_t faces) {
+    return faces >= 16 && pamat::parallel_enabled();
+}
+
+double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces) {
     Bnd_Box bounds;
     BRepBndLib::Add(copy, bounds, false);
     const double deflection = std::max(1e-7, bounds.CornerMin().Distance(bounds.CornerMax()) * 0.0005);
-    BRepMesh_IncrementalMesh mesher(copy, deflection, false, 0.12);
+    BRepMesh_IncrementalMesh mesher(copy, deflection, false, 0.12, parallel_mesh(unseeded_faces));
     if (!mesher.IsDone()) throw std::runtime_error("Could not tessellate body");
     return deflection;
 }
@@ -182,10 +186,10 @@ static int mesh_triangles(const PamatShape* shape, double linear, double angular
         // Tessellation attaches data to faces. Mesh a topology copy to keep the scene read-only.
         const TopoDS_Shape copy = BRepBuilderAPI_Copy(shape->value, false, false).Shape();
         if (linear > 0) {
-            BRepMesh_IncrementalMesh mesher(copy, linear, false, angular);
+            BRepMesh_IncrementalMesh mesher(copy, linear, false, angular, parallel_mesh(shape->faces.Extent()));
             if (!mesher.IsDone()) throw std::runtime_error("Could not tessellate body for export");
         } else {
-            mesh_for_display(copy);
+            mesh_for_display(copy, shape->faces.Extent());
         }
         for (TopExp_Explorer faces(copy, TopAbs_FACE); faces.More(); faces.Next()) {
             const auto& face = TopoDS::Face(faces.Current());

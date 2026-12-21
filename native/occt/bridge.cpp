@@ -28,6 +28,26 @@
 #include <Precision.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#ifndef __EMSCRIPTEN__
+#include <OSD_ThreadPool.hxx>
+#include <algorithm>
+#include <cstdlib>
+#include <thread>
+
+bool pamat::parallel_enabled() {
+    // OCCT counts the caller. Workers start lazily and are shared across operations.
+    static const bool enabled = [] {
+        const unsigned cpus = std::thread::hardware_concurrency();
+        unsigned limit = std::min(4u, cpus > 1 ? cpus - 1 : 1u);
+        const char* setting = std::getenv("PAMATCAD_THREADS");
+        if (setting && setting[0] >= '1' && setting[0] <= '4' && !setting[1])
+            limit = std::min(limit, static_cast<unsigned>(setting[0] - '0'));
+        const auto& pool = OSD_ThreadPool::DefaultPool(static_cast<int>(limit));
+        return pool->HasThreads() && pool->NbThreads() <= static_cast<int>(limit);
+    }();
+    return enabled;
+}
+#endif
 
 // Transient addresses only: Rust replaces adjacent face slots with semantic
 // origins before canonicalizing a boundary. No geometric measurements name faces.

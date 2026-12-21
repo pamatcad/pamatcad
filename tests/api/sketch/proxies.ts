@@ -128,6 +128,34 @@ test("region caches preserve nested contours and ignore open wires", async t => 
   near((await (await scene.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value, (400 - 9 * Math.PI) * 2);
 });
 
+test("rebuilding independent region groups preserves order, nested holes and cached boundaries", async t => {
+  const {scene, core} = await startCore(t, "many independent regions");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await sketch.settings({autoRecompute: false});
+  await sketch.primitives.add("rectangle", {from: [0, 0], to: [10, 10]});
+  await sketch.primitives.add("circle", {center: [5, 5], diameter: 4});
+  const alternate = [];
+  // Cross the native batch boundary, then mix rebuilt and reused groups.
+  for (let i = 0; i < 68; i++) {
+    const circle = await sketch.primitives.add("circle", {center: [20 + i * 4, 5], diameter: 2});
+    if (i % 2 === 0) alternate.push(circle.curves[0]!);
+  }
+  await sketch.settings({autoRecompute: true});
+  const before = (await sketch.getProxy()).regions;
+  assert.equal(before.length, 70);
+  const plate = before.find(r => r.holes.length === 1)!;
+  assert.ok(plate);
+  await sketch.construction(alternate, true);
+  const partial = (await sketch.getProxy()).regions;
+  assert.equal(partial.length, 36);
+  assert.deepEqual(partial, before.filter(r => partial.some(p => p.region.id === r.region.id)));
+  await sketch.construction(alternate, false);
+  assert.deepEqual((await sketch.getProxy()).regions, before);
+  await sketch.complete();
+  const feature = await core.solid.extrude(plate.region, {length1: 2});
+  near((await (await scene.bodies.get(feature.newSolids[0]!.id)).properties()).volume.value, 2 * (100 - 4 * Math.PI));
+});
+
 test("region groups merge and split after movement while distant references remain stable", async t => {
   const { scene, core } = await startCore(t, "sketch-region-groups");
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);

@@ -38,10 +38,30 @@
 #include <chrono>
 #include <cstdlib>
 #include <limits>
+#ifndef __EMSCRIPTEN__
+#include <OSD_Parallel.hxx>
+#endif
 
 struct PamatSketchCurve { int32_t kind; size_t start, count; };
+struct PamatRegionGroup {
+    const PamatSketchCurve* curves;
+    size_t count;
+    const double* data;
+    void* context;
+};
 using RegionSink = void (*)(void*, PamatShape*, const size_t*, const size_t*, const size_t*, const size_t*, const int32_t*, size_t);
 namespace {
+struct BuiltRegion {
+    std::unique_ptr<PamatShape> shape;
+    std::vector<size_t> sources, fragments, segments, totals;
+    std::vector<int32_t> orientations;
+
+    void publish(RegionSink sink, void* context) {
+        sink(context, shape.release(), sources.data(), fragments.data(), segments.data(),
+             totals.data(), orientations.data(), sources.size());
+    }
+};
+
 struct SketchTiming {
     using Clock = std::chrono::steady_clock;
     const char* operation;
@@ -145,7 +165,8 @@ static std::vector<std::vector<size_t>> sketch_groups(const std::vector<TopoDS_E
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.front()<b.front();});
     return result;
 }
-static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Edge>& original,RegionSink sink,void* context) {
+template<class Emit>
+static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Edge>& original,Emit emit) {
     const size_t count=original.size();if(!count)return;
     SketchTiming timing("regions",count);
     auto plane=BRepBuilderAPI_MakeFace(gp_Pln(gp_Ax3(gp_Pnt(frame[0],frame[1],frame[2]),gp_Dir(frame[9],frame[10],frame[11]),gp_Dir(frame[3],frame[4],frame[5])))).Face();
@@ -236,17 +257,50 @@ static void build_sketch_regions(const double* frame,const std::vector<TopoDS_Ed
         std::vector<size_t> source,fragment,segment,total;std::vector<int32_t> orientation;
         for(const auto& edge:boundary){const auto index=edges.FindIndex(edge);if(!index||sources[index-1]==static_cast<size_t>(-1))throw std::runtime_error("Lost sketch boundary source");source.push_back(sources[index-1]);fragment.push_back(fragments[index-1]);segment.push_back(segments[index-1]);total.push_back(source_counts[sources[index-1]]);orientation.push_back(edge.Orientation()==TopAbs_REVERSED?-1:1);}
         auto shape=std::make_unique<PamatShape>();shape->value=face;shape->named_faces.resize(1);shape->named_faces[0].Add(face);shape->index_faces();
-        sink(context,shape.release(),source.data(),fragment.data(),segment.data(),total.data(),orientation.data(),source.size());
+        emit(BuiltRegion{std::move(shape), std::move(source), std::move(fragment),
+                         std::move(segment), std::move(total), std::move(orientation)});
     }
     timing.mark("profiles");
 }
-extern "C" int pamat_sketch_regions(const double* frame,const PamatSketchCurve* curves,size_t count,
-                                     const double* data,RegionSink sink,void* context,char* error,size_t error_size) {
-    return checked([&]{
-        SketchTiming timing("region_input",count);
-        auto original=make_sketch_edges(frame,curves,count,data);timing.mark("edges");
-        build_sketch_regions(frame,original,sink,context);
-    },error,error_size);
+extern "C" int pamat_sketch_regions(const double* frame, const PamatRegionGroup* groups, size_t count,
+                                    RegionSink sink, char* error, size_t error_size) {
+    return checked([&] {
+        const auto build = [&](const PamatRegionGroup& group, auto emit) {
+            SketchTiming timing("region_input", group.count);
+            auto edges = make_sketch_edges(frame, group.curves, group.count, group.data);
+            timing.mark("edges");
+            build_sketch_regions(frame, edges, emit);
+        };
+#ifndef __EMSCRIPTEN__
+        size_t curves = 0;
+        for (size_t i = 0; i < count; ++i) curves += groups[i].count;
+        if (count > 1 && curves >= 16 && pamat::parallel_enabled()) {
+            struct Result {
+                std::vector<BuiltRegion> regions;
+                std::exception_ptr failure;
+            };
+            std::vector<Result> results(count);
+            OSD_Parallel::For(0, static_cast<int>(count), [&](int i) {
+                try {
+                    build(groups[i], [&](BuiltRegion region) {
+                        results[i].regions.push_back(std::move(region));
+                    });
+                } catch (...) {
+                    results[i].failure = std::current_exception();
+                }
+            });
+            // All workers have joined. Rust owns the cache and must only be called
+            // on the engine thread. Preserve serial error and profile ordering.
+            for (const auto& result : results)
+                if (result.failure) std::rethrow_exception(result.failure);
+            for (size_t i = 0; i < count; ++i)
+                for (auto& region : results[i].regions) region.publish(sink, groups[i].context);
+            return;
+        }
+#endif
+        for (size_t i = 0; i < count; ++i)
+            build(groups[i], [&](BuiltRegion region) { region.publish(sink, groups[i].context); });
+    }, error, error_size);
 }
 extern "C" int pamat_sketch_groups(const double* frame,const PamatSketchCurve* curves,size_t count,
     const double* data,void(*sink)(void*,const size_t*,size_t),void* context,char* error,size_t error_size) {
@@ -591,15 +645,14 @@ extern "C" int pamat_sketch_modify(const double* frame,const PamatSketchCurve* c
             for(const auto& group:groups){
                 std::vector<TopoDS_Edge> selected;for(size_t i:group)selected.push_back(edges[i]);
                 SketchTiming timing("normalize",selected.size());
-                struct Cells{std::vector<std::unique_ptr<PamatShape>> faces;};Cells cells;
-                const auto receive=[](void* c,PamatShape* face,const size_t*,const size_t*,const size_t*,const size_t*,const int32_t*,size_t){static_cast<Cells*>(c)->faces.emplace_back(face);};
-                build_sketch_regions(frame,selected,receive,&cells);
+                std::vector<std::unique_ptr<PamatShape>> cells;
+                build_sketch_regions(frame,selected,[&](BuiltRegion region){cells.push_back(std::move(region.shape));});
                 timing.mark("regions");
                 std::vector<std::pair<gp_Pnt,gp_Pnt>> segments;
                 for(const auto& e:selected){BRepAdaptor_Curve c(e);GCPnts_QuasiUniformDeflection sample(c,0.0001);if(!sample.IsDone())throw std::runtime_error("Could not classify text contours");for(int i=1;i<sample.NbPoints();++i)segments.emplace_back(sample.Value(i).Transformed(local),sample.Value(i+1).Transformed(local));}
                 timing.mark("sample");
                 NCollection_List<TopoDS_Shape> filled;
-                for(const auto& cell:cells.faces){auto face=TopoDS::Face(cell->value);double u0,u1,v0,v1;BRepTools::UVBounds(face,u0,u1,v0,v1);gp_Pnt2d inside;bool found=false;
+                for(const auto& cell:cells){auto face=TopoDS::Face(cell->value);double u0,u1,v0,v1;BRepTools::UVBounds(face,u0,u1,v0,v1);gp_Pnt2d inside;bool found=false;
                     for(int grid:{3,7,17,37}){for(int i=0;i<grid&&!found;++i)for(int j=0;j<grid&&!found;++j){gp_Pnt2d p(u0+(u1-u0)*(i+0.5)/grid,v0+(v1-v0)*(j+0.5)/grid);BRepClass_FaceClassifier test(face,p,1e-8);if(test.State()==TopAbs_IN){inside=p;found=true;}}if(found)break;}
                     if(!found)continue;int winding=0;for(const auto&[a,b]:segments){double cross=(b.X()-a.X())*(inside.Y()-a.Y())-(inside.X()-a.X())*(b.Y()-a.Y());if(a.Y()<=inside.Y()&&b.Y()>inside.Y()&&cross>0.)++winding;if(a.Y()>inside.Y()&&b.Y()<=inside.Y()&&cross<0.)--winding;}
                     if(winding)filled.Append(face);

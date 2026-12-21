@@ -14,6 +14,10 @@ After building the web editor, use `PAMATCAD_EDITOR_TEST=diagnostics npm run tes
 
 ## Scenario benchmarks
 
+Native geometry uses OCCT's shared pool, up to four threads including the caller, leaving one logical CPU free when possible. Set `PAMATCAD_THREADS` to 1–4 before launch to lower the limit. Use 1 for a serial comparison. WASM remains single-threaded.
+
+`npm run test:performance -- --test-name-pattern="native parallel geometry|15-letter|100 slots"` measures a 36-hole plate, text and a mostly cached sketch. The plate case separates Boolean cut, preview proxy, full remesh with face seeding disabled, STL export and four-plane split. Compare the mesh signature across runs. Timings are in milliseconds.
+
 Performance scenarios live in `tests/performance/`, outside the ordinary API and editor suites. They run only when explicitly requested for performance testing or optimization. Normal feature implementation does not require running them or collecting before/after timings.
 
 ```sh

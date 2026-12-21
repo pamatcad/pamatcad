@@ -17,6 +17,13 @@ struct Curve {
     start: usize,
     count: usize,
 }
+#[repr(C)]
+struct RegionGroup {
+    curves: *const Curve,
+    count: usize,
+    data: *const f64,
+    context: *mut c_void,
+}
 #[derive(Clone)]
 pub(crate) struct Profile {
     pub shape: Rc<Shape>,
@@ -36,17 +43,18 @@ extern "C" {
     ) -> i32;
     fn pamat_sketch_regions(
         frame: *const f64,
-        curves: *const Curve,
+        groups: *const RegionGroup,
         count: usize,
-        data: *const f64,
         sink: extern "C" fn(*mut c_void, *mut c_void, *const usize, *const usize, *const usize, *const usize, *const i32, usize),
-        context: *mut c_void,
         error: *mut c_char,
         error_size: usize,
     ) -> i32;
 }
 pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profile>> {
-    let (curves, data, ids) = encode_curves(sketch, Some(selected))?;
+    Ok(region_batch(sketch, &[selected])?.pop().unwrap())
+}
+
+pub(crate) fn region_batch(sketch: &Sketch, selections: &[&[String]]) -> Result<Vec<Vec<Profile>>> {
     struct Context {
         profiles: Vec<Profile>,
         signatures: Vec<String>,
@@ -106,20 +114,30 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
         sketch.frame.normal,
     ]
     .concat();
-    let mut context = Context {
-        profiles: vec![],
-        signatures: vec![],
-        ids,
-    };
+    let mut inputs = Vec::with_capacity(selections.len());
+    let mut contexts = Vec::with_capacity(selections.len());
+    for selected in selections {
+        let (curves, data, ids) = encode_curves(sketch, Some(selected))?;
+        inputs.push((curves, data));
+        contexts.push(Context { profiles: vec![], signatures: vec![], ids });
+    }
+    // Both vectors stay alive and stationary until all jobs join and the native
+    // bridge delivers each group's profiles on this thread.
+    let groups: Vec<_> = inputs.iter().zip(&mut contexts).map(|((curves, data), context)| {
+        RegionGroup {
+            curves: curves.as_ptr(),
+            count: curves.len(),
+            data: data.as_ptr(),
+            context: (context as *mut Context).cast(),
+        }
+    }).collect();
     let mut error = [0; 1024];
     let status = unsafe {
         pamat_sketch_regions(
             frame.as_ptr(),
-            curves.as_ptr(),
-            curves.len(),
-            data.as_ptr(),
+            groups.as_ptr(),
+            groups.len(),
             receive,
-            (&mut context as *mut Context).cast(),
             error.as_mut_ptr(),
             error.len(),
         )
@@ -134,17 +152,19 @@ pub(crate) fn regions(sketch: &Sketch, selected: &[String]) -> Result<Vec<Profil
     }
     // Keep established references whenever their source boundaries are unique.
     // Only ambiguous groups need the finer intersection-fragment identity.
-    let mut counts = std::collections::BTreeMap::new();
-    for profile in &context.profiles {
-        *counts.entry(profile.signature.clone()).or_insert(0) += 1;
-    }
-    for (profile, detailed) in context.profiles.iter_mut().zip(context.signatures) {
-        if counts[&profile.signature] > 1 {
-            profile.signature = detailed;
+    for context in &mut contexts {
+        let mut counts = std::collections::BTreeMap::new();
+        for profile in &context.profiles {
+            *counts.entry(profile.signature.clone()).or_insert(0) += 1;
         }
+        for (profile, detailed) in context.profiles.iter_mut().zip(context.signatures.drain(..)) {
+            if counts[&profile.signature] > 1 {
+                profile.signature = detailed;
+            }
+        }
+        sort_profiles(&mut context.profiles);
     }
-    sort_profiles(&mut context.profiles);
-    Ok(context.profiles)
+    Ok(contexts.into_iter().map(|context| context.profiles).collect())
 }
 pub(crate) fn sort_profiles(profiles: &mut [Profile]) {
     let first_source = |profile: &Profile| {

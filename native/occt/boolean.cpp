@@ -58,12 +58,15 @@ struct PamatPartition {
     PamatPartition(const PamatShape* const* targets, size_t nt, const PamatShape* const* tools,
                    size_t np, int requested) : target_count(nt), mode(requested == PAMAT_PATTERN_JOIN ? PAMAT_JOIN : requested) {
         NCollection_List<TopoDS_Shape> arguments;
+        size_t face_count = 0;
         for (size_t i = 0; i < nt + np; ++i) {
             const auto* shape = i < nt ? targets[i] : tools[i - nt];
+            face_count += shape->faces.Extent();
             inputs.push_back({shape, {}});
             arguments.Append(shape->value);
         }
         builder.SetArguments(arguments);
+        builder.SetRunParallel((nt + np >= 6 || face_count >= 32) && pamat::parallel_enabled());
         builder.SetNonDestructive(true);
         builder.SetToFillHistory(true);
         if (requested == PAMAT_PATTERN_JOIN && nt == 1 && np > 1 &&
@@ -505,6 +508,7 @@ extern "C" int pamat_split_body(const PamatShape* target, const PamatSplitTool* 
             for (const auto& face : sheets) cutters.Append(face);
             splitter->SetArguments(objects);
             splitter->SetTools(cutters);
+            splitter->SetRunParallel((sheets.size() >= 4 || target->faces.Extent() >= 32) && pamat::parallel_enabled());
             splitter->SetNonDestructive(true);
             splitter->SetToFillHistory(true);
             splitter->Build();

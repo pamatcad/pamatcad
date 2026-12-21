@@ -36,7 +36,14 @@ struct PamatShape {
 };
 
 std::unique_ptr<PamatShape> fillet_contours(const PamatShape& body, const std::map<size_t, double>& radii);
-double mesh_for_display(const TopoDS_Shape& copy);
+namespace pamat {
+#ifdef __EMSCRIPTEN__
+constexpr bool parallel_enabled() { return false; }
+#else
+bool parallel_enabled();
+#endif
+}
+double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces);
 TopoDS_Shape single_solid(const TopoDS_Shape& shape, const char* operation);
 void check_offset_radius(const TopoDS_Face& face, double distance, const char* operation);
 double validated_volume(const TopoDS_Shape& solid);
@@ -45,6 +52,8 @@ double positive_volume(const TopoDS_Shape& shape);
 template <typename Operation>
 static int checked(Operation operation, char* error, size_t error_size) noexcept {
     try {
+        // Even serial OCCT algorithms can create the default pool on first use.
+        pamat::parallel_enabled();
         operation();
         return 0;
     } catch (const Standard_Failure& failure) {

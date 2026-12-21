@@ -215,19 +215,19 @@ extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t c
                         }
                     }
                 }
-            deflection = mesh_for_display(copy.Shape());
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent() - seeded);
             if (seeded && !matching_mesh_boundaries(copy.Shape()))
                 throw std::runtime_error("Cached face meshes no longer share matching edge samples");
         } catch (const Standard_Failure&) {
             if (!matched) throw;
             remeshed = true;
             copy.Perform(shape->value, false, false);
-            deflection = mesh_for_display(copy.Shape());
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent());
         } catch (const std::runtime_error&) {
             if (!matched) throw;
             remeshed = true;
             copy.Perform(shape->value, false, false);
-            deflection = mesh_for_display(copy.Shape());
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent());
         }
 
         ProxyMeshCache next;

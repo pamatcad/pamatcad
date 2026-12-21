@@ -28,17 +28,27 @@ pub fn evaluate(sketch: &Sketch) -> Result<Vec<Region>> {
     let mut groups = BTreeMap::new();
     let mut profiles = vec![];
     let mut reused = 0;
+    let mut missing = vec![];
     for ids in crate::kernel::sketch::region_groups(sketch)? {
         let key = crate::kernel::sketch::geometry_key(sketch, Some(&ids))?;
         let cached = previous.as_ref().and_then(|p| p.groups.get(&key));
-        let group = if let Some(cached) = cached {
+        if let Some(cached) = cached {
             reused += 1;
-            Rc::clone(cached)
+            profiles.extend(cached.iter().cloned());
+            groups.insert(key, Rc::clone(cached));
         } else {
-            Rc::new(crate::kernel::sketch::regions(sketch, &ids)?)
-        };
-        profiles.extend(group.iter().cloned());
-        groups.insert(key, group);
+            missing.push((key, ids));
+        }
+    }
+    // Bound temporary curve and face storage even on large imported sketches.
+    let batch_size = if cfg!(target_arch = "wasm32") { 1 } else { 64 };
+    for batch in missing.chunks_mut(batch_size) {
+        let selections: Vec<_> = batch.iter().map(|(_, ids)| ids.as_slice()).collect();
+        let built = crate::kernel::sketch::region_batch(sketch, &selections)?;
+        for ((key, _), group) in batch.iter_mut().zip(built) {
+            profiles.extend(group.iter().cloned());
+            groups.insert(std::mem::take(key), Rc::new(group));
+        }
     }
     crate::kernel::sketch::sort_profiles(&mut profiles);
     if std::env::var_os("PAMATCAD_GEOMETRY_PROFILE").is_some() {
