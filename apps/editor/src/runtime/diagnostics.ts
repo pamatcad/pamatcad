@@ -64,7 +64,7 @@ export function showDiagnostics(viewport: Viewport) {
     <h2 id="diagnostics-title">Performance diagnostics</h2>
     <div class="system"></div>
     <table><thead><tr><th>Time in ms</th><th>Mean</th><th>Median</th><th>P95</th><th>Min</th><th>Max</th></tr></thead><tbody></tbody></table>
-    <p class="note">Viewport timings measure CPU work and frame intervals. GPU execution is asynchronous.</p>
+    <p class="note">Rectangle previews compare three requests with one batch. Viewport timings measure CPU work and frame intervals. GPU execution is asynchronous.</p>
     <div class="actions"><span role="status"></span><button type="button" disabled>Run again</button><button type="button">Close</button></div>`;
   document.body.append(dialog);
   const table = dialog.querySelector("tbody")!;
@@ -155,7 +155,8 @@ export function showDiagnostics(viewport: Viewport) {
     }
     if (!dialog.open) return;
     // Keep benchmark traffic out of the user's command history and undo stack.
-    const core = new Core(editorTransport(() => {}));
+    const transport = editorTransport(() => {}, undefined, undefined, {automatic: false});
+    const core = new Core(transport);
     try {
       const scene = await core.scene.create("Performance diagnostics");
       try {
@@ -176,6 +177,22 @@ export function showDiagnostics(viewport: Viewport) {
               "Create preview": read - start, "Read state and proxy": rebuild - read,
               "Build sketch display": performance.now() - rebuild,
             };
+          });
+          await measure("Rectangle preview, batched", async i => {
+            const sketchRef = sketch.reference;
+            const start = performance.now();
+            const [add, state, proxy] = await transport.batch([
+              {method: "sketch.primitives.add", params: {sketch: sketchRef, primitive: {
+                type: "rectangle", parameters: {from: [0, 0], to: [20 + i / 10, 10]}}, preview: true}},
+              {method: "sketch.state", params: {sketch: sketchRef, preview: true}},
+              {method: "sketch.getProxy", params: {sketch: sketchRef, preview: true, regions: false}},
+            ], {stopOnError: true});
+            if (add.status === "rejected") throw add.reason;
+            if (state.status === "rejected") throw state.reason;
+            if (proxy.status === "rejected") throw proxy.reason;
+            const rebuild = performance.now();
+            display.set(state.value, proxy.value, new Set(), sketchDisplayDefaults, editorTheme.definition);
+            return {"Batch round trip": rebuild - start, "Batched display build": performance.now() - rebuild};
           });
         } finally { display.clearDisplay(); }
       } finally { await scene.close(); }

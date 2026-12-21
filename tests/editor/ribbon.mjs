@@ -138,7 +138,7 @@ export async function testFloatingRibbon(browser, url) {
       await settle();
       const full = await checkLayout();
       assert.equal(full.more, false);
-      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 12, 11, 1]);
+      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 12, 12, 1]);
       assert.ok(full.sections[2].commands.some(command => command.name === "Intersect Sketch" && command.disabled),
         "Intersect Sketch requires completed sketches outside the planar editor");
       // Resizing must retain the actual command nodes, rather than stale cloned controls.
@@ -200,7 +200,7 @@ export async function testFloatingRibbon(browser, url) {
       await page.locator("#ribbon-more").click();
       await checkPopup();
       assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Construction", "Configuration"]);
-      assert.equal(await popup.locator("button").count(), 24);
+      assert.equal(await popup.locator("button").count(), 25);
       assert.deepEqual(await popup.locator(".icon-geometry-highlight").evaluateAll(paths => paths.map(path => getComputedStyle(path).stroke)),
         Array(3).fill("rgb(56, 94, 136)"), "Sketch pattern icons retain the highlighted edge color in More");
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-overflow-${deviceScaleFactor}x.png` });

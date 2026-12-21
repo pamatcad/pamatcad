@@ -42,7 +42,7 @@ run("em++", [
   "-sENVIRONMENT=worker,node",
   "-sALLOW_MEMORY_GROWTH",
   "-sSTACK_SIZE=4194304",
-  "-sEXPORTED_FUNCTIONS=_pamatcad_execute,_pamatcad_execute_with_library,_pamatcad_release,_free,_malloc",
+  "-sEXPORTED_FUNCTIONS=_pamatcad_execute,_pamatcad_execute_batch,_pamatcad_execute_with_library,_pamatcad_release,_free,_malloc",
   "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToNewUTF8",
 ]);
 

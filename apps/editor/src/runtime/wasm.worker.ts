@@ -1,6 +1,7 @@
 interface Module {
   stringToNewUTF8(text: string): number;
   UTF8ToString(ptr: number): string;
+  _pamatcad_execute_batch(input: number): number;
   _pamatcad_execute(input: number): number;
   _pamatcad_execute_with_library(input: number, stored: number): number;
   _pamatcad_release(result: number): void;
@@ -21,9 +22,10 @@ self.onmessage = async ({ data }) => {
     }
     const wasm = await moduleReady;
     const stored = typeof data.storage === "string" ? wasm.stringToNewUTF8(data.storage) : 0;
-    const input = wasm.stringToNewUTF8(JSON.stringify(data.request));
+    const input = wasm.stringToNewUTF8(JSON.stringify(data.batch ?? data.request));
     try {
-      const result = data.storage === undefined ? wasm._pamatcad_execute(input)
+      const result = data.batch ? wasm._pamatcad_execute_batch(input)
+        : data.storage === undefined ? wasm._pamatcad_execute(input)
         : wasm._pamatcad_execute_with_library(input, stored);
       try {
         const envelope = JSON.parse(wasm.UTF8ToString(result));

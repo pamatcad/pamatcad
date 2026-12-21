@@ -72,7 +72,25 @@ export function initMenu(actions: { diagnostics: () => void; materials: Core["ma
     </details>`;
   nav.hidden = native;
   nav.querySelector("#menu-upload")!.after(nav.querySelector("#menu-save")!);
-  let nativeState="", nativeQueue=Promise.resolve();
+  let nativeState = "", sentState = "", sending = false;
+  let latest: Record<string, boolean>;
+  async function sendMenu() {
+    sending = true;
+    let attempted = nativeState;
+    try {
+      const {invoke} = await import("@tauri-apps/api/core");
+      while (nativeState !== sentState) {
+        attempted = nativeState;
+        await invoke("update_file_menu", latest);
+        sentState = attempted;
+      }
+    } catch (error) {
+      console.error("Could not update File menu", error);
+    } finally {
+      sending = false;
+      if (attempted !== nativeState && nativeState !== sentState) void sendMenu();
+    }
+  }
   const menus = [...nav.querySelectorAll("details")];
   const topMenus = [...nav.querySelectorAll<HTMLDetailsElement>(":scope > details")];
   const captures = [...nav.querySelectorAll<HTMLButtonElement>('[data-action^="screenshot-"]')];
@@ -242,7 +260,12 @@ export function initMenu(actions: { diagnostics: () => void; materials: Core["ma
         item.hidden = id === "upload" || id === "download" ? native : id === "close" ? saved : !saved;
         item.disabled = busy || (id !== "upload" && !hasDocument);
       }
-      if(native){const input={busy,hasDocument,saved,canExport,canExportSolid,canImportMesh,undoEnabled:!undo.disabled,redoEnabled:!redo.disabled};const state=JSON.stringify(input);if(state!==nativeState){nativeState=state;nativeQueue=nativeQueue.then(async()=>{const {invoke}=await import("@tauri-apps/api/core");await invoke("update_file_menu",input);}).catch(error=>console.error("Could not update File menu",error));}}
+      if (native) {
+        latest = {busy, hasDocument, saved, canExport, canExportSolid, canImportMesh,
+          undoEnabled: !undo.disabled, redoEnabled: !redo.disabled};
+        nativeState = JSON.stringify(latest);
+        if (!sending && nativeState !== sentState) void sendMenu();
+      }
 
       newScene.disabled = resetUi.disabled = settings.disabled = busy;
       importSolid.disabled = busy || !hasDocument;

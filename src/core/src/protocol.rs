@@ -1230,7 +1230,7 @@ pub struct BodyProxy {
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyQuery {
     pub body: BodyRef,

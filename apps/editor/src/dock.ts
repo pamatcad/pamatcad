@@ -1,3 +1,4 @@
+import type { BatchTiming } from "./runtime/transport";
 import type { LogPage } from "@pamatcad/sdk";
 import stylesheet from "./style.css?url";
 import { editorTheme } from "./theme";
@@ -57,7 +58,19 @@ export function logCommand(method: string, params: unknown) {
   data.textContent = JSON.stringify(params, null, 2);
   row.append(title, data);
   log.append(row);
-  return (elapsedMs: number) => { duration.textContent = `${elapsedMs.toFixed(1)} ms`; };
+  return (elapsedMs: number, batch?: BatchTiming) => {
+    duration.textContent = `${elapsedMs.toFixed(1)} ms`;
+    if (!batch) return;
+    row.dataset.batch = String(batch.id);
+    const label = document.createElement("span");
+    label.className = "command-batch";
+    const position = batch.skipped ? "skipped" : `${batch.index + 1}/${batch.count}`;
+    label.textContent = `Batch #${batch.id} (${position}) ${batch.elapsedMs.toFixed(1)} ms total${batch.cached ? ", unchanged" : ""}`;
+    label.title = "Round trip for the entire batch, including queueing and communication";
+    duration.title = "Execution time for this command in the CAD worker";
+    if (batch.skipped) duration.textContent = "—";
+    title.insertBefore(label, duration);
+  };
 }
 
 export function appendTimelineLog(page: LogPage, branchNames: Map<string, string>) {

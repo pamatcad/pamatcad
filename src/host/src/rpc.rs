@@ -15,38 +15,117 @@ pub async fn handle(host: &Host, session: u64, text: &str) -> Option<Value> {
         Ok(request) => request,
         Err(_) => return Some(error(Value::Null, -32700, "Invalid JSON", None)),
     };
-    let id = request.get("id").cloned().unwrap_or(Value::Null);
-    let valid_id = id.is_null() || id.is_string() || id.is_number();
-    let Some(method) = request.get("method").and_then(Value::as_str) else {
-        return Some(error(Value::Null, -32600, "Invalid JSON-RPC request", None));
+    let Value::Array(requests) = request else {
+        return match parse(&request) {
+            Ok((id, command)) => {
+                let response = host.execute_for(session, command).await;
+                id.map(|id| match response {
+                    Err(message) => error(id, -32603, message, None),
+                    Ok(result) => reply(id, result),
+                })
+            }
+            Err(response) => response,
+        };
     };
-    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || !valid_id {
-        return Some(error(Value::Null, -32600, "Invalid JSON-RPC request", None));
+    if requests.is_empty() || requests.len() > 64 {
+        return Some(error(
+            Value::Null,
+            -32600,
+            "Expected 1 to 64 requests",
+            None,
+        ));
     }
-    let notification = request.get("id").is_none();
-    let result = if !METHODS.contains(&method) {
-        error(id, -32601, "Unknown method", None)
-    } else {
-        let command = serde_json::from_value::<Request>(json!({
-            "method": method,
-            "params": request.get("params").cloned().unwrap_or_else(|| json!({})),
-        }));
-        match command {
-            Err(failure) => error(id, -32602, &failure.to_string(), None),
-            Ok(command) => match host.execute_for(session, command).await {
-                Err(message) => error(id, -32603, message, None),
-                Ok(Err(failure)) => error(id, -32000, &failure.message, Some(json!(failure))),
-                Ok(Ok(response)) => {
-                    let response = serde_json::to_value(response)
-                        .expect("Core responses contain finite values");
-                    json!({ "jsonrpc": "2.0", "id": id, "result": response["value"] })
-                }
-            },
-        }
+    // Standard JSON-RPC batches continue on errors. The SDK can additionally
+    // request ordered, fail-fast execution for dependent commands.
+    let stop = requests[0].get("stopOnError") == Some(&Value::Bool(true));
+    let mut batch = pamatcad_core::batch::Batch {
+        stop_on_error: stop,
+        ..Default::default()
     };
-    if notification {
-        None
+    let mut slots = Vec::new();
+    let mut invalid = false;
+    for request in &requests {
+        slots.push(match parse(request) {
+            Ok((id, command)) => {
+                if !invalid || !stop {
+                    batch.requests.push(command);
+                }
+                Ok(id)
+            }
+            Err(response) => {
+                invalid = true;
+                Err(response)
+            }
+        });
+    }
+    let mut results = if batch.requests.is_empty() {
+        Vec::new()
     } else {
-        Some(result)
+        match host.execute_batch(session, batch).await {
+            Ok(results) => results,
+            Err(e) => return Some(error(Value::Null, -32603, &e.message, None)),
+        }
+    }
+    .into_iter();
+    let responses: Vec<_> = slots
+        .into_iter()
+        .filter_map(|slot| match slot {
+            Err(response) => response,
+            Ok(id) => {
+                let item = results.next();
+                id.map(|id| match item {
+                    Some(item) => reply(
+                        id,
+                        item.result
+                            .map(|value| value.expect("No conditional reads in RPC")),
+                    ),
+                    None => error(id, -32001, "Skipped after an earlier error", None),
+                })
+            }
+        })
+        .collect();
+    (!responses.is_empty()).then_some(Value::Array(responses))
+}
+
+fn parse(request: &Value) -> Result<(Option<Value>, Request), Option<Value>> {
+    let id = request.get("id").cloned();
+    let method = request.get("method").and_then(Value::as_str);
+    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || method.is_none()
+        || id
+            .as_ref()
+            .is_some_and(|id| !id.is_null() && !id.is_string() && !id.is_number())
+    {
+        return Err(Some(error(
+            Value::Null,
+            -32600,
+            "Invalid JSON-RPC request",
+            None,
+        )));
+    }
+    let method = method.unwrap();
+    if !METHODS.contains(&method) {
+        return Err(id.map(|id| error(id, -32601, "Unknown method", None)));
+    }
+    match serde_json::from_value::<Request>(json!({
+        "method": method,
+        "params": request.get("params").cloned().unwrap_or_else(|| json!({})),
+    })) {
+        Ok(command) => Ok((id, command)),
+        Err(failure) => Err(id.map(|id| error(id, -32602, &failure.to_string(), None))),
+    }
+}
+
+fn reply(
+    id: Value,
+    result: pamatcad_core::error::Result<pamatcad_core::protocol::Response>,
+) -> Value {
+    match result {
+        Err(failure) => error(id, -32000, &failure.message, Some(json!(failure))),
+        Ok(response) => {
+            let mut response =
+                serde_json::to_value(response).expect("Core responses contain finite values");
+            json!({ "jsonrpc": "2.0", "id": id, "result": response["value"].take() })
+        }
     }
 }

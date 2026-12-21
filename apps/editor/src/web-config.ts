@@ -62,10 +62,12 @@ export function validateConfig(config: WebConfig, table: ParameterTable, timelin
 
 // The caller owns an isolated scene until the complete configuration is valid.
 export async function configureScene(scene: Scene, config: WebConfig) {
-  const timeline = await scene.timeline.status();
+  let [timeline, table] = await Promise.all([scene.timeline.status(), scene.parameters.list()]);
   const branch = config.branches?.default ?? timeline.branch;
-  if (branch !== timeline.branch) await scene.timeline.branches.activate(branch);
-  const table = await scene.parameters.list();
+  if (branch !== timeline.branch) {
+    timeline = await scene.timeline.branches.activate(branch);
+    table = await scene.parameters.list();
+  }
   validateConfig(config, table, timeline);
   const parameters = config.parameters.flatMap(input => {
     const p = table.parameters.find(item => item.id === input.id)!;
@@ -74,7 +76,7 @@ export async function configureScene(scene: Scene, config: WebConfig) {
   if (parameters.length) await scene.parameters.apply({
     expectedRevision: table.revision, parameters, remove: [], replaceUsed: false,
   });
-  const result = await scene.timeline.status();
+  const result = parameters.length ? await scene.timeline.status() : timeline;
   const active = result.branches.find(b => b.id === branch)!;
   if (active.state !== "upToDate") throw new Error(active.diagnostics[0]?.message ?? "Could not regenerate " + active.name);
   return { table, timeline: result };

@@ -26,7 +26,7 @@ async function testDiagnostics() {
     results[label] = mean;
   }
   const expected = ["Worker message", "Parameters list", "Rectangle preview", "Create preview",
-    "Read state and proxy", "Build sketch display", "Frame interval", "Prepare viewport", "Submit WebGL and UI"];
+    "Read state and proxy", "Build sketch display", "Rectangle preview, batched", "Batch round trip", "Frame interval", "Prepare viewport", "Submit WebGL and UI"];
   if (window.__TAURI_INTERNALS__) expected.push("Tauri invoke", "Native core only");
   if (expected.some(key => !(key in results))) throw new Error(output);
   if (snapshot() !== original) throw new Error("Diagnostics changed editor state");

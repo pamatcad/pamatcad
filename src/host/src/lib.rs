@@ -6,6 +6,7 @@ mod rpc;
 mod websocket;
 
 use pamatcad_core::{
+    batch::{Batch, Item},
     error::{CoreError, ErrorCode, Result},
     protocol::{Request, Response, SceneData},
     Engine,
@@ -28,6 +29,11 @@ enum Job {
         request: Request,
         legacy: Option<String>,
         reply: oneshot::Sender<Result<Response>>,
+    },
+    Batch {
+        session: u64,
+        batch: Batch,
+        reply: oneshot::Sender<Result<Vec<Item>>>,
     },
     Disconnect(u64),
     ListScenes(oneshot::Sender<Vec<SceneData>>),
@@ -71,6 +77,14 @@ impl Host {
                         };
                         let _ = reply.send(result);
                     }
+                    Job::Batch { session, batch, reply } => {
+                        let result = batch.run(|request| match path.as_deref() {
+                            Some(file) if matches!(request, Request::MaterialsCollections(_) | Request::MaterialsEdit(_)) =>
+                                stored_materials(&mut engine, file, request, None),
+                            _ => engine.execute_for(session, request),
+                        });
+                        let _ = reply.send(result);
+                    }
                     Job::Disconnect(id) => engine.end_session(id),
                     Job::ListScenes(reply) => {
                         let _ = reply.send(engine.scene_catalog().cloned().collect());
@@ -88,6 +102,13 @@ impl Host {
         request: Request,
     ) -> std::result::Result<Result<Response>, &'static str> {
         self.execute_for(0, request).await
+    }
+
+    pub async fn execute_batch(&self, session: u64, batch: Batch) -> Result<Vec<Item>> {
+        let (reply, receiver) = oneshot::channel();
+        let stopped = || CoreError::new(ErrorCode::InvalidState, "Core worker stopped");
+        self.sender.send(Job::Batch { session, batch, reply }).await.map_err(|_| stopped())?;
+        receiver.await.map_err(|_| stopped())?
     }
 
     async fn list_scenes(&self) -> std::result::Result<Vec<SceneData>, &'static str> {

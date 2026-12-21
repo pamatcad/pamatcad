@@ -14,12 +14,14 @@ export type Preview = {
 export async function scenePreview(scene: Scene, {table, timeline}: {table: ParameterTable; timeline: TimelineStatus},
   presentation: string | null): Promise<Preview> {
   const bodies: Body[] = [];
-  for (const { body, revision, material } of await scene.bodies.revisions()) {
-    const proxy = await scene.getProxyFor(body, {revision});
-    bodies.push({proxy, material, name: timeline.metadata[body.id]?.name});
+  const [revisions, parts] = await Promise.all([scene.bodies.revisions(), scene.parts.list()]);
+  for (let i = 0; i < revisions.length; i += 16) {
+    bodies.push(...await Promise.all(revisions.slice(i, i + 16).map(async ({body, revision, material}) => ({
+      proxy: await scene.getProxyFor(body, {revision}), material, name: timeline.metadata[body.id]?.name,
+    }))));
   }
   return {
-    parts: await scene.parts.list(), bodies, presentation, branch: timeline.branch,
+    parts, bodies, presentation, branch: timeline.branch,
     branches: timeline.branches.map(({id, name}) => ({id, name})),
     parameters: table.parameters.map(({id, name, unit}) => ({id, name, unit})),
     tessellated: timeline.tessellatedSources ?? [],

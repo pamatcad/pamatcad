@@ -1,5 +1,5 @@
 import type { CoreError as ErrorData } from "../generated/protocol.js";
-import type { Method, Parameters, Result, Transport } from "../transport.js";
+import type { BatchResults, Request, Method, Parameters, Result, Transport } from "../transport.js";
 
 export class CoreError extends Error {
   constructor(
@@ -33,20 +33,22 @@ export class WebSocketTransport implements Transport {
     socket.addEventListener("message", (event: MessageEvent<unknown>) => {
       try {
         if (typeof event.data !== "string") throw new Error("Expected a JSON-RPC text response");
-        const message = JSON.parse(event.data) as RpcResponse;
-        if (message.jsonrpc !== "2.0" || typeof message.id !== "number") {
-          throw new Error("Invalid JSON-RPC response");
-        }
-        const pending = this.pending.get(message.id);
-        if (!pending) return;
-        this.pending.delete(message.id);
-        clearTimeout(pending.timer);
-        if (message.error) {
-          pending.reject(new CoreError(message.error.message, message.error.code, message.error.data));
-        } else if (Object.hasOwn(message, "result")) {
-          pending.resolve(message.result);
-        } else {
-          pending.reject(new Error("JSON-RPC response has no result or error"));
+        const data = JSON.parse(event.data) as RpcResponse | RpcResponse[];
+        for (const message of Array.isArray(data) ? data : [data]) {
+          if (message.jsonrpc !== "2.0" || typeof message.id !== "number") {
+            throw new Error("Invalid JSON-RPC response");
+          }
+          const pending = this.pending.get(message.id);
+          if (!pending) continue;
+          this.pending.delete(message.id);
+          clearTimeout(pending.timer);
+          if (message.error) {
+            pending.reject(new CoreError(message.error.message, message.error.code, message.error.data));
+          } else if (Object.hasOwn(message, "result")) {
+            pending.resolve(message.result);
+          } else {
+            pending.reject(new Error("JSON-RPC response has no result or error"));
+          }
         }
       } catch (error) {
         this.fail(error instanceof Error ? error : new Error(String(error)));
@@ -85,6 +87,29 @@ export class WebSocketTransport implements Transport {
   }
 
   request<M extends Method>(method: M, parameters: Parameters<M>): Promise<Result<M>> {
+    return this.send(method, parameters);
+  }
+
+  async batch<const T extends readonly Request[]>(requests: T, options?: { stopOnError?: boolean }): Promise<BatchResults<T>> {
+    if (!requests.length || requests.length > 64) throw new RangeError("Expected 1 to 64 requests");
+    if (this.socket.readyState !== WebSocket.OPEN) throw new Error("Core is not connected");
+    const messages: { id: number }[] = [];
+    const replies = requests.map(({method, params}) => this.send(method, params, messages));
+    try {
+      this.socket.send(JSON.stringify(messages.map((message, index) =>
+        index === 0 && options?.stopOnError ? { ...message, stopOnError: true } : message)));
+    } catch (error) {
+      for (const {id} of messages) {
+        const pending = this.pending.get(id)!;
+        clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.reject(error as Error);
+      }
+    }
+    return await Promise.allSettled(replies) as BatchResults<T>;
+  }
+
+  private send<M extends Method>(method: M, parameters: Parameters<M>, batch?: { id: number }[]): Promise<Result<M>> {
     if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Core is not connected"));
     const id = ++this.nextId;
     const started = performance.now();
@@ -104,7 +129,9 @@ export class WebSocketTransport implements Transport {
       }, this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
-        this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params: parameters }));
+        const message = { jsonrpc: "2.0", id, method, params: parameters };
+        if (batch) batch.push(message);
+        else this.socket.send(JSON.stringify(message));
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);

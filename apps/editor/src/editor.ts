@@ -45,7 +45,7 @@ import { HelicalTool } from "./tools/helical";
 import { SweepTool } from "./tools/sweep";
 import revolveIcon from "./icons/revolve.svg?raw";
 import sketchIcon from "./icons/sketch.svg?raw";
-import { Core, Sketch, Scene, type BodyProxy, type ExportTarget, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
+import { Body, Core, Sketch, Scene, type BodyProxy, type ExportTarget, type SketchProxy, type TimelineEntry, type TimelineStatus, type SketchSupport } from "@pamatcad/sdk";
 import { editorTransport } from "./runtime/transport";
 import { appendOutput, appendTimelineLog, initOutputDock, logCommand, setConsoleEnabled, updateSceneTree, captureOutput, restoreOutput, type OutputState } from "./dock";
 import { Viewport, type Point, type Rectangle, type ViewState } from "./viewport";
@@ -93,6 +93,8 @@ type EditorDocument = {
   webConfig?: WebExportSettings;
   actionHistory?: Awaited<ReturnType<Scene["history"]["status"]>>;
   actionHistoryRequest?: number;
+  historyDirty?: boolean;
+  gestureActive?: boolean;
   savedFile?: RecentDocument;
   uploadFingerprint?: string;
   modified?: boolean;
@@ -167,13 +169,23 @@ const transport = editorTransport((method, params) => {
 }, (method, input, result) => {
   const params = input as {sceneId?:string;body?:{sceneId:string};sketch?:{sceneId:string};profile?:unknown;edges?:{sceneId?:string;edge?:{sceneId:string}}[];preview?:boolean;apply?:boolean};
   if (params.preview || method === "scene.timeline.mutate" && !params.apply) return;
+  if (params.sketch && method.startsWith("sketch.")) {
+    const doc = documents.get(params.sketch.sceneId);
+    if (doc) {
+      if (method === "sketch.gesture.begin") doc.gestureActive = true;
+      if (method === "sketch.gesture.finish" || method === "sketch.gesture.cancel") doc.gestureActive = false;
+      // The core only records a history entry when the gesture ends.
+      if (doc.gestureActive) return;
+    }
+  }
   if (/^sketch\.(create|cancel|complete|intersect|gesture\.(finish|cancel)|settings|recompute|remove|construction|project|transform|primitives\.add|patterns\.(add|update)|texts\.(update|explode)|constraints\.add|dimensions\.(add|update)|curves\.modify|splines\.(join|setHandleMode)|support\.update)$/.test(method)
       || /^cam\.(setup|edit|pocket|contour)$/.test(method)
       || method==="body.setMaterial" || method==="mesh.import" || method==="mesh.move" || method==="mesh.pointsToPlane" || method==="mesh.parallelPlanes" || method==="mesh.simplify" || method==="mesh.tessellate" || method==="scene.remove"
       || /^solid\.(import|extrude|fillet|chamfer|shell|offsetFace|splitBody|boolean|loft|coil|thread|sweep|revolve|pattern)$/.test(method)
       || /^scene\.(construction\.(create|helix|resizePlane)|parameters\.change|features\.metadata|timeline\.(mutate|branches\.create))$/.test(method)) {
     const changed = documents.get(params.sceneId ?? params.body?.sceneId ?? params.sketch?.sceneId ?? activeDocument?.scene.id ?? "");
-    if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
+    if (changed && busy && changed === activeDocument) changed.historyDirty = true;
+    else if (changed) void refreshActionHistory(changed).catch(error => appendOutput(message(error), true));
   }
 
   if (!["body.setMaterial", "cam.setup", "cam.edit", "cam.pocket", "cam.contour", "sketch.complete", "sketch.intersect", "scene.remove", "mesh.import", "mesh.move", "mesh.pointsToPlane", "mesh.parallelPlanes", "mesh.simplify", "mesh.tessellate", "scene.parts.apply", "solid.import", "solid.extrude", "solid.revolve", "scene.construction.helix", "solid.coil", "solid.thread", "solid.sweep", "solid.loft", "solid.pattern", "solid.move", "solid.mirror", "solid.fillet", "solid.chamfer", "solid.shell", "solid.offsetFace", "solid.splitBody", "solid.boolean", "scene.construction.create", "scene.construction.resizePlane", "scene.parameters.change", "scene.timeline.mutate", "scene.timeline.branches.create", "scene.features.metadata", "scene.timeline.recompute", "scene.timeline.replay"].includes(method)) return;
@@ -186,7 +198,7 @@ const transport = editorTransport((method, params) => {
 }, count => {
   pendingRequests = count;
   updateWaitingCursor();
-});
+}, {interactive: () => !!(activeDocument?.sketchTool || activeDocument?.solidTool)});
 const core = new Core(transport);
 
 function updateWaitingCursor() {
@@ -300,6 +312,7 @@ async function work(fn: () => Promise<void>, rethrow = false, failureTitle?: str
     const doc = activeDocument;
     if (doc) {
       try {
+        if (doc.historyDirty) await refreshActionHistory(doc).catch(error => appendOutput(message(error), true));
         const page = await doc.scene.log.read(doc.logSequence ?? 0);
         appendTimelineLog(page, new Map(doc.timelineStatus?.branches.map(b => [b.id,b.name]) ?? []));
         doc.logSequence = page.next;
@@ -673,6 +686,7 @@ function selectTimelineFeature(id: string) {
 }
 
 async function refreshActionHistory(doc: EditorDocument) {
+  doc.historyDirty = false;
   const request = (doc.actionHistoryRequest ?? 0) + 1;
   doc.actionHistoryRequest = request;
   const result = await doc.scene.history.status();
@@ -699,7 +713,7 @@ async function changeHistory(redo: boolean) {
       closeTool(false);
       doc.featureEdit = undefined;
     }
-    await refresh();
+    await refresh(false, undefined, true);
     if (result.activeSketch) {
       if (doc.sketchTool) await doc.sketchTool.restoreHistory(new Sketch(transport, result.activeSketch));
       else {
@@ -724,11 +738,14 @@ function displayObjects(doc?:EditorDocument, occurrences=doc?.occurrences) {
   viewport.setSketches(doc?.sketches ?? new Map());
 }
 
-async function refresh(showExternalDraft = false) {
+async function refresh(showExternalDraft = false, knownTimeline?: TimelineStatus, knownHistory = false) {
   const doc = activeDocument;
   if (!doc) return;
   doc.timelineHighlight = undefined;
-  const [timeline, bodies, timelineStatus] = await Promise.all([doc.scene.timeline.list(), doc.scene.bodies.revisions(), doc.scene.timeline.status(), doc.scene.construction.list(), refreshActionHistory(doc)]);
+  const [timeline, bodies, timelineStatus, parts] = await Promise.all([
+    doc.scene.timeline.list(), doc.scene.bodies.revisions(), knownTimeline ?? doc.scene.timeline.status(),
+    doc.parts && doc.scene.parts.list(), doc.scene.construction.list(), knownHistory ? undefined : refreshActionHistory(doc),
+  ]);
   // Only derive visibility for retained solids while their mesh exists. A
   // rollback must reveal the input without changing manual visibility choices.
   if (doc.autoHiddenSolids?.size || timelineStatus.tessellatedSources?.length) {
@@ -740,7 +757,7 @@ async function refresh(showExternalDraft = false) {
   }
   doc.timelineStatus = timelineStatus;
   if (timeline.some(entry=>entry.type==="part") || doc.parts) {
-    doc.parts=await doc.scene.parts.list();
+    doc.parts = parts ?? await doc.scene.parts.list();
     doc.occurrences=partOccurrences(doc.parts);
     if(doc.activePartPath && !doc.occurrences.some(item=>item.path===doc.activePartPath)) {
       doc.activePartPath=undefined;
@@ -749,13 +766,13 @@ async function refresh(showExternalDraft = false) {
   }
   const nextProxies = new Map<string, BodyProxy>();
   doc.materials = new Map();
-  for (const { body, revision, material } of bodies) {
-    if (material) doc.materials.set(body.id,material);
-    const cached = doc.proxies.get(body.id);
-    nextProxies.set(
-      body.id,
-      cached?.revision === revision ? cached : await doc.scene.getProxyFor(body, { revision }),
-    );
+  for (let i = 0; i < bodies.length; i += 16) {
+    const proxies = await Promise.all(bodies.slice(i, i + 16).map(({body, revision, material}) => {
+      if (material) doc.materials!.set(body.id, material);
+      const cached = doc.proxies.get(body.id);
+      return cached?.revision === revision ? cached : doc.scene.getProxyFor(body, {revision});
+    }));
+    for (const proxy of proxies) nextProxies.set(proxy.body.id, proxy);
   }
   if (doc===activeDocument) cam?.invalidate();
   const previousFeatures = new Set(doc.entries.map((entry) => entry.id));
@@ -764,21 +781,25 @@ async function refresh(showExternalDraft = false) {
   doc.entries = timeline;
   doc.proxies.clear();
   nextProxies.forEach((proxy, id) => doc.proxies.set(id, proxy));
-  doc.sketches.clear();
   const removed = new Set(timelineStatus.removedObjects);
-  for (const entry of timeline.slice(0, timelineStatus.cursor)) if ((entry.type === "sketch" || entry.type === "intersectSketch") && !removed.has(entry.id)) {
-    try { doc.sketches.set(entry.id, await doc.scene.sketches.getProxy(entry.id)); }
-    catch (error) { appendOutput(message(error), true); }
-  }
-  for(const id of Object.keys(doc.parts?.linkedSketches??{})) {
-    try {doc.sketches.set(id,await doc.scene.sketches.getProxy(id));}
-    catch(error) {appendOutput(message(error),true);}
-  }
+  const ids = new Set(timeline.slice(0, timelineStatus.cursor)
+    .filter(entry => (entry.type === "sketch" || entry.type === "intersectSketch") && !removed.has(entry.id))
+    .map(entry => entry.id));
+  for (const id of Object.keys(doc.parts?.linkedSketches ?? {})) ids.add(id);
   const draft = doc.actionHistory?.activeSketch;
-  if (showExternalDraft && draft && !doc.sketchTool) {
-    try { doc.sketches.set(draft.id, await doc.scene.sketches.getProxy(draft.id)); }
-    catch (error) { appendOutput(message(error), true); }
+  if (showExternalDraft && draft && !doc.sketchTool) ids.add(draft.id);
+  const sketches = new Map<string, SketchProxy>();
+  const ordered = [...ids];
+  for (let i = 0; i < ordered.length; i += 16) {
+    const chunk = ordered.slice(i, i + 16);
+    const results = await transport.refreshSketches(doc.scene.id, chunk, doc.sketches);
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") sketches.set(chunk[index], result.value);
+      else appendOutput(message(result.reason), true);
+    });
   }
+  doc.sketches.clear();
+  sketches.forEach((proxy, id) => doc.sketches.set(id, proxy));
   doc.selection = doc.selection.map(item => {
     if (item.kind === "face" && "faceKey" in item.ref) {
       const ref = item.ref;
@@ -2021,7 +2042,7 @@ export async function startEditor() {
       ] : undefined;
       const label=doc.timelineStatus?.metadata[id]?.name??"Body "+([...doc.proxies.keys()].indexOf(id)+1);
       return ()=>void work(async()=>{
-        const body=await doc.scene.bodies.get(id);
+        const body = new Body(transport, proxy.body);
         await showProperties(core,doc.scene,body,label,placement,p=>viewport.markCenter(p),()=>refresh());
       },false,"Could not measure solid");
     },
@@ -2147,16 +2168,17 @@ export async function startEditor() {
           await refresh().catch(refreshError => appendOutput("Could not refresh timeline: " + message(refreshError), true));
           throw error;
         }
-        await refresh();
+        await refresh(false, doc.timelineStatus);
         status(after === doc.timelineStatus.head ? "Timeline end" : `Viewing state after feature ${after}`);
       }, true);
     },
     select: selectTimelineFeature,
-    activate: branch => timelineOperation(async () => {
+    activate: branch => work(async () => {
       const doc = activeDocument!;
-      await doc.scene.timeline.branches.activate(branch);
+      const timeline = await doc.scene.timeline.branches.activate(branch);
       doc.selection = []; doc.navigatorSelection = undefined; doc.timelineRelated = [];
-    }),
+      await refresh(false, timeline);
+    }, true),
     create: (after, name) => timelineOperation(() => activeDocument!.scene.timeline.branches.create({after,name})),
     recompute: branches => timelineOperation(() => activeDocument!.scene.timeline.recompute(branches ? {scope:"selected",branches} : {scope:"all"})),
     replay: after => timelineOperation(() => activeDocument!.scene.timeline.replay({branch:activeDocument!.timelineStatus!.branch,after})),
@@ -2215,7 +2237,7 @@ export async function startEditor() {
   window.addEventListener("pamatcad:log-feature", event => {
     const {branch,feature} = (event as CustomEvent<{branch:string;feature:string}>).detail;
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
-    void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();selectTimelineFeature(feature);});
+    void work(async()=>{const timeline = doc.timelineStatus?.branch !== branch ? await doc.scene.timeline.branches.activate(branch) : undefined; await refresh(false, timeline); selectTimelineFeature(feature);});
   });
   menu = initMenu({ diagnostics: () => showDiagnostics(viewport), materials: core.materials, evaluateLength: async expression => {
     const scene = await core.scene.create(null, { length: "mm", angle: "deg", weight: "g" });

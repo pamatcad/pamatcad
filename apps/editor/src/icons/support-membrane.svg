@@ -4,6 +4,6 @@
     <path d="M2 5h5v22H2zM25 5h5v22h-5z" fill="#91b2c5"/>
     <path d="M7 9h18v14H7z" fill="#ffdb83" stroke="#996422"/>
     <path d="M10 7h12v18H10z" fill="#ffa849" stroke="#996422"/>
-    <path d="M11 8h10" stroke="#fff"/>
+    <path class="icon-surface-stroke" d="M11 8h10" stroke="#fff"/>
   </g>
 </svg>

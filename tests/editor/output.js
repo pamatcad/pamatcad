@@ -113,6 +113,23 @@ async function testOutputDock() {
   check(logTab.textContent.trim() === "Command log", "Rename the command history tab");
   logTab.click();
   checkTimings();
+  const batches = new Map();
+  for (const row of panel.querySelectorAll("#log details[data-batch]")) {
+    const id = row.dataset.batch;
+    if (!batches.has(id)) batches.set(id, []);
+    batches.get(id).push(row);
+  }
+  for (const methods of [["scene.timeline.list", "scene.bodies.revisions"], ["solid.extrude", "scene.getProxyFor"]]) {
+    const rows = [...batches.values()].find(group => methods.every((name, i) =>
+      group[i]?.querySelector(".command-name").textContent === name));
+    check(rows, "Missing batch for " + methods.join(", "));
+    const labels = rows.map(row => row.querySelector(".command-batch").textContent);
+    const total = labels[0].match(/\d+\.\d ms total/)?.[0];
+    check(total && labels.every((label, i) => label.includes(`Batch #${rows[0].dataset.batch} (${i + 1}/${rows.length}) ${total}`)),
+      "Every command should identify its position and the same measured batch time");
+  }
+  check([...batches.values()].some(rows => rows.some(row => row.querySelector(".command-batch").textContent.includes("unchanged"))),
+    "Reuse an unchanged sketch after extrusion");
   await popOut();
   await wait(() => panel.ownerDocument !== document, "Open output window");
   const popup = panel.ownerDocument.defaultView;

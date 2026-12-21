@@ -52,6 +52,15 @@ export async function testSketchUpdates(page) {
     await page.waitForFunction(() => !document.querySelector("#apply").disabled);
     await page.evaluate(() => {
       const c = window.sketchUpdates, t = c.tool;
+      c.messages = [];
+      c.post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (data, ...args) {
+        const commands = data.batch?.requests ?? [data.request];
+        if (commands.some(r => r?.params?.preview && r.method.startsWith("sketch."))) {
+          c.messages.push(commands.map(r => r.method));
+        }
+        return c.post.call(this, data, ...args);
+      };
       c.transport = t.sketch.transport;
       c.request = c.transport.request;
       c.evaluations = 0;
@@ -125,6 +134,9 @@ export async function testSketchUpdates(page) {
     assert.equal(current.valid, false);
     assert.equal(current.disabled, true);
     const additions = current.requests.filter(r => r.method === "sketch.primitives.add");
+    const preview = ["sketch.primitives.add", "sketch.state", "sketch.getProxy"];
+    assert.deepEqual(await page.evaluate(() => window.sketchUpdates.messages), [preview, preview],
+      "Each rectangle update uses one worker message with two follow-up reads");
     assert.equal(additions.length, 2, "Only the latest waiting pointer position is evaluated");
     assert.equal(await page.evaluate(() => window.sketchUpdates.evaluations), 0, "Pointer dimensions require no formula round trips");
     const latest = additions[1].params.primitive.parameters.to;
@@ -217,6 +229,7 @@ export async function testSketchUpdates(page) {
   } finally {
     await page.evaluate(() => {
       const c = window.sketchUpdates;
+      if (c.post) Worker.prototype.postMessage = c.post;
       if (c.transport) c.transport.request = c.request;
       if (c.display) c.tool.display = c.display;
       if (c.proxy) c.tool.hooks.proxy = c.proxy;

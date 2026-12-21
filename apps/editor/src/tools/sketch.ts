@@ -292,14 +292,15 @@ export class SketchTool {
     await this.reload();
   }
   private async setSupport(support: SketchSupport) {
+    let solved: SketchState | undefined;
     if (this.sketch) {
-      await this.sketch.support.update(support);
+      solved = await this.sketch.support.update(support);
     }
     else {
       this.sketch = await this.scene.sketches.create(support);
     }
     this.changingSupport = false;
-    await this.reload();
+    await this.reload(true, solved);
     this.supportChooser(false);
     this.viewport.sketching(true);
     this.viewport.setSketchFrame(this.state!.frame);
@@ -312,8 +313,12 @@ export class SketchTool {
     if (!background) this.blockingCount++;
     this.hooks.changed(true, reload === "manual");
     this.showError("");
-    const next = this.queue.then(action).then(() => {
-      if (reload === true) return this.reload(!background);
+    const next = this.queue.then(action).then(result => {
+      if (reload === true) {
+        const solved = result && typeof result === "object" && "entities" in result && "autoRecompute" in result
+          ? result as SketchState : undefined;
+        return this.reload(!background, solved);
+      }
       if (reload === false) this.display();
     }).catch(e => this.showError(errorText(e))).finally(() => {
       this.pendingCount--;
@@ -793,11 +798,11 @@ export class SketchTool {
       if (item?.kind === "plane") {
         const plane = this.scene.construction.planes.find(p => p.reference.id === item.id)?.reference;
         if (plane) {
-          this.run(() => this.setSupport(plane));
+          this.run(() => this.setSupport(plane), false);
         }
       }
       else if (item?.kind === "face") {
-        this.run(() => this.setSupport(item.ref));
+        this.run(() => this.setSupport(item.ref), false);
       }
       return;
     }
@@ -1265,9 +1270,10 @@ export class SketchTool {
           await this.sketch!.constraints.add("tangent", { curves: [entity.reference, result.curves[0]] });
         }
       }
-      const state = await this.sketch!.state();
-      for (const point of primitive.type === "text" ? [] : result.points) {
-        const position = pointOf(state, point.id);
+      const snapPoints = primitive.type === "text" || !this.snapRefs.size ? [] : result.points;
+      const state = snapPoints.length ? await this.sketch!.state() : undefined;
+      for (const point of snapPoints) {
+        const position = pointOf(state!, point.id);
         const reference = [...this.snapRefs].find(([key]) => distance(key.split(",").map(Number) as Point, position) < 1e-7)?.[1];
         if (reference) {
           if (primitive.type === "spline" && !primitive.parameters.closed && [result.points[0].id, result.points.at(-1)!.id].includes(point.id) && this.splineEndpoint(reference.id)) {
@@ -1310,7 +1316,7 @@ export class SketchTool {
     return this.run(async () => {
       try {
         if (kind === "coincident" && parameters.points.length === 2 && parameters.points.every(p => this.splineEndpoint(p.id))) {
-          await this.sketch!.splines.join({ from: parameters.points[0], to: parameters.points[1] });
+          return await this.sketch!.splines.join({ from: parameters.points[0], to: parameters.points[1] });
         } else await this.sketch!.constraints.add(kind, parameters);
       } catch (error) {
         if (interaction === this.interaction && this.constraint === kind && !this.selected.size) {
@@ -1330,8 +1336,9 @@ export class SketchTool {
         const offset = this.state?.offsets.find(o => id === o.id + "-distance1" || id === o.id + "-distance2");
         ids.add(projection?.id ?? offset?.id ?? id);
       }
-      await this.sketch!.remove([...ids]);
+      const solved = await this.sketch!.remove([...ids]);
       this.selected.clear();
+      return solved;
     });
   }
   private splineEndpoint(id?: string) {

@@ -151,11 +151,13 @@ export class SweepTool {
     }else if(type==="supportSurface")orientation={type,faces:this.inputs.support.filter(i=>i.kind==="face").map(i=>i.ref)};
     else if(type==="guide")orientation={type,path:this.path("guide"),contact:this.value("guide-contact")as"none"|"contact"|"border",correspondence:this.value("guide-correspondence")as"length"|"normalPlane"};
     else orientation={type};
-    await this.formulas.get("rotation")!.evaluate();
+    const sectionType = this.value("sweep-section");
+    const fields = sectionType === "scale" ? ["end-percent"] : sectionType === "sections" ? this.stations : [];
+    await Promise.all(["rotation", ...fields].map(id => this.formulas.get(id)!.evaluate()));
     let section:SweepSection={type:"constant"};
-    if(this.value("sweep-section")==="scale"){await this.formulas.get("end-percent")!.evaluate();section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};}
-    if(this.value("sweep-section")==="sections"){
-      const sections=[];for(const slot of this.stations){await this.formulas.get(slot)!.evaluate();const value=this.profile(slot),p=Array.isArray(value)?value[0]!:value;if(Array.isArray(value)&&value.length!==1)throw new Error("Choose one profile per section.");sections.push({profile:p,percentage:this.formulas.get(slot)!.expression as Formula<ScalarUnit>});}
+    if(sectionType==="scale"){section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};}
+    if(sectionType==="sections"){
+      const sections=[];for(const slot of this.stations){const value=this.profile(slot),p=Array.isArray(value)?value[0]!:value;if(Array.isArray(value)&&value.length!==1)throw new Error("Choose one profile per section.");sections.push({profile:p,percentage:this.formulas.get(slot)!.expression as Formula<ScalarUnit>});}
       section={type:"sections",sections};
     }
     const mode=this.value("sweep-mode") as "auto"|"newBody"|"join"|"cut"|"intersect";

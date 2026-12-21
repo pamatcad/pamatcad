@@ -8,6 +8,7 @@ mod memory;
 mod diagnostics;
 
 use pamatcad_core::{
+    batch::{Batch, Item},
     error::{CoreError, ErrorCode},
     protocol::{ExportScene, Request, Response, ShapeFormat},
 };
@@ -112,6 +113,11 @@ fn close_output(app: tauri::AppHandle) -> tauri::Result<()> {
         output.close()?;
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn execute_batch(host: State<'_, Host>, batch: Batch) -> Result<Vec<Item>, CoreError> {
+    host.execute_batch(0, batch).await
 }
 
 #[tauri::command]
@@ -363,14 +369,25 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
         .set_enabled(!busy && has_document && can_export).map_err(|error| error.to_string())?;
     let item = menu.get("file").ok_or("File menu is unavailable")?;
     let file = item.as_submenu().ok_or("File menu is not a submenu")?;
-    for item in file.items().map_err(|e|e.to_string())? { file.remove(&item).map_err(|e|e.to_string())?; }
     let mut entries = vec![("new", "New"), ("open", "Open"),
         ("save", if saved { "Save" } else { "Save..." })];
     if saved { entries.extend([("saveAs", "Save as..."), ("rename", "Rename..."), ("delete", "Delete...")]); }
     else { entries.push(("close", "Close...")); }
     entries.push(("settings", "Settings"));
+    let enabled = |id: &str| !busy && (has_document || matches!(id, "new" | "open" | "settings"));
+    let current = file.items().map_err(|e|e.to_string())?;
+    if current.len() == entries.len() && current.iter().zip(&entries).all(|(item, (id, _))| item.id().as_ref() == *id) {
+        for (item, (id, _)) in current.iter().zip(entries) {
+            let item = item.as_menuitem().ok_or("Expected a File menu item")?;
+            if item.is_enabled().map_err(|e| e.to_string())? != enabled(id) {
+                item.set_enabled(enabled(id)).map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(());
+    }
+    for item in current { file.remove(&item).map_err(|e|e.to_string())?; }
     for (id, text) in entries {
-        let enabled = !busy && (has_document || matches!(id, "new" | "open" | "settings"));
+        let enabled = enabled(id);
         let item = tauri::menu::MenuItem::with_id(&app, id, text, enabled, None::<&str>).map_err(|e|e.to_string())?;
         file.append(&item).map_err(|e|e.to_string())?;
     }
@@ -414,7 +431,7 @@ fn main() {
             diagnostics::benchmark_ping, diagnostics::benchmark_core,
             #[cfg(feature = "transport-probes")] diagnostics::benchmark_socket,
             #[cfg(all(feature = "transport-probes", windows))] diagnostics::benchmark_messages,
-            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, execute_batch, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -467,6 +484,7 @@ fn main() {
         list_fonts,
         load_font,
         execute,
+        execute_batch,
         save_cam_file,
         export_geometry,
         export_web,
