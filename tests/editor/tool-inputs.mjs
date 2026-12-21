@@ -33,7 +33,8 @@ export async function testToolInputs(browser) {
       const { Core } = await import(sdk);
       const { editorTransport } = await import("/src/runtime/transport.ts");
       const { FormulaInput, lengthStep } = await import("/src/formula-input.ts");
-      const core = new Core(editorTransport(() => {}));
+      const commands = [];
+      const core = new Core(editorTransport(method => { commands.push(method); }));
       const scene = await core.scene.create("Input units", { length: "in", angle: "rad" });
       const container = document.createElement("div");
       document.body.append(container);
@@ -42,9 +43,14 @@ export async function testToolInputs(browser) {
       container.append(input);
       try {
         const length = new FormulaInput(input, "length", scene, () => {});
+        const mirror = document.createElement("textarea");
+        container.append(mirror);
+        length.bind(mirror, () => {});
         input.value = "(1/8) in";
-        const evaluated = await length.evaluate();
+        const [evaluated] = await Promise.all([length.evaluate(), length.evaluate()]);
+        const initialReads = commands.filter(m => m === "scene.parameters.list").length;
         length.setFromHandle(6.35);
+        const handled = await length.evaluate();
         const text = input.value;
         const selection = [input.selectionStart, input.selectionEnd];
         const angleInput = document.createElement("textarea");
@@ -54,7 +60,14 @@ export async function testToolInputs(browser) {
         angle.setFromHandle(5);
         const angleText = angleInput.value;
         const degrees = await angle.evaluate();
-        return { evaluated, text, selection, angleText, degrees, steps: [
+        const evaluations = commands.filter(m => m === "scene.evaluateFormula").length;
+        const parameter = await scene.parameters.add({name: "width", unit: "mm", formula: "12"});
+        input.value = "width / 2";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const before = await length.evaluate();
+        await scene.parameters.update(parameter.id, {formula: "20"});
+        const after = await length.evaluate();
+        return { initialReads, evaluations, handled, before, after, evaluated, text, selection, angleText, degrees, steps: [
           lengthStep(0.1, 800, "mm", 30), lengthStep(0.001, 800, "mm", 0.3),
           lengthStep(25.4 / 128, 800, "in", 25.4), lengthStep(25.4 / 256, 800, "in", 25.4),
           lengthStep(25.4 * 2.5 / 16, 800, "in", 25.4 * 20),
@@ -62,6 +75,10 @@ export async function testToolInputs(browser) {
       } finally { container.remove(); await scene.close(); core.close(); }
     }, "/@fs" + resolve("sdk/javascript/dist/index.js"));
     assert.ok(Math.abs(result.evaluated - 3.175) < 1e-12);
+    assert.equal(result.initialReads, 1, "Mirrored inputs share the initial parameter read");
+    assert.equal(result.evaluations, 1, "Concurrent checks share one evaluation and handles use local values");
+    assert.equal(result.handled, 6.35);
+    assert.ok(Math.abs(result.before - 6) < 1e-10 && Math.abs(result.after - 10) < 1e-10);
     assert.equal(result.text, "0.25 in");
     assert.deepEqual(result.selection, [0, result.text.length]);
     assert.match(result.angleText, / rad$/);

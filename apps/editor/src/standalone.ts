@@ -39,7 +39,7 @@ function openArchive() {
 }
 
 try {
-  openArchive();
+  if (!document.getElementById("browser-unsupported")) openArchive();
 } catch (error) {
   document.body.textContent = "Could not open this standalone PamatCAD page. " + String(error);
 }

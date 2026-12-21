@@ -6,11 +6,13 @@ import { zipSync } from "fflate";
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const files = { "index.html": readFileSync("build/viewer/viewer.html") };
 // Both exporters prepend this loader to a base64 ZIP. Keep user data out of executable markup.
+const browserCheck = readFileSync("apps/editor/browser-check.js", "utf8");
 const loader = readFileSync("build/viewer/standalone.js", "utf8");
-if (/<\/script/i.test(loader)) throw new Error("Unsafe inline viewer loader");
+if (/<\/script/i.test(browserCheck + loader)) throw new Error("Unsafe inline viewer loader");
 files["assets/standalone.html"] = Buffer.from(`<!doctype html>
 <html><head><meta charset="utf-8"><title>PamatCAD</title></head>
-<body>Opening model…<script type="module">${loader}</script>
+<body data-standalone><p>Opening model…</p><script>${browserCheck}</script>
+<script type="module">${loader}</script>
 <script type="application/octet-stream" id="pamatcad-archive">`);
 for (const name of ["viewer.js", "viewer.css"]) files[name] = readFileSync("build/viewer/" + name);
 for (const name of globSync("assets/*", {cwd: "build/viewer"}).sort()) {

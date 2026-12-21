@@ -39,7 +39,7 @@ export function initConstructionRibbon(start:(kind:Kind)=>void) {
   }
 }
 
-type Callbacks={changed():void;preview(geometry?:ConstructionGeometry,start?:[number,number,number],extent?:ArrayLike<number>):void;handles(items?:ToolHandle[]):void;status(message:string):void};
+type Callbacks={changed(live?: boolean): void; discardPreview(): Promise<void>;preview(geometry?:ConstructionGeometry,start?:[number,number,number],extent?:ArrayLike<number>):void;handles(items?:ToolHandle[]):void;status(message:string):void};
 export class ConstructionTool {
   private items:Record<string,SelectionItem[]>={source:[],reference:[]};
   private slot="source";
@@ -65,7 +65,7 @@ export class ConstructionTool {
     panel.querySelector<HTMLElement>("#construction-value-label")!.hidden=!spec.value;
     panel.querySelector("#construction-value-name")!.textContent=spec.value==="Percentage"?"Position (%)":spec.value??"";
     input.value=spec.value==="Offset"?"10":spec.value==="Angle"?"45":"50";
-    this.field=new FormulaInput(input,spec.value==="Offset"?"length":spec.value==="Angle"?"angle":"scalar",scene,()=>this.change());
+    this.field=new FormulaInput(input,spec.value==="Offset"?"length":spec.value==="Angle"?"angle":"scalar",scene,()=>this.change(true));
     this.canvasField.className="tool-handle-input";this.canvasField.rows=1;this.canvasField.setAttribute("aria-label",spec.name+" formula");
     this.field.bind(this.canvasField,()=>this.updateHandles());
     const reverse=panel.querySelector<HTMLButtonElement>("#construction-reverse")!;reverse.innerHTML=reverseIcon;reverse.hidden=!this.isPath;
@@ -143,9 +143,15 @@ export class ConstructionTool {
     if("offset" in d)this.field.load(d.offset);if("angle" in d)this.field.load(d.angle);if("percentage" in d)this.field.load(d.percentage);
     this.panel.querySelector("#construction-reverse")!.setAttribute("aria-pressed",String(this.reverse));this.change();
   }
-  private change(){this.version++;this.validVersion=-1;this.update();this.callbacks.changed();this.previewTask=this.preview();}
+  private change(live = false) {
+    this.version++;
+    this.validVersion = -1;
+    this.update();
+    if (!live) this.callbacks.changed();
+    if (!this.pending) this.previewTask = this.preview();
+  }
   private async preview(){
-    if(this.pending||!this.active||this.disposed)return;const version=this.version;this.pending=true;this.callbacks.changed();
+    if(this.pending||!this.active||this.disposed)return;const version=this.version;this.pending=true;this.callbacks.changed(true);
     try{
       const definition=await this.build();if(version!==this.version||!this.active||this.disposed)return;
       const result=await this.scene.construction.create(definition,{preview:true,editFeature:this.editFeature});
@@ -158,8 +164,8 @@ export class ConstructionTool {
         ? [...this.bodies.values()].find(p=>p.faces.some(f=>f.faceKeys.includes((source.ref as {faceKey:string}).faceKey)))
         : source&&(source.kind==="face"||source.kind==="edge")?this.bodies.get(source.ref.bodyId):undefined;
       this.callbacks.preview(this.geometry,this.isPath?this.guide?.origin:undefined,body?.positions);this.updateHandles();this.callbacks.status(constructionTools[this.kind].name+" preview");
-    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.geometry=undefined;this.callbacks.preview();this.callbacks.handles();this.panel.querySelector("#construction-error")!.textContent=error instanceof Error?error.message:String(error);await this.scene.discardPreview();}}
-    finally{this.pending=false;this.callbacks.changed();if(this.disposed)await this.scene.discardPreview();else if(version!==this.version)this.previewTask=this.preview();}
+    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.geometry=undefined;this.callbacks.preview();this.callbacks.handles();this.panel.querySelector("#construction-error")!.textContent=error instanceof Error?error.message:String(error);await this.callbacks.discardPreview();}}
+    finally{this.pending=false;this.callbacks.changed(true);if(!this.disposed && version!==this.version)this.previewTask=this.preview();}
   }
   private updateHandles(){
     const g=this.geometry;if(!g||g.type!=="plane"||!constructionTools[this.kind].value||this.isPath){this.callbacks.handles();return;}
@@ -174,8 +180,15 @@ export class ConstructionTool {
   }
   get reviewInputs() { return {sceneId: this.scene.id, definition: this.request}; }
   async apply(){if(!this.ready||!this.request)throw Error("Wait for a valid construction preview.");return this.scene.construction.create(this.request,{editFeature:this.editFeature});}
-  async cancel(){this.close(false);await this.previewTask;await this.scene.discardPreview();}
+  async cancel(){this.close(false);await this.previewTask;await this.callbacks.discardPreview();}
   suspend(){this.active=false;this.version++;}
   resume(){this.active=true;this.change();}
-  close(discard=true){this.disposed=true;this.version++;this.callbacks.handles();this.callbacks.preview();if(discard&&!this.pending)void this.scene.discardPreview().catch(e=>this.callbacks.status(String(e)));}
+  close(discard = true) {
+    this.disposed = true;
+    this.version++;
+    this.field.invalidate();
+    this.callbacks.preview();
+    this.callbacks.handles();
+    if (discard) void this.previewTask?.then(() => this.callbacks.discardPreview()).catch(error => this.callbacks.status(String(error)));
+  }
 }

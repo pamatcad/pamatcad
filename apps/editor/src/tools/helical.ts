@@ -25,7 +25,8 @@ import { accepts, changeSelection, type SelectionFilter, type SelectionItem } fr
 import type { ToolHandle } from "../tool-handles";
 
 type Callbacks = {
-  changed(): void;
+  changed(live?: boolean): void;
+  discardPreview(): Promise<void>;
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   annotation(item?: ThreadSection["annotation"]): void;
   curve(points?: [number, number, number][]): void;
@@ -45,6 +46,8 @@ const filters: Record<string, SelectionFilter> = {
   profile: "profiles",
   targets: "solidBodies",
 };
+
+const catalogs = new WeakMap<Transport, Promise<ThreadFamily[]>>();
 
 export class HelicalTool {
   private slot: string;
@@ -73,7 +76,7 @@ export class HelicalTool {
     for (const input of panel.querySelectorAll<HTMLTextAreaElement>("textarea[data-dimension]"))
       this.fields.set(
         input.id.slice(2),
-        new FormulaInput(input, input.dataset.dimension as "length" | "angle" | "scalar", scene, () => this.change()),
+        new FormulaInput(input, input.dataset.dimension as "length" | "angle" | "scalar", scene, () => this.change(true)),
       );
     if (kind === "thread")
       for (const key of ["pitch", "diameter"]) {
@@ -171,7 +174,7 @@ export class HelicalTool {
       input.id = "h-" + id + key;
       label.append(text, input);
       row.append(label);
-      const f = new FormulaInput(input, key === "turn" ? "scalar" : "length", this.scene, () => this.change());
+      const f = new FormulaInput(input, key === "turn" ? "scalar" : "length", this.scene, () => this.change(true));
       f.load(station[key]);
       this.fields.set(id + key, f);
     }
@@ -206,7 +209,15 @@ export class HelicalTool {
   }
   private async init() {
     if (this.kind !== "thread") return;
-    this.catalog = await this.transport.request("solid.thread.catalog", {});
+    let catalog = catalogs.get(this.transport);
+    if (!catalog) {
+      catalog = this.transport.request("solid.thread.catalog", {}).catch(error => {
+        catalogs.delete(this.transport);
+        throw error;
+      });
+      catalogs.set(this.transport, catalog);
+    }
+    this.catalog = await catalog;
     this.el("family").replaceChildren(...this.catalog.map((f) => new Option(f.name, f.id)));
     this.sizes(false);
   }
@@ -609,17 +620,18 @@ export class HelicalTool {
     if (req.type === "coil") return this.transport.request("solid.coil", { ...req.input, ...opts });
     return this.transport.request("solid.thread", { ...req.input, ...opts });
   }
-  private change() {
+  private change(live = false) {
     this.version++;
     this.valid = undefined;
     this.update();
+    if (!live) this.callbacks.changed();
     if (this.active && !this.running) this.task = this.preview();
   }
   private async preview() {
     const version = this.version,
       current = () => this.active && this.version === version;
     this.running = true;
-    this.callbacks.changed();
+    this.callbacks.changed(true);
     this.el("error").textContent = "";
     try {
       const request = this.request();
@@ -659,11 +671,11 @@ export class HelicalTool {
           this.panel.querySelector<HTMLCanvasElement>("#h-plot")!.getContext("2d")?.clearRect(0, 0, 500, 210);
         }
         this.el("error").textContent = error instanceof Error ? error.message : String(error);
-        await this.scene.discardPreview().catch(() => {});
+        await this.callbacks.discardPreview().catch(() => {});
       }
     } finally {
       this.running = false;
-      this.callbacks.changed();
+      this.callbacks.changed(true);
       if (this.active && !current()) this.task = this.preview();
     }
   }
@@ -773,12 +785,12 @@ export class HelicalTool {
     for (const f of this.fields.values()) f.invalidate();
     if (discard)
       void Promise.resolve(this.task)
-        .then(() => this.scene.discardPreview())
+        .then(() => this.callbacks.discardPreview())
         .catch(() => {});
   }
   async cancel() {
     this.close(false);
     await this.task;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
 }

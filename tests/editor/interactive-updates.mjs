@@ -45,6 +45,26 @@ export async function testInteractiveUpdates(page, sdk) {
       const construction = await sketch.primitives.add("line", {from:[0,15],to:[12,15]});
       await sketch.construction(construction.curves,true);
       await sketch.complete();
+      const ids = [sketch.id];
+      const [first] = await base.refreshSketches(scene.id, ids, new Map());
+      const cached = new Map([[sketch.id, first.value]]);
+      const [same] = await base.refreshSketches(scene.id, ids, cached);
+      check(first.status === "fulfilled" && same.value === first.value, "Reuse an unchanged completed sketch");
+      await sketch.edit();
+      await sketch.support.update(scene.construction.builtin.planes.xz);
+      const [working] = await base.refreshSketches(scene.id, ids, cached);
+      check(working.status === "fulfilled" && working.value.frame.normal[1] === -1, "Read the working support");
+      await sketch.complete();
+      const [changed] = await base.refreshSketches(scene.id, ids, cached);
+      check(changed.status === "fulfilled" && changed.value.frame.normal[1] === -1, "Invalidate after support edits");
+      const reopened = await scene.history.undo();
+      check(reopened.activeSketch?.id === sketch.id, "Undo Finish reopens the edited draft");
+      await scene.history.undo();
+      const [restored] = await base.refreshSketches(scene.id, ids, new Map([[sketch.id, changed.value]]));
+      check(restored.status === "fulfilled" && restored.value.frame.normal[2] === 1, "Undo restores the original plane");
+      await sketch.cancel();
+      const [original] = await base.refreshSketches(scene.id, ids, cached);
+      check(original.value === first.value, "Cancelling the edit restores the original display");
       const regions = await sketch.regions.all();
       const region = regions[0];
       const feature = await core.solid.extrude(region, { length1: 10 });
@@ -334,7 +354,7 @@ export async function testInteractiveUpdates(page, sdk) {
         panel.querySelector("#length").value = "10";
         panel.querySelector("#extrude-mode").value = "newBody";
         return new ExtrudeTool(panel, scene, transport, new Map([[sketch.id, sketchProxy]]), new Map([[proxy.body.id, proxy]]), {
-          changed() {}, status() {}, handles(items = []) { handles = items; },
+          changed() {}, status() {}, discardPreview: () => scene.discardPreview(), handles(items = []) { handles = items; },
           preview(bodies = []) {
             if (bodies.length) snapshots.push(Math.max(...Array.from(bodies[0].positions).filter((_, i) => i % 3 === 2)));
           },

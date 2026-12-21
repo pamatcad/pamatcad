@@ -9,7 +9,7 @@ import reverseIcon from "../icons/reverse-direction.svg?raw";
 
 type Slot = "profiles" | "axis" | "limit" | "targets";
 type Request = Parameters<"solid.revolve">;
-type Callbacks = { changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 
 export class RevolveTool {
   private inputs: Record<Slot, SelectionItem[]> = { profiles: [], axis: [], limit: [], targets: [] };
@@ -34,7 +34,7 @@ export class RevolveTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure = panel.querySelector("#revolve-error")!;
-    for (const id of ["angle1", "angle2"]) this.formulas.set(id, new FormulaInput(this.field(id), "angle", scene, () => this.change()));
+    for (const id of ["angle1", "angle2"]) this.formulas.set(id, new FormulaInput(this.field(id), "angle", scene, () => this.change(true)));
     for (const id of ["angle1", "angle2"]) {
       const field = this.formulas.get(id)!;
       const input = document.createElement("textarea");
@@ -42,7 +42,7 @@ export class RevolveTool {
       input.className = "tool-handle-input";
       input.rows = 1;
       this.canvasFields.set(id, input);
-      field.bind(input, () => { if (this.active && !this.disposed && this.resolvedAxis) this.updateHandles(); });
+      field.bind(input, () => { if (!this.handleInput && this.resolvedAxis) this.scheduleHandles(); });
     }
     for (const select of panel.querySelectorAll("select")) select.onchange = () => {
       if (select.id === "revolve-mode" && select.value !== "auto") select.querySelector<HTMLOptionElement>('option[value="auto"]')!.disabled = true;
@@ -147,11 +147,11 @@ export class RevolveTool {
       slot === "limit" ? this.value("limit-kind") === "body" ? "Select a body…" : "Select a face…" : undefined);
     this.panel.querySelector("#selection-hint")!.textContent = {profiles: "Select sketch regions. Shift-click adds or removes.",axis: "Select a construction axis, straight sketch/construction line or body edge.",limit: "Select the bounded face or body to touch.",targets: "Select Boolean target bodies. Shift-click adds or removes."}[this.slot];
   }
-  private change() {
+  private change(live = false) {
     this.version++; if (!this.handleInput) this.interaction++;
-    this.validVersion = -1; this.failure.textContent = ""; this.updateForm(); this.callbacks.changed();
+    this.validVersion = -1; this.failure.textContent = ""; this.updateForm(); if (!live) this.callbacks.changed();
     if (this.value("revolve-extent") !== "partial") this.callbacks.handles();
-    this.previewTask = this.preview();
+    if (!this.pending) this.previewTask = this.preview(live);
   }
   private async build(): Promise<Request> {
     const profile = this.inputs.profiles.filter(i => i.kind === "region").map(i => i.ref);
@@ -188,7 +188,17 @@ export class RevolveTool {
     }
     return {profile,axis,parameters:{extent,mode},...(targets ? {targets} : {}),...(this.editFeature ? {editFeature:this.editFeature} : {})};
   }
+  private layoutFrame = 0;
+  private scheduleHandles() {
+    if (this.layoutFrame || !this.active || this.disposed) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      if (this.active && !this.disposed) this.updateHandles();
+    });
+  }
   private updateHandles() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
     if (!this.resolvedAxis || this.value("revolve-extent") !== "partial") { this.callbacks.handles(); return; }
     const region = this.inputs.profiles[0]; if (region?.kind !== "region") return;
     const proxy = this.sketches.get(region.ref.sketchId)!;
@@ -214,13 +224,17 @@ export class RevolveTool {
     }
     this.callbacks.handles(handles);
   }
-  private async preview() {
+  private async preview(live = false) {
     if (this.pending || !this.active || this.disposed) return;
-    const version = this.version, interaction = this.interaction;
-    this.previewPending = true; this.callbacks.changed();
+    this.previewPending = true;
+    this.callbacks.changed(true);
+    if (live) await new Promise(requestAnimationFrame);
+    const version = this.version;
+    const interaction = this.interaction;
     try {
+      if (!this.active || this.disposed) return;
       const request = await this.build();
-      if (interaction !== this.interaction || !this.active || this.disposed) return;
+      if (version !== this.version || interaction !== this.interaction || !this.active || this.disposed) return;
       const result = await this.transport.request("solid.revolve", {...request,preview:true});
       if (!("revision" in result) || result.operation.type !== "revolve") throw new Error("Expected a Revolve preview");
       if (interaction !== this.interaction || !this.active || this.disposed) return;
@@ -241,18 +255,31 @@ export class RevolveTool {
       if(version === this.version && interaction === this.interaction && this.active && !this.disposed) {
         this.validVersion=-1;this.callbacks.preview();this.callbacks.handles();
         this.failure.textContent = error instanceof Error ? error.message : String(error);this.callbacks.status(this.failure.textContent);
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
       }
     } finally {
-      if(this.disposed) await this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));
-      this.previewPending=false;this.callbacks.changed();
-      if(version!==this.version || interaction!==this.interaction) this.previewTask=this.preview();
+      this.previewPending = false;
+      if (this.active && !this.disposed && !this.pending && (this.version !== version || this.interaction !== interaction)) {
+        this.previewTask = this.preview();
+      } else this.callbacks.changed(true);
     }
   }
   get reviewInputs() { return this.request; }
   async apply() { if(!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.revolve",this.request); }
-  async cancel() { this.close(false);await this.previewTask;await this.scene.discardPreview(); }
-  suspend() {this.active=false;this.interaction++;}
+  async cancel() { this.close(false);await this.previewTask;await this.callbacks.discardPreview(); }
+  suspend() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
+    this.active = false; this.interaction++;
+  }
   resume() {this.active=true;this.updateForm();this.callbacks.changed();if(!this.ready)this.change();else this.updateHandles();}
-  close(discard=true) {this.disposed=true;this.version++;this.callbacks.handles();if(discard&&!this.previewPending)void this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));}
+  close(discard=true) {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
+    this.disposed = true;
+    for (const field of this.formulas.values()) field.invalidate();
+    this.version++;
+    this.callbacks.handles();
+    if (discard) void this.previewTask?.then(() => this.callbacks.discardPreview()).catch(error => this.callbacks.status(String(error)));
+  }
 }

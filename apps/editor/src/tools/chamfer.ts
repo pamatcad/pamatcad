@@ -8,7 +8,8 @@ import { selectionKey, type SelectionFilter, type SelectionItem } from "../selec
 
 type Request = Parameters<"solid.chamfer">;
 type Callbacks = {
-  changed(): void;
+  changed(live?: boolean): void;
+  discardPreview(): Promise<void>;
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   status(text: string): void;
 };
@@ -42,7 +43,7 @@ export class ChamferTool {
     this.flip = panel.querySelector("#chamfer-flip-side")!;
     this.error = panel.querySelector("#chamfer-error")!;
     const field = (name: Dimension) => new FormulaInput(panel.querySelector("#chamfer-" + name)!,
-      name === "angle" ? "angle" : "length", scene, () => this.change());
+      name === "angle" ? "angle" : "length", scene, () => this.change(true));
     this.fields = {
       distance: field("distance"), distance1: field("distance1"), distance2: field("distance2"),
       angle: field("angle"), throat: field("throat"), offset: field("offset"),
@@ -136,12 +137,12 @@ export class ChamferTool {
     };
   }
 
-  private change() {
+  private change(live = false) {
     this.version++;
     this.request = undefined;
     this.error.textContent = "";
     this.updateForm();
-    this.callbacks.changed();
+    if (!live) this.callbacks.changed();
     if (!this.running) this.task = this.preview();
   }
 
@@ -163,11 +164,11 @@ export class ChamferTool {
     const version = this.version;
     const current = () => version === this.version && this.active && !this.disposed;
     this.running = true;
-    this.callbacks.changed();
+    this.callbacks.changed(true);
     try {
       if (!this.edges.length) {
         this.callbacks.preview();
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
         return;
       }
       const parameters = await this.parameters();
@@ -201,11 +202,11 @@ export class ChamferTool {
           .some(field => !field.hidden && field.getClientRects().length > 0 && field.textContent === text);
         this.error.textContent = inline ? "" : text;
         this.callbacks.status(text);
-        await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
+        await this.callbacks.discardPreview().catch(error => this.callbacks.status(String(error)));
       }
     } finally {
       this.running = false;
-      this.callbacks.changed();
+      this.callbacks.changed(true);
       if (version !== this.version && this.active && !this.disposed) this.task = this.preview();
     }
   }
@@ -218,7 +219,7 @@ export class ChamferTool {
   async cancel() {
     this.close(false);
     await this.task;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
   suspend() { this.active = false; this.version++; }
   resume() { this.active = true; this.change(); }
@@ -226,7 +227,7 @@ export class ChamferTool {
     this.disposed = true;
     this.version++;
     for (const field of Object.values(this.fields)) field.invalidate();
-    if (discard) void Promise.resolve(this.task).catch(() => {}).then(() => this.scene.discardPreview())
+    if (discard) void Promise.resolve(this.task).catch(() => {}).then(() => this.callbacks.discardPreview())
       .catch(error => this.callbacks.status(String(error)));
   }
 }

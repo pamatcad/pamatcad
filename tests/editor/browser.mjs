@@ -114,6 +114,8 @@ try {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "import-solid") {
     await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "loading") {
+    await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "web-export") {
     await testWebExport(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "export") {

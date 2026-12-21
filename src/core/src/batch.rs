@@ -48,7 +48,11 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
 }
 
 impl Batch {
-    pub fn run(self, mut execute: impl FnMut(Request) -> Result<Response>) -> Result<Vec<Item>> {
+    pub fn run(
+        self,
+        engine: &mut crate::Engine,
+        mut execute: impl FnMut(&mut crate::Engine, Request) -> Result<Response>,
+    ) -> Result<Vec<Item>> {
         if !(1..=64).contains(&self.requests.len())
             || self.preview_proxies && self.requests.len() != 1
         {
@@ -61,21 +65,36 @@ impl Batch {
         for (index, request) in self.requests.into_iter().enumerate() {
             let start = Instant::now();
             let mut revision = None;
-            let result = execute(request).map(|response| {
-                // Local sketch edit counters can repeat after undo or on another branch.
-                // Compare the entire display including regions, frame and linked geometry.
-                if let (Response::SketchGetProxy(proxy), Some(known)) =
-                    (&response, self.sketch_revisions.get(index))
-                {
-                    let mut digest = Sha256::new();
-                    serde_json::to_writer(&mut digest, proxy).expect("Serializable sketch proxy");
-                    revision = Some(format!("{:x}", digest.finalize()));
-                    if &revision == known {
-                        return None;
-                    }
+            let known = self.sketch_revisions.get(index);
+            let full = matches!(&request, Request::SketchGetProxy(q)
+                if !q.preview.unwrap_or(false) && q.regions.unwrap_or(true));
+            // Check each item in order, including after any earlier edits in this batch.
+            if let (Request::SketchGetProxy(query), Some(Some(token))) = (&request, known) {
+                if full && engine.display_digest(&query.sketch).and_then(|cell| cell.get()) == Some(token) {
+                    revision = Some(token.clone());
                 }
-                Some(response)
-            });
+            }
+            let result = if revision.is_some() {
+                Ok(None)
+            } else {
+                execute(engine, request).map(|response| {
+                    if let (Response::SketchGetProxy(proxy), Some(known)) = (&response, known) {
+                        let hash = || {
+                            let mut digest = Sha256::new();
+                            serde_json::to_writer(&mut digest, proxy).expect("Serializable sketch proxy");
+                            format!("{:x}", digest.finalize())
+                        };
+                        revision = Some(match engine.display_digest(&proxy.sketch) {
+                            Some(cell) if full => cell.get_or_init(hash).clone(),
+                            _ => hash(),
+                        });
+                        if &revision == known {
+                            return None;
+                        }
+                    }
+                    Some(response)
+                })
+            };
             let failed = result.is_err();
             items.push(Item {
                 result,
@@ -105,7 +124,7 @@ impl Batch {
                         .collect();
                     for query in queries {
                         let start = Instant::now();
-                        let result = execute(Request::SceneGetProxyFor(query.clone())).map(Some);
+                        let result = execute(engine, Request::SceneGetProxyFor(query.clone())).map(Some);
                         items.push(Item {
                             result,
                             elapsed_ms: start.elapsed().as_secs_f64() * 1000.,

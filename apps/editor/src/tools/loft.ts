@@ -7,7 +7,7 @@ import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag
 import "./loft.css";
 
 type Request = Parameters<"solid.loft">;
-type Callbacks = { project: ProjectLoftPoint; changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+type Callbacks = { project: ProjectLoftPoint; changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 
 export class LoftTool {
   private sections: LoftSection[] = [];
@@ -286,7 +286,7 @@ export class LoftTool {
     const version = this.version;
     const current = () => version === this.version && this.active && !this.disposed;
     this.previewPending = true;
-    this.callbacks.changed();
+    this.callbacks.changed(true);
     try {
       const request = this.build();
       const result = await this.transport.request("solid.loft", {...request, preview:true});
@@ -312,11 +312,11 @@ export class LoftTool {
         this.failure.textContent = error instanceof Error ? error.message : String(error);
         this.field("loft-use-rails").hidden = !this.failure.textContent.includes("manual connection");
         this.callbacks.status(this.failure.textContent);
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
       }
     } finally {
       this.previewPending = false;
-      this.callbacks.changed();
+      this.callbacks.changed(true);
       if (version !== this.version && this.active && !this.disposed) this.previewTask = this.preview();
     }
   }
@@ -328,7 +328,7 @@ export class LoftTool {
   async cancel() {
     this.close(false);
     await this.previewTask;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
   suspend() { this.active=false; this.cancelDrag?.(); this.version++; this.callbacks.handles(); }
   resume() { this.active=true; this.change(); }
@@ -337,6 +337,6 @@ export class LoftTool {
     this.cancelDrag?.();
     this.version++;
     this.callbacks.handles();
-    if(discard)void Promise.resolve(this.previewTask).then(()=>this.scene.discardPreview()).catch(error=>this.callbacks.status(String(error)));
+    if(discard)void Promise.resolve(this.previewTask).then(()=>this.callbacks.discardPreview()).catch(error=>this.callbacks.status(String(error)));
   }
 }

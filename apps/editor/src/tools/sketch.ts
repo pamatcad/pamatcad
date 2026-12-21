@@ -20,6 +20,7 @@ type OffsetLabel = { id: string; from: Point; to: Point; label: Point; value: nu
 const moveFields = ["sketch-move-x", "sketch-move-y", "sketch-angle"] as const;
 type MoveDraft = { values: [number, number, number]; sources: [Formula<LengthUnit>, Formula<LengthUnit>, Formula<AngleUnit>]; pivot: Point };
 type Hooks = {
+  sketchState(id: string): Promise<SketchState>;
   changed(pending: boolean, live?: boolean): void;
   proxy(proxy: SketchProxy): void;
   visibility(choosingPlane: boolean): void;
@@ -191,7 +192,7 @@ export class SketchTool {
       this.changingSupport = true;
       this.supportChooser(true);
     };
-    this.textControls = new TextControls(this.panel, this.scene,
+    this.textControls = new TextControls(this.panel, this.scene, this.hooks.sketchState,
       () => { if (this.active) this.schedulePreview(); }, message => { if (this.active) this.showError(message); });
     this.get("sketch-text-cancel").onclick = () => this.choose("select");
     this.get("sketch-text-done").onclick = () => {
@@ -1049,7 +1050,7 @@ export class SketchTool {
     const input = this.input(id);
     const selected = document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length;
     suffix ??= field.unit === "scalar" ? "" : " " + field.unit;
-    field.load(String(value) + suffix, value * unitScale[field.unit], this.liveDimensions.contains(input));
+    field.load(String(value) + suffix, value * unitScale[field.unit], this.liveDimensions.contains(input), true);
     if (selected) input.select();
   }
   private fieldSource<U extends FormulaUnit = LengthUnit>(id: string): Formula<U> {
@@ -1060,8 +1061,7 @@ export class SketchTool {
     const active = (id: string) => !this.input(id).closest<HTMLElement>("[data-tools]")!.hidden;
     const field = async (id: string, fallback: number) => {
       if (!active(id)) return fallback;
-      // Pointer-derived rectangle dimensions are already in model units.
-      if (this.tool === "rectangle" && this.cursor && !this.dirty.has(id)) return this.formulas.get(id)!.value;
+      // setNumericField supplies a model-space literal. Typed constraints still evaluate in the core.
       return this.number(id);
     };
     const [width, height, radius, angle] = await Promise.all([field("width", 10), field("height", 10), field("sketch-radius", 5), field("sketch-angle", 90)]);
@@ -1301,10 +1301,12 @@ export class SketchTool {
     if (tool === "circle" && this.variant >= 3) this.selected.clear();
     this.choose(tool, this.variant);
     if (primitive.type === "line" && !finishLine) {
-      const end = result.points[1], position = pointOf(await this.sketch!.state(), end.id);
+      const state = await this.sketch!.state();
+      const end = result.points[1], position = pointOf(state, end.id);
       this.points = [position];
       this.snapRefs.set(position.join(","), end);
       this.updateDimensions();
+      return state;
     }
   }
   addConstraint(kind: ConstraintKind) {

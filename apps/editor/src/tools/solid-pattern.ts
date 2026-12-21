@@ -34,7 +34,8 @@ export type MoveDisplay = {
   copy: boolean;
 };
 type Callbacks = {
-  changed(): void;
+  changed(live?: boolean): void;
+  discardPreview(): Promise<void>;
   handles(items?:ToolHandle[]): void;
   previewInstances(action?: Place): void;
   preview(bodies?: BodyProxy[], removed?: string[], move?: MoveDisplay): void;
@@ -223,7 +224,7 @@ export class SolidPatternTool {
     const row = this.row(id, label);
     row.classList.add("formula-field");
     row.append(field);
-    this.fields.set(id, new FormulaInput(field, dimension, this.scene, () => this.change()));
+    this.fields.set(id, new FormulaInput(field, dimension, this.scene, () => this.change(true)));
   }
   private pick(slot: string, label: string) {
     const section = document.createElement("section");
@@ -582,12 +583,12 @@ export class SolidPatternTool {
     }
     this.change();
   }
-  private change() {
+  private change(live = false) {
     this.version++;
     this.command = undefined;
     this.update();
-    if (!this.pending) this.task = this.preview();
-    this.callbacks.changed();
+    if (!this.pending) this.task = this.preview(live);
+    this.callbacks.changed(live);
   }
   private execute(command: Command, preview?: boolean) {
     const options = { editFeature: this.editFeature, preview };
@@ -597,15 +598,23 @@ export class SolidPatternTool {
     if ("plane" in command) return this.transport.request("solid.mirror", { ...command, ...options });
     return this.transport.request("solid.pattern", { ...command, ...options });
   }
-  private async preview() {
+  private async preview(live = false) {
     if (!this.active || this.closed) return;
-    const version = this.version;
     this.pending = true;
+    if (live) await new Promise(requestAnimationFrame);
+    const version = this.version;
     const failure = this.panel.querySelector<HTMLElement>("#pattern-error")!;
     try {
-      if(this.moving) await Promise.all([...this.fields.values()].map(field=>field.evaluate()));
+      if (!this.active || this.closed) return;
       const command = this.build();
+      if (this.moving) {
+        // build() has read each expression, including any programmatic edits.
+        const unresolved = [...this.fields.values()].filter(field => field.needsEvaluation);
+        if (unresolved.length) await Promise.all(unresolved.map(field => field.evaluate()));
+      }
+      if (!this.active || this.closed || version !== this.version) return;
       const result = await this.execute(command, true);
+      if (!this.active || this.closed || version !== this.version) return;
       if (!("revision" in result)) throw Error("Expected a feature preview.");
       const op = result.operation;
       const move = (op.type === "move" || op.type==="meshMove") && op.resolved
@@ -638,12 +647,12 @@ export class SolidPatternTool {
         this.callbacks.preview();
         failure.textContent = error instanceof Error ? error.message : String(error);
         if(this.meshSource?.base64) this.meshSource.asset=undefined;
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
       }
     } finally {
       this.pending = false;
-      this.callbacks.changed();
-      if (this.version !== version) this.task = this.preview();
+      if (this.active && !this.closed && this.version !== version) this.task = this.preview();
+      else this.callbacks.changed(true);
     }
   }
   private showHandles() {
@@ -679,7 +688,7 @@ export class SolidPatternTool {
   async cancel() {
     this.close(false);
     await this.task;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
   suspend() {
     this.active = false;
@@ -694,6 +703,6 @@ export class SolidPatternTool {
     this.version++;
     for (const f of this.fields.values()) f.invalidate();
     if (discard)
-      void this.task?.then(() => this.scene.discardPreview()).catch((e) => this.callbacks.status(String(e)));
+      void this.task?.then(() => this.callbacks.discardPreview()).catch((e) => this.callbacks.status(String(e)));
   }
 }

@@ -68,6 +68,16 @@ impl Engine {
             })
     }
 
+    pub(crate) fn display_digest(&self, reference: &SketchRef) -> Option<&std::cell::OnceCell<String>> {
+        let scene = self.scene(&reference.scene_id).ok()?;
+        // Linked copies use a placement/source ID. Intersections live in features.
+        if reference.id.contains('/') || scene.features.contains_key(&reference.id) {
+            return None;
+        }
+        let sketch = scene.sketches.get(&reference.id)?;
+        (sketch.data.completed && sketch.projections.is_empty()).then_some(&sketch.display_digest)
+    }
+
     fn require_sketch_writable(&self, reference: &SketchRef) -> Result<()> {
         if let Some(edit) = self.sketch_edits.get(&reference.scene_id) {
             if edit.sketch != reference.id {

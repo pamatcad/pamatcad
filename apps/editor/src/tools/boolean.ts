@@ -5,7 +5,7 @@ import { selectionOwner, type SelectionItem } from "../selection";
 
 type Request = Parameters<"solid.boolean">;
 type Body = Extract<SelectionItem, {kind: "body"}>;
-type Callbacks = { changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; status(text: string): void };
 
 export class BooleanTool {
   readonly filter = "solidBodies";
@@ -122,11 +122,11 @@ export class BooleanTool {
     const version = this.version;
     const current = () => this.active && version === this.version;
     this.running = true;
-    this.callbacks.changed();
+    this.callbacks.changed(true);
     try {
       if (!this.main || !this.tools.length) {
         this.callbacks.preview();
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
         return;
       }
       const sceneId = this.scene.id;
@@ -148,10 +148,10 @@ export class BooleanTool {
       this.callbacks.preview();
       this.error.textContent = error instanceof Error ? error.message : String(error);
       this.callbacks.status(this.error.textContent);
-      await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
+      await this.callbacks.discardPreview().catch(error => this.callbacks.status(String(error)));
     } finally {
       this.running = false;
-      this.callbacks.changed();
+      this.callbacks.changed(true);
       if (this.active && version !== this.version) this.task = this.preview();
     }
   }
@@ -164,13 +164,13 @@ export class BooleanTool {
   async cancel() {
     this.close(false);
     await this.task;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
   suspend() { this.active = false; this.version++; }
   resume() { this.active = true; this.change(); }
   close(discard = true) {
     this.suspend();
-    if (discard) void Promise.resolve(this.task).then(() => this.scene.discardPreview())
+    if (discard) void Promise.resolve(this.task).then(() => this.callbacks.discardPreview())
       .catch(error => this.callbacks.status(String(error)));
   }
 }

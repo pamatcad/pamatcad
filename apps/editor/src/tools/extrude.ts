@@ -8,7 +8,8 @@ import type { ToolHandle } from "../tool-handles";
 
 type Slot = "profiles" | "start" | "limit1" | "limit2" | "targets";
 type Callbacks = {
-  changed(): void;
+  changed(live?: boolean): void;
+  discardPreview(): Promise<void>;
   visibleTargets(): Request["targets"];
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   handles(items?: ToolHandle[]): void;
@@ -51,7 +52,7 @@ export class ExtrudeTool {
     this.failure = panel.querySelector<HTMLElement>("#extrude-error")!;
     for (const [id, dimension] of [["length", "length"], ["length2", "length"], ["offset", "length"],
       ["taper1", "angle"], ["taper2", "angle"]] as const) {
-      this.formulas.set(id, new FormulaInput(this.panel.querySelector<HTMLTextAreaElement>("#" + id)!, dimension, scene, () => this.change()));
+      this.formulas.set(id, new FormulaInput(this.panel.querySelector<HTMLTextAreaElement>("#" + id)!, dimension, scene, () => this.change(true)));
     }
     for (const id of ["length", "length2", "offset", "taper1", "taper2", "length-side2"]) {
       const field = this.formulas.get(id === "length-side2" ? "length" : id)!;
@@ -60,7 +61,7 @@ export class ExtrudeTool {
       input.className = "tool-handle-input";
       input.rows = 1;
       this.canvasFields.set(id, input);
-      field.bind(input, () => { if (this.active && !this.disposed && this.frame) this.updateHandles(); });
+      field.bind(input, () => { if (!this.handleInput && this.frame) this.scheduleHandles(); });
     }
     for (const select of panel.querySelectorAll("select")) select.onchange = () => {
       if (select.id === "extrude-mode" && select.value !== "auto") {
@@ -198,7 +199,7 @@ export class ExtrudeTool {
       this.selecting--;
       this.callbacks.changed();
       if (!seeding && !this.selecting && !this.disposed && this.active && !this.ready) {
-        this.previewTask = this.preview();
+        if (!this.pending) this.previewTask = this.preview();
       }
     }
   }
@@ -257,7 +258,7 @@ export class ExtrudeTool {
     if (this.value("target-scope") === "visible" && this.value("extrude-mode") !== "newBody") this.change();
   }
 
-  private change() {
+  private change(live = false) {
     this.version++;
     // Completed handle steps may be displayed while the next step is pending.
     // Typed edits and changes to geometry or options start a new interaction.
@@ -266,8 +267,8 @@ export class ExtrudeTool {
     this.failure.textContent = "";
     this.updateForm();
     if (!this.inputs.profiles.length || (this.value("extrude-start") === "object" && !this.inputs.start.length)) this.callbacks.handles();
-    this.callbacks.changed();
-    this.previewTask = this.preview();
+    if (!live) this.callbacks.changed();
+    if (!this.pending) this.previewTask = this.preview(live);
   }
 
   private async build(): Promise<Request> {
@@ -357,7 +358,17 @@ export class ExtrudeTool {
     return { profile, parameters, ...(targets ? { targets } : {}), ...(this.editFeature ? {editFeature: this.editFeature} : {}) };
   }
 
+  private layoutFrame = 0;
+  private scheduleHandles() {
+    if (this.layoutFrame || !this.active || this.disposed) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      if (this.active && !this.disposed) this.updateHandles();
+    });
+  }
   private updateHandles() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
     if (!this.frame || !this.inputs.profiles.length || (this.value("extrude-start") === "object" && !this.inputs.start.length)) { this.callbacks.handles(); return; }
     const { normal, u } = this.frame;
     let offset = this.value("extrude-start") === "offset" ? this.formulas.get("offset")!.value : 0;
@@ -432,16 +443,18 @@ export class ExtrudeTool {
     this.callbacks.handles(handles);
   }
 
-  private async preview() {
+  private async preview(live = false) {
     if (this.pending || !this.active || this.disposed) return;
+    this.previewPending = true;
+    this.callbacks.changed(true);
+    if (live) await new Promise(requestAnimationFrame);
     const version = this.version;
     const interaction = this.interaction;
-    this.previewPending = true;
-    this.callbacks.changed();
     try {
+      if (!this.active || this.disposed) return;
       const request = await this.build();
-      if (interaction !== this.interaction || !this.active || this.disposed) return;
-      if (version === this.version) this.updateHandles();
+      if (version !== this.version || interaction !== this.interaction || !this.active || this.disposed) return;
+      this.updateHandles();
       const result = await this.transport.request("solid.extrude", { ...request, preview: true });
       if (!("revision" in result)) throw new Error("Expected an extrusion preview.");
       if (interaction !== this.interaction || !this.active || this.disposed) return;
@@ -468,16 +481,13 @@ export class ExtrudeTool {
         const message = error instanceof Error ? error.message : String(error);
         this.failure.textContent = message;
         this.callbacks.status(message);
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
       }
     } finally {
-      if (this.disposed) {
-        try { await this.scene.discardPreview(); }
-        catch (error) { this.callbacks.status(String(error)); }
-      }
       this.previewPending = false;
-      this.callbacks.changed();
-      if (this.version !== version || this.interaction !== interaction) this.previewTask = this.preview();
+      if (this.active && !this.disposed && !this.pending && (this.version !== version || this.interaction !== interaction)) {
+        this.previewTask = this.preview();
+      } else this.callbacks.changed(true);
     }
   }
 
@@ -491,15 +501,22 @@ export class ExtrudeTool {
   async cancel() {
     this.close(false);
     await this.previewTask;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
 
-  suspend() { this.active = false; this.interaction++; }
+  suspend() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
+    this.active = false; this.interaction++;
+  }
   resume() { this.active = true; this.updateForm(); this.callbacks.changed(); if (!this.ready) this.change(); else this.updateHandles(); }
   close(discard = true) {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
     this.disposed = true;
+    for (const field of this.formulas.values()) field.invalidate();
     this.version++;
     this.callbacks.handles();
-    if (discard && !this.previewPending) void this.scene.discardPreview().catch((error) => this.callbacks.status(String(error)));
+    if (discard) void this.previewTask?.then(() => this.callbacks.discardPreview()).catch((error) => this.callbacks.status(String(error)));
   }
 }

@@ -6,7 +6,7 @@ import { selectionKey, type SelectionItem, type SelectionFilter } from "../selec
 import type { ToolHandle } from "../tool-handles";
 
 type Request = Parameters<"solid.fillet">;
-type Callbacks = { changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 type RadiusField = { field: FormulaInput; row: HTMLLabelElement; id: string };
 type ControlPoint = RadiusField & { position: number; stop: HTMLButtonElement };
 
@@ -37,9 +37,9 @@ export class FilletTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure = panel.querySelector("#fillet-error")!;
-    this.radius = new FormulaInput(panel.querySelector("#fillet-radius")!, "length", scene, () => this.change());
-    this.endRadius = new FormulaInput(panel.querySelector("#fillet-end-radius")!, "length", scene, () => this.change());
-    this.transition = new FormulaInput(panel.querySelector("#fillet-transition-size")!, "length", scene, () => this.change());
+    this.radius = new FormulaInput(panel.querySelector("#fillet-radius")!, "length", scene, () => this.change(true));
+    this.endRadius = new FormulaInput(panel.querySelector("#fillet-end-radius")!, "length", scene, () => this.change(true));
+    this.transition = new FormulaInput(panel.querySelector("#fillet-transition-size")!, "length", scene, () => this.change(true));
     this.selector = new GeometrySelector(panel, "edges", () => this.callbacks.changed(), () => { this.edges = []; this.chains = []; this.change(); });
     for (const id of ["fillet-radius-type", "fillet-connection", "fillet-chaining", "fillet-smoothing"]) {
       panel.querySelector<HTMLInputElement | HTMLSelectElement>("#"+id)!.addEventListener(id === "fillet-smoothing" ? "input" : "change", () => {
@@ -126,7 +126,7 @@ export class FilletTool {
     const id = "fillet-value-"+(++this.serial), row=document.createElement("label"), text=document.createElement("span"), input=document.createElement("textarea");
     row.className="extrude-row formula-field"; text.textContent=label; input.id=id; input.rows=1; input.setAttribute("aria-label",label);
     row.append(text,input); host.append(row);
-    const field=new FormulaInput(input,"length",this.scene,()=>this.change()); field.load(value);
+    const field=new FormulaInput(input,"length",this.scene,()=>this.change(true)); field.load(value);
     return {field,row,id};
   }
   private newPoint(position: number, radius: Formula<LengthUnit>) {
@@ -223,9 +223,9 @@ export class FilletTool {
       this.panel.querySelector("#fillet-profile-curve path")!.setAttribute("d",values.every(Number.isFinite)?values.map((r,i)=>(i?"L":"M")+i+","+(38-r/max*34)).join(" "):"");
     }
   }
-  private change() {
+  private change(live = false) {
     this.version++; this.validVersion = -1; this.failure.textContent = "";
-    this.updateForm(); this.updateHandles(); this.callbacks.changed();
+    this.updateForm(); this.scheduleHandles(); if (!live) this.callbacks.changed();
     if (!this.pending) this.previewTask = this.preview();
   }
   private edgePoint(index: number, position: number): [number,number,number] | undefined {
@@ -250,7 +250,17 @@ export class FilletTool {
       remaining-=edge.length;
     }
   }
+  private layoutFrame = 0;
+  private scheduleHandles() {
+    if (this.layoutFrame || !this.active || this.disposed) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      if (this.active && !this.disposed) this.updateHandles();
+    });
+  }
   private updateHandles() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
     if(this.updatingHandles || this.disposed)return;
     this.updatingHandles=true;
     try {
@@ -263,7 +273,7 @@ export class FilletTool {
           const element=document.createElement("textarea");element.id="fillet-canvas-"+id;element.className="tool-handle-input";element.rows=1;
           element.setAttribute("aria-label",label);element.dataset.tooltip=label;
           element.addEventListener("focus",()=>{const point=this.points.find(p=>p.field===field);if(point){this.selectedPoint=point;this.updateForm();}});
-          entry={field,element};this.canvasFields.set(id,entry);field.bind(element,()=>this.updateHandles());
+          entry={field,element};this.canvasFields.set(id,entry);field.bind(element,()=>this.scheduleHandles());
         }
         entry.element.setAttribute("aria-label",label);entry.element.dataset.tooltip=label;
         handles.push({id:"fillet-"+id,label,style:"label",kind:"length",origin,direction:[0,0,1],tangent:[1,0,0],value:field.value,unit:field.unit,
@@ -301,15 +311,15 @@ export class FilletTool {
       if(!Number.isFinite(result.smoothing)||result.smoothing<0||result.smoothing>1)throw new Error("Smoothing must be between 0 and 1.");
     }
     if(type==="startEnd"||type==="variable"){result.reverse=this.reverse;result.chaining=this.chaining;}
-    this.updateForm();this.updateHandles();return result;
+    this.updateForm();this.scheduleHandles();return result;
   }
   private async preview() {
     if (this.pending || !this.active || this.disposed) return;
     const version = this.version;
-    this.previewPending = true; this.callbacks.changed();
+    this.previewPending = true; this.callbacks.changed(true);
     try {
       if (!this.edges.length) {
-        this.callbacks.preview(); await this.scene.discardPreview(); return;
+        this.callbacks.preview(); await this.callbacks.discardPreview(); return;
       }
       const parameters = await this.parameters();
       if (version !== this.version || !this.active || this.disposed) return;
@@ -320,7 +330,7 @@ export class FilletTool {
       if (version !== this.version || !this.active || this.disposed) return;
       if (result.operation.type !== "fillet") throw new Error("Expected a Fillet operation");
       this.chains = result.operation.inputs.chains ?? [];
-      this.updateForm(); this.updateHandles();
+      this.updateForm(); this.scheduleHandles();
       const meshes = await Promise.allSettled(result.affectedSolids.map(body => this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
       if (version !== this.version || !this.active || this.disposed) return;
       const proxies = meshes.map(m => { if (m.status === "rejected") throw m.reason; return m.value; });
@@ -333,11 +343,10 @@ export class FilletTool {
         const inline = [...this.panel.querySelectorAll<HTMLElement>(".formula-field .field-error")]
           .some(field => !field.hidden && field.getClientRects().length > 0 && field.textContent === message);
         this.failure.textContent = inline ? "" : message;
-        this.callbacks.status(message); await this.scene.discardPreview();
+        this.callbacks.status(message); await this.callbacks.discardPreview();
       }
     } finally {
-      if (this.disposed) await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
-      this.previewPending = false; this.callbacks.changed();
+      this.previewPending = false; this.callbacks.changed(true);
       if (version !== this.version) this.previewTask = this.preview();
     }
   }
@@ -346,13 +355,19 @@ export class FilletTool {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
     return this.transport.request("solid.fillet", this.request);
   }
-  async cancel() { this.close(false); await this.previewTask; await this.scene.discardPreview(); }
-  suspend() { this.active = false; this.version++; this.callbacks.handles(); }
+  async cancel() { this.close(false); await this.previewTask; await this.callbacks.discardPreview(); }
+  suspend() {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
+    this.active = false; this.version++; this.callbacks.handles();
+  }
   resume() { this.active = true; this.change(); }
   close(discard = true) {
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = 0;
     this.disposed = true; this.version++;
     for(const field of [this.radius,this.endRadius,this.transition,...[...this.edgeFields.values()].map(e=>e.field),...this.points.map(p=>p.field)])field.invalidate();
     this.callbacks.handles();
-    if (discard && !this.previewPending) void this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
+    if (discard) void this.previewTask?.then(() => this.callbacks.discardPreview()).catch(error => this.callbacks.status(String(error)));
   }
 }

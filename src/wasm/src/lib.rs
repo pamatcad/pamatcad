@@ -71,7 +71,7 @@ pub unsafe extern "C" fn pamatcad_execute_batch(input: *const c_char) -> *mut c_
         .map_err(|e| CoreError::new(ErrorCode::InvalidParameter, e.to_string()))
         .and_then(|batch| ENGINE.with(|engine| {
             let mut engine = engine.borrow_mut();
-            batch.run(|request| engine.execute(request))
+            batch.run(&mut engine, |engine, request| engine.execute(request))
         }));
     CString::new(serde_json::to_vec(&result).unwrap()).unwrap().into_raw()
 }

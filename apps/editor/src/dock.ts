@@ -12,6 +12,7 @@ const input = panel.querySelector<HTMLInputElement>("#js")!;
 const runButton = panel.querySelector<HTMLButtonElement>("#console-form button")!;
 const output = panel.querySelector<HTMLElement>("#console-output")!;
 const log = panel.querySelector<HTMLElement>("#log")!;
+const rows = document.createDocumentFragment();
 const events = panel.querySelector<HTMLElement>("#timeline-log")!;
 const tree = panel.querySelector<HTMLElement>("#tree")!;
 const footer = document.querySelector("footer")!;
@@ -23,10 +24,12 @@ let stopConsole: (() => void) | undefined;
 export type OutputState = { history: Node[]; commands: Node[]; events: Node[]; input: string };
 
 export function captureOutput(): OutputState {
+  if (rows.firstChild) log.append(rows);
   return { history: [...output.childNodes], commands: [...log.childNodes], events: [...events.childNodes], input: input.value };
 }
 
 export function restoreOutput(state?: OutputState) {
+  rows.replaceChildren();
   output.replaceChildren(...state?.history ?? []);
   log.replaceChildren(...state?.commands ?? []);
   events.replaceChildren(...state?.events ?? []);
@@ -55,9 +58,16 @@ export function logCommand(method: string, params: unknown) {
   duration.textContent = "…";
   duration.title = "Elapsed request time, including queueing and communication";
   title.append(name, duration);
-  data.textContent = JSON.stringify(params, null, 2);
+  // Capture mutable arguments now. Only indent the snapshot if it is opened.
+  data.textContent = JSON.stringify(params);
+  row.ontoggle = () => {
+    if (!row.open) return;
+    row.ontoggle = null;
+    if (data.textContent) data.textContent = JSON.stringify(JSON.parse(data.textContent), null, 2);
+  };
   row.append(title, data);
-  log.append(row);
+  if (!rows.firstChild) queueMicrotask(() => { if (rows.firstChild) log.append(rows); });
+  rows.append(row);
   return (elapsedMs: number, batch?: BatchTiming) => {
     duration.textContent = `${elapsedMs.toFixed(1)} ms`;
     if (!batch) return;

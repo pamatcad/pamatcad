@@ -3,6 +3,10 @@ import { parameterAutocomplete, resizeFormulaField } from "./formula-autocomplet
 
 export const unitScale: Record<FormulaUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8, deg: 1, rad: 180 / Math.PI, scalar: 1 };
 
+// Share only the synchronous binding pass. Focus and explicit completion must
+// see later parameter changes, even when the previous read is still pending.
+const suggestions = new WeakMap<Scene, ReturnType<Scene["parameters"]["list"]>>();
+
 /** Values exchanged with viewport handles use millimetres and degrees. */
 export class FormulaInput {
   value = 0;
@@ -12,6 +16,9 @@ export class FormulaInput {
   private fields = new Map<HTMLTextAreaElement, () => void>();
   private displayed = new WeakMap<HTMLTextAreaElement, string>();
   private valid = false;
+  private literal = false;
+  private handleEvent?: Event;
+  private evaluation?: { version: number; unit: FormulaUnit; sketch?: string; promise: Promise<number> };
   private finishResize?: () => void;
   private errorMessage = "";
   private showComputedWhenFocused = false;
@@ -19,6 +26,7 @@ export class FormulaInput {
   constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, private changed: () => void,
     private options: { optional?: boolean; sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
     this.formula = input.value;
+    this.valid = this.literal = input.value === "0";
     this.error = options.error ?? document.createElement("small");
     if (!options.error) {
       this.error.className = "field-error";
@@ -46,14 +54,24 @@ export class FormulaInput {
       this.displayed.set(field, field.value);
       resizeFormulaField(field); resized();
     });
-    parameterAutocomplete(field, async () => (await this.scene.parameters.list()).parameters, resized);
-    field.addEventListener("input", () => {
+    parameterAutocomplete(field, async () => {
+      let read = suggestions.get(this.scene);
+      if (!read) {
+        read = this.scene.parameters.list();
+        suggestions.set(this.scene, read);
+        queueMicrotask(() => suggestions.delete(this.scene));
+      }
+      return (await read).parameters;
+    }, resized);
+    field.addEventListener("input", event => {
       this.showComputedWhenFocused = false;
       this.version++;
       this.formula = field.value;
       this.displayed.set(field, field.value);
-      this.valid = false;
-      this.setError(""); this.sync(); this.changed();
+      this.valid = this.literal = event === this.handleEvent && Number.isFinite(this.value);
+      // Autocomplete already resized this input during capture. Keep its exact
+      // literal intact until focus has moved from the other view.
+      this.setError(""); this.sync(field); this.changed();
     });
     field.addEventListener("blur", event => {
       if (event.relatedTarget instanceof HTMLButtonElement) {
@@ -91,21 +109,23 @@ export class FormulaInput {
     return `${formatDimension(this.value / unitScale[this.unit])}${this.unit === "scalar" ? "" : " " + this.unit}`;
   }
 
-  private sync() {
+  private sync(edited?: HTMLTextAreaElement) {
     const text = this.valid ? this.computedText : this.source;
     for (const [field, resized] of this.fields) {
+      if (field === edited) continue;
       if (document.activeElement !== field && field.value !== text) field.value = text;
       this.displayed.set(field, field.value);
       if (!this.finishResize) { resizeFormulaField(field); resized(); }
     }
   }
 
-  load(formula: Formula<FormulaUnit>, value?: number, showComputedWhenFocused = false) {
+  load(formula: Formula<FormulaUnit>, value?: number, showComputedWhenFocused = false, numericLiteral = false) {
     this.version++;
     this.formula = formula;
     this.showComputedWhenFocused = showComputedWhenFocused;
     const computed = value ?? (typeof formula === "object" ? formula.computed.value * unitScale[formula.computed.unit] : typeof formula === "number" ? formula : undefined);
     this.valid = computed !== undefined;
+    this.literal = (numericLiteral || typeof formula === "number") && Number.isFinite(computed);
     if (computed !== undefined) this.value = computed;
     for (const field of this.fields.keys()) if (document.activeElement === field) {
       field.value = showComputedWhenFocused && this.valid ? this.computedText : this.source;
@@ -116,18 +136,27 @@ export class FormulaInput {
   get expression(): Formula<FormulaUnit> {
     // Also accommodate programmatic edits before their input event is dispatched.
     for (const field of this.fields.keys()) if (field.value !== this.displayed.get(field)) {
-      this.formula = field.value; this.valid = false; this.displayed.set(field, field.value);
+      this.version++;
+      this.formula = field.value; this.valid = this.literal = false; this.displayed.set(field, field.value);
     }
     return this.formula;
   }
 
+  get needsEvaluation() { return !this.literal || !this.valid; }
+
   async evaluate(): Promise<number> {
-    const version = ++this.version;
     const expression = this.expression;
+    if (!this.needsEvaluation) return this.value;
+    const sketch = this.options.sketch?.(), unit = this.unit;
+    const pending = this.evaluation;
+    if (pending && pending.version === this.version && pending.unit === unit && pending.sketch === sketch?.id) return pending.promise;
+    const version = ++this.version;
     try {
       if (typeof expression === "string" && !expression.trim()) throw new Error("Enter a value.");
-      const result = await this.scene.evaluateFormula(expression, { expectedDimension: this.dimension, sketch: this.options.sketch?.() });
-      const value = result.computed.value * unitScale[result.computed.unit];
+      const promise = this.scene.evaluateFormula(expression, { expectedDimension: this.dimension, sketch })
+        .then(({computed}) => computed.value * unitScale[computed.unit]);
+      this.evaluation = { version, unit, sketch: sketch?.id, promise };
+      const value = await promise;
       if (version === this.version && [...this.fields.keys()].some(field => field.isConnected)) {
         this.value = value; this.valid = true; this.setError(""); this.sync();
       }
@@ -137,13 +166,18 @@ export class FormulaInput {
         this.valid = false; this.setError(error instanceof Error ? error.message : String(error));
       }
       throw error;
+    } finally {
+      if (this.evaluation?.version === version) this.evaluation = undefined;
     }
   }
 
   setFromHandle(value: number, input = this.input) {
-    this.value = value;
-    input.value = `${Number((value / unitScale[this.unit]).toPrecision(12))}${this.unit === "scalar" ? "" : " " + this.unit}`;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const displayed = Number((value / unitScale[this.unit]).toPrecision(12));
+    this.value = displayed * unitScale[this.unit];
+    input.value = `${displayed}${this.unit === "scalar" ? "" : " " + this.unit}`;
+    this.handleEvent = new Event("input", { bubbles: true });
+    input.dispatchEvent(this.handleEvent);
+    this.handleEvent = undefined;
     input.focus({ preventScroll: true });
     input.select();
   }

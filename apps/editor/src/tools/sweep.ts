@@ -7,7 +7,7 @@ import type { ToolHandle } from "../tool-handles";
 import reverseIcon from "../icons/reverse-direction.svg?raw";
 
 type Request = Parameters<"solid.sweep">;
-type Callbacks = { changed(): void; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 
 export class SweepTool {
   private inputs: Record<string, SelectionItem[]> = {};
@@ -31,8 +31,8 @@ export class SweepTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure=panel.querySelector("#sweep-error")!;
-    this.formulas.set("rotation",new FormulaInput(this.field("rotation"),"angle",scene,()=>this.change()));
-    this.formulas.set("end-percent",new FormulaInput(this.field("end-percent"),"scalar",scene,()=>this.change()));
+    this.formulas.set("rotation",new FormulaInput(this.field("rotation"),"angle",scene,()=>this.change(true)));
+    this.formulas.set("end-percent",new FormulaInput(this.field("end-percent"),"scalar",scene,()=>this.change(true)));
     for(const slot of ["profiles","path","guide","axis","frame","support","targets"])this.addSelector(slot);
     for(const select of panel.querySelectorAll("select"))select.onchange=()=>{
       if(select.id==="sweep-section" && select.value==="sections" && !this.stations.length)this.addStation();
@@ -56,7 +56,7 @@ export class SweepTool {
     const row=document.createElement("div");row.className="sweep-station";row.id=slot+"-row";
     row.innerHTML=`<div class="extrude-pick-group"><button id="pick-${slot}" class="extrude-pick" type="button" data-tooltip="Select section profile" aria-label="Select section profile"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select section profile…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-${slot}" class="extrude-clear" type="button" data-tooltip="Clear section profile" aria-label="Clear section profile">×</button></div><label class="extrude-row formula-field"><span>Position (%)</span><textarea id="${slot}-position" rows="1" aria-label="Section position (%)" data-tooltip="Position along the path; the last section must be at 100%">100</textarea></label><button class="sweep-remove-section" type="button" data-tooltip="Remove section">Remove section</button>`;
     this.panel.querySelector("#sweep-sections")!.append(row);this.addSelector(slot);
-    const formula=new FormulaInput(this.field(slot+"-position"),"scalar",this.scene,()=>this.change());formula.load(percentage);this.formulas.set(slot,formula);
+    const formula=new FormulaInput(this.field(slot+"-position"),"scalar",this.scene,()=>this.change(true));formula.load(percentage);this.formulas.set(slot,formula);
     row.querySelector<HTMLButtonElement>(".sweep-remove-section")!.onclick=()=>{
       this.stations=this.stations.filter(s=>s!==slot);delete this.inputs[slot];this.selectors.delete(slot);this.formulas.delete(slot);row.remove();
       if(this.slot===slot)this.slot="profiles";this.change();
@@ -127,7 +127,14 @@ export class SweepTool {
     for(const[slot,selector]of this.selectors)selector.update(this.inputs[slot],slot===this.slot,this.sketches,this.bodies);
     this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":"Select closed sketch regions or planar faces.";
   }
-  private change(){this.version++;this.validVersion=-1;this.failure.textContent="";this.updateForm();this.callbacks.changed();this.previewTask=this.preview();}
+  private change(live = false) {
+    this.version++;
+    this.validVersion = -1;
+    this.failure.textContent = "";
+    this.updateForm();
+    if (!live) this.callbacks.changed();
+    if (!this.pending) this.previewTask = this.preview(live);
+  }
   private path(slot:string):ConstructionPath {
     const saved=this.savedPaths.get(slot);
     const curves:ConstructionCurve[]=saved?saved.curves:this.inputs[slot].map(i=>{if(i.kind==="helix")return{type:"helix",helix:{sceneId:this.scene.id,id:i.id}};if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
@@ -165,9 +172,14 @@ export class SweepTool {
     if(targets&&!targets.length)throw new Error("Select target bodies or choose All bodies.");
     return{profile,path,parameters:{orientation,section,placement:{alignment:this.value("sweep-alignment")as"normalToPath"|"preserve",rotation:this.formulas.get("rotation")!.expression as Formula<AngleUnit>},transition:this.value("sweep-transition")as"transformed"|"miter"|"round",mode},...(targets?{targets}:{}),...(this.editFeature?{editFeature:this.editFeature}:{})};
   }
-  private async preview(){
-    if(this.pending||!this.active||this.disposed)return;const version=this.version;this.previewPending=true;this.callbacks.changed();
+  private async preview(live = false) {
+    if (this.pending || !this.active || this.disposed) return;
+    this.previewPending = true;
+    this.callbacks.changed(true);
+    if (live) await new Promise(requestAnimationFrame);
+    const version = this.version;
     try{
+      if (!this.active || this.disposed) return;
       const request=await this.build();if(version!==this.version||!this.active||this.disposed)return;
       const result=await this.transport.request("solid.sweep",{...request,preview:true});
       if(!("revision"in result)||result.operation.type!=="sweep")throw new Error("Expected a Sweep preview");
@@ -176,13 +188,23 @@ export class SweepTool {
       if(version!==this.version||!this.active||this.disposed)return;
       const proxies=meshes.map(m=>{if(m.status==="rejected")throw m.reason;return m.value;});
       this.request=request;this.validVersion=version;this.callbacks.preview(proxies,result.removedSolids.map(b=>b.id));this.callbacks.status("Sweep preview");
-    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.validVersion=-1;this.callbacks.preview();this.failure.textContent=error instanceof Error?error.message:String(error);this.callbacks.status(this.failure.textContent);await this.scene.discardPreview();}}
-    finally{if(this.disposed)await this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));this.previewPending=false;this.callbacks.changed();if(version!==this.version)this.previewTask=this.preview();}
+    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.validVersion=-1;this.callbacks.preview();this.failure.textContent=error instanceof Error?error.message:String(error);this.callbacks.status(this.failure.textContent);await this.callbacks.discardPreview();}}
+    finally {
+      this.previewPending = false;
+      if (this.active && !this.disposed && version !== this.version) this.previewTask = this.preview();
+      else this.callbacks.changed(true);
+    }
   }
   get reviewInputs() { return this.request; }
   async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.sweep",this.request);}
-  async cancel(){this.close(false);await this.previewTask;await this.scene.discardPreview();}
+  async cancel(){this.close(false);await this.previewTask;await this.callbacks.discardPreview();}
   suspend(){this.active=false;this.version++;}
   resume(){this.active=true;this.updateForm();this.change();}
-  close(discard=true){this.disposed=true;this.version++;this.callbacks.handles();if(discard&&!this.previewPending)void this.scene.discardPreview().catch(error=>this.callbacks.status(String(error)));}
+  close(discard = true) {
+    this.disposed = true;
+    this.version++;
+    for (const field of this.formulas.values()) field.invalidate();
+    this.callbacks.handles();
+    if (discard) void this.previewTask?.then(() => this.callbacks.discardPreview()).catch(error => this.callbacks.status(String(error)));
+  }
 }

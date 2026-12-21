@@ -199,6 +199,21 @@ export async function testWebExport(browser, url) {
       assert.throws(() => publish("invalid"), /parameter/i);
     }
     const site = url + "/" + basename(dir) + "/site/index.html";
+    const unsupported = await browser.newPage();
+    try {
+      await unsupported.addInitScript(() => Object.defineProperty(window, "Worker", {value: undefined}));
+      for (const address of [site, pathToFileURL(join(dir,"editor.html")).href]) {
+        await unsupported.goto(address);
+        const alert = unsupported.locator("#browser-unsupported");
+        assert.ok(await alert.isVisible());
+        assert.match(await alert.innerText(), /Web Workers/);
+        assert.ok(await alert.getByRole("button", {name:"Try again"}).isVisible());
+        assert.equal(await unsupported.locator("#model-canvas").count(), 0);
+        assert.equal(await unsupported.evaluate(() => !!window.pamatcadAssets), false);
+      }
+    } finally {
+      await unsupported.close();
+    }
     const ready = () => page.waitForFunction(() => document.querySelector("#controls")?.disabled === false);
     const cached = () => page.evaluate(() => new Promise((resolve,reject) => {
       const db = indexedDB.open("pamatcad-viewer");

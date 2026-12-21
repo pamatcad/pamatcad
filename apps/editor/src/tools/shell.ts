@@ -5,7 +5,7 @@ import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem, type SelectionFilter } from "../selection";
 
 type Request = Parameters<"solid.shell">;
-type Callbacks = { changed(): void; preview(bodies?: BodyProxy[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[]): void; status(text: string): void };
 type Field = "body" | "faces" | "walls";
 type Dimensions = { thickness: FormulaInput; outside: FormulaInput };
 type Wall = Dimensions & { face: FaceRef; row: HTMLElement };
@@ -37,12 +37,12 @@ export class ShellTool {
     this.direction = panel.querySelector("#shell-direction")!;
     this.error = panel.querySelector("#shell-error")!;
     this.defaults = {
-      thickness: new FormulaInput(panel.querySelector("#shell-thickness")!, "length", scene, () => this.change()),
-      outside: new FormulaInput(panel.querySelector("#shell-outside")!, "length", scene, () => this.change()),
+      thickness: new FormulaInput(panel.querySelector("#shell-thickness")!, "length", scene, () => this.change(true)),
+      outside: new FormulaInput(panel.querySelector("#shell-outside")!, "length", scene, () => this.change(true)),
     };
     this.fillets = (["internal","external"] as const).map(side => {
       const enabled = panel.querySelector<HTMLInputElement>(`#shell-${side}-fillet`)!;
-      const radius = new FormulaInput(panel.querySelector(`#shell-${side}-radius`)!, "length", scene, () => this.change());
+      const radius = new FormulaInput(panel.querySelector(`#shell-${side}-radius`)!, "length", scene, () => this.change(true));
       enabled.onchange = () => {
         if (!enabled.checked) radius.load(radius.expression);
         this.change();
@@ -102,7 +102,7 @@ export class ShellTool {
     const id = ++this.wallSerial;
     const field = (index: number) => {
       fields[index].id = `shell-wall-${id}-${index}`;
-      return new FormulaInput(fields[index],"length",this.scene,() => this.change());
+      return new FormulaInput(fields[index],"length",this.scene,() => this.change(true));
     };
     const thickness = field(0), outside = field(1);
     thickness.load(saved?.thickness ?? this.defaults.thickness.expression);
@@ -188,23 +188,23 @@ export class ShellTool {
       fields.outside.input.closest("label")!.hidden = !this.both;
     }
   }
-  private change() {
+  private change(live = false) {
     this.version++;
     this.request = undefined;
     this.error.textContent = "";
     this.updateSelectors();
-    this.callbacks.changed();
+    if (!live) this.callbacks.changed();
     if (this.active && !this.running) this.task = this.preview();
   }
   private async preview() {
     const version = this.version;
     const current = () => this.active && version === this.version;
     this.running = true;
-    this.callbacks.changed();
+    this.callbacks.changed(true);
     try {
       if (!this.target || (!this.hollow.checked && !this.faces.length)) {
         this.callbacks.preview();
-        await this.scene.discardPreview();
+        await this.callbacks.discardPreview();
         return;
       }
       const fields = [this.defaults,...this.walls];
@@ -238,10 +238,10 @@ export class ShellTool {
       this.callbacks.preview();
       this.error.textContent = error instanceof Error ? error.message : String(error);
       this.callbacks.status(this.error.textContent);
-      await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
+      await this.callbacks.discardPreview().catch(error => this.callbacks.status(String(error)));
     } finally {
       this.running = false;
-      this.callbacks.changed();
+      this.callbacks.changed(true);
       if (this.active && version !== this.version) this.task = this.preview();
     }
   }
@@ -253,7 +253,7 @@ export class ShellTool {
   async cancel() {
     this.close(false);
     await this.task;
-    await this.scene.discardPreview();
+    await this.callbacks.discardPreview();
   }
   suspend() { this.active = false; this.version++; }
   resume() { this.active = true; this.change(); }
@@ -264,7 +264,7 @@ export class ShellTool {
       fields.thickness.invalidate();
       fields.outside.invalidate();
     }
-    if (discard) void Promise.resolve(this.task).then(() => this.scene.discardPreview())
+    if (discard) void Promise.resolve(this.task).then(() => this.callbacks.discardPreview())
       .catch(error => this.callbacks.status(String(error)));
   }
 }

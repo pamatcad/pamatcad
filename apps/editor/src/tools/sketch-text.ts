@@ -1,4 +1,4 @@
-import type { Scene, TextParameters } from "@pamatcad/sdk";
+import type { Scene, SketchState, TextParameters } from "@pamatcad/sdk";
 import { bundledFont, fonts, unsupportedFonts, type FontFaceInfo } from "../runtime/fonts";
 const icons = import.meta.glob<string>("../icons/text-*.svg", { query: "?raw", import: "default", eager: true });
 const weightNames: Record<number, string> = { 100: "Thin", 200: "Extra light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Extra bold", 900: "Black", 1000: "Extra black" };
@@ -20,7 +20,8 @@ export class TextControls {
   private disposed = false;
   private embedded?: FontFaceInfo;
   private hydrated = false;
-  constructor(private panel: HTMLElement, private scene: Scene, private changed: () => void, private error: (message: string) => void) {
+  constructor(private panel: HTMLElement, private scene: Scene, private sketchState: (id: string) => Promise<SketchState>,
+    private changed: () => void, private error: (message: string) => void) {
     // Keep this document's controls even while its tool window is detached.
     this.panel = panel.querySelector<HTMLElement>(".sketch-text-controls")!;
     for (const [group, values] of [["horizontal", ["left", "center", "right"]], ["vertical", ["top", "middle", "bottom", "baseline"]]] as const) {
@@ -115,12 +116,13 @@ export class TextControls {
     if (!this.hydrated) {
       this.hydrated = true;
       void this.scene.timeline.list().then(async entries => {
-        for (const entry of entries) if (entry.type === "sketch") {
-          const state = await (await this.scene.sketches.get(entry.id)).state();
+        const sketches = entries.filter(entry => entry.type === "sketch");
+        for (let i = 0; i < sketches.length && !this.disposed; i += 16) {
+          const states = await Promise.all(sketches.slice(i, i + 16).map(entry => this.sketchState(entry.id)));
           if (this.disposed) return;
-          this.remember(state.texts.map(text => text.parameters));
+          this.remember(states.flatMap(state => state.texts.map(text => text.parameters)));
         }
-      }).catch(error => { if (!this.disposed) this.error(String(error)); });
+      }).catch(error => { this.hydrated = false; if (!this.disposed) this.error(String(error)); });
     }
   }
   remember(parameters: TextParameters[]) {

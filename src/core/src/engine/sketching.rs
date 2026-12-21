@@ -245,6 +245,7 @@ impl Engine {
         let external = self.external_dimensions(r)?;
         let units = self.scene(&r.scene_id)?.data.units;
         let mut sketch = self.sketch(r)?.clone();
+        sketch.display_digest.take();
         sketch.pattern_axes = self.scene(&r.scene_id)?.data.construction.axes.iter().map(|axis| (axis.reference.id.clone(), axis.geometry.clone())).collect();
         sketch.solve(units, &external)?;
         self.validate_dimension_dependencies(&sketch)?;
@@ -280,6 +281,7 @@ impl Engine {
         let mut view = self.feature_input_boundary(id, after)?;
         let mut working = view.sketches.get(&input.sketch.id).unwrap_or(&self.timelines[id].sketches[&input.sketch.id]).clone();
         working.saved = Some(Box::new(working.clone()));
+        working.display_digest.take();
         working.data.completed = false;
         let data = working.data.clone();
         view.sketches.insert(data.id.clone(), working);

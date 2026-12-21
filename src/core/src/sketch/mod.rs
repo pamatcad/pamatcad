@@ -89,6 +89,8 @@ pub struct Sketch {
     pub(crate) pattern_axes: BTreeMap<String, AxisGeometry>,
     solver_cache: solver::Cache,
     region_cache: RefCell<Option<Rc<regions::Cached>>>,
+    // Belongs to this evaluated snapshot, never to a sketch ID or edit counter.
+    pub(crate) display_digest: std::cell::OnceCell<String>,
     curve_cache: RefCell<BTreeMap<String, Rc<display::CachedCurve>>>,
     glyph_cache: Rc<RefCell<GlyphCache>>,
 }
@@ -138,6 +140,7 @@ impl Sketch {
             pattern_axes: BTreeMap::new(),
             solver_cache: solver::Cache::default(),
             region_cache: RefCell::default(),
+            display_digest: Default::default(),
             curve_cache: RefCell::default(),
             glyph_cache,
         };
@@ -182,6 +185,7 @@ impl Sketch {
 
     pub fn complete(&mut self) -> Result<SketchData> {
         self.ensure_editable()?;
+        self.display_digest.take();
         let regions = regions::evaluate(self)?;
         self.regions = regions;
         self.restore_profiles();

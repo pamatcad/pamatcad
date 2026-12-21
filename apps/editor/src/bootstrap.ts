@@ -8,17 +8,27 @@ const progress = document.getElementById("loading-progress")!;
 const errorMessage = document.getElementById("loading-error")!;
 const reload = document.getElementById("reload-editor")!;
 
-editorTheme.setPalette(readThemes().active.colors);
-editorTheme.apply(document);
-screen.querySelector<HTMLImageElement>(".loading-logo")!.src = logoUrl;
-reload.onclick = () => window.location.reload();
-
 async function start() {
+  if (import.meta.env.MODE !== "desktop" && document.getElementById("browser-unsupported")) return;
+  editorTheme.setPalette(readThemes().active.colors);
+  editorTheme.apply(document);
+  screen.querySelector<HTMLImageElement>(".loading-logo")!.src = logoUrl;
+  reload.onclick = () => window.location.reload();
+
   if (import.meta.env.MODE === "desktop") {
     const { invoke } = await import("@tauri-apps/api/core");
     // Show the styled loading screen before importing the editor. A hidden native
     // window may suspend animation frames, so it must be shown before awaiting one.
     await invoke("show_main_window");
+  } else {
+    // Check access without creating or migrating the document database at startup.
+    const warning = document.getElementById("storage-warning")!;
+    try {
+      if (!window.indexedDB?.open) warning.hidden = false;
+      else void indexedDB.databases?.().catch(() => { warning.hidden = false; });
+    } catch {
+      warning.hidden = false;
+    }
   }
   await new Promise<void>((resolve) => {
     // Background browser tabs may not receive animation frames.

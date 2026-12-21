@@ -189,6 +189,7 @@ function settingsFor(branchId: string, values: number[]): WebConfig {
 }
 
 async function start() {
+  if (document.getElementById("browser-unsupported")) return;
   const assets = window.pamatcadAssets?.urls;
   const viewport = new Viewport(element("viewport"), () => {}, () => {}, editorTheme.definition);
   editorTheme.subscribe(theme => viewport.setTheme(theme));

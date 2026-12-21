@@ -78,9 +78,9 @@ impl Host {
                         let _ = reply.send(result);
                     }
                     Job::Batch { session, batch, reply } => {
-                        let result = batch.run(|request| match path.as_deref() {
+                        let result = batch.run(&mut engine, |engine, request| match path.as_deref() {
                             Some(file) if matches!(request, Request::MaterialsCollections(_) | Request::MaterialsEdit(_)) =>
-                                stored_materials(&mut engine, file, request, None),
+                                stored_materials(engine, file, request, None),
                             _ => engine.execute_for(session, request),
                         });
                         let _ = reply.send(result);

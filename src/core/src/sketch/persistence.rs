@@ -110,6 +110,7 @@ impl SavedSketch {
             saved: None,
             solver_cache: Default::default(),
             region_cache: Default::default(),
+            display_digest: Default::default(),
             curve_cache: Default::default(),
             glyph_cache,
         };

@@ -88,7 +88,37 @@ export async function testLoadingScreen(browser, url) {
       undefined, { timeout: 60000 });
     assert.equal(await page.locator("main").isVisible(), true);
     assert.equal(await page.locator('#document-tabs [role="tab"]').count(), 1);
+    assert.equal(await page.locator("#storage-warning").isVisible(), false);
     console.log("Themed first paint, hidden editor, startup failure, and Reload recovery passed");
+
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem("retry")) {
+        sessionStorage.setItem("retry", "1");
+        Object.defineProperty(window, "WebAssembly", {value: undefined});
+        // A classic-only worker implementation ignores the options argument.
+        window.Worker = class { terminate() {} };
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(name, ...args) {
+          return name === "webgl2" ? null : getContext.call(this, name, ...args);
+        };
+      } else {
+        Object.defineProperty(window, "indexedDB", {get() { throw new Error("Storage denied"); }});
+        Object.defineProperty(window, "SharedArrayBuffer", {value: undefined});
+      }
+    });
+    await page.goto(url);
+    const alert = page.locator("#browser-unsupported");
+    assert.ok(await alert.isVisible());
+    assert.deepEqual(await alert.locator("li").allTextContents(), ["WebAssembly", "Module workers", "WebGL 2"]);
+    assert.match(await alert.innerText(), /hardware acceleration/);
+    assert.equal(await page.locator("#loading-screen").isVisible(), false);
+    assert.equal(await page.locator("#model-canvas").count(), 0);
+    await alert.getByRole("button", {name: "Try again"}).click();
+    await page.locator("#storage-warning").waitFor({state: "visible"});
+    assert.match(await page.locator("#storage-warning").innerText(), /Download/);
+    assert.ok(await page.locator("#new-sketch").isEnabled());
+    assert.ok(await page.locator("#model-canvas").isVisible());
+    console.log("Missing browser features, Try again, and startup without IndexedDB or shared memory passed");
   } finally {
     releaseBootstrap();
     await bootstrapContinuation?.catch(() => {});

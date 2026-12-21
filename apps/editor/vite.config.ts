@@ -34,7 +34,14 @@ export default defineConfig(({ mode }) => ({
       }
       return `:root {\n  color-scheme: light;\n${variables.map(([name, value]) => `  ${name}: ${value};`).join("\n")}\n}\n${css}`;
     },
-  } : startupTheme(), {
+  } : startupTheme(), mode !== "desktop" && {
+    name: "browser-compatibility",
+    transformIndexHtml() {
+      // Classic scripts run before the deferred entry module, with the body in place.
+      return [{tag: "script", injectTo: "body" as const,
+        children: readFileSync(new URL("./browser-check.js", import.meta.url), "utf8")}];
+    },
+  }, {
     name: "shared-export-dialog",
     transformIndexHtml(html) {
       return html.replace("<!-- export templates -->", readFileSync(new URL("./src/tools/export.html", import.meta.url), "utf8"));
