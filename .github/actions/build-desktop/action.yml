@@ -10,6 +10,9 @@ inputs:
   occt-key:
     description: Prepared OCCT cache key for Linux GNU
     default: ''
+  transport-probes:
+    description: Include optional transport diagnostics
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -51,8 +54,10 @@ runs:
       env:
         TRIPLE: ${{ inputs.target }}
         CONFIG: ${{ inputs.config }}
+        PROBES: ${{ inputs.transport-probes }}
       run: |
         extra=(--ci)
+        if [[ "$PROBES" == true ]]; then extra+=(--features transport-probes); fi
         if [[ "$RUNNER_OS" == Windows ]]; then extra+=(--no-sign --bundles nsis); fi
         if [[ "$RUNNER_OS" == Linux ]]; then extra+=(--no-bundle); fi
         npm run desktop -w @pamatcad/editor -- --target "$TRIPLE" --config "src-tauri/$CONFIG" "${extra[@]}" -- --locked

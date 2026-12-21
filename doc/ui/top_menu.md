@@ -29,6 +29,7 @@
     - Viewport with UI — viewport including tool dialogs, handles and navigation controls.
     - Viewport without UI — same view and visible scene content (including grid, axes, construction planes and sketch annotations), without dialogs, handles or navigation controls.
 - Help
+  - Performance diagnostics — compare request times, rectangle previews and viewport frame intervals. [Measurements and interpretation](../dev/performance.md#editor-diagnostics)
   - Reset UI - reset all saved UI data, including toolbar states, positions, dialog customizations etc
   - About - small dialog window with app version, occt version and a link to github
 

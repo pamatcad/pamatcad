@@ -5,6 +5,7 @@ mod documents;
 mod thumbnails;
 use documents::{choose_solid_import, document_choose_file, document_storage};
 mod memory;
+mod diagnostics;
 
 use pamatcad_core::{
     error::{CoreError, ErrorCode},
@@ -409,7 +410,11 @@ fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "editor-smoke")]
     let builder = builder
-        .invoke_handler(tauri::generate_handler![cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+        .invoke_handler(tauri::generate_handler![
+            diagnostics::benchmark_ping, diagnostics::benchmark_core,
+            #[cfg(feature = "transport-probes")] diagnostics::benchmark_socket,
+            #[cfg(all(feature = "transport-probes", windows))] diagnostics::benchmark_messages,
+            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -417,6 +422,7 @@ fn main() {
                 let documents = include_str!("../../../../tests/editor/documents.js");
                 let screenshots = include_str!("../../../../tests/editor/screenshots.js");
                 let (name, script, run) = match std::env::var("PAMATCAD_EDITOR_TEST").as_deref() {
+                    Ok("diagnostics") => ("Diagnostics", include_str!("../../../../tests/performance/diagnostics.js"), "testDiagnostics()"),
                     Ok("revolve") => ("Revolve", include_str!("../../../../tests/editor/revolve.js"), "testRevolveNative()"),
                     Ok("fillet") => ("Fillet", include_str!("../../../../tests/editor/fillet.js"), "testFilletNative()"),
                     Ok("chamfer") => ("Chamfer", include_str!("../../../../tests/editor/chamfer.js"), "testChamferNative()"),
@@ -452,6 +458,9 @@ fn main() {
         });
     #[cfg(not(feature = "editor-smoke"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        diagnostics::benchmark_ping, diagnostics::benchmark_core,
+        #[cfg(feature = "transport-probes")] diagnostics::benchmark_socket,
+        #[cfg(all(feature = "transport-probes", windows))] diagnostics::benchmark_messages,
         cli_install,
         confirm_discard,
         exit_editor,
@@ -548,6 +557,7 @@ fn main() {
                 .text("settings", "Settings")
                 .build()?;
             let help = SubmenuBuilder::new(app, "Help")
+                .text("diagnostics", "Performance diagnostics")
                 .text("reset-ui", "Reset UI")
                 .text("about", "About")
                 .build()?;
@@ -604,7 +614,7 @@ fn main() {
                 let _ = app.emit_to("main", "install-cli", ());
                 return;
             }
-            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "diagnostics" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

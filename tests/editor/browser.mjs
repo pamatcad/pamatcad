@@ -71,7 +71,12 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
+  if (process.env.PAMATCAD_EDITOR_TEST === "diagnostics") {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    await page.goto("http://127.0.0.1:" + server.address().port);
+    await page.addScriptTag({ path: "tests/performance/diagnostics.js" });
+    console.log(await page.evaluate(() => testDiagnostics()));
+  } else if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
   else if(process.env.PAMATCAD_EDITOR_TEST==="cut-with-pins") await testCutWithPins(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}

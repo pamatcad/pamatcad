@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 
 const build = spawnSync("cargo", [
   "build", "--locked", "--release", "--manifest-path", "apps/editor/src-tauri/Cargo.toml",
-  "--features", "editor-smoke", "--message-format", "json-render-diagnostics",
+  "--features", process.env.PAMATCAD_EDITOR_TEST === "diagnostics" ? "editor-smoke,transport-probes" : "editor-smoke", "--message-format", "json-render-diagnostics",
 ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 8 * 1024 * 1024 });
 if (build.error) throw build.error;
 const messages = build.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -16,7 +16,7 @@ if (!executable) throw new Error("Cargo did not report the desktop smoke executa
 
 const cases = ["basics", "documents", "revolve", "fillet", "chamfer", "sweep", "helical", "construction", "persistence"];
 const selected = process.env.PAMATCAD_EDITOR_TEST;
-if (selected && !cases.includes(selected)) throw new Error(`Unknown desktop smoke case ${selected}`);
+if (selected && selected !== "diagnostics" && !cases.includes(selected)) throw new Error(`Unknown desktop smoke case ${selected}`);
 for (const name of selected ? [selected] : cases) {
   const started = performance.now();
   const result = spawnSync(executable, {

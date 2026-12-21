@@ -20,7 +20,7 @@ type OffsetLabel = { id: string; from: Point; to: Point; label: Point; value: nu
 const moveFields = ["sketch-move-x", "sketch-move-y", "sketch-angle"] as const;
 type MoveDraft = { values: [number, number, number]; sources: [Formula<LengthUnit>, Formula<LengthUnit>, Formula<AngleUnit>]; pivot: Point };
 type Hooks = {
-  changed(pending: boolean): void;
+  changed(pending: boolean, live?: boolean): void;
   proxy(proxy: SketchProxy): void;
   visibility(choosingPlane: boolean): void;
   status(text: string): void;
@@ -307,17 +307,19 @@ export class SketchTool {
     this.hooks.status("Sketch plane selected. Select geometry or choose a drawing tool.");
     this.schedulePreview();
   }
-  private run(action: () => Promise<unknown>, reload = true, background = false) {
+  private run(action: () => Promise<unknown>, reload: boolean | "manual" = true, background = false) {
     this.pendingCount++;
     if (!background) this.blockingCount++;
-    this.hooks.changed(true);
+    this.hooks.changed(true, reload === "manual");
     this.showError("");
-    const next = this.queue.then(action).then(() => reload ? this.reload(!background) : this.display()).catch(e => this.showError(errorText(e))).finally(() => {
+    const next = this.queue.then(action).then(() => {
+      if (reload === true) return this.reload(!background);
+      if (reload === false) this.display();
+    }).catch(e => this.showError(errorText(e))).finally(() => {
       this.pendingCount--;
       if (!background) this.blockingCount--;
-      if (this.active) {
-        this.hooks.changed(this.pending);
-      }
+      // The drag queue publishes its own idle state after the last update.
+      if (this.active && reload !== "manual") this.hooks.changed(this.pending);
       this.flushUpdates();
     });
     this.queue = next;
@@ -340,13 +342,13 @@ export class SketchTool {
     await this.reload();
     this.schedulePreview();
   }
-  private async reload(regions = true) {
+  private async reload(regions = true, solved?: SketchState) {
     if (!this.sketch) {
       return;
     }
     const sketch = this.sketch, interaction = this.interaction;
     // Settle both reads before the next queued mutation can replace their source.
-    const results = await Promise.allSettled([sketch.state(), sketch.getProxy({ regions })]);
+    const results = await Promise.allSettled([solved ?? sketch.state(), sketch.getProxy({ regions })]);
     if (results[0].status === "rejected") throw results[0].reason;
     if (results[1].status === "rejected") throw results[1].reason;
     if (sketch !== this.sketch || interaction !== this.interaction || !this.active) {
@@ -365,7 +367,7 @@ export class SketchTool {
     this.get("sketch-recompute").hidden = state.autoRecompute;
     this.hooks.proxy(proxy);
     this.references();
-    this.selectionChanged();
+    this.selectionChanged(false, !regions);
   }
   private display(state = (this.tool === "move" || isPatternTool(this.tool)) ? this.editPreview ?? this.state : this.state, proxy = (this.tool === "move" || isPatternTool(this.tool)) ? this.editProxy ?? this.proxy : this.proxy, hover?: string) {
     if (state && proxy && this.active) {
@@ -401,7 +403,7 @@ export class SketchTool {
       this.viewport.showSketch(state, proxy, this.selected, { ...this.options, patternAxes: this.scene.construction.axes }, hover);
     }
   }
-  private selectionChanged(preservePatternSources = false) {
+  private selectionChanged(preservePatternSources = false, live = false) {
     if (!this.state) {
       return;
     }
@@ -430,7 +432,7 @@ export class SketchTool {
     }
     this.handles();
     this.display();
-    this.hooks.changed(this.pending);
+    this.hooks.changed(this.pending, live);
   }
   private references() {
     const list = this.get("sketch-projections");
@@ -744,16 +746,20 @@ export class SketchTool {
         await this.sketch!.gesture.begin();
         this.dragGestureOpen = true;
       }
+      let solved: SketchState | undefined;
       if (this.state?.texts.some(t => t.id === request.entity.id)) {
         await this.sketch!.texts.update(request.entity.id, { origin: request.position as Point });
       } else {
-        await this.sketch!.drag(request.entity, request.position);
+        solved = await this.sketch!.drag(request.entity, request.position);
       }
-    }, true, true) : this.preview();
+      await this.reload(false, solved);
+    }, "manual", true) : this.preview();
     void update.finally(() => {
       this.updateRunning = false;
       this.flushUpdates();
-      if (this.active && !this.updateRunning && !this.pending) this.hooks.changed(false);
+      if (this.active && !this.updateRunning && !this.pending) {
+        this.hooks.changed(false, !!this.dragEntity || this.tool === "rectangle" && !!this.points.length);
+      }
     });
   }
   click(hit: Hit) {
@@ -1047,7 +1053,12 @@ export class SketchTool {
   private number(id: string) { return this.formulas.get(id)!.evaluate(); }
   private async fields(): Promise<DrawingFields> {
     const active = (id: string) => !this.input(id).closest<HTMLElement>("[data-tools]")!.hidden;
-    const field = async (id: string, fallback: number) => active(id) ? this.number(id) : fallback;
+    const field = async (id: string, fallback: number) => {
+      if (!active(id)) return fallback;
+      // Pointer-derived rectangle dimensions are already in model units.
+      if (this.tool === "rectangle" && this.cursor && !this.dirty.has(id)) return this.formulas.get(id)!.value;
+      return this.number(id);
+    };
     const [width, height, radius, angle] = await Promise.all([field("width", 10), field("height", 10), field("sketch-radius", 5), field("sketch-angle", 90)]);
     return { width, height, radius, angle, radiusTyped: this.dirty.has("sketch-radius"), widthTyped: this.dirty.has("width"), heightTyped: this.dirty.has("height"), size: this.fieldSource("sketch-size"), ...await this.textControls.parameters() };
   }
@@ -1115,7 +1126,7 @@ export class SketchTool {
     this.draftValid = false;
     if (this.tool === "move" || isPatternTool(this.tool)) this.get("sketch-action").setAttribute("disabled","");
     this.get("sketch-text-done").setAttribute("disabled", "");
-    this.hooks.changed(this.pending);
+    this.hooks.changed(this.pending, this.tool === "rectangle" && !!this.points.length);
     if (!this.sketch || editing.has(this.tool) && !isPatternTool(this.tool) && !["offset", "rounding", "scale", "move"].includes(this.tool) || !editing.has(this.tool) && !this.points.length || !this.active) {
       return;
     }
@@ -1138,7 +1149,7 @@ export class SketchTool {
     const moveCandidate = this.moveCandidate;
     let move: MoveDraft | undefined;
     this.pendingCount++;
-    this.hooks.changed(true);
+    this.hooks.changed(true, tool === "rectangle");
     this.queue = this.queue.then(async () => {
       if (interaction !== this.interaction || !this.active || this.creating) {
         return;
@@ -1206,9 +1217,9 @@ export class SketchTool {
       }
     }).finally(() => {
       this.pendingCount--;
-      if (this.active) {
-        this.hooks.changed(this.pending);
-      }
+      // Keep the editor pending between consecutive rectangle samples.
+      // flushUpdates publishes the final state once updateRunning clears.
+      if (this.active && tool !== "rectangle") this.hooks.changed(this.pending);
     });
     return this.queue;
   }

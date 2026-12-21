@@ -1,5 +1,19 @@
 # Performance testing
 
+## Editor diagnostics
+
+**Help → Performance diagnostics** runs five warm-ups and 100 measured passes per test. Keep the window visible. Compare the same document, view, pixel dimensions and display refresh rate. Close stops the run. Results stay local.
+
+- Worker message and desktop Tauri invoke measure small round trips. Parameters list includes the editor transport and core. Native core only runs the same query inside Rust. The console script also crosses the console worker boundary.
+- Rectangle preview uses a temporary XY sketch. The total includes creating the preview, reading state and geometry together, and building a detached sketch display. It excludes user input, command logging and drawing.
+- Frame interval measures animation callbacks while redrawing the current viewport. Preparation and submission measure CPU time. Neither measures GPU completion.
+
+For a Windows comparison, manually run [the release workflow](../../.github/workflows/tag-release.yml) with `windows-x64` and **Include experimental transport diagnostics** checked. Install the setup executable from `pamatcad-windows-x64`. Only builds with the `transport-probes` Cargo feature add a one-connection loopback WebSocket ping and, on Windows, a WebView2 message ping. These probes cannot execute CAD commands.
+
+After building the web editor, use `PAMATCAD_EDITOR_TEST=diagnostics npm run test:editor:web` or `PAMATCAD_EDITOR_TEST=diagnostics npm run test:editor:desktop` to check the report, rerun, cancellation and document preservation. The desktop check enables the optional probes.
+
+## Scenario benchmarks
+
 Performance scenarios live in `tests/performance/`, outside the ordinary API and editor suites. They run only when explicitly requested for performance testing or optimization. Normal feature implementation does not require running them or collecting before/after timings.
 
 ```sh

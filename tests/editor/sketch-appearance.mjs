@@ -84,27 +84,60 @@ export async function testSketchAppearance(page) {
     assert.ok(result.darkPixels > 20, "Dimension numerals have dark pixels on their white label background");
     assert.deepEqual(result.field, { text: "12.3457 mm", value: 12.345678901 });
     assert.deepEqual(result.focus, ["none", "none", "none"]);
-    const dotSpacing = await page.evaluate(() => {
-      const { viewport: v, refs, tool } = window.appearanceCheck;
+    const dots = await page.evaluate(() => {
+      const { viewport: v, refs } = window.appearanceCheck;
       const stroke = v.sketchDisplay.children.find(c => c.isLineSegments2 && c.userData.pick.id === refs.construction.curves[0].id);
-      const points = tool.proxy.curves.find(c => c.entity.id === refs.construction.curves[0].id).points;
-      const zoom = v.camera.zoom, ratio = v.renderer.getPixelRatio(), samples = [];
+      // Isolate the actual stroke so grid, handles and point markers cannot mask missing dots.
+      const r = v.renderer, ratio = r.getPixelRatio(), gl = r.getContext(), samples = [];
+      const color = stroke.material.color.clone();
+      const { instanceStart, instanceEnd } = stroke.geometry.attributes;
+      const from = v.camera.position.clone().fromBufferAttribute(instanceStart, 0);
+      const to = from.clone().fromBufferAttribute(instanceEnd, 0);
+      const center = from.clone().lerp(to, .5);
       try {
-        for (const dpi of [1, 2]) for (const factor of [0.5, 1, 2]) {
-          v.renderer.setPixelRatio(dpi); v.camera.zoom = zoom * factor;
-          v.camera.updateProjectionMatrix(); v.renderFrame();
-          const ends = [points[0], points.at(-1)].map(p => v.camera.position.clone().fromArray(p).project(v.camera));
-          const pixels = Math.hypot((ends[1].x - ends[0].x) * v.host.clientWidth / 2, (ends[1].y - ends[0].y) * v.host.clientHeight / 2);
-          const length = Math.hypot(...points.at(-1).map((n, i) => n - points[0][i]));
-          samples.push([stroke.material.dashSize, stroke.material.gapSize].map(n => n / stroke.material.dashScale * pixels / length));
+        r.setSize(256, 256, false);
+        r.setClearColor(0xffffff);
+        stroke.material.color.set(0);
+        for (const dpi of [1, 1.25, 1.5, 2]) {
+          r.setPixelRatio(dpi);
+          const size = gl.drawingBufferWidth, pixels = new Uint8Array(size * size * 4);
+          for (const camera of [v.orthographic.clone(), v.perspective.clone()]) {
+            camera.aspect = 1;
+            camera.left = camera.bottom = -24;
+            camera.right = camera.top = 24;
+            for (const [angle, tilt, zoom] of [[0, 0, .5], [90, 0, 1], [45, 0, 1.2], [30, 45, 1]]) {
+              camera.position.copy(center).add(from.clone().set(tilt, 0, 60));
+              camera.up.set(0, 1, 0);
+              camera.lookAt(center);
+              camera.rotateZ(angle * Math.PI / 180);
+              camera.zoom = zoom;
+              camera.updateProjectionMatrix();
+              r.clear();
+              r.render(stroke, camera);
+              gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+              const a = from.clone().project(camera), b = to.clone().project(camera);
+              const dx = (b.x-a.x)*128, dy = (b.y-a.y)*128, length = Math.hypot(dx, dy);
+              // Accumulate ink in the expected dot and gap halves of each 4 CSS px period.
+              const ink = Array.from({length: Math.floor(length/4)}, () => [0, 0]);
+              for (let i = 0; i < size * size; i++) {
+                if (pixels[4*i] === 255) continue;
+                const x = (i%size+.5)/dpi - (1+a.x)*128, y = (Math.floor(i/size)+.5)/dpi - (1+a.y)*128;
+                const distance = (x*dx+y*dy)/length + .5;
+                const bin = ink[Math.floor(distance/4)];
+                if (bin) bin[distance%4 < 2 ? 0 : 1] += (1-pixels[4*i]/255)/(dpi*dpi);
+              }
+              samples.push({ dpi, camera: camera.type, angle, zoom, count: ink.length,
+                missing: ink.filter(([dot, gap]) => dot < .2 || gap > .15).length });
+            }
+          }
         }
       } finally {
-        v.renderer.setPixelRatio(ratio); v.camera.zoom = zoom;
-        v.camera.updateProjectionMatrix(); v.renderFrame();
+        stroke.material.color.copy(color);
+        r.setPixelRatio(ratio); r.setSize(v.host.clientWidth, v.host.clientHeight); v.renderFrame();
       }
       return samples;
     });
-    assert.ok(dotSpacing.every(([dash, gap]) => Math.abs(dash - 1) < 0.01 && Math.abs(gap - 3) < 0.01), "Construction dots stay 1 px with 3 px gaps across zoom and display density");
+    for (const sample of dots) assert.ok(sample.count >= 12 && sample.missing === 0, JSON.stringify(sample));
     await page.mouse.move(5, 5);
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-appearance.png" });
     await page.evaluate(() => {

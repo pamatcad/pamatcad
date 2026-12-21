@@ -1,4 +1,5 @@
 import * as T from "three";
+import { dashedLine, updateDashOffsets } from "./dashed-line";
 import type { SolidMaterial } from "@pamatcad/sdk";
 import { studioMap, shadeSolid } from "./solid-shading";
 import type { MoveDisplay } from "./tools/solid-pattern";
@@ -62,14 +63,14 @@ function styleProfile(profile: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>, th
       edge.material.color.set(selected ? theme.colors.highlight : theme.colors.sketchEdge);
       edge.material.linewidth = selected ? 2 : 1.5;
     }
-    if (edge instanceof T.Line) edge.material.color.set(construction
+    if (edge instanceof T.Line || (construction && edge instanceof LineSegments2)) edge.material.color.set(construction
       ? (emphasized ? theme.colors.highlight : theme.colors.constructionEdge)
       : (selected ? theme.colors.highlight : theme.colors.sketchEdge));
     if (edge instanceof T.Sprite) edge.material.color.set(emphasized ? theme.colors.highlight : theme.colors.foreground);
   }
 }
 
-function rectangleObject({ from: [x, y], to: [u, v] }: Rectangle, selected: boolean, theme: ThemeDefinition) {
+function rectangleObject({ from: [x, y], to: [u, v] }: Rectangle, selected: boolean, theme: ThemeDefinition, planeId?: string) {
   const geometry = new T.PlaneGeometry(Math.abs(u - x), Math.abs(v - y));
   const profile = new T.Mesh(
     geometry,
@@ -82,9 +83,21 @@ function rectangleObject({ from: [x, y], to: [u, v] }: Rectangle, selected: bool
     }),
   );
   profile.position.set((x + u) / 2, (y + v) / 2, 0);
-  profile.add(
-    new T.LineSegments(new T.EdgesGeometry(geometry), new T.LineBasicMaterial()),
-  );
+  const edges = new T.EdgesGeometry(geometry);
+  if (planeId === undefined) profile.add(new T.LineSegments(edges, new T.LineBasicMaterial()));
+  else {
+    const fitted = planeId.startsWith("fit-preview");
+    profile.userData.plane = planeId;
+    profile.userData.fitted = fitted;
+    profile.userData.dimmed = planeId.startsWith("fit-preview:");
+    profile.material.depthTest = !fitted;
+    const border = dashedLine(edges.attributes.position.array as Float32Array, {
+      dashSize: fitted ? 3 : 2, gapSize: 4, depthTest: !fitted, opacity: profile.userData.dimmed ? .4 : 1,
+    });
+    border.renderOrder = fitted ? 2 : 1;
+    profile.add(border);
+    edges.dispose();
+  }
   profile.userData.selected = selected;
   styleProfile(profile, theme);
   return profile;
@@ -582,6 +595,11 @@ export class Viewport {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(event, endOrbit, true);
     this.handles = new ToolHandles(host, canvas, () => this.camera, (enabled) => { this.orbit.enabled = enabled; }, () => this.render(), theme.colors.handle, theme.colors.handleEdge);
     this.scene.add(this.handles.group);
+    this.scene.onBeforeRender = (_, __, camera) => {
+      const { clientWidth, clientHeight } = this.host;
+      updateDashOffsets(this.sketchCurves, camera, clientWidth, clientHeight);
+      updateDashOffsets(this.sketchDisplay, camera, clientWidth, clientHeight);
+    };
     this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.helices, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.preview, this.sketchDisplay);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
@@ -928,16 +946,17 @@ export class Viewport {
       const hovered = this.hover && selectionKey(this.hover) === key;
       const material = line.material as T.LineBasicMaterial;
       let stroke = line.children.find(child => child instanceof LineSegments2) as LineSegments2 | undefined;
-      if ((selected || hovered) && !stroke) {
+      const construction = material instanceof T.LineDashedMaterial;
+      if ((construction || selected || hovered) && !stroke) {
         const points = line.geometry.getAttribute("position"), positions: number[] = [];
         for (let i = 1; i < points.count; i++) positions.push(points.getX(i-1), points.getY(i-1), points.getZ(i-1), points.getX(i), points.getY(i), points.getZ(i));
         if (positions.length) {
-          stroke = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), new LineMaterial({
+          const options = {
             linewidth: 2, worldUnits: false, depthTest: true, depthWrite: false,
             polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-            dashed: material instanceof T.LineDashedMaterial, dashSize: 1, gapSize: .7,
-          }));
-          stroke.computeLineDistances();
+          };
+          stroke = construction ? dashedLine(positions, options)
+            : new LineSegments2(new LineSegmentsGeometry().setPositions(positions), new LineMaterial(options));
           stroke.renderOrder = 1;
           stroke.raycast = () => {};
           line.add(stroke);
@@ -945,8 +964,9 @@ export class Viewport {
       }
       material.color.set(this.theme.colors.sketchEdge);
       if (stroke) {
-        stroke.visible = !!(selected || hovered);
-        stroke.material.color.set(this.theme.colors.sketchEdge).lerp(new T.Color(this.theme.colors.highlight), selected ? 1 : .5);
+        stroke.visible = construction || !!(selected || hovered);
+        if (construction) stroke.material.linewidth = selected || hovered ? 2 : 1;
+        stroke.material.color.copy(material.color).lerp(new T.Color(this.theme.colors.highlight), selected ? 1 : hovered ? .5 : 0);
       }
       // The original line stays pickable; only its thin rendering is replaced.
       material.visible = !stroke?.visible;
@@ -1440,28 +1460,13 @@ export class Viewport {
     discard(this.construction);
     for (const plane of planes) for(const occurrence of this.placements(plane.reference.id)) {
       const id=plane.reference.id, {minU,maxU,minV,maxV}=plane.display;
-      const node = rectangleObject({from:[minU,minV],to:[maxU,maxV]},this.displayedSelection.some(s=>s.kind==="plane"&&s.id===id),this.theme);
+      const node = rectangleObject({from:[minU,minV],to:[maxU,maxV]},this.displayedSelection.some(s=>s.kind==="plane"&&s.id===id),this.theme,id);
       const frame=plane.frame;
       node.position.fromArray(frame.origin).addScaledVector(new T.Vector3(...frame.u),(minU+maxU)/2).addScaledVector(new T.Vector3(...frame.v),(minV+maxV)/2);
       node.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...frame.u),new T.Vector3(...frame.v),new T.Vector3(...frame.normal)));
-      node.userData.plane=id;node.userData.object=plane;node.userData.preview=id==="construction-preview";
-      node.userData.fitted = id.startsWith("fit-preview");
-      if (id.startsWith("fit-preview:")) node.userData.dimmed = true;
-      if (node.userData.fitted) {
-        node.userData.preview = true;
-        node.material.depthTest = false;
-      }
+      node.userData.object = plane;
+      node.userData.preview = id === "construction-preview" || node.userData.fitted;
       node.userData.hovered=this.hover?.kind==="plane"&&this.hover.id===id;
-      for (const edge of node.children) if (edge instanceof T.Line) {
-        edge.material.dispose();
-        edge.material = new T.LineDashedMaterial({dashSize:.01, gapSize:.1,
-          depthTest: !node.userData.fitted, depthWrite: !node.userData.fitted, transparent: node.userData.fitted});
-        edge.computeLineDistances();
-        if (node.userData.fitted) {
-          edge.renderOrder = 2;
-          edge.material.opacity = node.userData.dimmed ? .4 : 1;
-        }
-      }
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d")!;
       context.font = `600 24px ${this.theme.typography.fontFamily}`;
@@ -1542,10 +1547,9 @@ export class Viewport {
     for(const node of this.bodies.children)if(node instanceof SolidDisplay && !node.userData.contextOnly)for(const point of node.proxy.vertices)this.addPoint(this.sourcePoints,{kind:"vertex",ref:point.vertex},point.position);
     for (const [id, proxy] of records) for (const occurrence of this.placements(proxy.sketch.id)) for (const curve of proxy.curves) {
       const material = curve.construction
-        ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, dashSize: 1, gapSize: .7})
+        ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, visible: false})
         : new T.LineBasicMaterial({color: this.theme.colors.sketchEdge});
       const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
-      if (curve.construction) line.computeLineDistances();
       line.userData.sketch = id; line.userData.entity = curve.entity; line.userData.spatial = proxy.spatial;
       line.visible = !this.hidden.has(id) && id !== this.sketchDisplayState?.[1].sketch.id;
       this.place(line,occurrence);
@@ -1849,7 +1853,14 @@ export class Viewport {
     });
   }
 
-  private renderFrame(includeUi = true) {
+  diagnosticFrame() {
+    const start = performance.now();
+    const submit = this.renderFrame(true, true);
+    if (submit === undefined) throw new Error("Open a document to measure the viewport.");
+    return { preparation: submit - start, submission: performance.now() - submit };
+  }
+
+  private renderFrame(includeUi = true, measure = false) {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (!w || !h) return;
     this.camera.updateMatrixWorld();
@@ -1915,7 +1926,6 @@ export class Viewport {
         point.scale.setScalar(size * 5);
       } else point.scale.setScalar(pixel * 3);
     }
-    for(const plane of this.construction.children)for(const edge of plane.children)if(edge instanceof T.Line&&edge.material instanceof T.LineDashedMaterial){edge.material.dashSize=pixel*(plane.userData.fitted ? 3 : .7);edge.material.gapSize=pixel*4;}
     this.construction.scale.setScalar(1);
     for (const plane of this.construction.children) for (const label of plane.children) if (label instanceof T.Sprite) {
       const image=label.material.map!.image as HTMLCanvasElement;
@@ -1939,6 +1949,7 @@ export class Viewport {
     this.handles?.update();
     this.sketchDisplay.updateScale(this.pixelLength,this.camera,w,h);
     if (this.hoverPointer) this.setHover(this.pick(this.hoverPointer));
+    const submit = measure ? performance.now() : undefined;
     this.renderer.setViewport(0, 0, w, h);
     this.renderer.setClearColor(this.theme.colors.background);
     this.renderer.clear();
@@ -1956,5 +1967,6 @@ export class Viewport {
     this.renderer.clearDepth();
     this.renderer.setViewport(w - gizmoSize, h - gizmoSize, gizmoSize, gizmoSize);
     this.renderer.render(this.gizmo, this.gizmoCamera);
+    return submit;
   }
 }

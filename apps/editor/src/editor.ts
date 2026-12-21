@@ -8,6 +8,7 @@ import type {SolidMaterial,PhysicalQuery,Parts,PartAction,RemoveTarget} from "@p
 import { ConstructionTool, initConstructionRibbon, constructionTools } from "./tools/construction";
 import type { ConstructionDefinition } from "@pamatcad/sdk";
 import "./style.css";
+import { showDiagnostics } from "./runtime/diagnostics";
 import wordmarkUrl from "../../../doc/media/logo-letters.svg?url";
 import extrudeIcon from "../../../doc/api/command/solid/extrude/icon.svg?raw";
 import filletIcon from "./icons/fillet.svg?raw";
@@ -1432,15 +1433,25 @@ async function beginSketch(editId?: string, restored?: Sketch) {
     doc.workbench = "sketch";
     doc.selection = [];
     const tool = new SketchTool(el("tool-panel"), doc.scene, viewport, {
-      changed(pending) {
+      changed(pending, live) {
         if (activeDocument !== doc) return;
+        // Live geometry doesn't change selection. Keep the pending controls
+        // current without rebuilding the navigator and timeline per sample.
+        if (live && pending === pendingPreview && button("apply").disabled) return;
         pendingPreview = pending;
-        drawSelection();
+        if (live) controls();
+        else drawSelection();
       },
       proxy(proxy) {
         if (activeDocument !== doc) return;
+        // The first geometry-only result clears old fills. Subsequent frames
+        // use showSketch until a full proxy restores the regular scene.
+        const continuing = proxy.regions === null && doc.sketches.get(proxy.sketch.id)?.regions === null;
         doc.sketches.set(proxy.sketch.id, proxy);
-        viewport.setSketches(doc.sketches);
+        if (!continuing) {
+          viewport.setSketches(doc.sketches);
+          if (proxy.regions === null) drawLists();
+        }
       },
       visibility(choosing) {
         if (activeDocument !== doc) return;
@@ -2206,7 +2217,7 @@ export async function startEditor() {
     const doc=activeDocument;if(!doc||busy||doc.tool)return;
     void work(async()=>{if(doc.timelineStatus?.branch!==branch)await doc.scene.timeline.branches.activate(branch);await refresh();selectTimelineFeature(feature);});
   });
-  menu = initMenu({ materials: core.materials, evaluateLength: async expression => {
+  menu = initMenu({ diagnostics: () => showDiagnostics(viewport), materials: core.materials, evaluateLength: async expression => {
     const scene = await core.scene.create(null, { length: "mm", angle: "deg", weight: "g" });
     try {
       const result = await scene.evaluateFormula(expression, { expectedDimension: "length" });

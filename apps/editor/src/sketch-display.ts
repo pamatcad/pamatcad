@@ -1,5 +1,6 @@
 import { formatDimension } from "./formula-input";
 import * as T from "three";
+import { dashedLine } from "./dashed-line";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -155,21 +156,21 @@ export class SketchDisplay extends T.Group {
         if (!patternInputs.has(curve.entity.id) && !patternOutputs.has(curve.entity.id) && (!options.lines || curve.construction && !options.construction || curve.projected && !options.projections)) {
           continue;
         }
-        const material = curve.construction ? new T.LineDashedMaterial({ color: color(curve.entity.id, curve.projected), dashSize: 1, gapSize: 0.7, depthTest: false, toneMapped: false }) : new T.LineBasicMaterial({ color: color(curve.entity.id, curve.projected), depthTest: false, toneMapped: false });
+        const material = new T.LineBasicMaterial({ color: color(curve.entity.id, curve.projected), depthTest: false, toneMapped: false });
         const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
         // Keep native curve picking; both visible widths use CSS pixels on high-DPI screens.
         material.visible = false;
-        line.computeLineDistances();
         const owner = textOwners.get(curve.entity.id);
         line.userData.pick = patternOwners.has(curve.entity.id) ? {kind:"patternOutput",id:patternOwners.get(curve.entity.id)!} : owner ? { kind: "text", id: owner } : { kind: "geometry", id: curve.entity.id };
         line.renderOrder = emphasized(curve.entity.id) ? 10.5 : related.geometry.has(curve.entity.id) ? 10.25 : 10;
         this.add(line);
         const segments = curve.points.slice(1).flatMap((p, i) => [...curve.points[i], ...p]);
-        const stroke = new LineSegments2(new LineSegmentsGeometry().setPositions(segments), new LineMaterial({
+        const style = {
           color: material.color, linewidth: emphasized(curve.entity.id) ? 2 : related.geometry.has(curve.entity.id) ? 1.5 : 1, worldUnits: false, depthTest: false, depthWrite: false, transparent: true,
-          toneMapped: false, dashed: curve.construction, dashSize: 1, gapSize: 3,
-        }));
-        stroke.computeLineDistances();
+          toneMapped: false,
+        };
+        const stroke = curve.construction ? dashedLine(segments, style)
+          : new LineSegments2(new LineSegmentsGeometry().setPositions(segments), new LineMaterial(style));
         stroke.raycast = () => {};
         stroke.userData.pick = line.userData.pick;
         stroke.renderOrder = line.renderOrder;
@@ -317,10 +318,6 @@ export class SketchDisplay extends T.Group {
     this.add(sprite);
   }
   updateScale(scale: number, camera: T.Camera, width: number, height: number) {
-    // Line distances are world-space; keep construction dots in CSS pixels.
-    for (const node of this.children) if (node instanceof LineSegments2 && node.material.dashed) {
-      node.material.dashScale = 1 / scale;
-    }
     for(const guide of this.directionGuides) {
       const start=guide.anchor.clone(),tip=start.clone().addScaledVector(guide.direction,28*scale),back=tip.clone().addScaledVector(guide.direction,-7*scale),side=guide.direction.clone().cross(guide.normal).multiplyScalar(3*scale);
       guide.line.geometry.dispose();guide.line.geometry=new T.BufferGeometry().setFromPoints([start,tip,back.clone().add(side),tip,tip,back.clone().sub(side)]);

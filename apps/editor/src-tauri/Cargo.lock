@@ -2482,6 +2482,7 @@ version = "0.0.5"
 dependencies = [
  "base64 0.22.1",
  "font-kit",
+ "futures-util",
  "libc",
  "pamatcad-core",
  "pamatcad-host",
@@ -2490,6 +2491,10 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tokio",
+ "tokio-tungstenite",
+ "webview2-com",
+ "windows-core",
  "zip",
 ]
 

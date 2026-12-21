@@ -212,11 +212,13 @@ export async function testInteractiveUpdates(page, sdk) {
       const constructionLine=viewport.sketchCurves.children.find(line=>line.userData.entity.id===construction.curves[0].id),constructionStroke=constructionLine.children[0];
       check(viewport.hover?.kind==="sketchCurve" && viewport.hover.ref.id===construction.curves[0].id && constructionStroke?.visible && constructionStroke.material.dashed,"Open construction lines must highlight without losing their dashes");
       const constructionPick=pick([5,15,0]);viewport.setSelection([constructionPick]);frame();
-      check(constructionStroke.material.dashed && constructionStroke.material.color.getHexString()==="315e8b","Selected construction lines stay dashed");
+      check(constructionStroke.material.dashed && constructionStroke.material.linewidth===2 && constructionStroke.material.color.getHexString()==="315e8b","Selected construction lines stay dashed");
       viewport.setSelection([]);move([5,15,0]);frame();viewport.setVisibility(new Set([sketch.id]));frame();
       check(!viewport.hover && !constructionLine.visible,"Hidden sketch curves must stop receiving hover");
       viewport.setVisibility(new Set());frame();check(constructionStroke.visible,"Visibility changes must refresh hover beneath a stationary pointer");
-      viewport.setSelection([],"faces");frame();check(!constructionStroke.visible,"Face-only pickers must suppress curve hover");
+      viewport.setSelection([],"faces");frame();check(constructionStroke.visible && !constructionLine.material.visible && constructionStroke.material.linewidth===1 &&
+        constructionStroke.material.color.equals(constructionLine.material.color),"Face-only pickers must suppress hover but keep the thin dashed curve");
+      check(constructionStroke.material.dashSize===1 && constructionStroke.material.gapSize===3,"Inactive sketches retain the editing dot pattern");
       viewport.setSelection([],"all");move([5,0,0]);frame();canvas.dispatchEvent(new PointerEvent("pointerleave"));frame();
       check(!curveStroke.visible && curve.material.visible && curveStroke.geometry===curveGeometry && curveStroke.material===curveMaterial,"Leaving a curve restores its thin line and reuses highlight resources");
       viewport.setTheme(lightTheme);viewport.setBodies(new Map([[proxy.body.id,proxy]]));frame();
@@ -238,14 +240,30 @@ export async function testInteractiveUpdates(page, sdk) {
       }
       const roundSketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await roundSketch.primitives.add("circle", { center: [5, 5], diameter: 10 });
+      const dottedCircle = await roundSketch.primitives.add("circle", { center: [16, 5], diameter: 6, construction: true });
+      const dottedSpline = await roundSketch.primitives.add("spline", { points: [[-10, 0], [-4, 6], [-8, 12]], fit: true, construction: true });
       await roundSketch.complete();
       const cylinder = await core.solid.extrude(await roundSketch.regions.only(), { length1: 10 });
       const roundProxy = await scene.getProxyFor(cylinder.newSolids[0]);
       viewport.setBodies(new Map([[roundProxy.body.id, roundProxy]]));
-      viewport.setSketches(new Map([[roundSketch.id, await roundSketch.getProxy()]]));
+      const roundCurves = await roundSketch.getProxy();
+      viewport.setSketches(new Map([[roundSketch.id, roundCurves]]));
       viewport.setSelection([], "all");
       for (const mode of ["orthographic", "perspective"]) {
         viewport.restoreView({ mode, position: [5, -45, 35], target: [5, 5, 5], span: 40, zoom: 1 }); frame();
+        for (const primitive of [dottedCircle, dottedSpline]) {
+          const id = primitive.curves[0].id;
+          const curve = viewport.sketchCurves.children.find(c => c.userData.entity.id === id);
+          const offsets = curve.children[0].geometry.attributes.instanceDistanceStart;
+          const points = roundCurves.curves.find(c => c.entity.id === id).points.map(p => viewport.projectToClient(p));
+          check(offsets.count === points.length - 1 && offsets.count > 2, "Construction curves need multiple connected segments");
+          let length = 0;
+          for (let i = 1; i < offsets.count; i++) {
+            length += Math.hypot(points[i][0]-points[i-1][0], points[i][1]-points[i-1][1]);
+            const cycles = (length - offsets.getX(i)) / 4;
+            check(Math.abs(cycles - Math.round(cycles)) < .001, `${mode}: dots must continue across tessellation joints`);
+          }
+        }
         check(pick([5, 0, 0])?.kind === "edge", `${mode}: circular edge must beat sketch fill`);
       }
       viewport.setBodies(new Map());move([5,0,0]);frame();

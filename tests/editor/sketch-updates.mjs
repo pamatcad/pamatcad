@@ -54,7 +54,9 @@ export async function testSketchUpdates(page) {
       const c = window.sketchUpdates, t = c.tool;
       c.transport = t.sketch.transport;
       c.request = c.transport.request;
+      c.evaluations = 0;
       c.transport.request = async function (method, params) {
+        if (method === "scene.evaluateFormula") c.evaluations++;
         const controlled = params.preview && ["sketch.primitives.add", "sketch.state", "sketch.getProxy"].includes(method);
         if (controlled) c.requests.push({ method, params: structuredClone(params) });
         const result = await c.request.call(this, method, params);
@@ -64,6 +66,9 @@ export async function testSketchUpdates(page) {
       c.display = t.display;
       c.proxies = [];
       c.proxy = t.hooks.proxy;
+      c.rebuilds = 0;
+      c.setSketches = t.viewport.setSketches;
+      t.viewport.setSketches = function (...args) { c.rebuilds++; return c.setSketches.apply(this, args); };
       t.hooks.proxy = proxy => { c.proxies.push(structuredClone(proxy)); c.proxy(proxy); };
       t.display = function (...args) {
         if (args[0] && args[0] !== this.state) c.snapshots.push(structuredClone(args[0]));
@@ -121,6 +126,7 @@ export async function testSketchUpdates(page) {
     assert.equal(current.disabled, true);
     const additions = current.requests.filter(r => r.method === "sketch.primitives.add");
     assert.equal(additions.length, 2, "Only the latest waiting pointer position is evaluated");
+    assert.equal(await page.evaluate(() => window.sketchUpdates.evaluations), 0, "Pointer dimensions require no formula round trips");
     const latest = additions[1].params.primitive.parameters.to;
     assert.ok(Math.hypot(latest[0] - 2, latest[1] + 8) < 1e-5);
     const finishError = await page.evaluate(async () => {
@@ -130,6 +136,11 @@ export async function testSketchUpdates(page) {
     const controls = await page.evaluate(() => { const c = window.sketchUpdates; c.capture = false; return c.controls; });
     assert.ok(controls.length > 4 && controls.every(c => c.finish && !c.ribbon), "Background previews keep the ribbon enabled and Finish disabled across every response");
     assert.ok(controls.every(c => c.tabs), "Preview responses retain tab elements and full-opacity titles");
+    const rebuilds = await page.evaluate(() => window.sketchUpdates.rebuilds);
+    await readPreview(); await idle();
+    assert.equal(await page.evaluate(() => window.sketchUpdates.rebuilds), rebuilds, "A second live preview reuses the inactive sketch geometry");
+    await page.mouse.move(...await screen([3, -9]));
+    await waitReply("sketch.primitives.add");
 
     // Clicking before the pending response returns commits the clicked endpoint, not the displayed preview.
     await page.mouse.click(...await screen([5, -10]));
@@ -140,7 +151,7 @@ export async function testSketchUpdates(page) {
     assert.equal(current.tool, "rectangle");
     assert.equal(current.ready, true); assert.equal(current.disabled, false);
     assert.equal(await page.evaluate(() => window.sketchUpdates.tool.proxy.regions.length), 1, "Commit restores exact regions");
-    assert.equal(current.requests.filter(r => r.method === "sketch.primitives.add").length, 2);
+    assert.equal(current.requests.filter(r => r.method === "sketch.primitives.add").length, 3);
     assert.ok(current.state.entities.some(e => e.geometry.type === "point" && Math.hypot(e.geometry.position[0] - 5, e.geometry.position[1] + 10) < 1e-5));
     const committed = current.state;
     await page.evaluate(view => window.sketchUpdates.tool.viewport.restoreView(view), initialView);
@@ -209,6 +220,7 @@ export async function testSketchUpdates(page) {
       if (c.transport) c.transport.request = c.request;
       if (c.display) c.tool.display = c.display;
       if (c.proxy) c.tool.hooks.proxy = c.proxy;
+      if (c.setSketches) c.tool.viewport.setSketches = c.setSketches;
       if (c.changed) c.tool.hooks.changed = c.changed;
       if (c.timeout) window.setTimeout = c.timeout;
       c.hold = false; c.replies.splice(0).forEach(r => r.resolve());

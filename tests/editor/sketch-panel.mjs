@@ -33,7 +33,9 @@ export async function testSketchPanel(page) {
       label: p.children.find(c => c.isSprite).userData.planeLabel,
       fill: p.material.color.getHexString(), opacity: p.material.opacity,
       labelColor: p.children.find(c => c.isSprite).material.color.getHexString(),
-      edge: p.children.find(c => c.isLine).material.color.getHexString(), hovered: p.userData.hovered,
+      edge: p.children.find(c => c.isLineSegments2).material.color.getHexString(), hovered: p.userData.hovered,
+      pattern: p.children.filter(c => c.isLineSegments2 && c.material.dashed)
+        .map(c => [c.material.linewidth, c.material.dashSize, c.material.gapSize]),
     }));
   });
   try {
@@ -44,7 +46,42 @@ export async function testSketchPanel(page) {
     assert.equal(await page.evaluate(() => window.panelCheck.viewport.filter), "support");
     let planes = await planeInfo();
     assert.deepEqual(planes.map(p => p.label).sort(), ["XY", "XZ", "YZ"]);
+    // Check the oblique origin borders in isolation, including the vertical edges.
+    await page.evaluate(() => {
+      const v = window.panelCheck.viewport, renderer = v.renderer, ratio = renderer.getPixelRatio();
+      const gl = renderer.getContext();
+      try {
+        renderer.setClearColor(0xffffff);
+        for (const dpi of [1, 1.25, 1.5, 2]) {
+          renderer.setPixelRatio(dpi);
+          const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+          const pixels = new Uint8Array(w*h*4);
+          for (const plane of v.construction.children) {
+            const border = plane.children.find(c => c.isLineSegments2);
+            renderer.clear();
+            renderer.render(border, v.camera);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            const { instanceStart, instanceEnd } = border.geometry.attributes;
+            for (let i = 0; i < instanceStart.count; i++) {
+              const [a,b] = [instanceStart, instanceEnd].map(attr =>
+                border.localToWorld(border.position.clone().fromBufferAttribute(attr, i)).project(v.camera));
+              const dx = (b.x-a.x)*w/2, dy = (b.y-a.y)*h/2, length = Math.hypot(dx,dy);
+              for (let d = 7; d < length/dpi-6; d += 3) {
+                const x = Math.floor((1+a.x)*w/2 + dx*d*dpi/length);
+                const y = Math.floor((1+a.y)*h/2 + dy*d*dpi/length);
+                let ink = 0;
+                for (let j = y-1; j <= y+1; j++) for (let k = x-1; k <= x+1; k++) {
+                  ink += 255 - pixels[4*(j*w+k)];
+                }
+                if ((d%6 === 1) !== (ink > 65)) throw new Error(`${dpi}x ${plane.userData.plane} edge ${i} at ${d}px, ink ${ink}`);
+              }
+            }
+          }
+        }
+      } finally { renderer.setPixelRatio(ratio); v.renderFrame(); }
+    });
     for (const plane of planes) {
+      assert.deepEqual(plane.pattern, [[1, 2, 4]]);
       const axes = plane.label === "XY" ? [0, 1] : plane.label === "XZ" ? [0, 2] : [1, 2];
       for (const axis of axes) {
         assert.ok(Math.abs(Math.min(...plane.vertices.map(p => p[axis])) - 2) < 1e-9);

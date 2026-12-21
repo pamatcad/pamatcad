@@ -6,7 +6,7 @@ import { initSettings, type ViewportSettings } from "./settings";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
+export function initMenu(actions: { diagnostics: () => void; materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -65,6 +65,7 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
     <details>
       <summary aria-controls="help-menu-items" aria-expanded="false">Help</summary>
       <div class="menu-items" id="help-menu-items">
+        <button type="button" data-action="diagnostics">Performance diagnostics</button>
         <button id="menu-reset-ui" type="button" data-action="reset-ui">Reset UI</button>
         <button id="menu-about" type="button" data-action="about">About</button>
       </div>
@@ -133,6 +134,7 @@ export function initMenu(actions: { materials: Core["materials"]; undo: () => vo
     if (id === "redo" && !redo.disabled) actions.redo();
     if (id === "dependency-graph") actions.graph();
     if (id === "cache-breakdown") actions.cache();
+    if (id === "diagnostics") actions.diagnostics();
     if (id === "new" && !newScene.disabled) actions.newScene();
     if (id === "open" && !newScene.disabled) actions.open();
     if (id === "importSolid" && !importSolid.disabled) actions.importSolid();

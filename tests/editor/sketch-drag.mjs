@@ -38,6 +38,9 @@ export async function testSketchDragging(page) {
       await tool.reload(); tool.choose("select");
       const at = (x, y) => tool.state.entities.find(e => e.geometry.type === "point" && e.geometry.position[0] === x && e.geometry.position[1] === y).reference.id;
       const original = tool.sketch.drag.bind(tool.sketch);
+      const readState = tool.sketch.state.bind(tool.sketch);
+      check.reads = 0;
+      tool.sketch.state = (...args) => { check.reads++; return readState(...args); };
       check.controls = [];
       check.tabs = [...document.querySelectorAll('#document-tabs [role="tab"]')];
       check.changed = tool.hooks.changed;
@@ -72,6 +75,7 @@ export async function testSketchDragging(page) {
     // Two pixels is inside the old eight-pixel self-snap dead zone.
     await page.mouse.move(...p); await page.mouse.down();
     await page.mouse.move(p[0] + 2, p[1] - 2); await idle();
+    assert.equal(await page.evaluate(() => window.dragCheck.reads), 0, "Live drag uses the solved state returned by sketch.drag");
     assert.equal(await page.locator("#apply").isDisabled(), true, "Finish stays disabled while the mouse is held, even with no request in flight");
     await page.mouse.up(); await idle();
     assert.equal(await page.locator("#apply").isDisabled(), false);

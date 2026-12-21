@@ -10,6 +10,10 @@ on:
         type: choice
         default: all
         options: [all, sources, web, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
+      transport_probes:
+        description: Include experimental transport diagnostics in the Windows installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -153,6 +157,7 @@ jobs:
         with:
           target: ${{ env.TARGET }}
           config: windows/release.json
+          transport-probes: ${{ github.event_name == 'workflow_dispatch' && inputs.transport_probes }}
 
       - name: Verify installation, CLI on PATH and uninstall
         timeout-minutes: 10
