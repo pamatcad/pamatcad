@@ -192,6 +192,25 @@ export class Core {
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
       pointsToPlane:(command:import("./generated/protocol.js").MeshPointsToPlane,execution?:Execution)=>transport.request("mesh.pointsToPlane",{...command,...execution}),
       parallelPlanes:(command:import("./generated/protocol.js").MeshParallelPlanes,execution?:Execution)=>transport.request("mesh.parallelPlanes",{...command,...execution}),
+      regions:(command:import("./generated/protocol.js").MeshRegions,execution?:Execution)=>transport.request("mesh.regions",{...command,...execution}),
+      generateRegions: (input: import("./generated/protocol.js").MeshGenerateRegions, execution?: Execution) =>
+        transport.request("mesh.generateRegions", {...input, ...execution}),
+      regenerateRegions: (input: import("./generated/protocol.js").MeshRegenerateRegions, execution?: Execution) =>
+        transport.request("mesh.regenerateRegions", {...input, ...execution}),
+      combineRegions: (input: import("./generated/protocol.js").MeshCombineRegions, execution?: Execution) =>
+        transport.request("mesh.combineRegions", {...input, ...execution}),
+      splitRegion: (input: import("./generated/protocol.js").MeshSplitRegion, execution?: Execution) =>
+        transport.request("mesh.splitRegion", {...input, ...execution}),
+      createRegion: (input: import("./generated/protocol.js").MeshCreateRegion, execution?: Execution) =>
+        transport.request("mesh.createRegion", {...input, ...execution}),
+      reassignTriangles: (input: import("./generated/protocol.js").MeshReassignTriangles, execution?: Execution) =>
+        transport.request("mesh.reassignTriangles", {...input, ...execution}),
+      assignSurface: (input: import("./generated/protocol.js").MeshAssignSurface, execution?: Execution) =>
+        transport.request("mesh.assignSurface", {...input, ...execution}),
+      refitRegions: (input: import("./generated/protocol.js").MeshRefitRegions, execution?: Execution) =>
+        transport.request("mesh.refitRegions", {...input, ...execution}),
+      removeRegions: (input: import("./generated/protocol.js").MeshRemoveRegions, execution?: Execution) =>
+        transport.request("mesh.removeRegions", {...input, ...execution}),
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
       tessellate:(command:import("./generated/protocol.js").MeshTessellate,execution?:Execution)=>transport.request("mesh.tessellate",{...command,...execution}),
     };

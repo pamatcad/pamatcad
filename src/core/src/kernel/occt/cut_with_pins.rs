@@ -278,6 +278,7 @@ impl PinCut {
                 corners: STANDARD.encode(corners),
             });
             bodies.push(IndexedBody {
+                inherited: None,
                 name: String::new(),
                 points,
                 triangles,

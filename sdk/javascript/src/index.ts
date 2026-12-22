@@ -6,6 +6,11 @@ export type { SpatialTransform, SolidMove, SolidMirror } from "./generated/proto
 export type { RemoveTarget, PartAction, Parts, PartInstance } from "./generated/protocol.js";
 export { commandCapabilities } from "./generated/protocol.js";
 export { Core } from "./client.js";
+export type {
+  MeshGenerateRegions, MeshRegenerateRegions, MeshCombineRegions, MeshSplitRegion,
+  MeshCreateRegion, MeshReassignTriangles, MeshAssignSurface, MeshRefitRegions, MeshRemoveRegions,
+} from "./generated/protocol.js";
+export type { MeshRegions, RegionAction, RegionMethod, MeshRecognition, RegionSurface, MeshRegionData, MeshRegion, RegionCircle, MeshSurfaceKind, RegionOrigin } from "./generated/protocol.js";
 export type { CutSurface, PinStyle, CutWithPins, SupportOutput, SupportSeparation, SupportSurfaces, SupportCutoffPlane, MembraneSlot, BranchedSlot, BranchDirection, MembraneBottom, BranchedBottom, MembraneSide, BranchedSide, MeshImport, MeshMove, MeshPointsToPlane, MeshParallelPlanes, MeshPlaneSamples, FittedPlane, MeshTessellate, MeshSimplify, MeshSimplifyMode, MeshDiagnostics, MeshFormat } from "./generated/protocol.js";
 export type { ImportSolid, ImportSolidFormat, ImportSolidInputs } from "./generated/protocol.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";

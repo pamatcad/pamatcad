@@ -2,10 +2,10 @@
 Cut with Pins
 
 # Short Description
-Separate a solid or mesh with a fitted pin and socket.
+Split a solid or mesh and add a matching pin and socket to align the pieces during reassembly.
 
 # Description
-In 3D → Edit, pick points around the intended cut on one body. Pick order is free. Add more points if the boundary falls short. Clear a dimension to restore automatic sizing. Reverse pin orientation swaps the pin and socket.
+In 3D → Edit, pick at least three points around the cut on one body, in any order. Add points to refine the cut line. Choose a round, triangular or square pin. Clear a dimension to restore automatic sizing. Use **Reverse pin orientation** to put the pin on the other piece.
 
 # Scope
 One solid or closed, connected mesh in the active scope.

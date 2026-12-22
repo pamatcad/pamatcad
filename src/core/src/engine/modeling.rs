@@ -243,7 +243,7 @@ impl Engine {
         } else { None };
         let reuse_key = if C::REUSE_PREVIEW {
             self.timelines.get(&scene_id).and_then(|doc| {
-                serde_json::to_vec(&(&request.edit_feature, &command)).ok().map(|bytes| (doc.revision, bytes))
+                serde_json::to_vec(&(std::any::type_name::<C>(), &request.edit_feature, &command)).ok().map(|bytes| (doc.revision, bytes))
             })
         } else {
             None

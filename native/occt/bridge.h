@@ -78,6 +78,7 @@ int pamat_volume(const PamatShape* shape, double* output, char* error, size_t er
 typedef void (*PamatBytes)(void* context, const unsigned char* data, size_t length);
 int pamat_read_solid(const unsigned char* data, size_t length, int step, double scale,
                     void (*sink)(void*, PamatShape*), void* context, char* error, size_t error_size);
+typedef void (*PamatMeshSurface)(void* context, const double* surface);
 typedef void (*PamatTriangle)(void* context, const double* xyz);
 int pamat_write_step(const PamatShape* const* shapes, size_t count, PamatBytes sink, void* context,
                      char* error, size_t error_size);
@@ -88,7 +89,7 @@ int pamat_write_brep(const PamatShape* const* shapes, size_t count, int binary, 
                      void* context, char* error, size_t error_size);
 int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* context, char* error, size_t error_size);
 int pamat_mesh_for_export(const PamatShape* shape, double linear, double angular,
-                          PamatTriangle sink, void* context, char* error, size_t error_size);
+                          PamatTriangle sink, PamatMeshSurface surface, void* context, char* error, size_t error_size);
 typedef void (*PamatProxyFace)(void*, size_t face_id, size_t nodes, const float* xyz,
                                const float* normals, size_t triangles, const uint32_t* indices, const size_t* edges, size_t edge_count);
 typedef void (*PamatProxyEdge)(void*, size_t edge_id, size_t points, const float* xyz, int closed);

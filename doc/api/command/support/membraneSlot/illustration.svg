@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Membrane Slot Support</title>
+  <desc id="desc">Three points on opposing walls define the plane of a thin removable sheet across an open slot.</desc>
+  <defs>
+    <g id="channel" stroke="#234b58">
+      <path d="M18 62 56 32H78L40 62ZM164 62 202 32H224L186 62Z" fill="#d0e9e6"/>
+      <path d="M40 62 78 32V168L40 198ZM186 62 224 32V190L186 220Z" fill="#6a9eae"/>
+      <path d="M40 198 78 168H164V198Z" fill="#d0e9e6"/>
+      <path d="M18 62H40V198H164V62H186V220H18Z" fill="#a9cbd2"/>
+    </g>
+  </defs>
+  <g stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#channel"/>
+    <path d="M40 132 78 102H164M40 132H164" stroke="#487561" stroke-dasharray="6 6" fill="none"/>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="40" cy="132" r="6"/><circle cx="78" cy="102" r="6"/><circle cx="164" cy="132" r="6"/>
+    </g>
+    <path d="M237 128H275M265 118 275 128 265 138" stroke="#70858c" fill="none" stroke-width="3.5"/>
+    <g transform="translate(270)" stroke="#487561">
+      <use href="#channel"/>
+      <path d="M40 131 78 101Q86 101 92 98H164V131Z" fill="#b9dac6"/>
+      <path d="M40 131Q48 131 54 128H150Q156 131 164 131V134Q156 134 150 137H54Q48 134 40 134Z" fill="#91bea5"/>
+    </g>
+  </g>
+</svg>

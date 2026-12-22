@@ -2,10 +2,10 @@
 Membrane Slot Support
 
 # Short Description
-Fill a hole or bridge a slot with a removable membrane.
+Brace a hole or slot with a single removable sheet spanning the opening.
 
 # Description
-Pick at least three points around the opening at the desired support level. Spread them across both walls. The first point locks the body until all points are removed.
+Pick at least three points around the opening to set the support plane. For an open slot, pick points on both walls along the span you want to brace. Clear all points to switch bodies.
 
 # Scope
 3D → Support. Experimental support generation on a solid or mesh.

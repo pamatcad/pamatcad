@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Cut with Pins</title>
+  <desc id="desc">Points around a block mark the cut. The two pieces turn outward to show a tapered pin on one cut face and its matching socket on the other.</desc>
+  <g transform="translate(-7)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke="#234b58">
+    <path d="M17 86 95 47 191 95 113 134Z" fill="#d0e9e6"/>
+    <path d="M17 86 113 134V216L17 168Z" fill="#a9cbd2"/>
+    <path d="M113 134 191 95V177L113 216Z" fill="#6a9eae"/>
+    <g fill="none" stroke="#487561" stroke-width="3">
+      <path d="M60 189.5 138 150.5V68.5" stroke-dasharray="5 6"/>
+      <path d="M60 189.5V107.5L138 68.5"/>
+    </g>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="60" cy="170" r="6"/><circle cx="60" cy="121" r="6"/>
+      <circle cx="84" cy="95.5" r="6"/><circle cx="122" cy="76.5" r="6"/>
+    </g>
+    <path d="M209 128h34m-10-10 10 10-10 10" fill="none" stroke="#70858c" stroke-width="3.5"/>
+    <path d="M258 98 334 60 372 79 296 117Z" fill="#d0e9e6"/>
+    <path d="M258 98 296 117V199L258 180Z" fill="#a9cbd2"/>
+    <path d="M296 117 372 79V161L296 199Z" fill="#b9dac6" stroke="#487561"/>
+    <path d="M390 79 434 57 510 95 466 117Z" fill="#d0e9e6"/>
+    <path d="M466 117 510 95V177L466 199Z" fill="#6a9eae"/>
+    <path d="M390 79 466 117V199L390 161Z" fill="#b9dac6" stroke="#487561"/>
+    <g stroke="#487561">
+      <path d="M344 116C331 108 305 144 324 162L355 172C343 158 358 130 371 136Z" fill="#91bea5"/>
+      <ellipse cx="363" cy="154" rx="14" ry="20" transform="rotate(29 363 154)" fill="#d5e9dd"/>
+      <ellipse cx="428" cy="139" rx="19" ry="28" transform="rotate(-29 428 139)" fill="#487561"/>
+      <path d="M438 162C445 146 426 122 410 122C398 140 421 169 438 162Z" fill="#91bea5"/>
+    </g>
+  </g>
+</svg>

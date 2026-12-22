@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Membrane Side Support</title>
+  <desc id="desc">Points run up the face of a tall wall. A continuous brace follows the vertical path and curves out to a wide foot on the base plane.</desc>
+  <defs>
+    <g id="wall">
+      <path d="M12 229H130L233 185H115Z" fill="#d0e9e6" fill-opacity=".4" stroke="#70858c" stroke-dasharray="6 6" stroke-width="2"/>
+      <path d="M21 68 117 27H141L45 68Z" fill="#d0e9e6"/>
+      <path d="M21 68H45V224H21Z" fill="#a9cbd2"/>
+      <path d="M45 68 141 27V183L45 224Z" fill="#6a9eae"/>
+    </g>
+  </defs>
+  <g stroke="#234b58" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#wall"/>
+    <path d="M90 73V205" stroke="#487561" stroke-width="4"/>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="90" cy="73" r="6"/><circle cx="90" cy="139" r="6"/><circle cx="90" cy="205" r="6"/>
+    </g>
+    <path d="M237 128H275M265 118 275 128 265 138" stroke="#70858c" fill="none" stroke-width="3.5"/>
+    <g transform="translate(270)" stroke="#487561">
+      <use href="#wall" stroke="#234b58"/>
+      <path d="M85 75 96 70H110C110 113 216 155 216 197L180 213C180 167 99 121 99 75Z" fill="#d5e9dd"/>
+      <path d="M85 75H99C99 121 180 167 180 213L85 207Z" fill="#b9dac6"/>
+      <path d="M85 75H99V208L85 207Z" fill="#91bea5"/>
+    </g>
+  </g>
+</svg>

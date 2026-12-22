@@ -81,7 +81,7 @@ fn output(
             surface_deviation_mm: 0.005,
             angular_deviation_degrees: 5.,
         };
-        let bodies = shapes.iter().map(|shape| tessellate_body(shape, name.into(), Some(&quality)))
+        let bodies = shapes.iter().map(|shape| tessellate_body(shape, name.into(), Some(&quality), false))
             .collect::<Result<Vec<_>>>()?;
         *asset = Some(Arc::new(MeshAsset { bodies }));
         changes(operation)

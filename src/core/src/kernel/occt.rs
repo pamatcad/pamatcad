@@ -681,6 +681,7 @@ impl Shape {
         }
         let mut p = BodyProxy {
             mesh_name: None,
+            regions: None,
             body,
             revision,
             positions: vec![],
@@ -717,26 +718,38 @@ impl Shape {
     }
 
     pub fn mesh(&self, triangles: &mut Vec<[[f64; 3]; 3]>) -> Result<()> {
-        self.collect_triangles(triangles, None)
+        self.collect_triangles(triangles, None, None)
     }
 
-    pub(crate) fn collect_triangles(&self, triangles: &mut Vec<[[f64; 3]; 3]>, quality: Option<(f64, f64)>) -> Result<()> {
+    pub(crate) fn collect_triangles(&self, triangles: &mut Vec<[[f64; 3]; 3]>, quality: Option<(f64, f64)>, surfaces: Option<&mut Vec<(usize, [f64; 9])>>) -> Result<()> {
         extern "C" {
             fn pamat_mesh_for_export(
                 shape: *const c_void, linear: f64, angular: f64,
-                sink: extern "C" fn(*mut c_void, *const f64), context: *mut c_void,
+                sink: extern "C" fn(*mut c_void, *const f64),
+                surface: Option<extern "C" fn(*mut c_void, *const f64)>, context: *mut c_void,
                 error: *mut c_char, error_size: usize,
             ) -> i32;
         }
+        struct Output<'a> {
+            triangles: &'a mut Vec<[[f64; 3]; 3]>,
+            surfaces: Option<&'a mut Vec<(usize, [f64; 9])>>,
+        }
         extern "C" fn append(context: *mut c_void, xyz: *const f64) {
-            // The mesher supplies nine consecutive world-space coordinates per triangle.
-            unsafe { (*context.cast::<Vec<[[f64; 3]; 3]>>()).push(*xyz.cast::<[[f64; 3]; 3]>()) }
+            unsafe { (*context.cast::<Output>()).triangles.push(*xyz.cast::<[[f64; 3]; 3]>()) }
+        }
+        extern "C" fn face(context: *mut c_void, data: *const f64) {
+            let out = unsafe { &mut *context.cast::<Output>() };
+            if let Some(records) = &mut out.surfaces {
+                records.push((out.triangles.len(), unsafe { *data.cast::<[f64; 9]>() }));
+            }
         }
         let mut error = [0; 1024];
         let status = unsafe {
-            let context = (triangles as *mut Vec<[[f64; 3]; 3]>).cast();
+            let tag = if surfaces.is_some() { Some(face as extern "C" fn(_, _)) } else { None };
+            let mut out = Output { triangles, surfaces };
+            let context = (&mut out as *mut Output).cast();
             match quality {
-                Some((linear, angular)) => pamat_mesh_for_export(self.raw.as_ptr(), linear, angular, append, context, error.as_mut_ptr(), error.len()),
+                Some((linear, angular)) => pamat_mesh_for_export(self.raw.as_ptr(), linear, angular, append, tag, context, error.as_mut_ptr(), error.len()),
                 None => pamat_mesh(self.raw.as_ptr(), append, context, error.as_mut_ptr(), error.len()),
             }
         };

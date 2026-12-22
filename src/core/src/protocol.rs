@@ -760,6 +760,26 @@ pub enum Operation {
     MeshPointsToPlane { inputs: MeshPointsToPlane, resolved: Option<PlaneFrame>, display: Option<PlaneDisplay> },
     #[serde(rename="meshParallelPlanes")]
     MeshParallelPlanes { inputs: MeshParallelPlanes, resolved: Vec<FittedPlane> },
+    #[serde(rename="meshGenerateRegions")]
+    MeshGenerateRegions { inputs: MeshGenerateRegions },
+    #[serde(rename="meshRegenerateRegions")]
+    MeshRegenerateRegions { inputs: MeshRegenerateRegions },
+    #[serde(rename="meshCombineRegions")]
+    MeshCombineRegions { inputs: MeshCombineRegions },
+    #[serde(rename="meshSplitRegion")]
+    MeshSplitRegion { inputs: MeshSplitRegion },
+    #[serde(rename="meshCreateRegion")]
+    MeshCreateRegion { inputs: MeshCreateRegion },
+    #[serde(rename="meshReassignTriangles")]
+    MeshReassignTriangles { inputs: MeshReassignTriangles },
+    #[serde(rename="meshAssignSurface")]
+    MeshAssignSurface { inputs: MeshAssignSurface },
+    #[serde(rename="meshRefitRegions")]
+    MeshRefitRegions { inputs: MeshRefitRegions },
+    #[serde(rename="meshRemoveRegions")]
+    MeshRemoveRegions { inputs: MeshRemoveRegions },
+    #[serde(rename="meshRegions")]
+    MeshRegions { inputs: MeshRegions },
     #[serde(rename="meshSimplify")]
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Move {
@@ -831,6 +851,21 @@ impl Operation {
     }
 
     pub(crate) fn can_edit_as(&self, replacement: &Self) -> bool {
+        // An older combined entry can be edited with its corresponding dedicated tool.
+        if let Self::MeshRegions { inputs } = self {
+            return match replacement {
+                Self::MeshRegions { .. } => true,
+                Self::MeshGenerateRegions { .. } => inputs.action == RegionAction::Generate && inputs.regions.is_empty(),
+                Self::MeshRegenerateRegions { .. } => inputs.action == RegionAction::Generate && !inputs.regions.is_empty(),
+                Self::MeshCombineRegions { .. } => inputs.action == RegionAction::Combine,
+                Self::MeshSplitRegion { .. } => inputs.action == RegionAction::Split,
+                Self::MeshCreateRegion { .. } => inputs.action == RegionAction::Create,
+                Self::MeshReassignTriangles { .. } => inputs.action == RegionAction::Reassign,
+                Self::MeshAssignSurface { .. } => inputs.action == RegionAction::Assign,
+                Self::MeshRefitRegions { .. } => inputs.action == RegionAction::Refit,
+                _ => false,
+            };
+        }
         if let Self::Pattern { parameters, .. } = self {
             if let SolidPatternLayout::Transform { transform, .. } = &parameters.layout {
                 return matches!((transform, replacement),
@@ -964,6 +999,16 @@ pub enum TimelineEntry {
     #[serde(rename="meshMove")] MeshMove {id:String},
     #[serde(rename="meshPointsToPlane")] MeshPointsToPlane {id:String},
     #[serde(rename="meshParallelPlanes")] MeshParallelPlanes {id:String},
+    #[serde(rename="meshGenerateRegions")] MeshGenerateRegions {id:String},
+    #[serde(rename="meshRegenerateRegions")] MeshRegenerateRegions {id:String},
+    #[serde(rename="meshCombineRegions")] MeshCombineRegions {id:String},
+    #[serde(rename="meshSplitRegion")] MeshSplitRegion {id:String},
+    #[serde(rename="meshCreateRegion")] MeshCreateRegion {id:String},
+    #[serde(rename="meshReassignTriangles")] MeshReassignTriangles {id:String},
+    #[serde(rename="meshAssignSurface")] MeshAssignSurface {id:String},
+    #[serde(rename="meshRefitRegions")] MeshRefitRegions {id:String},
+    #[serde(rename="meshRemoveRegions")] MeshRemoveRegions {id:String},
+    #[serde(rename="meshRegions")] MeshRegions {id:String},
     #[serde(rename="meshSimplify")] MeshSimplify {id:String},
     #[serde(rename="cutWithPins")] CutWithPins {id:String},
     #[serde(rename="membraneSlot")] MembraneSlot {id:String},
@@ -993,7 +1038,16 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshRegions {id}
+            | Self::MeshGenerateRegions {id}
+            | Self::MeshRegenerateRegions {id}
+            | Self::MeshCombineRegions {id}
+            | Self::MeshSplitRegion {id}
+            | Self::MeshCreateRegion {id}
+            | Self::MeshReassignTriangles {id}
+            | Self::MeshAssignSurface {id}
+            | Self::MeshRefitRegions {id}
+            | Self::MeshRemoveRegions {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -1005,6 +1059,16 @@ impl Feature {
             Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
             Operation::MeshPointsToPlane { .. } => TimelineEntry::MeshPointsToPlane { id:self.id.clone() },
             Operation::MeshParallelPlanes { .. } => TimelineEntry::MeshParallelPlanes { id:self.id.clone() },
+            Operation::MeshGenerateRegions { .. } => TimelineEntry::MeshGenerateRegions { id:self.id.clone() },
+            Operation::MeshRegenerateRegions { .. } => TimelineEntry::MeshRegenerateRegions { id:self.id.clone() },
+            Operation::MeshCombineRegions { .. } => TimelineEntry::MeshCombineRegions { id:self.id.clone() },
+            Operation::MeshSplitRegion { .. } => TimelineEntry::MeshSplitRegion { id:self.id.clone() },
+            Operation::MeshCreateRegion { .. } => TimelineEntry::MeshCreateRegion { id:self.id.clone() },
+            Operation::MeshReassignTriangles { .. } => TimelineEntry::MeshReassignTriangles { id:self.id.clone() },
+            Operation::MeshAssignSurface { .. } => TimelineEntry::MeshAssignSurface { id:self.id.clone() },
+            Operation::MeshRefitRegions { .. } => TimelineEntry::MeshRefitRegions { id:self.id.clone() },
+            Operation::MeshRemoveRegions { .. } => TimelineEntry::MeshRemoveRegions { id:self.id.clone() },
+            Operation::MeshRegions { .. } => TimelineEntry::MeshRegions { id:self.id.clone() },
             Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
             Operation::CutWithPins { .. } => TimelineEntry::CutWithPins { id:self.id.clone() },
             Operation::MembraneSlot { .. } => TimelineEntry::MembraneSlot { id:self.id.clone() },
@@ -1218,6 +1282,8 @@ pub struct BodyVertex {
 pub struct BodyProxy {
     #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
     pub mesh_name: Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
+    pub regions: Option<MeshRegionData>,
     pub body: BodyRef,
     pub revision: String,
     pub positions: Vec<f32>,
@@ -1550,6 +1616,16 @@ api! {
     MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
     MeshPointsToPlane(ModelingRequest<MeshPointsToPlane>) -> FeatureResult = "mesh.pointsToPlane",
     MeshParallelPlanes(ModelingRequest<MeshParallelPlanes>) -> FeatureResult = "mesh.parallelPlanes",
+    MeshGenerateRegions(ModelingRequest<MeshGenerateRegions>) -> FeatureResult = "mesh.generateRegions",
+    MeshRegenerateRegions(ModelingRequest<MeshRegenerateRegions>) -> FeatureResult = "mesh.regenerateRegions",
+    MeshCombineRegions(ModelingRequest<MeshCombineRegions>) -> FeatureResult = "mesh.combineRegions",
+    MeshSplitRegion(ModelingRequest<MeshSplitRegion>) -> FeatureResult = "mesh.splitRegion",
+    MeshCreateRegion(ModelingRequest<MeshCreateRegion>) -> FeatureResult = "mesh.createRegion",
+    MeshReassignTriangles(ModelingRequest<MeshReassignTriangles>) -> FeatureResult = "mesh.reassignTriangles",
+    MeshAssignSurface(ModelingRequest<MeshAssignSurface>) -> FeatureResult = "mesh.assignSurface",
+    MeshRefitRegions(ModelingRequest<MeshRefitRegions>) -> FeatureResult = "mesh.refitRegions",
+    MeshRemoveRegions(ModelingRequest<MeshRemoveRegions>) -> FeatureResult = "mesh.removeRegions",
+    MeshRegions(ModelingRequest<MeshRegions>) -> FeatureResult = "mesh.regions",
     MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
     CutWithPins(ModelingRequest<CutWithPins>) -> FeatureResult = "body.cutWithPins",
     MembraneSlot(ModelingRequest<MembraneSlot>) -> FeatureResult = "support.membraneSlot",
@@ -1668,7 +1744,9 @@ pub fn typescript() -> String {
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
-        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), SupportOutput::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), SupportCutoffPlane::decl(), CutSurface::decl(), PinStyle::decl(), PinMeshPreview::decl(), CutWithPins::decl(), MembraneSlot::decl(), BranchedSlot::decl(), BranchDirection::decl(), MembraneBottom::decl(), BranchedBottom::decl(), MembraneSide::decl(), BranchedSide::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+        [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshRegions::decl(),
+         MeshGenerateRegions::decl(), MeshRegenerateRegions::decl(), MeshCombineRegions::decl(), MeshSplitRegion::decl(), MeshCreateRegion::decl(), MeshReassignTriangles::decl(), MeshAssignSurface::decl(), MeshRefitRegions::decl(), MeshRemoveRegions::decl(),
+         RegionAction::decl(), RegionMethod::decl(), MeshRecognition::decl(), RegionSurface::decl(), MeshRegionData::decl(), MeshRegion::decl(), RegionCircle::decl(), MeshSurfaceKind::decl(), RegionOrigin::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), SupportOutput::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), SupportCutoffPlane::decl(), CutSurface::decl(), PinStyle::decl(), PinMeshPreview::decl(), CutWithPins::decl(), MembraneSlot::decl(), BranchedSlot::decl(), BranchDirection::decl(), MembraneBottom::decl(), BranchedBottom::decl(), MembraneSide::decl(), BranchedSide::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         helical::helical_declarations().join("\nexport "),

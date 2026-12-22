@@ -2,10 +2,10 @@
 Membrane Bottom Support
 
 # Short Description
-Hold an overhang with a continuous sheet and a flared foot.
+Support an overhang with a continuous sheet that widens at the base.
 
 # Description
-Pick points in order along the underside of the overhang. Select contact faces or paint triangles. Choose a base plane or keep XY.
+Pick at least two points in order along the underside of the overhang. Select the contact faces or paint the mesh triangles. Keep XY as the base plane or choose another plane. Set **Bottom extension** to control how far the foot widens on each side.
 
 # Scope
 3D → Support on one solid or mesh.

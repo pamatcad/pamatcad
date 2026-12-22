@@ -14,11 +14,14 @@ use std::{
 pub(crate) fn invalid(message: impl ToString) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message.to_string())
 }
+pub(crate) mod regions;
+
 const MAX_BYTES: usize = 512 * 1024 * 1024;
 type Point = [f64; 3];
 
 #[derive(Default, Debug)]
 pub(crate) struct IndexedBody {
+    pub inherited: Option<Arc<MeshRegionData>>,
     pub name: String,
     pub points: Vec<Point>,
     pub triangles: Vec<[u32; 3]>,
@@ -61,7 +64,8 @@ impl MeshAsset {
         Ok(Self { bodies })
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = b"PMESH\x01".to_vec();
+        let has_regions = self.bodies.iter().any(|b| b.inherited.is_some());
+        let mut bytes = if has_regions { b"PMESH\x02" } else { b"PMESH\x01" }.to_vec();
         bytes.extend((self.bodies.len() as u32).to_le_bytes());
         for body in &self.bodies {
             for n in [body.name.len(), body.points.len(), body.triangles.len()] {
@@ -73,6 +77,18 @@ impl MeshAsset {
             }
             for i in body.triangles.iter().flatten() {
                 bytes.extend(i.to_le_bytes());
+            }
+            if has_regions {
+                if let Some(data) = &body.inherited {
+                    let table = serde_json::to_vec(&data.items).expect("serializable regions");
+                    bytes.extend((table.len() as u32).to_le_bytes());
+                    bytes.extend(table);
+                    for id in &data.triangle_regions {
+                        bytes.extend(id.to_le_bytes());
+                    }
+                } else {
+                    bytes.extend(0u32.to_le_bytes());
+                }
             }
         }
         bytes
@@ -88,9 +104,11 @@ impl MeshAsset {
         fn count(s: &mut &[u8]) -> Result<usize> {
             Ok(u32::from_le_bytes(take(s, 4)?.try_into().unwrap()) as usize)
         }
-        if take(&mut bytes, 6)? != b"PMESH\x01" {
-            return Err(invalid("Unknown mesh asset version"));
-        }
+        let has_regions = match take(&mut bytes, 6)? {
+            b"PMESH\x01" => false,
+            b"PMESH\x02" => true,
+            _ => return Err(invalid("Unknown mesh asset version")),
+        };
         let n = count(&mut bytes)?;
         let mut bodies = Vec::new();
         for _ in 0..n {
@@ -110,7 +128,7 @@ impl MeshAsset {
                 std::array::from_fn(|i| f64::from_le_bytes(p[i * 8..i * 8 + 8].try_into().unwrap()))
             })
             .collect();
-            let triangles = take(
+            let triangles: Vec<[u32; 3]> = take(
                 &mut bytes,
                 triangles
                     .checked_mul(12)
@@ -121,7 +139,33 @@ impl MeshAsset {
                 std::array::from_fn(|i| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap()))
             })
             .collect();
+            let size = if has_regions { count(&mut bytes)? } else { 0 };
+            let inherited = if size == 0 {
+                None
+            } else {
+                let regions: Vec<MeshRegion> =
+                    serde_json::from_slice(take(&mut bytes, size)?).map_err(invalid)?;
+                let mut counts = BTreeMap::new();
+                let mut triangle_regions = Vec::with_capacity(triangles.len());
+                for _ in &triangles {
+                    let id = count(&mut bytes)? as u32;
+                    *counts.entry(id).or_insert(0usize) += 1;
+                    triangle_regions.push(id);
+                }
+                if regions
+                    .iter()
+                    .any(|g| g.id == 0 || counts.remove(&g.id) != Some(g.count))
+                    || !counts.is_empty()
+                {
+                    return Err(invalid("Invalid mesh regions"));
+                }
+                Some(Arc::new(MeshRegionData {
+                    triangle_regions,
+                    items: regions,
+                }))
+            };
             let body = IndexedBody {
+                inherited,
                 name,
                 points,
                 triangles,
@@ -531,6 +575,7 @@ fn three_mf(bytes: &[u8], name: &str) -> Result<Vec<IndexedBody>> {
 
 #[derive(Clone)]
 pub(crate) struct PlacedMesh {
+    pub regions: Option<Arc<MeshRegionData>>,
     pub source: Arc<MeshAsset>,
     pub index: usize,
     pub matrix: PlacementMatrix,
@@ -556,6 +601,7 @@ impl PlacedMesh {
             body,
             revision,
             mesh_name: Some(g.name.clone()),
+            regions: self.regions.as_ref().map(|g| g.placed(self.matrix)),
             positions: vec![],
             normals: vec![],
             triangles: vec![],
@@ -699,6 +745,7 @@ impl PlacedMesh {
             }
         }
         let body = IndexedBody {
+            inherited: None,
             name: source.name.clone(),
             points,
             triangles,

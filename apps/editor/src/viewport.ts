@@ -1,6 +1,6 @@
 import * as T from "three";
 import { dashedLine, updateDashOffsets } from "./dashed-line";
-import type { SolidMaterial } from "@pamatcad/sdk";
+import type { MeshRegionData, SolidMaterial } from "@pamatcad/sdk";
 import { studioMap, shadeSolid } from "./solid-shading";
 import type { MoveDisplay } from "./tools/solid-pattern";
 import type {PartOccurrence} from "./parts";
@@ -136,6 +136,12 @@ function shadeMeshFacets(material: T.MeshStandardMaterial, ink: T.Color, pixelRa
   };
 }
 
+export type RegionDisplay = "normal" | "regions" | "surfaces";
+const surfaceColors: Record<string, number> = {
+  plane: 0x72abe3, cylinder: 0x62c69a, cone: 0xf2ab50, sphere: 0xae91df,
+  torus: 0xb797e2, smooth: 0xe59ec4, unknown: 0xeb7269,
+};
+
 class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
   private readonly meshInk?: T.Color;
   finish?: SolidMaterial;
@@ -195,11 +201,44 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.setTheme(theme);
   }
 
+  private regionDisplay: RegionDisplay = "normal";
+  private regionData?: MeshRegionData;
+
+  showRegions(mode: RegionDisplay, regionData: MeshRegionData | undefined) {
+    if (!this.meshInk || (mode === this.regionDisplay && regionData === this.regionData)) return;
+    this.regionDisplay = mode;
+    this.regionData = regionData;
+    const base = this.material[0];
+    const enabled = !!regionData && mode !== "normal";
+    if (enabled && regionData) {
+      // Mesh display vertices already have independent triangle corners.
+      // Keep triangle indices stable for picking, with one draw for all colors.
+      const colors = new Map<number, T.Color>();
+      for (const region of regionData.items) {
+        const color = mode === "surfaces" ? new T.Color(surfaceColors[region.surface] ?? 0x63c6d3) :
+          new T.Color().setHSL((region.id * 0.618034) % 1, 0.58, 0.63, T.SRGBColorSpace);
+        colors.set(region.id, color);
+      }
+      const attribute = this.geometry.getAttribute("color") ??
+        new T.BufferAttribute(new Uint8Array(this.proxy.triangles.length * 3), 3, true);
+      regionData.triangleRegions.forEach((id, i) => {
+        const c = colors.get(id)!;
+        for (let j = 0; j < 3; j++) attribute.setXYZ(i * 3 + j, c.r, c.g, c.b);
+      });
+      attribute.needsUpdate = true;
+      this.geometry.setAttribute("color", attribute);
+    }
+    if (base.vertexColors !== enabled) {
+      base.vertexColors = enabled;
+      base.needsUpdate = true;
+    }
+  }
+
   setTheme(theme: ThemeDefinition) {
     this.theme = theme;
     const surface = this.meshInk ? theme.colors.meshSurface : this.finish?.appearance.color ?? theme.colors.surface;
     this.meshInk?.set(this.preview ? theme.colors.previewEdge : theme.colors.meshEdge);
-    this.material[0].color.set(this.preview ? theme.colors.preview : surface);
+    this.material[0].color.set(this.material[0].vertexColors ? 0xffffff : this.preview ? theme.colors.preview : surface);
     const selectedEdge = this.userData.booleanTool ? theme.colors.onAccent :
       this.userData.measureSelection ? theme.colors.measureSelection : theme.colors.highlight;
     const [base, selected, hover] = this.material;
@@ -254,7 +293,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       }
       return (item.kind === "face" || item.kind === "edge") && item.ref.bodyId === this.proxy.body.id;
     });
-    const selectedBody = selection.find(item => item.kind === "body" && item.triangle === undefined && item.id === this.proxy.body.id);
+    const selectedBody = selection.find(item => item.kind === "body" && item.triangle === undefined && item.region === undefined && item.id === this.proxy.body.id);
     const whole = !!selectedBody;
     this.userData.booleanTool = selectedBody?.kind === "body" && selectedBody.booleanTool;
     this.userData.selected = whole;
@@ -262,7 +301,21 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     this.geometry.clearGroups();
     const polygons = selection.filter(item => item.kind === "body" && item.id === this.proxy.body.id && item.triangle !== undefined);
     const triangleHover = this.hover?.kind === "body" ? this.hover.triangle : undefined;
-    if (polygons.length || triangleHover !== undefined) {
+    const regions = selection.flatMap(p => p.kind === "body" && p.id === this.proxy.body.id && p.region !== undefined ? [p.region] : []);
+    const hoveredRegion = this.hover?.kind === "body" ? this.hover.region : undefined;
+    if (this.regionData && (regions.length || hoveredRegion !== undefined) && !whole) {
+      const chosen = new Set(regions);
+      const labels = this.regionData.triangleRegions;
+      let start = 0, material = -1;
+      for (let i = 0; i < labels.length; i++) {
+        const next = painted?.has(i) || chosen.has(labels[i]) ? 1 : labels[i] === hoveredRegion ? 2 : 0;
+        if (next === material) continue;
+        if (i > start) this.geometry.addGroup(start * 3, (i - start) * 3, material);
+        start = i;
+        material = next;
+      }
+      this.geometry.addGroup(start * 3, (labels.length - start) * 3, material);
+    } else if (polygons.length || triangleHover !== undefined) {
       const selectedTriangles = new Set(painted);
       for (const item of polygons) if (item.kind === "body") selectedTriangles.add(item.triangle!);
       const indices = new Set(selectedTriangles);
@@ -515,6 +568,8 @@ export class Viewport {
   private hover?: SelectionItem;
   private hoverPointer?: PointerEvent;
   pickMeshPivot=false;
+  regionDisplay: RegionDisplay = "normal";
+  regionPreview?: { id: string; data: MeshRegionData | undefined; pickResult: boolean };
   slotBody?: string;
   paintedTriangles?: ReadonlySet<number>;
   onPaintTriangle?: (index: number) => void;
@@ -872,6 +927,13 @@ export class Viewport {
       if (this.filter === "measure") this.surfaceHit = hit.point.toArray();
       return { kind: "edge", ref: hit.object.userData.edge };
     } else if (hit?.object instanceof SolidDisplay && hit.faceIndex != null) {
+      if (this.filter === "meshRegions" || (this.filter === "all" && this.regionDisplay !== "normal" && hit.object.proxy.regions)) {
+        const { id } = hit.object.proxy.body;
+        if (hit.object.proxy.meshName === undefined) return;
+        const preview = this.regionPreview;
+        const source = preview?.id === id && preview.pickResult ? preview.data : hit.object.proxy.regions;
+        return {kind:"body", id, region:source?.triangleRegions[hit.faceIndex]};
+      }
       if (this.filter === "bodies" || this.filter === "solidBodies" || (this.filter==="all" && hit.object.proxy.meshName!==undefined)) return { kind: "body", id: hit.object.proxy.body.id };
       if (this.filter === "slotWalls" && this.slotBody !== hit.object.proxy.body.id) return;
       if (this.filter === "shellFaces" && this.selection.find(item => item.kind === "body")?.id !== hit.object.proxy.body.id) return;
@@ -1701,6 +1763,8 @@ export class Viewport {
   }
 
   private highlightBody(solid:SolidDisplay,selection:SelectionItem[],hover?:SelectionItem) {
+    // Removal has a preview with no regions. Only fall back to the committed data on other bodies.
+    solid.showRegions(this.regionDisplay, this.regionPreview?.id === solid.proxy.body.id ? this.regionPreview.data : solid.proxy.regions);
     solid.userData.measureSelection = this.filter === "measure";
     solid.userData.sketchContext = this.sketchMode;
     if (this.partSelected(solid)) {

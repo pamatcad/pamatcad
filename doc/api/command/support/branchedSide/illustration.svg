@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Branched Side Support</title>
+  <desc id="desc">Points mark a vertical path on the wall. Three branches spaced along the path join a curved brace with one wide foot.</desc>
+  <defs>
+    <g id="wall">
+      <path d="M12 229H130L233 185H115Z" fill="#d0e9e6" fill-opacity=".4" stroke="#70858c" stroke-dasharray="6 6" stroke-width="2"/>
+      <path d="M21 68 117 27H141L45 68Z" fill="#d0e9e6"/>
+      <path d="M21 68H45V224H21Z" fill="#a9cbd2"/>
+      <path d="M45 68 141 27V183L45 224Z" fill="#6a9eae"/>
+    </g>
+  </defs>
+  <g stroke="#234b58" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#wall"/>
+    <path d="M90 73V205" stroke="#487561" stroke-width="4"/>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="90" cy="73" r="6"/><circle cx="90" cy="139" r="6"/><circle cx="90" cy="205" r="6"/>
+    </g>
+    <path d="M237 128H275M265 118 275 128 265 138" stroke="#70858c" fill="none" stroke-width="3.5"/>
+    <g transform="translate(270)" stroke="#487561">
+      <use href="#wall" stroke="#234b58"/>
+      <path d="M85 82 96 77C126 77 129 104 144 104L133 109C116 109 116 82 85 82ZM85 135 96 130H143L132 135ZM85 188 96 183C113 183 118 156 135 156V163C115 163 112 188 85 188Z" fill="#d5e9dd"/>
+      <path d="M132 78 143 73C143 114 216 156 216 197L180 213C180 168 132 123 132 78Z" fill="#d5e9dd"/>
+      <path d="M132 78C132 123 180 168 180 213L132 210V170C116 170 114 198 85 198V188C107 188 110 157 132 157V145H85V135H132V121C109 121 108 92 85 92V82C116 82 116 109 132 109Z" fill="#b9dac6"/>
+    </g>
+  </g>
+</svg>

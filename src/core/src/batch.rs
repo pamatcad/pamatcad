@@ -36,7 +36,10 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
         SolidExtrude(r) | SolidRevolve(r) | SolidSweep(r) | SolidLoft(r) | SolidBoolean(r)
         | SolidSplitBody(r) | SolidShell(r) | SolidOffsetFace(r) | SolidFillet(r)
         | SolidChamfer(r) | SolidPattern(r) | SolidMirror(r) | SolidCoil(r) | SolidThread(r)
-        | PartApply(r) | MeshImport(r) | MeshSimplify(r) | MeshTessellate(r) | CutWithPins(r)
+        | PartApply(r) | MeshImport(r) | MeshRegions(r)
+        | MeshGenerateRegions(r) | MeshRegenerateRegions(r) | MeshCombineRegions(r) | MeshSplitRegion(r)
+        | MeshCreateRegion(r) | MeshReassignTriangles(r) | MeshAssignSurface(r) | MeshRefitRegions(r) | MeshRemoveRegions(r)
+        | MeshSimplify(r) | MeshTessellate(r) | CutWithPins(r)
         | MembraneSlot(r) | BranchedSlot(r) | MembraneBottom(r) | BranchedBottom(r)
         | MembraneSide(r) | BranchedSide(r) => r,
         _ => return None,

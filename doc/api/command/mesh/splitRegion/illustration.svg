@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Split Region</title>
+  <desc id="desc">A painted strip separates from the blue region along mesh edges.</desc>
+  <defs>
+    <g id="body" stroke="#354571" stroke-linejoin="round">
+      <path d="M0 73 50 36 194 62 144 99Z" fill="#d0dbf1" stroke-width="2.4"/>
+      <path d="M144 99 194 62V166L144 203Z" fill="#748bb3" stroke-width="2.4"/>
+      <path d="M0 73 194 62M144 99 194 166" stroke-width="1.4" fill="none"/>
+    </g>
+    <g id="mesh" stroke="#354571" fill="none">
+      <path d="M0 0H144V104H0Z" stroke-width="2.4"/>
+      <path d="M0 52H144M48 0V104M96 0V104M0 0 48 52 96 0 144 52 96 104 48 52 0 104" opacity=".82" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <g transform="translate(18 3)">
+    <use href="#body"/>
+    <g transform="matrix(1 .18 0 1 0 73)">
+      <path fill="#79b8e4" d="M0 0H144V104H0Z"/>
+      <use href="#mesh"/>
+      <path d="M96 0H144V104H96Z" fill="#eaba66" fill-opacity=".52" stroke="#996422" stroke-dasharray="8 5" stroke-width="3"/>
+    </g>
+    <g stroke="#354571" stroke-width="2.6" stroke-linejoin="round" transform="translate(112 144) rotate(34)">
+      <path fill="#eaba66" d="M-9-33Q-7-119 0-119T9-33Z"/>
+      <path fill="#d0dbf1" d="M-9-33H9L12-15H-12Z"/>
+      <path fill="#405c65" d="M-12-15H12C12 0 7 11-12 13Q-7 6-12-15Z"/>
+    </g>
+  </g>
+  <path fill="#7998be" stroke="#354571" stroke-width="1.8" stroke-linejoin="round" d="M225 119H254V108L280 128 254 148V137H225Z"/>
+  <g transform="translate(300 3)">
+    <use href="#body"/>
+    <g transform="matrix(1 .18 0 1 0 73)">
+      <path fill="#79b8e4" d="M0 0H144V104H0Z"/>
+      <path d="M96 0H144V104H96Z" fill="#eaba66"/>
+      <use href="#mesh"/>
+      <path d="M96 0V104" fill="none" stroke="#354571" stroke-width="3"/>
+    </g>
+  </g>
+</svg>

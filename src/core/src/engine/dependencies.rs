@@ -357,7 +357,16 @@ impl Engine {
                     }
                     for b in &stored.data.affected_solids {writers.insert(b.id.clone(),id.clone());}
                 }
-                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate{id} => {
+                TimelineEntry::ImportSolid { id } | TimelineEntry::MeshImport{id} | TimelineEntry::MeshMove{id} | TimelineEntry::MeshRegions {id}
+                    | TimelineEntry::MeshGenerateRegions {id}
+                    | TimelineEntry::MeshRegenerateRegions {id}
+                    | TimelineEntry::MeshCombineRegions {id}
+                    | TimelineEntry::MeshSplitRegion {id}
+                    | TimelineEntry::MeshCreateRegion {id}
+                    | TimelineEntry::MeshReassignTriangles {id}
+                    | TimelineEntry::MeshAssignSurface {id}
+                    | TimelineEntry::MeshRefitRegions {id}
+                    | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.affected_solids).chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
@@ -420,6 +429,46 @@ impl Engine {
                                 writers.remove(&body.id);
                             }
                             "meshTessellate"
+                        }
+                        Operation::MeshRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshRegions"
+                        }
+                        Operation::MeshGenerateRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshGenerateRegions"
+                        }
+                        Operation::MeshRegenerateRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshRegenerateRegions"
+                        }
+                        Operation::MeshCombineRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshCombineRegions"
+                        }
+                        Operation::MeshSplitRegion { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshSplitRegion"
+                        }
+                        Operation::MeshCreateRegion { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshCreateRegion"
+                        }
+                        Operation::MeshReassignTriangles { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshReassignTriangles"
+                        }
+                        Operation::MeshAssignSurface { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshAssignSurface"
+                        }
+                        Operation::MeshRefitRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshRefitRegions"
+                        }
+                        Operation::MeshRemoveRegions { inputs } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            "meshRemoveRegions"
                         }
                         Operation::MeshSimplify { inputs, .. } => {
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
@@ -636,7 +685,16 @@ impl Engine {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (profile, target_selection, mode, through_all) = match &feature.operation {
-                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                        Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshRegions {..}
+                            | Operation::MeshGenerateRegions {..}
+                            | Operation::MeshRegenerateRegions {..}
+                            | Operation::MeshCombineRegions {..}
+                            | Operation::MeshSplitRegion {..}
+                            | Operation::MeshCreateRegion {..}
+                            | Operation::MeshReassignTriangles {..}
+                            | Operation::MeshAssignSurface {..}
+                            | Operation::MeshRefitRegions {..}
+                            | Operation::MeshRemoveRegions {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -973,7 +1031,16 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+            | TimelineEntry::MeshGenerateRegions {id}
+            | TimelineEntry::MeshRegenerateRegions {id}
+            | TimelineEntry::MeshCombineRegions {id}
+            | TimelineEntry::MeshSplitRegion {id}
+            | TimelineEntry::MeshCreateRegion {id}
+            | TimelineEntry::MeshReassignTriangles {id}
+            | TimelineEntry::MeshAssignSurface {id}
+            | TimelineEntry::MeshRefitRegions {id}
+            | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

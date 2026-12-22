@@ -1003,7 +1003,16 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                        | TimelineEntry::MeshGenerateRegions {id}
+                        | TimelineEntry::MeshRegenerateRegions {id}
+                        | TimelineEntry::MeshCombineRegions {id}
+                        | TimelineEntry::MeshSplitRegion {id}
+                        | TimelineEntry::MeshCreateRegion {id}
+                        | TimelineEntry::MeshReassignTriangles {id}
+                        | TimelineEntry::MeshAssignSurface {id}
+                        | TimelineEntry::MeshRefitRegions {id}
+                        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1069,6 +1078,16 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshMove { inputs,.. } => inputs.scene_id(),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.scene_id(),
             Operation::MeshParallelPlanes { inputs,.. } => inputs.scene_id(),
+            Operation::MeshRegions { inputs } => inputs.scene_id(),
+            Operation::MeshGenerateRegions { inputs } => inputs.scene_id(),
+            Operation::MeshRegenerateRegions { inputs } => inputs.scene_id(),
+            Operation::MeshCombineRegions { inputs } => inputs.scene_id(),
+            Operation::MeshSplitRegion { inputs } => inputs.scene_id(),
+            Operation::MeshCreateRegion { inputs } => inputs.scene_id(),
+            Operation::MeshReassignTriangles { inputs } => inputs.scene_id(),
+            Operation::MeshAssignSurface { inputs } => inputs.scene_id(),
+            Operation::MeshRefitRegions { inputs } => inputs.scene_id(),
+            Operation::MeshRemoveRegions { inputs } => inputs.scene_id(),
             Operation::MeshSimplify { inputs,.. } => inputs.scene_id(),
             Operation::CutWithPins { inputs,.. } => inputs.scene_id(),
             Operation::MembraneSlot { inputs,.. } => inputs.scene_id(),
@@ -1117,6 +1136,16 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshParallelPlanes { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshRegions { inputs } => inputs.evaluate(scene),
+            Operation::MeshGenerateRegions { inputs } => inputs.evaluate(scene),
+            Operation::MeshRegenerateRegions { inputs } => inputs.evaluate(scene),
+            Operation::MeshCombineRegions { inputs } => inputs.evaluate(scene),
+            Operation::MeshSplitRegion { inputs } => inputs.evaluate(scene),
+            Operation::MeshCreateRegion { inputs } => inputs.evaluate(scene),
+            Operation::MeshReassignTriangles { inputs } => inputs.evaluate(scene),
+            Operation::MeshAssignSurface { inputs } => inputs.evaluate(scene),
+            Operation::MeshRefitRegions { inputs } => inputs.evaluate(scene),
+            Operation::MeshRemoveRegions { inputs } => inputs.evaluate(scene),
             Operation::MeshSimplify { inputs,.. } => inputs.evaluate(scene),
             Operation::CutWithPins { inputs,.. } => inputs.evaluate(scene),
             Operation::MembraneSlot { inputs,.. } => inputs.evaluate(scene),

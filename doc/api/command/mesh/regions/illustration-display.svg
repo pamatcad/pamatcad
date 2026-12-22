@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Region Display</title>
+  <desc id="desc">The same mesh in normal shading, with a different color for each region, and with blue planes and a green cylinder.</desc>
+  <defs>
+    <path id="deck" d="M-70 121 0 86 70 121 0 156Z"/>
+    <path id="left" d="M-70 121 0 156V200L-70 165Z"/>
+    <path id="right" d="M0 156 70 121V165L0 200Z"/>
+    <path id="wall" d="M-40 51-35 61-20 68 0 71 20 68 35 61 40 51V121L35 131 20 138 0 141-20 138-35 131-40 121Z"/>
+    <path id="cap" d="M-40 51-35 41-20 34 0 31 20 34 35 41 40 51 35 61 20 68 0 71-20 68-35 61Z"/>
+    <g id="mesh">
+      <path fill="#354571" opacity=".14" d="M0 71 20 68 35 61 40 51V121L35 131 20 138 0 141Z"/>
+      <path fill="#354571" opacity=".16" d="M20 68 35 61 40 51V121L35 131 20 138Z"/>
+      <g fill="none" stroke-linejoin="round">
+        <path stroke="#354571" stroke-width="1.3" opacity=".65" d="M-70 165 0 156 70 165M-40 121H-70L-35 131 0 156-20 138M0 156V141M40 121H70L35 131 0 156 20 138
+          M-40 51-35 131V61L-20 138V68L0 141V71L20 138V68L35 131V61L40 121
+          M-40 51H40M-35 41 0 51 35 41M-20 34 0 51 20 34M0 31V71M-35 61 0 51 35 61M-20 68 0 51 20 68"/>
+        <path stroke="#415970" stroke-width="2.4" d="M-40 106-70 121V165L0 200 70 165V121L40 106M-70 121 0 156 70 121M0 156V200"/>
+        <use href="#wall" stroke="#415970" stroke-width="2.4"/>
+        <use href="#cap" stroke="#415970" stroke-width="2.4"/>
+      </g>
+    </g>
+  </defs>
+  <g transform="translate(83 0)">
+    <use href="#deck" fill="#d0dbf1"/>
+    <use href="#left" fill="#9dacce"/>
+    <use href="#right" fill="#748bb3"/>
+    <use href="#wall" fill="#9dacce"/>
+    <use href="#cap" fill="#d0dbf1"/>
+    <use href="#mesh"/>
+  </g>
+  <g transform="translate(256 0)">
+    <use href="#deck" fill="#eaba66"/>
+    <use href="#left" fill="#79b8e4"/>
+    <use href="#right" fill="#cf9ddd"/>
+    <use href="#wall" fill="#70c196"/>
+    <use href="#cap" fill="#e28c78"/>
+    <use href="#mesh"/>
+  </g>
+  <g transform="translate(429 0)" fill="#72abe3">
+    <use href="#deck"/>
+    <use href="#left"/>
+    <use href="#right"/>
+    <use href="#wall" fill="#62c69a"/>
+    <use href="#cap"/>
+    <use href="#mesh"/>
+  </g>
+  <path d="M163 105 175 117 163 129M336 105 348 117 336 129" fill="none" stroke="#415970" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#39434b" font-family="system-ui, sans-serif" font-size="20" font-weight="500" text-anchor="middle">
+    <text x="83" y="235">Normal</text>
+    <text x="256" y="235">Region colors</text>
+    <text x="429" y="235">Surface types</text>
+  </g>
+</svg>

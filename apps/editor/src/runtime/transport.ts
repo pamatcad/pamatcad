@@ -18,10 +18,16 @@ const reads = new Set<Method>([
   "scene.getProxyFor", "scene.materials.list", "body.get", "body.physicalProperties", "face.properties",
   "body.faces.all", "body.vertices.all", "sketch.state", "sketch.getProxy", "sketch.regions.all", "cam.state",
 ]);
+export const regionMethods = new Set<Method>([
+  "mesh.regions",
+  "mesh.generateRegions", "mesh.regenerateRegions", "mesh.combineRegions", "mesh.splitRegion",
+  "mesh.createRegion", "mesh.reassignTriangles", "mesh.assignSurface", "mesh.refitRegions",
+  "mesh.removeRegions",
+]);
 const bodyPreviews = new Set<Method>([
   "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.boolean", "solid.splitBody",
   "solid.shell", "solid.offsetFace", "solid.fillet", "solid.chamfer", "solid.pattern", "solid.mirror",
-  "solid.coil", "solid.thread", "scene.parts.apply", "mesh.import", "mesh.simplify", "mesh.tessellate",
+  "solid.coil", "solid.thread", "scene.parts.apply", "mesh.import", "mesh.simplify", ...regionMethods, "mesh.tessellate",
   "body.cutWithPins", "support.membraneSlot", "support.branchedSlot", "support.membraneBottom",
   "support.branchedBottom", "support.membraneSide", "support.branchedSide",
 ]);

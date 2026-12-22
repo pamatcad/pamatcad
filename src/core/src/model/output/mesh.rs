@@ -26,11 +26,11 @@ fn kernel_error(message: impl Into<String>) -> CoreError {
 }
 
 impl IndexedMesh {
-    fn weld(triangles: &[Triangle]) -> Result<Self> {
+    fn weld(triangles: &[Triangle], mut accepted: impl FnMut(usize)) -> Result<Self> {
         let tolerance = 1e-7;
         let mut mesh = Self::default();
         let mut cells = HashMap::<[i64; 3], Vec<usize>>::new();
-        for triangle in triangles {
+        for (index, triangle) in triangles.iter().enumerate() {
             let mut face = [0; 3];
             for (index, &point) in triangle.iter().enumerate() {
                 let cell = point.map(|x| (x / tolerance).floor() as i64);
@@ -65,6 +65,7 @@ impl IndexedMesh {
                 });
             }
             if face[0] != face[1] && face[1] != face[2] && face[2] != face[0] {
+                accepted(index);
                 mesh.faces.push(face);
             }
         }
@@ -238,15 +239,29 @@ fn deviations(quality: Option<&ExportMeshQuality>) -> Result<(f64, f64)> {
     Ok((linear, angular.to_radians()))
 }
 
-fn triangles_for(shape: &Shape, name: &str, quality: (f64, f64)) -> Result<Vec<Triangle>> {
+fn triangles_for(shape: &Shape, name: &str, quality: (f64, f64),
+    mut tags: Option<&mut Vec<(usize,[f64;9])>>) -> Result<Vec<Triangle>> {
     let mut triangles = Vec::new();
-    shape.collect_triangles(&mut triangles, Some(quality))?;
+    shape.collect_triangles(&mut triangles, Some(quality), tags.as_deref_mut())?;
     if triangles.iter().flatten().flatten().any(|x| !x.is_finite()) {
         return Err(kernel_error(
             "Tessellation produced a non-finite coordinate",
         ));
     }
-    triangles.retain(|triangle| normal(*triangle) != [0.; 3]);
+    // Keep face offsets aligned through both degeneracy filtering and welding.
+    let (mut current, mut seen, mut kept) = (0, 0, 0);
+    triangles.retain(|triangle| {
+        if let Some(tags) = tags.as_mut() {
+            while current < tags.len() && tags[current].0 == seen {
+                tags[current].0 = kept;
+                current += 1;
+            }
+        }
+        seen += 1;
+        let keep = normal(*triangle) != [0.; 3];
+        kept += usize::from(keep);
+        keep
+    });
     if triangles.is_empty() {
         return Err(kernel_error(format!(
             "{name} did not tessellate into any triangles"
@@ -259,12 +274,26 @@ pub(crate) fn tessellate_body(
     shape: &Shape,
     name: String,
     quality: Option<&ExportMeshQuality>,
+    inherit: bool,
 ) -> Result<IndexedBody> {
-    let mesh = IndexedMesh::weld(&triangles_for(shape, &name, deviations(quality)?)?)?;
+    let mut surfaces = Vec::new();
+    let mut labels = Vec::new();
+    let triangles = triangles_for(shape, &name, deviations(quality)?, inherit.then_some(&mut surfaces))?;
+    let mut current = 0;
+    if inherit {labels.reserve(triangles.len());}
+    let mesh = IndexedMesh::weld(&triangles, |index| {
+        if inherit {
+            while current < surfaces.len() && surfaces[current].0 <= index {
+                current += 1;
+            }
+            labels.push(current as u32);
+        }
+    })?;
     if mesh.points.len() > u32::MAX as usize {
         return Err(kernel_error("Too many mesh vertices"));
     }
-    Ok(IndexedBody {
+    let mut body = IndexedBody {
+        inherited: None,
         name,
         points: mesh.points,
         triangles: mesh
@@ -272,7 +301,11 @@ pub(crate) fn tessellate_body(
             .into_iter()
             .map(|face| face.map(|i| i as u32))
             .collect(),
-    })
+    };
+    if inherit {
+        body.inherited = Some(body.inherit_regions(labels, &surfaces)?.into());
+    }
+    Ok(body)
 }
 
 pub(super) fn export(
@@ -283,7 +316,7 @@ pub(super) fn export(
     let quality = deviations(request.mesh.as_ref())?;
     let mut meshes = Vec::with_capacity(bodies.len());
     for body in bodies {
-        meshes.push(triangles_for(&body.shape, &body.name, quality)?);
+        meshes.push(triangles_for(&body.shape, &body.name, quality, None)?);
     }
     meshes.extend(imported.iter().map(|m| m.triangles().triangles));
     if matches!(request.format, ShapeFormat::Stl) {
@@ -309,7 +342,7 @@ pub(super) fn export(
             } else {
                 name.to_owned()
             };
-            Ok((name, IndexedMesh::weld(&triangles)?))
+            Ok((name, IndexedMesh::weld(&triangles, |_| {})?))
         })
         .collect::<Result<Vec<_>>>()?;
     match request.format {

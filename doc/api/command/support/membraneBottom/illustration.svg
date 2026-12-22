@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Membrane Bottom Support</title>
+  <desc id="desc">The selected path runs along the underside of an overhang. A continuous sheet extends down to a flared foot on the base plane.</desc>
+  <g stroke="#234b58" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Look up to expose the contact path, then down to show the foot. -->
+    <path d="M22 37H172V66H50V196H22Z" fill="#a9cbd2"/>
+    <path d="M50 66 99 97V227L50 196ZM172 37 221 68V97L172 66Z" fill="#6a9eae"/>
+    <path d="M50 66H172L221 97H99Z" fill="#d0e9e6"/>
+    <path d="M123 66 172 97" stroke="#487561" stroke-width="4"/>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="123" cy="66" r="6"/><circle cx="147.5" cy="81.5" r="6"/><circle cx="172" cy="97" r="6"/>
+    </g>
+    <path d="M237 128H275M265 118 275 128 265 138" stroke="#70858c" fill="none" stroke-width="3.5"/>
+    <g transform="translate(270)">
+      <path d="M10 222H187L236 191H59Z" fill="#d0e9e6" fill-opacity=".4" stroke="#70858c" stroke-dasharray="6 6" stroke-width="2"/>
+      <path d="M50 92 99 61V191L50 222Z" fill="#6a9eae"/>
+      <g stroke="#487561">
+        <path d="M129 103 178 72V172L129 203Z" fill="#b9dac6"/>
+        <path d="M125 92 174 61 178 72 129 103Z" fill="#d5e9dd"/>
+        <path d="M129 203 178 172 197 191 148 222Z" fill="#d5e9dd"/>
+        <path d="M121 92H125Q125 98 129 103V203L148 222H98L117 203V103Q121 98 121 92Z" fill="#91bea5"/>
+      </g>
+      <path d="M172 63 221 32V61L172 92Z" fill="#6a9eae"/>
+      <path d="M22 63 71 32H221L172 63Z" fill="#d0e9e6"/>
+      <path d="M22 63H172V92H50V222H22Z" fill="#a9cbd2"/>
+    </g>
+  </g>
+</svg>

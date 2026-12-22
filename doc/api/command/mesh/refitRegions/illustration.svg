@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Refit Regions</title>
+  <desc id="desc">The fitted arc changes to follow the selected vertices. The region boundary stays the same.</desc>
+  <defs>
+    <g id="patch" stroke="#354571" stroke-linejoin="round">
+      <path fill="#79b8e4" stroke-width="2.5" d="M8 181 34 117 82 100 129 117 155 181 190 139 164 75 117 58 69 75 43 139Z"/>
+      <path d="M8 181 69 75 34 117 117 58 82 100 164 75 129 117 190 139M34 117 82 100 129 117 155 181" fill="none" stroke-width="1.6"/>
+      <path d="M82 100 129 117 155 181 190 139 164 75 117 58Z" stroke="none" fill="#354571" opacity=".17"/>
+    </g>
+    <g id="samples" fill="#efb562" stroke="#354571" stroke-width="2">
+      <circle cx="8" cy="181" r="5"/><circle cx="34" cy="117" r="5"/><circle cx="82" cy="100" r="5"/>
+      <circle cx="129" cy="117" r="5"/><circle cx="155" cy="181" r="5"/>
+    </g>
+  </defs>
+  <g transform="translate(18 3)">
+    <use href="#patch"/>
+    <path d="M8 181Q82 91 155 181" fill="none" stroke="#e28c78" stroke-width="5" stroke-dasharray="10 5"/>
+    <use href="#samples"/>
+  </g>
+  <path fill="#7998be" stroke="#354571" stroke-width="1.8" stroke-linejoin="round" d="M225 119H254V108L280 128 254 148V137H225Z"/>
+  <g transform="translate(300 3)">
+    <use href="#patch"/>
+    <path d="M8 181A73.85 73.85 0 1 1 155 181" fill="none" stroke="#416c56" stroke-width="5"/>
+    <path d="M82 100V174L129 117" stroke="#416c56" stroke-width="2.4" stroke-dasharray="7 4" fill="none"/>
+    <circle cx="82" cy="174" r="4" fill="#416c56"/>
+    <use href="#samples"/>
+  </g>
+</svg>

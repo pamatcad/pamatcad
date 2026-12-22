@@ -379,3 +379,210 @@ pub struct PinMeshPreview {
     // Base64-encoded little-endian float32 XYZ triples in triangle order.
     pub corners: String,
 }
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RegionAction {
+    Generate,
+    Combine,
+    Split,
+    Create,
+    Reassign,
+    Assign,
+    Refit,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RegionMethod {
+    Geometric,
+    Angular,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum MeshRecognition {
+    Conservative,
+    Aggressive,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RegionSurface {
+    Plane,
+    Cylinder,
+    Cone,
+    Unknown,
+}
+
+// A command only accepts the inputs that make sense for its selection.
+macro_rules! region_input {
+    ($name:ident, { $($required:ident: $ty:ty),* }, { $($option:ident: $value:ty),* }) => {
+        #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+        #[derive(Clone, Debug, Serialize, Deserialize, TS)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name {
+            pub body: BodyRef,
+            $(pub $required: $ty,)*
+            $(
+                #[serde(skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub $option: Option<$value>,
+            )*
+            #[serde(skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub tolerance_mm: Option<f64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub input_key: Option<String>,
+            #[serde(skip)]
+            #[ts(skip)]
+            pub(crate) output: Option<Arc<MeshRegionData>>,
+        }
+    };
+}
+
+macro_rules! generation_input {
+    ($name:ident, $selection:tt) => {
+        region_input!($name, $selection, {
+            method: RegionMethod, recognition: MeshRecognition, detect_curved_surfaces: bool,
+            smoothness_angle_degrees: f64, curvature_tolerance_percent: f64,
+            merge_sensitivity: f64, angle_degrees: f64, min_triangles: usize
+        });
+    };
+}
+
+generation_input!(MeshGenerateRegions, {});
+generation_input!(MeshRegenerateRegions, {regions: Vec<u32>});
+region_input!(MeshCombineRegions, {regions: Vec<u32>}, {});
+region_input!(MeshSplitRegion, {regions: Vec<u32>, triangles: Vec<usize>}, {});
+region_input!(MeshCreateRegion, {triangles: Vec<usize>}, {});
+region_input!(MeshReassignTriangles, {regions: Vec<u32>, triangles: Vec<usize>}, {});
+region_input!(MeshAssignSurface, {regions: Vec<u32>, surface: RegionSurface}, {});
+region_input!(MeshRefitRegions, {regions: Vec<u32>}, {});
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshRemoveRegions {
+    pub body: BodyRef,
+}
+
+// Combined region operation used by earlier timelines.
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshRegions {
+    pub body: BodyRef,
+    pub action: RegionAction,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<u32>>")]
+    pub regions: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<usize>>")]
+    pub triangles: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub method: Option<RegionMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recognition: Option<MeshRecognition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detect_curved_surfaces: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub smoothness_angle_degrees: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub curvature_tolerance_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merge_sensitivity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub angle_degrees: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tolerance_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min_triangles: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub surface: Option<RegionSurface>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub input_key: Option<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshRegionData>>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum MeshSurfaceKind {
+    Plane,
+    Cylinder,
+    Cone,
+    Sphere,
+    Torus,
+    Smooth,
+    Bezier,
+    BSpline,
+    Revolution,
+    Extrusion,
+    Offset,
+    Other,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RegionOrigin {
+    Inherited,
+    Generated,
+    Manual,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionCircle {
+    pub center: [f64; 3],
+    pub axis: [f64; 3],
+    pub radius: f64,
+    pub sweep_degrees: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshRegion {
+    pub id: u32,
+    pub origin: RegionOrigin,
+    pub surface: MeshSurfaceKind,
+    pub count: usize,
+    pub area_mm2: f64,
+    pub center: [f64; 3],
+    pub axis: Option<[f64; 3]>,
+    pub radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub minor_radius: Option<f64>,
+    pub half_angle_degrees: Option<f64>,
+    pub max_error_mm: Option<f64>,
+    pub rms_error_mm: Option<f64>,
+    pub confidence: f64,
+    pub adjacent: Vec<u32>,
+    pub circles: Vec<RegionCircle>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshRegionData {
+    pub triangle_regions: Vec<u32>,
+    pub items: Vec<MeshRegion>,
+}

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Branched Slot Support</title>
+  <desc id="desc">A sheet spans the slot at the picked level. Curved branches reach both walls above and below the central sheet.</desc>
+  <defs>
+    <g id="channel" stroke="#234b58">
+      <path d="M18 62 56 32H78L40 62ZM164 62 202 32H224L186 62Z" fill="#d0e9e6"/>
+      <path d="M40 62 78 32V168L40 198ZM186 62 224 32V190L186 220Z" fill="#6a9eae"/>
+      <path d="M40 198 78 168H164V198Z" fill="#d0e9e6"/>
+      <path d="M18 62H40V198H164V62H186V220H18Z" fill="#a9cbd2"/>
+    </g>
+  </defs>
+  <g stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#channel"/>
+    <path d="M40 132 78 102H164M40 132H164" stroke="#487561" stroke-dasharray="6 6" fill="none"/>
+    <g fill="#a64a20" stroke="#fff" stroke-width="2">
+      <circle cx="40" cy="132" r="6"/><circle cx="78" cy="102" r="6"/><circle cx="164" cy="132" r="6"/>
+    </g>
+    <path d="M237 128H275M265 118 275 128 265 138" stroke="#70858c" fill="none" stroke-width="3.5"/>
+    <g transform="translate(270)" stroke="#487561" fill="#b9dac6">
+      <use href="#channel"/>
+      <path d="M40 168C70 168 65 136 89 136L127 106C103 106 108 138 78 138Z"/>
+      <path d="M115 136C139 136 134 168 164 168V138Q152 137 144 119Z"/>
+      <path d="M40 131 78 101H164V131Z"/>
+      <path d="M40 93 78 63C108 63 105 98 127 98L89 128C67 128 70 93 40 93Z"/>
+      <path d="M115 128 153 98Q159 98 164 94C134 94 137 128 115 128Z"/>
+      <path fill="#91bea5" d="M40 93C70 93 67 128 89 128H115C137 128 134 93 164 93V98C143 98 145 121 133 129H156L164 131V134L156 136H133C145 144 143 167 164 167V172C134 172 137 137 115 137H89C67 137 70 172 40 172V167C61 167 59 144 71 136H48L40 134V131L48 129H71C59 121 61 98 40 98Z"/>
+    </g>
+  </g>
+</svg>

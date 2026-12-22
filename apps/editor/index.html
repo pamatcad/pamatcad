@@ -124,6 +124,18 @@
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
             <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
           </div><span>Edit</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Regions">
+            <button id="meshGenerateRegions" data-tooltip-command="mesh.generateRegions" data-tooltip="Generate Regions" aria-label="Generate Regions" disabled><img alt="" /><span class="ribbon-command-label">Generate Regions</span></button>
+            <button id="meshRegenerateRegions" data-tooltip-command="mesh.regenerateRegions" data-tooltip="Regenerate Selected" aria-label="Regenerate Selected" disabled><img alt="" /><span class="ribbon-command-label">Regenerate Selected</span></button>
+            <button id="meshCombineRegions" data-tooltip-command="mesh.combineRegions" data-tooltip="Combine Regions" aria-label="Combine Regions" disabled><img alt="" /><span class="ribbon-command-label">Combine Regions</span></button>
+            <button id="meshSplitRegion" data-tooltip-command="mesh.splitRegion" data-tooltip="Split Region" aria-label="Split Region" disabled><img alt="" /><span class="ribbon-command-label">Split Region</span></button>
+            <button id="meshCreateRegion" data-tooltip-command="mesh.createRegion" data-tooltip="Create Region" aria-label="Create Region" disabled><img alt="" /><span class="ribbon-command-label">Create Region</span></button>
+            <button id="meshReassignTriangles" data-tooltip-command="mesh.reassignTriangles" data-tooltip="Reassign Triangles" aria-label="Reassign Triangles" disabled><img alt="" /><span class="ribbon-command-label">Reassign Triangles</span></button>
+            <button id="meshAssignSurface" data-tooltip-command="mesh.assignSurface" data-tooltip="Assign Surface" aria-label="Assign Surface" disabled><img alt="" /><span class="ribbon-command-label">Assign Surface</span></button>
+            <button id="meshRefitRegions" data-tooltip-command="mesh.refitRegions" data-tooltip="Refit Regions" aria-label="Refit Regions" disabled><img alt="" /><span class="ribbon-command-label">Refit Regions</span></button>
+            <button id="meshRemoveRegions" data-tooltip-command="mesh.removeRegions" data-tooltip="Remove Regions" aria-label="Remove Regions" disabled><img alt="" /><span class="ribbon-command-label">Remove Regions</span></button>
+            <button id="meshRegionDisplay" data-tooltip="Region Display" aria-label="Region Display" disabled><img alt="" /><span class="ribbon-command-label">Normal</span></button>
+          </div><span>Regions</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Reconstruction">
             <button id="meshPointsToPlane" data-tooltip-command="mesh.pointsToPlane" data-tooltip="Points to Plane" aria-label="Points to Plane" disabled><img alt="" /><span class="ribbon-command-label">Points to Plane</span></button>
             <button id="meshParallelPlanes" data-tooltip-command="mesh.parallelPlanes" data-tooltip="Parallel Planes" aria-label="Parallel Planes" disabled><img alt="" /><span class="ribbon-command-label">Parallel Planes</span></button>
@@ -643,6 +655,66 @@
         </section>
       </div>
       <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshRegions-fields">
+      <h2 class="extrude-heading" tabindex="0"></h2>
+      <div class="tool-fields extrude-fields simplify-fields">
+        <section class="extrude-section"><h3>Mesh body</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-mesh" class="extrude-pick" type="button" aria-label="Select mesh body"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select mesh body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-mesh" class="extrude-clear" type="button" aria-label="Clear mesh body">×</button>
+          </div>
+        </section>
+        <section id="region-source" class="extrude-section"><h3>Input regions</h3>
+          <div class="extrude-pick-group">
+            <button id="pick-regions" class="extrude-pick" type="button" aria-label="Select regions"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select regions…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="clear-regions" class="extrude-clear" type="button" aria-label="Clear regions">×</button>
+          </div>
+        </section>
+        <div id="region-paint">
+          <div class="region-paint-actions"><button id="region-brush" type="button">Paint triangles</button><button id="region-reset" type="button">Clear paint</button></div>
+          <label class="simplify-check"><input id="region-erase" type="checkbox" />Erase triangles</label>
+        </div>
+        <label class="extrude-row"><span>Method</span><select id="region-method"><option value="geometric">Geometric</option><option value="angular">Angular</option></select></label>
+        <label class="extrude-row"><span>Recognition</span><select id="region-recognition"><option value="conservative">Conservative</option><option value="aggressive">Aggressive</option></select></label>
+        <details id="region-curves">
+          <summary>Curved surface detection</summary>
+          <label class="simplify-check">
+            <input id="region-curved" type="checkbox" aria-controls="region-curve-fields" />
+            Enable detection
+          </label>
+          <div id="region-curve-fields" hidden>
+            <label class="extrude-row" title="Maximum turn between neighboring facets of a smooth region.">
+              <span id="region-smoothness-label">Smoothness angle</span>
+              <input id="region-smoothness" type="number" min="0" step="any" placeholder="Auto" />
+            </label>
+            <label class="extrude-row" title="Allow more variation in how quickly neighboring patches bend.">
+              <span>Curvature tolerance (%)</span>
+              <input id="region-curvature" type="number" min="0" max="100" step="any" placeholder="Auto" />
+            </label>
+            <label class="extrude-row" title="Higher values join more fragments of different sizes. Range 0 to 100.">
+              <span>Merge sensitivity</span>
+              <input id="region-merge" type="number" min="0" max="100" step="any" placeholder="Auto (50)" />
+            </label>
+            <small>Clear a value to restore Auto.</small>
+          </div>
+        </details>
+        <label class="extrude-row"><span id="region-angle-label">Angle</span><input id="region-angle" type="number" step="any" /></label>
+        <label class="extrude-row"><span>Surface</span><select id="region-surface"><option value="plane">Plane</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option><option value="unknown">Unrecognized</option></select></label>
+        <details id="region-advanced">
+          <summary>Fit settings</summary>
+          <label class="extrude-row"><span>Min. triangles</span><input id="region-min" type="number" min="1" value="2" /></label>
+          <label class="simplify-check"><input id="region-auto" type="checkbox" checked />Automatic tolerance</label>
+          <label class="extrude-row"><span id="region-tolerance-label">Tolerance</span><input id="region-tolerance" type="number" step="any" /></label>
+        </details>
+        <label class="extrude-row"><span>Display</span><select id="region-view"><option value="regions">Region colors</option><option value="surfaces">Surface types</option><option value="normal">Normal</option></select></label>
+        <p id="selection-hint"></p>
+        <section class="extrude-section"><h3 id="region-summary">Regions</h3>
+          <label class="extrude-row"><span>Inspect</span><select id="region-inspect" aria-label="Inspect region"></select></label>
+          <table><tbody id="region-stats"></tbody></table>
+        </section>
+      </div>
+      <div class="actions"><span id="region-error" class="field-error" role="status" hidden></span><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
     <template id="meshSimplify-fields">
       <h2 class="extrude-heading" tabindex="0">Simplify Mesh</h2>

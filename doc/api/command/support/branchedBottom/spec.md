@@ -2,10 +2,10 @@
 Branched Bottom Support
 
 # Short Description
-Spread the load under an overhang with breakaway branches.
+Spread the load under an overhang with branches that share a single base.
 
 # Description
-Pick points in order along the underside of the overhang. Select contact faces or paint triangles. Choose a base plane or keep XY. Spread branches across or along the path.
+Pick at least two points in order along the underside of the overhang. Select the contact faces or paint the mesh triangles. Keep XY as the base plane or choose another plane. Under **Branch direction**, choose **Perpendicular** to spread contacts across the path or **Parallel** to space them along it.
 
 # Scope
 3D → Support on one solid or mesh.

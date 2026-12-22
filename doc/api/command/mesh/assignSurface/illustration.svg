@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Assign Surface</title>
+  <desc id="desc">A cylindrical surface is fitted to the selected wall. The green wall follows the same triangles.</desc>
+  <defs>
+    <path id="wall" d="M17 66 28 82 57 94 97 98 137 94 166 82 177 66V178L166 194 137 206 97 210 57 206 28 194 17 178Z"/>
+    <g id="cylinder" stroke="#354571" stroke-linejoin="round">
+      <path d="M17 66 28 50 57 38 97 34 137 38 166 50 177 66 166 82 137 94 97 98 57 94 28 82Z" fill="#d0dbf1" stroke-width="2.4"/>
+      <path d="M17 66H177M28 50 166 82M57 38 137 94M97 34V98M137 38 57 94M166 50 28 82" fill="none" stroke-width="1.25"/>
+      <use href="#wall" fill="none" stroke-width="2.4"/>
+      <path fill="none" stroke-width="1.5" opacity=".8" d="M17 66 28 194V82L57 206V94L97 210V98L137 206V94L166 194V82L177 178"/>
+      <path fill="#354571" stroke="none" opacity=".2" d="M137 94 166 82 177 66V178L166 194 137 206Z"/>
+    </g>
+  </defs>
+  <g transform="translate(18 3)">
+    <use href="#wall" fill="#eaba66"/>
+    <use href="#cylinder"/>
+  </g>
+  <path fill="#7998be" stroke="#354571" stroke-width="1.8" stroke-linejoin="round" d="M225 119H254V108L280 128 254 148V137H225Z"/>
+  <g transform="translate(300 3)">
+    <use href="#wall" fill="#62c69a"/>
+    <use href="#cylinder"/>
+    <g fill="none" stroke="#416c56" stroke-width="3">
+      <ellipse cx="97" cy="66" rx="80" ry="32"/>
+      <path d="M17 66V178A80 32 0 0 0 177 178V66"/>
+      <path d="M17 178A80 32 0 0 1 177 178M97 10V232" stroke-dasharray="9 6"/>
+    </g>
+  </g>
+</svg>

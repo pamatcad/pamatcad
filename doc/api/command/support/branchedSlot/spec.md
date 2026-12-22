@@ -2,10 +2,10 @@
 Branched Slot Support
 
 # Short Description
-Brace selected walls with connected branches and breakaway tips.
+Brace an opening with a sheet that branches out to meet the walls at several heights.
 
 # Description
-Pick three or more points around an opening. Choose Walls and select solid faces or drag across mesh triangles. Erase removes painted triangles.
+Pick at least three points around the opening to set the plane of the central sheet. Use **Walls** to select solid faces or **Paint triangles** to mark mesh contacts. Use **Erase triangles** to remove unwanted selections. **Branch spacing** sets the distance between adjacent contacts on each wall.
 
 # Scope
 3D → Support. Experimental planar bracing on one solid or mesh.

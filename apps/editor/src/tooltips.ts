@@ -2,6 +2,7 @@ import { editorTheme, ribbonImage } from "./theme";
 import rectangularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-rectangular.svg?raw";
 import circularPatternIllustration from "../../../doc/api/command/solid/pattern/illustration-circular.svg?raw";
 import linePatternIllustration from "../../../doc/api/command/solid/pattern/illustration-line.svg?raw";
+import regionDisplayIllustration from "../../../doc/api/command/mesh/regions/illustration-display.svg?raw";
 declare const __PAMATCAD_COMMAND_HELP__: Record<string, { name: string; shortDescription: string }>;
 const commandHelp = __PAMATCAD_COMMAND_HELP__;
 const illustrations = import.meta.glob<string>("../../../doc/api/command/**/illustration.svg", { query: "?raw", import: "default", eager: true });
@@ -67,13 +68,15 @@ export function initTooltips(roots: HTMLElement[]) {
     };
     const pattern = patternHelp[active!.dataset.solidPattern ?? ""];
     const help = pattern || (Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined);
-    const image = pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
+    const summary = active!.dataset.tooltipDescription ?? help?.shortDescription;
+    const image = active!.id === "meshRegionDisplay" ? regionDisplayIllustration :
+      pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
     name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
     // Measure both stages with the full ribbon card, including viewport clamping.
-    const caption = !expanded && !!(help?.shortDescription || image);
-    description.hidden = !(expanded || caption) || !help?.shortDescription;
-    description.textContent = description.hidden ? "" : active!.dataset.tooltipDescription ?? help!.shortDescription;
-    illustration.hidden = !(expanded || caption) || !image;
+    const caption = !expanded && !!(summary || image);
+    description.hidden = !summary;
+    description.textContent = summary ?? "";
+    illustration.hidden = !image;
     if (!illustration.hidden && image) {
       illustration.alt = name.textContent + " illustration";
       const key = image;
@@ -103,7 +106,7 @@ export function initTooltips(roots: HTMLElement[]) {
   };
   const expandLater = () => {
     clearTimeout(detailTimer);
-    if (expanded || tooltip.hidden || !active || (!active.dataset.solidPattern && !Object.hasOwn(commandHelp, active.dataset.tooltipCommand ?? ""))) return;
+    if (expanded || tooltip.hidden || !active || !tooltip.classList.contains("ribbon-tooltip-caption")) return;
     detailTimer = setTimeout(() => {
       expanded = true;
       position();

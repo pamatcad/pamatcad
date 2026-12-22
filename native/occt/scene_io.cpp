@@ -1,5 +1,6 @@
 #include "bridge_internal.hxx"
 #include <BRepBndLib.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
@@ -180,8 +181,36 @@ double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces) {
     return deflection;
 }
 
+// One record per face, before its triangles. The type codes are private to
+// this bridge. Surface locations are in the same frame as the emitted nodes.
+static void mesh_surface(const TopoDS_Face& face, PamatMeshSurface sink, void* context) {
+    BRepAdaptor_Surface s(face);
+    double data[9]{};
+    auto frame = [&](int type, const gp_Ax1& axis, double radius = 0., double angleOrMinorRadius = 0.) {
+        data[0] = type;
+        axis.Location().Coord(data[1], data[2], data[3]);
+        axis.Direction().Coord(data[4], data[5], data[6]);
+        data[7] = radius;
+        data[8] = angleOrMinorRadius;
+    };
+    switch (s.GetType()) {
+    case GeomAbs_Plane: frame(1, s.Plane().Axis()); break;
+    case GeomAbs_Cylinder: frame(2, s.Cylinder().Axis(), s.Cylinder().Radius()); break;
+    case GeomAbs_Cone: frame(3, s.Cone().Axis(), s.Cone().RefRadius(), s.Cone().SemiAngle()); break;
+    case GeomAbs_Sphere: frame(4, s.Sphere().Position().Axis(), s.Sphere().Radius()); break;
+    case GeomAbs_Torus: frame(5, s.Torus().Axis(), s.Torus().MajorRadius(), s.Torus().MinorRadius()); break;
+    case GeomAbs_BezierSurface: data[0] = 6; break;
+    case GeomAbs_BSplineSurface: data[0] = 7; break;
+    case GeomAbs_SurfaceOfRevolution: data[0] = 8; break;
+    case GeomAbs_SurfaceOfExtrusion: data[0] = 9; break;
+    case GeomAbs_OffsetSurface: data[0] = 10; break;
+    default: break;
+    }
+    sink(context, data);
+}
+
 static int mesh_triangles(const PamatShape* shape, double linear, double angular,
-                          PamatTriangle sink, void* context, char* error, size_t error_size) {
+                          PamatTriangle sink, PamatMeshSurface surface, void* context, char* error, size_t error_size) {
     return checked([&] {
         // Tessellation attaches data to faces. Mesh a topology copy to keep the scene read-only.
         const TopoDS_Shape copy = BRepBuilderAPI_Copy(shape->value, false, false).Shape();
@@ -196,6 +225,7 @@ static int mesh_triangles(const PamatShape* shape, double linear, double angular
             TopLoc_Location location;
             const auto mesh = BRep_Tool::Triangulation(face, location);
             if (mesh.IsNull()) throw std::runtime_error("Face has no triangulation");
+            if (surface) mesh_surface(face, surface, context);
             for (int i = 1; i <= mesh->NbTriangles(); ++i) {
                 int nodes[3];
                 mesh->Triangle(i).Get(nodes[0], nodes[1], nodes[2]);
@@ -215,12 +245,12 @@ static int mesh_triangles(const PamatShape* shape, double linear, double angular
 
 extern "C" int pamat_mesh(const PamatShape* shape, PamatTriangle sink, void* context,
                           char* error, size_t error_size) {
-    return mesh_triangles(shape, 0, 0, sink, context, error, error_size);
+    return mesh_triangles(shape, 0, 0, sink, nullptr, context, error, error_size);
 }
 
 extern "C" int pamat_mesh_for_export(const PamatShape* shape, double linear, double angular,
-                                    PamatTriangle sink, void* context, char* error, size_t error_size) {
-    return mesh_triangles(shape, linear, angular, sink, context, error, error_size);
+                                    PamatTriangle sink, PamatMeshSurface surface, void* context, char* error, size_t error_size) {
+    return mesh_triangles(shape, linear, angular, sink, surface, context, error, error_size);
 }
 
 static unsigned int cached_hex_digit(char ch) {

@@ -2,10 +2,10 @@
 Membrane Side Support
 
 # Short Description
-Brace a tall wall with a smooth, widening side support.
+Brace a tall wall with a curved sheet that widens into a foot at the base.
 
 # Description
-Pick points in order up or down the wall. Select contact faces or paint triangles. Choose a base plane or keep XY.
+Pick at least two points on the wall, moving steadily up or down. Select the contact faces or paint the mesh triangles. Keep XY as the base plane or choose another plane. Adjust **Base extension** to set how far the foot projects from the wall.
 
 # Scope
 3D → Support on one solid or mesh.

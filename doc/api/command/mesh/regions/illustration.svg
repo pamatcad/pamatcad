@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Regions</title>
+  <desc id="desc">The triangles of a stepped block divided into distinct planar regions.</desc>
+  <defs>
+    <g id="mesh" fill="none" stroke="#354571" stroke-linejoin="round">
+      <path stroke-width="2.3" d="M0 54 68 20 132 52V104L191 134V194L123 228 0 166ZM0 54 64 86 132 52M64 86V138L123 168L191 134M64 138 132 104M123 168V228"/>
+      <path stroke-width="1.25" opacity=".8" d="M0 54 132 52M0 54 64 138 0 166 123 228 64 138 132 52M0 166 123 168M64 138 191 134M123 168 191 194M0 110 64 138"/>
+    </g>
+  </defs>
+  <g transform="translate(22 3)">
+    <path fill="#9dacce" d="M0 54 68 20 132 52V104L191 134V194L123 228 0 166Z"/>
+    <path fill="#d0dbf1" d="M0 54 68 20 132 52 64 86ZM64 138 132 104 191 134 123 168Z"/>
+    <path fill="#748bb3" d="M64 86 132 52V104L64 138ZM123 168 191 134V194L123 228Z"/>
+    <use href="#mesh"/>
+  </g>
+  <path fill="#7998be" stroke="#354571" stroke-width="1.8" stroke-linejoin="round" d="M224 124H253V112L278 132 253 152V140H224Z"/>
+  <g transform="translate(299 3)">
+    <path fill="#79b8e4" d="M0 54 64 86V138L123 168V228L0 166Z"/>
+    <path fill="#eaba66" d="M0 54 68 20 132 52 64 86Z"/>
+    <path fill="#70c196" d="M64 86 132 52V104L64 138Z"/>
+    <path fill="#cf9ddd" d="M64 138 132 104 191 134 123 168Z"/>
+    <path fill="#e28c78" d="M123 168 191 134V194L123 228Z"/>
+    <use href="#mesh"/>
+  </g>
+</svg>

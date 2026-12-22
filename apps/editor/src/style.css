@@ -866,9 +866,9 @@ h2 {
 .extrude-sides button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); font-weight: 500; }
 #tool-panel #side2 { margin-top: 12px; border-top: 1px solid var(--border); }
 #tool-panel .extrude-reverse { justify-content: flex-start; margin: 12px 0 0; font-size: 12px; }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane) { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane):hover:not(:disabled) { background: var(--hover-background); }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset) { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset):hover:not(:disabled) { background: var(--hover-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
 #tool-panel :is(#extrude-error, #revolve-error, #sweep-error) { margin: 0; }
 #tool-panel :is(#extrude-error, #revolve-error, #sweep-error):empty { display: none; }
 #tool-panel p,
@@ -1535,6 +1535,26 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
 #tool-panel .simplify-fields .simplify-check { justify-content: flex-start; gap: 6px; margin: 6px 0; font-size: 12px; }
 .simplify-fields details { padding: 7px 0; border-top: 1px solid var(--border); }
 .simplify-fields summary { cursor: pointer; font-weight: 600; }
+#tool-panel #region-source { border-bottom: 0; }
+#tool-panel .region-paint-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#region-source[hidden] + #region-paint { margin-top: 9px; }
+#tool-panel .region-paint-actions button { padding-inline: 5px; font-size: 12px; }
+#tool-panel #region-brush[aria-pressed="true"]:enabled {
+  background: var(--selection-background);
+  border-color: var(--accent-border);
+  color: var(--selection-foreground);
+}
+#tool-panel .region-paint-actions button:disabled { background: var(--hover-background); color: var(--foreground-muted); border-color: var(--border); }
+#tool-panel .extrude-row:has(#region-surface) { margin: 0 0 9px; }
+#tool-panel #region-curves { margin-top: 8px; }
+#tool-panel .extrude-row:has(#region-angle) { margin-block: 8px; }
+#tool-panel #region-curve-fields .extrude-row { grid-template-columns: 146px minmax(0, 1fr); }
+#region-curve-fields small { display: block; margin-top: 4px; color: var(--foreground-muted); }
+:is(#region-curves, #region-advanced) > summary { padding: 4px 8px; }
 .simplify-fields table { margin-top: 6px; width: 100%; text-align: right; font-size: 12px; }
 .simplify-fields th:first-child { text-align: left; font-weight: 400; }
 

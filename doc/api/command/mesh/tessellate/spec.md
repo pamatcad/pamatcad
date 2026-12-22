@@ -26,13 +26,13 @@ Use the same precision as [Export Mesh](../../scene/export/spec.md). Choose Low 
 Preview temporarily replaces the selected solids in the viewport. Apply creates one editable `mesh.tessellate` feature with one mesh per solid at its original placement. Keep original body hides the solids. Clearing it removes them at that timeline step. Cancel leaves the scene unchanged.
 
 # Topology and references
-Weld coincident vertices within each body. Derive mesh identifiers from the feature and source body so editing the selection order keeps references stable. Store the exact triangles in the binary evaluation cache. Rebuild from source solids on replay or when the cache is missing or invalid.
+Weld coincident vertices within each body. Preserve each source face and its surface type as an inherited [region](../regions/spec.md). Derive mesh identifiers from the feature and source body so editing the selection order keeps references stable. Store the exact triangles in the binary evaluation cache. Rebuild from source solids on replay or when the cache is missing or invalid.
 
 # Errors
 Return an invalid parameter error for empty, duplicate, foreign or non-solid inputs and invalid deviations. A failed conversion publishes no partial results.
 
 # Test cases
-Compare a curved solid at Low poly and High with mesh export. Check repeatability, welded topology, multiple solids, placement, both retention modes, failed inputs, upstream edits, undo, redo, replay and reopening with and without checkpoints. Use outputs with Move, Simplify and Export.
+Compare a curved solid at Low poly and High with mesh export. Check inherited planar and curved regions, repeatability, welded topology, multiple solids, placement, both retention modes, failed inputs, upstream edits, undo, redo, replay and reopening with and without checkpoints. Use outputs with Move, Simplify and Export.
 
 Verify ribbon help, body selection, precision presets, custom input, preview, cancellation, visibility and timeline editing in the browser.
 

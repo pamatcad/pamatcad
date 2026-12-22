@@ -106,8 +106,10 @@ impl ModelingCommand for CutWithPins {
                     surface_deviation_mm: span * 0.0002,
                     angular_deviation_degrees: 4.,
                 }),
+                false,
             )?;
             let mesh = PlacedMesh {
+                regions: None,
                 source: Arc::new(MeshAsset {
                     bodies: vec![guide],
                 }),

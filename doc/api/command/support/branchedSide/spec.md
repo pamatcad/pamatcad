@@ -2,10 +2,10 @@
 Branched Side Support
 
 # Short Description
-Brace a wall with several removable branches on one foot.
+Brace a wall at several points with breakaway branches that share one foot.
 
 # Description
-Pick points in order up or down the wall. Select contact faces or paint triangles. Choose a base plane or keep XY. Spread branches across or along the path.
+Pick at least two points on the wall, moving steadily up or down. Select the contact faces or paint the mesh triangles. Keep XY as the base plane or choose another plane. Under **Branch direction**, choose **Perpendicular** to spread contacts across the path or **Parallel** to space them along it.
 
 # Scope
 3D → Support on one solid or mesh.

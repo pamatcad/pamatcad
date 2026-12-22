@@ -6,7 +6,7 @@ use super::{
 use crate::{
     error::Result,
     model::{
-        mesh::{invalid, MeshAsset, PlacedMesh},
+        mesh::{regions::{fit_planes, RegionSettings}, invalid, MeshAsset, PlacedMesh},
         output::tessellate_body,
         placement::{compose, vector, IDENTITY},
         Scene,
@@ -237,6 +237,7 @@ impl MeshTessellate {
                     &scene.bodies[&body.id].shape,
                     format!("Mesh {}", index + 1),
                     self.mesh.as_ref(),
+                    true,
                 )
             })
             .collect::<Result<Vec<_>>>()?;
@@ -268,6 +269,127 @@ impl ModelingCommand for MeshTessellate {
         let mut result = changes(self.operation())?;
         result.removed = removed;
         Ok(result)
+    }
+}
+
+// Each command owns its operation. Only fitting and checkpoint storage are shared.
+macro_rules! region_commands {
+    ($($name:ident($input:ident) => ($action:expr, $settings:expr)),+ $(,)?) => {
+        $(
+            impl ModelingCommand for $name {
+                const REUSE_PREVIEW: bool = true;
+
+                fn scene_id(&self) -> Result<&str> {
+                    Ok(&self.body.scene_id)
+                }
+                fn operation(self) -> Operation {
+                    Operation::$name { inputs: self }
+                }
+                fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+                    self.resolve_regions(scene)?;
+                    changes(self.operation())
+                }
+            }
+
+            impl $name {
+                fn resolve_regions(&mut self, scene: &Scene) -> Result<()> {
+                    let $input = self;
+                    let action = $action;
+                    let settings = RegionSettings { tolerance_mm: $input.tolerance_mm, ..$settings };
+                    let mesh = scene.mesh_bodies().remove(&$input.body.id)
+                        .filter(|_| $input.body.scene_id == scene.data.id)
+                        .ok_or_else(|| invalid("Select one mesh body from this scene"))?;
+                    $input.output = Some(Arc::new(mesh.compute_regions(action, &settings, &mut $input.input_key)?));
+                    Ok(())
+                }
+            }
+        )+
+
+        impl Operation {
+            fn region_output(&self) -> Option<(&BodyRef, Option<&Arc<MeshRegionData>>)> {
+                match self {
+                    Self::MeshRemoveRegions { inputs } => Some((&inputs.body, None)),
+                    $(Self::$name { inputs } => Some((&inputs.body, inputs.output.as_ref())),)+
+                    _ => None,
+                }
+            }
+
+            pub(super) fn restore_regions(&mut self, before: Option<&Scene>, id: &str) -> Result<()> {
+                match self {
+                    $(Self::$name { inputs } => {
+                        let before = before.ok_or_else(|| invalid("Missing region input"))?;
+                        match before.features.get(id).map(|feature| &feature.data.operation) {
+                            Some(Self::$name { inputs: previous }) => inputs.output = previous.output.clone(),
+                            _ => inputs.resolve_regions(before)?,
+                        }
+                    })+
+                    _ => {}
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+macro_rules! generation_settings {
+    ($input:ident) => {
+        RegionSettings {
+            method: $input.method,
+            recognition: $input.recognition,
+            detect_curved_surfaces: $input.detect_curved_surfaces,
+            smoothness_angle_degrees: $input.smoothness_angle_degrees,
+            curvature_tolerance_percent: $input.curvature_tolerance_percent,
+            merge_sensitivity: $input.merge_sensitivity,
+            min_triangles: $input.min_triangles,
+            angle_degrees: $input.angle_degrees,
+            ..Default::default()
+        }
+    };
+}
+
+region_commands! {
+    MeshGenerateRegions(i) => (RegionAction::Generate, generation_settings!(i)),
+    MeshRegenerateRegions(i) => (RegionAction::Generate, {
+        if i.regions.is_empty() {
+            return Err(invalid("Select at least one region to regenerate"));
+        }
+        RegionSettings { regions: &i.regions, ..generation_settings!(i) }
+    }),
+    MeshCombineRegions(i) => (RegionAction::Combine, RegionSettings { regions: &i.regions, ..Default::default() }),
+    MeshSplitRegion(i) => (RegionAction::Split, RegionSettings {
+        regions: &i.regions, triangles: &i.triangles, ..Default::default()
+    }),
+    MeshCreateRegion(i) => (RegionAction::Create, RegionSettings { triangles: &i.triangles, ..Default::default() }),
+    MeshReassignTriangles(i) => (RegionAction::Reassign, RegionSettings {
+        regions: &i.regions, triangles: &i.triangles, ..Default::default()
+    }),
+    MeshAssignSurface(i) => (RegionAction::Assign, RegionSettings {
+        regions: &i.regions, surface: Some(i.surface), ..Default::default()
+    }),
+    MeshRefitRegions(i) => (RegionAction::Refit, RegionSettings { regions: &i.regions, ..Default::default() }),
+    MeshRegions(i) => (i.action, RegionSettings {
+        regions: &i.regions, triangles: &i.triangles, surface: i.surface, ..generation_settings!(i)
+    }),
+}
+
+impl ModelingCommand for MeshRemoveRegions {
+    fn scene_id(&self) -> Result<&str> {
+        Ok(&self.body.scene_id)
+    }
+
+    fn operation(self) -> Operation {
+        Operation::MeshRemoveRegions { inputs: self }
+    }
+
+    fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
+        let meshes = scene.mesh_bodies();
+        let mesh = meshes.get(&self.body.id)
+            .filter(|_| self.body.scene_id == scene.data.id)
+            .ok_or_else(|| invalid("Select one mesh body from this scene"))?;
+        if mesh.regions.is_none() {
+            return Err(invalid("The selected mesh has no regions"));
+        }
+        changes(self.operation())
     }
 }
 
@@ -314,6 +436,12 @@ impl Operation {
         id: &str,
         revision: &str,
     ) -> Vec<(String, PlacedMesh)> {
+        if let Some((body, output)) = self.region_output() {
+            let Some(mut mesh) = existing.get(&body.id).cloned() else { return vec![] };
+            mesh.regions = output.cloned();
+            mesh.revision = revision.into();
+            return vec![(body.id.clone(), mesh)];
+        }
         match self {
             Self::MeshImport {
                 inputs,
@@ -327,6 +455,7 @@ impl Operation {
                         (
                             format!("mesh-{id}-{index}"),
                             PlacedMesh {
+                                regions: source.bodies[index].inherited.clone(),
                                 source: source.clone(),
                                 index,
                                 matrix: *matrix,
@@ -340,7 +469,7 @@ impl Operation {
                 let Some(source) = &inputs.mesh_asset else { return vec![] };
                 (0..source.bodies.len()).map(|index| {
                     let key = if index == 0 { inputs.body.id.clone() } else { format!("mesh-{id}-{index}") };
-                    (key, PlacedMesh { source: source.clone(), index, matrix: IDENTITY, revision: revision.into() })
+                    (key, PlacedMesh { regions: None, source: source.clone(), index, matrix: IDENTITY, revision: revision.into() })
                 }).collect()
             }
             Self::MembraneSlot { inputs: MembraneSlot { mesh_asset: Some(source), .. }, .. }
@@ -350,7 +479,7 @@ impl Operation {
             | Self::MembraneSide { inputs: MembraneSide { mesh_asset: Some(source), .. }, .. }
             | Self::BranchedSide { inputs: BranchedSide { mesh_asset: Some(source), .. }, .. } => {
                 (0..source.bodies.len()).map(|index| (format!("mesh-{id}-{index}"), PlacedMesh {
-                    source: source.clone(), index, matrix: IDENTITY, revision: revision.into(),
+                    regions: None, source: source.clone(), index, matrix: IDENTITY, revision: revision.into(),
                 })).collect()
             }
             Self::MeshTessellate { inputs } => {
@@ -365,6 +494,7 @@ impl Operation {
                         (
                             format!("mesh-{id}-{}", body.id),
                             PlacedMesh {
+                                regions: source.bodies[index].inherited.clone(),
                                 source: source.clone(),
                                 index,
                                 matrix: IDENTITY,
@@ -384,6 +514,7 @@ impl Operation {
                 vec![(
                     inputs.body.id.clone(),
                     PlacedMesh {
+                        regions: None,
                         source: source.clone(),
                         index: 0,
                         matrix: previous.matrix,
@@ -420,7 +551,7 @@ impl Operation {
         id: &str,
         revision: &str,
     ) -> Vec<(String, PlacedMesh)> {
-        if matches!(self, Self::MeshMove { .. } | Self::MeshSimplify { .. }) {
+        if matches!(self, Self::MeshMove { .. } | Self::MeshSimplify { .. }) || self.region_output().is_some() {
             self.mesh_outputs(&scene.mesh_bodies(), id, revision)
         } else {
             self.mesh_outputs(&BTreeMap::new(), id, revision)
@@ -442,7 +573,7 @@ impl Operation {
             let refs: Vec<BodyRef> = refs;
             return refs.into_iter().partition(|r| r.id != inputs.body.id);
         }
-        if matches!(self, Self::MeshSimplify { .. })
+        if matches!(self, Self::MeshSimplify { .. }) || self.region_output().is_some()
             || matches!(self,Self::MeshMove{inputs:input,..} if !input.copy)
         {
             (vec![], refs)
@@ -470,6 +601,16 @@ impl Scene {
                 TimelineEntry::MeshImport { .. }
                     | TimelineEntry::MeshMove { .. }
                     | TimelineEntry::MeshSimplify { .. }
+                    | TimelineEntry::MeshRegions { .. }
+                    | TimelineEntry::MeshGenerateRegions { .. }
+                    | TimelineEntry::MeshRegenerateRegions { .. }
+                    | TimelineEntry::MeshCombineRegions { .. }
+                    | TimelineEntry::MeshSplitRegion { .. }
+                    | TimelineEntry::MeshCreateRegion { .. }
+                    | TimelineEntry::MeshReassignTriangles { .. }
+                    | TimelineEntry::MeshAssignSurface { .. }
+                    | TimelineEntry::MeshRefitRegions { .. }
+                    | TimelineEntry::MeshRemoveRegions { .. }
                     | TimelineEntry::CutWithPins { .. } | TimelineEntry::MembraneSlot { .. }
                     | TimelineEntry::BranchedSlot { .. } | TimelineEntry::MembraneBottom { .. } | TimelineEntry::BranchedBottom { .. } | TimelineEntry::MembraneSide { .. } | TimelineEntry::BranchedSide { .. }
                     | TimelineEntry::MeshTessellate { .. }
@@ -545,85 +686,6 @@ impl ModelingCommand for MeshParallelPlanes {
         }
         changes(Operation::MeshParallelPlanes { inputs: self, resolved })
     }
-}
-
-fn fit_planes(groups: &[&[[f64; 3]]]) -> Result<(Vec<[f64; 3]>, [f64; 3])> {
-    use crate::model::construction::sub;
-
-    if !groups.iter().any(|points| points.len() >= 3) {
-        return Err(invalid("Pick at least three points on one plane"));
-    }
-    // Eliminate each plane's offset separately. Pool the centered outer products
-    // without dividing by group size so every sample has the same weight.
-    let mut origins = Vec::with_capacity(groups.len());
-    let mut a = [[0.; 3]; 3];
-    for &points in groups {
-        if points.is_empty() || points.iter().flatten().any(|x| !x.is_finite()) {
-            return Err(invalid("Pick at least one finite point on every plane"));
-        }
-        let mut origin = points[0];
-        for (i, p) in points.iter().enumerate().skip(1) {
-            for j in 0..3 {
-                origin[j] += (p[j] - origin[j]) / (i + 1) as f64;
-            }
-        }
-        origins.push(origin);
-        for p in points {
-            let d = sub(*p, origin);
-            for i in 0..3 {
-                for j in 0..3 {
-                    a[i][j] += d[i] * d[j];
-                }
-            }
-        }
-    }
-    let trace = a[0][0] + a[1][1] + a[2][2];
-    let ambiguous = || invalid("Pick points that span a unique plane");
-    if !trace.is_finite() || trace <= 0. {
-        return Err(ambiguous());
-    }
-
-    // Jacobi rotations diagonalize the symmetric scatter matrix. Its least
-    // eigenvector minimizes squared orthogonal distances in any orientation.
-    let mut axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
-    for _ in 0..12 {
-        let mut converged = true;
-        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
-            if a[i][j].abs() <= f64::EPSILON * trace {
-                continue;
-            }
-            converged = false;
-            let angle = 0.5 * (2. * a[i][j]).atan2(a[j][j] - a[i][i]);
-            let (s, c) = angle.sin_cos();
-            let rotate = |x, y| (c * x - s * y, s * x + c * y);
-            for row in &mut a {
-                (row[i], row[j]) = rotate(row[i], row[j]);
-            }
-            for k in 0..3 {
-                (a[i][k], a[j][k]) = rotate(a[i][k], a[j][k]);
-                (axes[i][k], axes[j][k]) = rotate(axes[i][k], axes[j][k]);
-            }
-        }
-        if converged {
-            break;
-        }
-    }
-    let mut order = [0, 1, 2];
-    order.sort_by(|&i, &j| a[i][i].total_cmp(&a[j][j]));
-    let [i, j, _] = order;
-    if a[j][j] - a[i][i] <= trace * 1e-12 {
-        return Err(ambiguous());
-    }
-    // Fix the eigenvector sign for repeatable sketch coordinates.
-    let mut normal = axes[i];
-    let dominant = normal
-        .into_iter()
-        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-        .unwrap();
-    if dominant < 0. {
-        normal = normal.map(|v| -v);
-    }
-    Ok((origins, normal))
 }
 
 fn fitted_plane(

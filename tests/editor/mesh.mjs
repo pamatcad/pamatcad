@@ -79,6 +79,64 @@ export async function testMeshAppearance(page) {
   await page.waitForFunction(() => window.meshViewport.handles.group.children.some(
     g => g.userData.handle?.origin.join(",") === "31,31,30"));
   await page.locator("#cancel").click();
+  await page.locator("#tool-panel").waitFor({state:"hidden"});
+  const grid = page.locator("#object-list").getByRole("button", { name: "Grid", exact: true });
+  const ready = () => page.waitForFunction(()=> document.querySelector("#apply")?.disabled === false);
+  await grid.click();
+  await page.locator("#meshGenerateRegions").click();
+  await ready();
+  await page.locator("#apply").click();
+  await page.locator("#tool-panel").waitFor({state:"hidden"});
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-waiting") && window.meshViewport.bodies.children.some(
+    b=>b.proxy.meshName==="Grid" && b.proxy.regions?.items.length===1));
+  const pick = await page.evaluate(() => {
+    const v = window.meshViewport;
+    const mesh = v.bodies.children.find(b=>b.proxy.meshName==="Grid");
+    if (!mesh.material[0].vertexColors || !mesh.geometry.getAttribute("color")) throw Error("Missing region colors");
+    return v.projectToClient([29.3,30.7,30]);
+  });
+  await page.mouse.move(pick[0],pick[1]);
+  await page.waitForFunction(()=>window.meshViewport.hover?.region===1);
+  await page.mouse.click(pick[0],pick[1]);
+  await page.waitForFunction(()=>window.meshViewport.selection[0]?.region===1);
+  await page.locator("#meshSplitRegion").click();
+  await page.waitForFunction(()=>window.meshViewport.filter==="paintTriangles");
+  await page.mouse.click(pick[0],pick[1]);
+  await ready();
+  assert.match(await page.locator("#region-summary").innerText(),/2 regions/);
+  const brush=page.locator("#region-brush"), clear=page.locator("#region-reset");
+  assert.equal(await brush.getAttribute("aria-pressed"),"true");
+  assert.ok(await clear.isEnabled());
+  await clear.click();
+  assert.ok(await clear.isDisabled());
+  await brush.click();
+  await page.mouse.click(pick[0],pick[1]);
+  await ready();
+  await page.locator("#region-erase").check();
+  await page.mouse.click(pick[0],pick[1]);
+  await page.waitForFunction(()=>document.querySelector("#apply").disabled);
+  await page.locator("#region-erase").uncheck();
+  await page.mouse.click(pick[0],pick[1]);
+  await ready();
+  await page.locator("#apply").click();
+  await page.locator("#tool-panel").waitFor({state:"hidden"});
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-waiting") && window.meshViewport.bodies.children.some(
+    b=>b.proxy.meshName==="Grid" && b.proxy.regions?.items.length===2));
+  console.log("Region colors, hover, selection, split, painting and erasing passed");
+  await page.mouse.move(pick[0],pick[1]);
+  await page.waitForFunction(()=>window.meshViewport.hover?.region !== undefined);
+  await page.mouse.click(pick[0],pick[1]);
+  await page.waitForFunction(()=>window.meshViewport.selection[0]?.region !== undefined);
+  await page.locator("#meshRemoveRegions").click();
+  await ready();
+  assert.match(await page.locator("#selection-hint").innerText(),/2 regions will be removed/);
+  await page.waitForFunction(()=>{
+    const mesh=window.meshViewport.bodies.children.find(b=>b.proxy.meshName==="Grid");
+    return !mesh.material[0].vertexColors && mesh.proxy.regions?.items.length===2;
+  });
+  await page.locator("#cancel").click();
+  await page.waitForFunction(()=>window.meshViewport.bodies.children.find(b=>b.proxy.meshName==="Grid").material[0].vertexColors);
+  console.log("Remove Regions previews the entire preselected body and restores its colors on cancel");
   console.log("Mesh surface, flat shading, adaptive outlines, selection, theme and shared vertex pivot passed");
 }
 
@@ -120,7 +178,7 @@ export async function testMesh(browser,url) {
     await page.setViewportSize({width:1440,height:900});
     await page.locator("#workbench").click();
     await page.getByRole("menuitemradio",{name:"Mesh",exact:true}).click();
-    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit","Reconstruction"]);
+    assert.deepEqual(await page.locator('#mesh-ribbon [role=toolbar]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),["Create","Edit","Regions","Reconstruction"]);
     await open();
     await page.locator("#cancel").click();await closed();assert.equal(await entry.count(),0);
     await open();await page.locator("#mesh-center").click();
@@ -185,6 +243,15 @@ export async function testMesh(browser,url) {
       ["move", "Move", /mesh bodies around a pivot.*Create copy/],
       ["pointsToPlane", "Points to Plane", /independent construction plane.*one or more meshes/],
       ["parallelPlanes", "Parallel Planes", /parallel construction planes.*Every point has equal weight/],
+      ["generateRegions", "Generate Regions", /Detect regions on a mesh/],
+      ["regenerateRegions", "Regenerate Selected", /selected regions/],
+      ["combineRegions", "Combine Regions", /adjacent regions/],
+      ["splitRegion", "Split Region", /Paint part of a region/],
+      ["createRegion", "Create Region", /Paint triangles/],
+      ["reassignTriangles", "Reassign Triangles", /Move painted triangles/],
+      ["assignSurface", "Assign Surface", /plane, cylinder or cone/],
+      ["refitRegions", "Refit Regions", /without changing their boundaries/],
+      ["removeRegions", "Remove Regions", /Remove all regions from one mesh body/],
       ["simplify", "Simplify Mesh", /one mesh body.*Adaptive.*Uniform/],
     ]) {
       await page.locator(`#mesh-ribbon [data-tooltip-command="mesh.${command}"]`).hover();
@@ -198,7 +265,9 @@ export async function testMesh(browser,url) {
       assert.equal(await tooltip.locator(".ui-tooltip-name").textContent(), name);
       assert.match(await tooltip.locator(".ui-tooltip-description").innerText(), description);
     }
-    assert.equal(illustrations.size, 6, "Each Mesh command has its own illustration");
+    assert.equal(illustrations.size, 15, "Each Mesh command has its own illustration");
+    const removeRegions = page.locator("#meshRemoveRegions");
+    assert.ok(await removeRegions.isDisabled(), "No bodies with regions yet");
     await page.mouse.move(720, 450);
     await tooltip.waitFor({ state: "hidden" });
     await grid.click();
@@ -307,6 +376,168 @@ export async function testMesh(browser,url) {
     assert.equal(await solid.count(), 0);
     assert.equal(await converted.count(), 1);
     console.log("Tessellate precision, cancel, preselection, source visibility and timeline editing passed");
+    const generateRegions = page.locator("#meshGenerateRegions");
+    const display = page.locator("#meshRegionDisplay");
+    const regionFeature = page.locator('.timeline-feature[data-icon="meshGenerateRegions"]');
+    assert.ok(await display.isEnabled(), "Tessellate inherited regions");
+    const icons = new Set();
+    for (const [id, title] of [
+      ["meshGenerateRegions", "Generate Regions"],
+      ["meshRegenerateRegions", "Regenerate Selected"],
+      ["meshCombineRegions", "Combine Regions"],
+      ["meshSplitRegion", "Split Region"],
+      ["meshCreateRegion", "Create Region"],
+      ["meshReassignTriangles", "Reassign Triangles"],
+      ["meshAssignSurface", "Assign Surface"],
+      ["meshRefitRegions", "Refit Regions"],
+      ["meshRemoveRegions", "Remove Regions"],
+    ]) {
+      const command = page.locator("#" + id);
+      icons.add(await command.locator("svg").innerHTML());
+      await command.click();
+      await tool.getByRole("heading", { name: title, exact: true }).waitFor();
+      assert.equal(await command.getAttribute("aria-pressed"),"true");
+      assert.equal(await tool.locator("#region-source").isVisible(), !["meshGenerateRegions","meshCreateRegion","meshRemoveRegions"].includes(id));
+      assert.equal(await tool.locator("#region-advanced").isVisible(), id!=="meshRemoveRegions");
+      assert.equal(await tool.locator("#region-view").isVisible(), id!=="meshRemoveRegions");
+      assert.equal(await tool.locator("#region-curves").isVisible(), ["meshGenerateRegions","meshRegenerateRegions"].includes(id));
+      assert.equal(await tool.locator("#region-surface").isVisible(), id==="meshAssignSurface");
+      if (id==="meshAssignSurface") {
+        const surface=await tool.locator("#region-surface").boundingBox();
+        const fit=await tool.locator("#region-advanced").boundingBox();
+        const picker=await tool.locator("#pick-regions").boundingBox();
+        assert.ok(surface.y - (picker.y+picker.height) >= 7 && fit.y - (surface.y+surface.height) >= 7);
+      }
+      const paint = ["meshSplitRegion","meshReassignTriangles","meshCreateRegion"].includes(id);
+      assert.equal(await tool.locator("#region-paint").isVisible(), paint);
+      if (paint) {
+        for (const button of ["#region-brush","#region-reset"]) {
+          assert.ok(await tool.locator(button).evaluate(el=>parseFloat(getComputedStyle(el).borderWidth)>0 && getComputedStyle(el).borderColor!=="rgba(0, 0, 0, 0)" && el.offsetHeight>=28));
+        }
+      }
+      await tool.locator("#cancel").click();
+      await closed();
+    }
+    assert.equal(icons.size,9);
+    const displayImage = tooltip.getByRole("img", { name: "Region Display illustration", exact: true });
+    for (const [label, mode] of [["Region colors", "region colors"], ["Surface types", "surface types"], ["Normal", "normal shading"]]) {
+      await display.click();
+      assert.equal(await display.locator(".ribbon-command-label").textContent(), label);
+      await page.mouse.move(720, 450);
+      await display.hover();
+      await displayImage.waitFor({ state: "visible" });
+      assert.equal(await tooltip.locator(".ui-tooltip-name").textContent(), "Region Display");
+      assert.ok((await tooltip.locator(".ui-tooltip-description").innerText()).includes("Now showing " + mode));
+    }
+    assert.match(await tooltip.locator(".ui-tooltip-description").innerText(), /normal shading.*region colors.*surface type colors/);
+    const displaySrc = await displayImage.evaluate(async img => {
+      await img.decode();
+      return img.currentSrc;
+    });
+    assert.ok(!illustrations.has(displaySrc), "Display has a distinct illustration");
+    await page.mouse.move(720, 450);
+    await tooltip.waitFor({ state: "hidden" });
+    await generated.click();
+    await generateRegions.click();
+    await ready();
+    if (await tool.locator("#region-inspect option").count() === 6) {
+      await objects.getByRole("button",{name:"Mesh 2", exact:true}).click();
+      await ready();
+    }
+    assert.match(await tool.locator("#region-summary").innerText(),/3 regions, 100.0%/);
+    const cylinder = tool.locator("#region-inspect option").filter({hasText:"cylinder"});
+    await tool.locator("#region-inspect").selectOption(await cylinder.getAttribute("value"));
+    assert.match(await tool.locator("#region-stats").innerText(), /20 mm/);
+    const caption = tool.locator("#region-curves summary");
+    const curved=tool.getByRole("checkbox",{name:"Enable detection",exact:true});
+    assert.ok(await curved.isHidden());
+    await caption.click();
+    const curveFields=tool.locator("#region-curve-fields");
+    const smoothness=tool.locator("#region-smoothness");
+    const curvature=tool.locator("#region-curvature");
+    const merge=tool.locator("#region-merge");
+    assert.equal(await curved.isChecked(),false);
+    assert.equal(await curveFields.isVisible(),false);
+    await curved.check();
+    await ready();
+    assert.ok(await curveFields.isVisible());
+    await caption.click();
+    assert.ok(await curveFields.isHidden());
+    await caption.click();
+    assert.ok(await curved.isChecked());
+    assert.equal(await smoothness.getAttribute("placeholder"),"Auto (20)");
+    await curvature.fill("101");
+    await tool.locator("#region-error").waitFor({state:"visible"});
+    assert.equal(await tool.locator("#apply").isEnabled(),false);
+    await curvature.fill("");
+    await ready();
+    await merge.fill("0");
+    await ready();
+    await curved.uncheck();
+    await ready();
+    assert.equal(await curveFields.isVisible(),false);
+    await curved.check();
+    await ready();
+    assert.equal(await merge.inputValue(),"0");
+    await tool.locator("#region-method").selectOption("angular");
+    assert.equal(await tool.locator("#region-curved").isVisible(),false);
+    assert.equal(await curveFields.isVisible(),false);
+    await tool.locator("#region-angle").fill("100");
+    await ready();
+    await tool.locator("#cancel").click();
+    await closed();
+    assert.equal(await regionFeature.count(),0);
+    await generateRegions.click();
+    await generated.click();
+    await ready();
+    await caption.click();
+    assert.equal(await curved.isChecked(),false);
+    await curved.check();
+    await smoothness.fill("25");
+    await curvature.fill("30");
+    await merge.fill("65");
+    await ready();
+    await tool.locator("#apply").click();
+    await closed();
+    const history=page.locator(".timeline-toolbar");
+    await history.locator('[data-tooltip="Undo Generate Regions"]').click();
+    await regionFeature.waitFor({state:"detached"});
+    await history.locator('[data-tooltip="Redo Generate Regions"]').click();
+    await regionFeature.waitFor();
+    await regionFeature.click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
+    await ready();
+    assert.equal(await tool.locator("#region-method").inputValue(),"geometric");
+    assert.equal(await curved.isChecked(),true);
+    assert.equal(await smoothness.inputValue(),"25");
+    assert.equal(await curvature.inputValue(),"30");
+    assert.equal(await merge.inputValue(),"65");
+    await tool.locator("#cancel").click();
+    await closed();
+    console.log("Regions inheritance, inspection, display, generation, cancel and edit passed");
+    const removal = page.locator('.timeline-feature[data-icon="meshRemoveRegions"]');
+    await removeRegions.click();
+    await grid.click();
+    assert.match(await tool.locator("#selection-hint").innerText(), /no regions/);
+    assert.ok(await tool.locator("#apply").isDisabled());
+    await generated.click();
+    await ready();
+    const removalHint = await tool.locator("#selection-hint").innerText();
+    assert.match(removalHint, /^(3|6) regions will be removed/);
+    await tool.locator("#apply").click();
+    await closed();
+    await removal.waitFor();
+    assert.ok(await display.isEnabled(), "Other meshes with regions remain available");
+    await history.locator('[data-tooltip="Undo Remove Regions"]').click();
+    await removal.waitFor({state:"detached"});
+    await history.locator('[data-tooltip="Redo Remove Regions"]').click();
+    await removal.click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit",exact:true}).click();
+    await ready();
+    assert.equal(await tool.locator("#selection-hint").innerText(),removalHint);
+    await tool.locator("#cancel").click();
+    await closed();
+    console.log("Remove Regions body selection, region count, apply, undo, redo and edit passed");
     for (const name of ["Mesh 1","Mesh 2","Grid"]) {
       await objects.getByRole("button",{name:"Hide " + name, exact:true}).click();
     }
