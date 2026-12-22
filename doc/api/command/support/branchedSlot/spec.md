@@ -33,6 +33,8 @@ Store the sampled coordinates and bound faces or zero-based source triangle indi
 Reject invalid or empty selections, unreachable walls and invalid dimensions without committing geometry. Apply the membrane cutoff validation rules.
 
 # Test cases
+Check that the branch spacing grip follows the fitted plane normal and the edited value survives reopening.
+
 Exercise broken scan sections, pick order and crossed picks, 5% expansion, warnings, painted contacts, both outputs and replay. Verify intact sections stay exact and selection errors remain blocking.
 
 Verify both outputs, editor defaults, omitted output, output changes, solid volume, smooth faces, STEP round trips, downstream Booleans and mesh agreement.

@@ -55,6 +55,7 @@ Invalid profiles, plane order, disconnected or ambiguous rails, conflicting conn
 
 - Loft a 20 mm diameter circle into two centered 20 mm squares at heights 20 and 40 mm. Advance the last connection by one corner. A slice at 30 mm has side length 14.1421356 mm. Check preview reuse, persistent face keys, save/open, replay and timeline editing.
 - Drag a square corner to the middle of an edge and verify the resulting seam, fixed neighbors, and save/reopen. Shift-drag the whole section by a quarter turn and reject crossed connections.
+- Check matching numbers across three profiles. Pick a marker on another profile, verify the arrows follow its boundary, and keep the highlighted connection on the matching markers through zoom, drag and Escape. Rail intersections stay locked.
 - Guide the same transition with four paths through the quarter-turn midpoints. The 30 mm slice has side length 20 mm. Exercise a partial rail set, conflicting manual matching, and a rail missing a section.
 - Join a Loft starting at a planar body face to an explicit target and check the resulting volume.
 - Loft aligned square sections in descending order. Confirm that coplanar side panels merge and that a feature pattern preserves volume. Reject a collapsed half-turn, nonmonotone ordering.

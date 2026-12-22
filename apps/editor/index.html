@@ -545,7 +545,8 @@
             <div id="fillet-point-radii"></div>
             <label class="extrude-row"><span>Smoothing</span><input id="fillet-smoothing" type="number" min="0" max="1" step="0.05" value="0.5" aria-label="Fillet smoothing"></label>
           </div>
-          <label id="fillet-chaining-row" class="extrude-row" hidden><span>Chaining</span><select id="fillet-chaining" aria-label="Fillet chaining"><option value="everyEdge">Every edge</option><option value="chain" selected>Chain</option></select></label>
+          <label id="fillet-chaining-row" class="extrude-row" hidden><span>Chaining</span><select id="fillet-chaining" aria-label="Fillet chaining"><option value="everyEdge">Every edge</option><option value="chain" selected>Tangent chain</option></select></label>
+          <p id="fillet-chaining-hint" class="fillet-hint" role="status" hidden></p>
         </section>
         <p id="fillet-error" class="field-error" role="status"></p>
       </div>
@@ -812,9 +813,10 @@
       <div class="tool-fields extrude-fields">
         <section class="extrude-section"><h3>Faces</h3>
           <div class="extrude-pick-group">
-            <button id="pick-faces" class="extrude-pick" type="button" aria-label="Select faces"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button id="pick-faces" class="extrude-pick" type="button" aria-label="Select faces" aria-describedby="selection-hint"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select faces…</span><span class="extrude-pick-change" hidden>Change</span></button>
             <button id="clear-faces" class="extrude-clear" type="button" aria-label="Clear faces">×</button>
           </div>
+          <p id="selection-hint">Tangent faces move together while any one is selected.</p>
         </section>
         <label class="extrude-row formula-field"><span>Distance</span><textarea rows="1" id="offset-distance" aria-label="Offset distance" data-tooltip="Positive adds material. Negative removes material.">1</textarea></label>
       </div>

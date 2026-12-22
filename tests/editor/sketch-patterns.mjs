@@ -21,6 +21,14 @@ export async function testSketchPatterns(page) {
     return [r.x + (p.x + 1) * r.width / 2, r.y + (1 - p.y) * r.height / 2];
   }, xy);
   const click = async xy => { await page.mouse.click(...await screen(xy)); await idle(); };
+  const grip = id => page.locator(`button[data-handle="${id}"]`);
+  const drag = async (id, dx, dy) => {
+    const r = await grip(id).boundingBox();
+    assert.ok(r, id + " grip");
+    const x = r.x + r.width/2, y = r.y + r.height/2;
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:4}); await page.mouse.up(); await idle();
+  };
   const icon = () => page.evaluate(() => {
     const t = window.patternCheck.tool, v = t.viewport; v.renderFrame();
     const sprite = v.sketchDisplay.children.find(o => o.userData.pick?.kind === "pattern"), p = sprite.position.clone().project(v.camera), r = document.querySelector("#model-canvas").getBoundingClientRect();
@@ -63,8 +71,21 @@ export async function testSketchPatterns(page) {
     await page.locator('#object-list [role="treeitem"][aria-label="X axis"] .object-row').click();await idle();
     assert.equal(await page.locator('#pick-pattern-direction0 .extrude-pick-label').textContent(),'X axis');
     assert.equal(await page.locator("#pattern-result").textContent(), "3 new copies");
+    const grid = "sketch-pattern-length-0-positive", canvasLength = page.locator("#pattern-canvas-length-0-positive");
+    await drag(grid,60,0);
+    assert.ok(parseFloat(await page.locator("#pattern-length-0-positive").inputValue()) > 10);
+    await page.locator("#pattern-reverse-0").check(); await idle();
+    assert.ok((await grip(grid).boundingBox()).x < (await screen([0,0]))[0]);
+    await page.locator("#pattern-reverse-0").uncheck(); await idle();
+    await page.locator("#pattern-distance-mode").selectOption("total"); await idle();
+    await canvasLength.fill("15 * 2"); await canvasLength.press("Enter"); await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"3 new copies");
+    assert.equal(await page.evaluate(()=>window.patternCheck.tool.editPreview.patterns[0].parameters.directions[0].positive.length.computed.value),30);
+    await page.locator("#pattern-distance-mode").selectOption("spacing"); await idle();
+    await canvasLength.fill("10"); await canvasLength.press("Enter"); await idle();
     assert.ok(await page.locator("#apply").isDisabled(), "Finish cannot commit an unfinished pattern");
     await page.locator("#sketch-action").click();await idle();
+    assert.equal(await grip(grid).count(),0);
     await page.locator("#sketch-pattern-cancel").click();await idle();
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length), 1);
     await click([12,0]);
@@ -89,6 +110,7 @@ export async function testSketchPatterns(page) {
     await click([14,0]);assert.deepEqual(await page.evaluate(()=>{const t=window.patternCheck.tool;return {selected:[...t.selected],highlight:t.options.patternHighlight,geometry:t.viewport.sketchDisplay.children.some(o=>o.userData.pick?.kind==="geometry"||o.userData.pick?.kind==="patternOutput")};}),{selected:[selected.id],highlight:undefined,geometry:false});
     await page.evaluate(()=>{const t=window.patternCheck.tool;t.options.lines=true;t.options.points=true;t.options.constraints=true;t.display();});await idle();
     await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.tool),"gridPattern",JSON.stringify(await page.evaluate(()=>window.patternCheck.events)));
+    assert.ok(await canvasLength.isVisible());
     await page.locator("#pattern-count-0-positive").fill("2");await idle();assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
     await page.locator("#sketch-pattern-cancel").click();await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
@@ -97,15 +119,34 @@ export async function testSketchPatterns(page) {
     await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length),0);
     await clickSketchCommand(page, "circularPattern");await click([2,0]);
     await page.locator('#pick-pattern-center').click();await click([0,0]);
+    await grip("pattern-count").press("ArrowUp"); await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"4 new copies");
+    await drag("pattern-count",65,0);
+    assert.ok(Number(await page.locator("#pattern-count").inputValue()) > 4);
     await page.locator("#pattern-circular-mode").selectOption("partial");await page.locator("#pattern-count").fill("3");await idle();
+    await drag("pattern-start",0,75);
+    assert.ok(parseFloat(await page.locator("#pattern-start").inputValue()) < 0);
+    await page.locator("#pattern-canvas-end").fill("-90"); await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"3 new copies");
+    await page.locator("#pattern-canvas-start").fill("0"); await page.locator("#pattern-canvas-end").fill("90"); await idle();
     assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
     await page.locator("#sketch-action").click();await idle();await page.locator("#sketch-pattern-cancel").click();await idle();
     await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.locator("#pattern-circular-mode").inputValue(),"partial");
     await page.locator("#pattern-count").fill("1");await idle();assert.ok(await page.locator("#pattern-end").isDisabled());
+    assert.equal(await grip("pattern-end").count(),0); assert.ok(await grip("pattern-start").isVisible());
+    assert.equal(await grip("pattern-start").locator("span").count(),1,"The single start grip owns the ring's zero marker");
+    await drag("pattern-start",0,-60); assert.equal(await page.locator("#pattern-result").textContent(),"1 new copy");
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
     await clickSketchCommand(page, "alongLinePattern");await click([2,0]);
+    await page.locator("#pattern-count").fill("3"); await idle();
     await page.locator('#pick-pattern-path').click();await click([0,-5]);
+    assert.ok(await page.locator("#sketch-action").isDisabled());
+    await drag("pattern-distance",-10,0);
+    assert.ok(await page.locator("#sketch-action").isEnabled());
     await page.locator("#pattern-count").fill("2");await page.locator("#pattern-distance").fill("4");await page.locator("#pattern-orientation").selectOption("tangent");await page.locator("#pattern-path-reverse").check();await idle();
+    await drag("pattern-distance",12,0);
+    assert.ok(parseFloat(await page.locator("#pattern-distance").inputValue()) < 4);
+    await page.locator("#pattern-canvas-distance").fill("4"); await idle();
     assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");await page.locator("#sketch-action").click();await idle();
     const path=await page.evaluate(()=>window.patternCheck.tool.state.patterns[0].parameters);assert.equal(path.type,"alongLine");assert.equal(path.orientation,"tangent");assert.equal(path.reverse,true);
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
@@ -124,6 +165,13 @@ export async function testSketchPatterns(page) {
     await page.evaluate(()=>window.patternCheck.tool.scene.parameters.add({name:"pattern_pitch",unit:"mm",formula:"20"}));
     const spacing=page.locator('#pattern-length-1-negative');await spacing.fill('pattern_pitch / 2');await idle();await spacing.press('Enter');await idle();
     assert.equal(await page.locator('#pattern-result').textContent(),'8 new copies');
+    const sides = page.locator('button[data-handle^="sketch-pattern-length-"]');
+    assert.equal(await sides.count(),4);
+    await page.locator("#pattern-count-0-negative").fill("0"); await idle();
+    assert.equal(await sides.count(),3);
+    await page.locator("#pattern-count-0-negative").fill("1"); await idle();
+    await page.locator("#pattern-canvas-length-1-negative").focus();
+    assert.equal(await page.locator("#pattern-canvas-length-1-negative").inputValue(),"pattern_pitch / 2");
     await spacing.focus();assert.equal(await spacing.inputValue(),'pattern_pitch / 2');
     assert.equal(await spacing.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'pattern_pitch / 2');
     assert.ok(await page.locator("#sketch-pattern-controls").evaluate(e => e.scrollWidth <= e.clientWidth));
@@ -135,7 +183,21 @@ export async function testSketchPatterns(page) {
     await spacing.scrollIntoViewIfNeeded();
     if(process.env.PAMATCAD_SCREENSHOT) await page.screenshot({path:process.env.PAMATCAD_SCREENSHOT});
     await page.locator("#sketch-pattern-cancel").click();await idle();
-    console.log("Sketch pattern panels, previews, icon-only editing, ownership, distinct highlights and deletion passed");
+    assert.equal(await sides.count(),0);
+    await page.evaluate(async () => {
+      const t=window.patternCheck.tool, s=t.sketch, arc=await s.primitives.add("arc",{center:[0,0],radius:12,start:180,end:0,construction:true});
+      await t.reload(); t.selected=new Set([window.patternCheck.seed.id]); t.choose("alongLinePattern");
+      const controls=t.patternControls; controls.refs.path=[arc.curves[0]]; controls.changed();
+    }); await idle();
+    await page.locator("#pattern-distance-mode").selectOption("total");
+    await page.locator("#pattern-path-reverse").uncheck(); await idle();
+    const cx=(await screen([0,0]))[0];
+    assert.ok((await grip("pattern-distance").boundingBox()).x < cx);
+    await page.locator("#pattern-path-reverse").check(); await idle();
+    assert.ok((await grip("pattern-distance").boundingBox()).x > cx);
+    await page.locator("#sketch-pattern-cancel").click(); await idle();
+    assert.equal(await grip("pattern-distance").count(),0);
+    console.log("Sketch pattern grips, formulas, panels, previews, icon-only editing, ownership, distinct highlights and deletion passed");
   } finally { await page.evaluate(() => window.patternCheck.restore()); }
 }
 

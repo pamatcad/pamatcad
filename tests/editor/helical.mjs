@@ -55,8 +55,8 @@ export async function testHelicalEditor(browser) {
         const state = await page.evaluate(() => ({
           error: document.querySelector("#h-error")?.textContent,
           status: document.querySelector("#status")?.textContent,
-          hover: window.helicalViewport.hover,
-          selection: window.helicalViewport.selection,
+          hover: window.helicalViewport?.hover,
+          selection: window.helicalViewport?.selection,
         }));
         throw new Error("Helical editor state " + JSON.stringify(state), { cause: error });
       }
@@ -87,20 +87,92 @@ export async function testHelicalEditor(browser) {
       await page.locator("#apply").click();
       await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
     };
+    await open("coil");
+    await ready();
+    await page.locator('[data-handle="height"]').waitFor();
+    assert.equal(await page.locator(".dimension-grip").count(), 4);
+    await page.locator("#coil-canvas-height").fill("3 mm + 1 mm");
+    await ready();
+    assert.equal(parseFloat(await page.locator("#h-height").inputValue()), 4);
+    await page.locator("#h-shape").selectOption("conical");
+    await ready();
+    await page.locator('[data-handle="endDiameter-opposite"]').waitFor();
+    assert.equal(await page.locator('[data-handle^="endDiameter"]').count(), 2);
+    await page.locator("#h-wire").focus();
+    await page.locator('[data-handle="wire-opposite"]').waitFor();
+    assert.equal(await page.locator('[data-handle^="wire"]').count(), 2);
+    await page.locator("#h-height").focus();
+    assert.equal(await page.locator("#h-height").inputValue(), "3 mm + 1 mm");
+    await page.locator('[data-handle="height"]').waitFor();
+    assert.equal(await page.locator(".dimension-grip").count(), 6);
+    await page.locator("#h-shape").selectOption("circular");
+    await ready();
+    await page.locator("#h-orientation").selectOption("axial");
+    await ready();
+    await page.locator("#h-section").selectOption("trapezoid");
+    await ready();
+    await page.locator('[data-handle="width-opposite"]').waitFor();
+    assert.equal(await page.locator('[data-handle^="width"]').count(), 2);
+    for (const key of ["topWidth", "wireHeight"]) {
+      await page.locator("#h-" + key).focus();
+      await page.locator('[data-handle="' + key + '-opposite"]').waitFor();
+      assert.equal(await page.locator('[data-handle^="' + key + '"]').count(), 2);
+      assert.equal(await page.locator(".edge-grip").count(), 2);
+    }
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
     await open("helix");
     await ready();
+    const grips=page.locator(".dimension-grip");
+    assert.equal(await grips.count(),4);
+    const diameter=await page.locator("#h-diameter").inputValue();
+    await page.locator('[data-handle="diameter-opposite"]').press("ArrowRight");await ready();
+    assert.ok(parseFloat(await page.locator("#h-diameter").inputValue())>parseFloat(diameter));
+    const inlineDiameter=page.locator("#helix-canvas-diameter");
+    await inlineDiameter.fill("");
+    await page.waitForFunction(()=>document.querySelector("#h-error")?.textContent && document.querySelector("#apply").disabled);
+    assert.ok(await inlineDiameter.evaluate(input=>input===document.activeElement));
+    await inlineDiameter.fill(diameter);await ready();
+    await page.locator("#h-axis").selectOption("x");await ready();
+    await page.locator("#h-shape").selectOption("conical");await ready();
+    assert.equal(await grips.count(),6);
+    await page.locator("#h-extent").selectOption("heightTurns");await ready();
+    assert.equal(await page.locator("#helix-canvas-pitch").count(),0);
+    await page.locator("#h-extent").selectOption("pitchTurns");await ready();
+    assert.equal(await page.locator("#helix-canvas-height").count(),0);
+    await page.locator("#h-extent").selectOption("pitchHeight");await ready();
+    await page.locator("#h-shape").selectOption("circular");await ready();
+    await page.locator("#h-axis").selectOption("z");await ready();
     await page.locator("#h-height").fill("6 mm");
     await apply();
+    assert.equal(await page.locator(".helix-guides,.dimension-grip").count(),0);
     await page.getByRole("button", { name: "Helix 1 timeline feature", exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     await ready();
+    assert.equal(parseFloat(await page.locator("#helix-canvas-height").inputValue()),6);
     await page.locator("#h-height").fill("4 mm");
     await apply();
     await page.locator("#object-list").getByText("Helix 1", { exact: true }).first().click();
     await open("coil");
     await ready();
     assert.equal(await page.locator("#h-trajectory").inputValue(), "helix");
+    await page.locator('[data-handle="wire-opposite"]').waitFor();
+    assert.equal(await grips.count(), 0);
+    assert.equal(await page.locator('[data-handle^="wire"]').count(), 2);
+    await page.locator('[data-handle="wire-opposite"]').press("ArrowRight");
+    await ready();
+    assert.ok(parseFloat(await page.locator("#h-wire").inputValue()) > 1);
+    await page.locator("#coil-canvas-wire").fill("0.5 mm * 2");
+    await ready();
     await apply();
+    await page.getByRole("button", { name: "Coil 1 timeline feature", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await ready();
+    await page.locator("#coil-canvas-wire").focus();
+    assert.equal(await page.locator("#coil-canvas-wire").inputValue(), "0.5 mm * 2");
+    assert.equal(await page.locator("#coil-canvas-pitch").count(), 0);
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
     await run(
       'const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("circle",{center:[0,0],diameter:8});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:4});return true',
     );
@@ -113,9 +185,46 @@ export async function testHelicalEditor(browser) {
     await pick([2.4, -3.2, 2], "face");
     await ready();
     assert.match(await page.locator("#h-info").textContent(), /External/);
+    await page.locator('[data-handle="pitch"]').waitFor();
+    assert.equal(await grips.count(), 3);
+    assert.equal(await page.locator("#thread-canvas-length").count(), 0);
+    const catalogSize = await page.locator("#h-size").inputValue();
+    assert.ok(catalogSize);
     await page.locator("#h-cosmetic").check();
     await ready();
     await page.waitForFunction(() => window.helicalViewport.bodies.getObjectByName("thread-annotations"));
+    const [x, y, dx, dy] = await page.locator('[data-handle="pitch"]').evaluate(el => {
+      const box = el.getBoundingClientRect(), axis = el.querySelector(".edge-axis").getScreenCTM();
+      return [box.x + box.width / 2, box.y + box.height / 2, axis.c, axis.d];
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - dx * 10, y - dy * 10, { steps: 4 });
+    await page.mouse.up();
+    await ready();
+    assert.ok(parseFloat(await page.locator("#h-pitch").inputValue()) > 1.25);
+    assert.equal(await page.locator("#h-size").inputValue(), "");
+    await page.locator("#h-size").selectOption(catalogSize);
+    await ready();
+    assert.equal(parseFloat(await page.locator("#thread-canvas-pitch").inputValue()), 1.25);
+    await page.locator("#h-partial").check();
+    await page.locator("#h-length").fill("3 mm");
+    await ready();
+    const length = page.locator("#thread-canvas-length");
+    await length.fill("5 mm");
+    await page.waitForFunction(() => document.querySelector("#h-error")?.textContent && document.querySelector("#apply").disabled);
+    assert.ok(await length.evaluate(input => input === document.activeElement));
+    await length.fill("2 mm + 1 mm");
+    await ready();
+    const start = await page.locator(".helix-origin").getAttribute("transform");
+    await page.locator("#h-reverse").check();
+    await ready();
+    assert.notEqual(await page.locator(".helix-origin").getAttribute("transform"), start);
+    assert.equal(await page.locator("#h-size").inputValue(), catalogSize);
+    await page.locator("#h-partial").uncheck();
+    await page.locator("#h-reverse").uncheck();
+    await ready();
+    assert.equal(await length.count(), 0);
     await page.locator("#h-cosmetic").uncheck();
     await ready();
     await page.locator("#h-clearance").fill("0.04 mm");
@@ -125,6 +234,8 @@ export async function testHelicalEditor(browser) {
     await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     await ready();
     assert.match(await page.locator("#h-clearance").inputValue(), /0.04/);
+    assert.equal(parseFloat(await page.locator("#thread-canvas-diameter").inputValue()), 8);
+    assert.equal(await page.locator("#thread-canvas-length").count(), 0);
     await page.locator("#cancel").click();
     await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
 

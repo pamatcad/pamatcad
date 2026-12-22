@@ -29,6 +29,8 @@ Use the [bottom reference rules](../membraneBottom/spec.md).
 Use the [bottom validation rules](../membraneBottom/spec.md).
 
 # Test cases
+Check paired thickness grips and branch spacing across and along the contact path, including a trimmed preview.
+
 Verify straight and curved paths, selected faces and painted triangles, both separations and outputs, formulas, invalid input, unintended intersections, source preservation, base trimming on XY and rotated planes, watertightness, preview, edit, cancel, deterministic replay, CLI reopening and export. Check foot width, 45 degree slope and zero extension. Verify both branch directions, count, spacing and repeated parallel groups.
 
 Verify base cuts through the foot, branches, tabs and connection, multiple surviving bodies, preview, face references, mesh persistence and replay.

@@ -122,11 +122,30 @@ export async function testPersistence(browser,url) {
       if(copy&&process.env.PAMATCAD_PERSISTENCE_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT.replace(/\.png$/,'-save.png')});
     };
     await page.getByRole('button',{name:'Back to editor',exact:true}).click();
+    await page.evaluate(()=>{
+      window.requests=0;
+      Object.defineProperty(navigator,"storage",{configurable:true,value:{
+        estimate:async()=>({quota:window.requests>=2?900e9:600e9,usage:542e9}),
+        persisted:async()=>window.requests>=2,
+        persist:async()=>++window.requests>=2,
+      }});
+    });
     await saveDialog("Stored model");
+    const status=page.locator('.store-dialog .store-status');
+    await status.getByText('600 GB quota, about 58 GB available').waitFor();
+    assert.equal(await page.evaluate(()=>window.requests),0);
+    await status.getByRole('button',{name:'Enable persistent storage'}).click();
+    await status.getByText(/declined persistent storage/).waitFor();
+    await status.getByRole('button',{name:'Try again'}).click();
+    await status.getByText(/Persistent storage enabled/).waitFor();
+    await status.getByText('900 GB quota, about 358 GB available').waitFor();
     await page.locator('.store-dialog').getByRole('button',{name:'Local browser actions',exact:true}).click();
     await page.locator('.store-dialog').getByRole('menuitem',{name:'New folder',exact:true}).click();
     await page.locator('.store-name-dialog input').fill('Projects');await page.locator('.store-name-dialog').getByRole('button',{name:'Create folder',exact:true}).click();
     await page.locator('.store-dialog .store-folder').getByRole('button',{name:'Projects',exact:true}).click();
+    await page.locator('.store-dialog .store-location').filter({hasText:/^Local\/Projects$/}).waitFor();
+    await status.getByText(/Persistent storage enabled/).waitFor();
+    assert.equal(await page.evaluate(()=>window.requests),2);
     await page.locator('.store-dialog .store-save button[type="submit"]').click();await page.locator('.store-dialog').waitFor({state:'detached'});
     await page.waitForFunction(()=>document.getElementById('status').textContent==='Document saved'&&!document.getElementById('menu-new').disabled);
     const original=(await storedByName('Stored model'))[0];assert.ok(original.parent&&original.parent!=='root');
@@ -202,7 +221,15 @@ export async function testPersistence(browser,url) {
     await page.getByRole('textbox',{name:'Filter files and folders',exact:true}).fill('not found');assert.equal(await page.locator('.store-folder-browser .recent-document').count(),0);
     await page.getByRole('textbox',{name:'Filter files and folders',exact:true}).fill('');await page.getByRole('combobox',{name:'Sort files',exact:true}).selectOption('name-desc');
     assert.deepEqual(await page.locator('.store-folder-browser .recent-document strong').allTextContents(),['Stored model','Blank']);
+    const saved=(await storedByName('Stored model'))[0];
+    assert.ok(saved.size>blank.size);
+    const sortFiles=page.getByRole('combobox',{name:'Sort files',exact:true});
+    await sortFiles.selectOption({label:'Smallest first'});
+    assert.deepEqual(await page.locator('.store-models strong').allTextContents(),['Blank','Stored model']);
+    await sortFiles.selectOption({label:'Largest first'});
+    assert.deepEqual(await page.locator('.store-models strong').allTextContents(),['Stored model','Blank']);
     const blankCard=page.locator('.store-folder-browser [data-file-id="'+blank.id+'"]');
+    assert.equal(await blankCard.locator('.recent-size').getAttribute('title'),await page.evaluate(size=>size.toLocaleString()+" bytes",blank.size));
     const {modified,more}=await blankCard.evaluate(card=>({modified:card.querySelector('time').getBoundingClientRect().toJSON(),more:card.querySelector('.store-more').getBoundingClientRect().toJSON()}));
     assert.ok(modified.x+modified.width<=more.x||modified.y+modified.height<=more.y,'Modified does not overlap the action control');
     await blankCard.locator('.store-more').click();
@@ -216,8 +243,23 @@ export async function testPersistence(browser,url) {
     await page.getByRole('button',{name:'Up',exact:true}).click();await page.locator('.store-folder').filter({hasText:'Projects'}).waitFor();
     const projects=page.locator('.store-folder').filter({hasText:'Projects'});
     await projects.getByRole('button',{name:'Projects folder actions',exact:true}).click();
+    await page.keyboard.press('Escape');
+    await projects.getByRole('button',{name:'Projects',exact:true}).click();
+    await page.getByRole('button',{name:'Local browser actions',exact:true}).click();
+    await page.getByRole('menuitem',{name:'New folder',exact:true}).click();
+    await page.locator('.store-name-dialog input').fill('Parts');
+    await page.locator('.store-name-dialog button[type="submit"]').click();
+    await page.locator('.store-folder').getByRole('button',{name:'Parts',exact:true}).click();
+    const location=page.locator('#document-home-panel .store-location');
+    await location.filter({hasText:'Local/Projects/Parts'}).waitFor();
+    await page.locator('.store-tree').getByRole('button',{name:'Projects',exact:true}).click({button:'right'});
     await page.locator('.store-context-menu:popover-open').getByRole('menuitem',{name:'Rename...',exact:true}).click();
     await page.locator('.store-name-dialog input').fill('Models');await page.locator('.store-name-dialog button[type="submit"]').click();
+    await location.filter({hasText:'Local/Models/Parts'}).waitFor();
+    assert.equal(await location.getAttribute('title'),'Local/Models/Parts');
+    await page.getByRole('button',{name:'Up',exact:true}).click();
+    await location.filter({hasText:/^Local\/Models$/}).waitFor();
+    await page.getByRole('button',{name:'Up',exact:true}).click();
     await page.locator('.store-folder').getByRole('button',{name:'Models',exact:true}).waitFor();
     assert.equal((await storedByName('Blank'))[0].parent,original.parent,'Folder rename preserves browser IDs');
     assert.equal(await page.getByRole('button',{name:'Delete folder',exact:true}).count(),0);
@@ -236,10 +278,20 @@ export async function testPersistence(browser,url) {
     const tree=page.locator('#document-home-panel .store-tree');
     if(await tree.getByRole('button',{name:'Expand Local',exact:true}).count())await tree.getByRole('button',{name:'Expand Local',exact:true}).click();
     await tree.getByRole('button',{name:'Folder 39',exact:true}).waitFor();
+    const pinned=page.locator('#document-home-panel .store-status');
+    await pinned.waitFor();
+    const position=await pinned.boundingBox();
     const scroll=await tree.evaluate(el=>{el.scrollTop=220;return el.scrollTop;});assert.ok(scroll>0);
+    assert.ok(await page.locator('.store-folder-browser').evaluate(el=>{el.scrollTop=320;return el.scrollTop;})>0);
+    assert.deepEqual(await pinned.boundingBox(),position,'Storage status stays pinned below the tree');
+    await page.evaluate(()=>Object.defineProperty(navigator,'storage',{configurable:true,value:undefined}));
     await tree.getByRole('button',{name:'Folder 10',exact:true}).evaluate(el=>el.click());
     await page.waitForFunction(()=>document.querySelector('.store-tree .selected')?.textContent==='Folder 10'&&!document.querySelector('.store-browser[aria-busy="true"]'));
     assert.equal(await tree.evaluate(el=>el.scrollTop),scroll,'Folder changes retain tree scroll');
+    await pinned.getByText(/Persistent storage is unavailable/).waitFor();
+    assert.match(await pinned.textContent(),/Space information unavailable/);
+    assert.equal(await pinned.locator('button').count(),0);
+    await page.evaluate(()=>delete navigator.storage);
     await page.getByRole('button',{name:'Up',exact:true}).click();
     await page.evaluate(()=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result,tx=db.transaction('folders','readwrite');for(let i=0;i<40;i++)tx.objectStore('folders').delete('scroll-'+i);tx.oncomplete=()=>{db.close();resolve();};};}));
     if(process.env.PAMATCAD_PERSISTENCE_SCREENSHOT){if(!await page.locator('#document-home-panel').isVisible())await page.getByRole('button',{name:'Home',exact:true}).click();await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Local$/}).click();await page.locator('#document-home-panel .store-location').waitFor();await page.screenshot({path:process.env.PAMATCAD_PERSISTENCE_SCREENSHOT});}
@@ -269,6 +321,7 @@ export async function testPersistence(browser,url) {
         request.onsuccess=()=>{const db=request.result,tx=db.transaction('files','readwrite');tx.objectStore('files').put({id:'legacy-file',name:'Legacy',kind:'manual',modifiedAt:Date.now(),openedAt:Date.now(),thumbnail:'',listed:false,file:new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))])});tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>reject(tx.error);};
       }),(await readFile(await file.path())).toString('base64'));
       await legacy.getByRole('button',{name:'Home',exact:true}).click();await legacy.locator('[role="tab"]').filter({hasText:/^Local$/}).click();
+      await legacy.locator('[data-file-id="legacy-file"] .recent-size').waitFor();
       await legacy.locator('[data-file-id="legacy-file"] .recent-open').click();await legacy.waitForFunction(()=>!document.getElementById('menu-new').disabled&&document.querySelector('#document-tabs [aria-selected="true"]').textContent==='Legacy');
       assert.equal(await legacy.locator('#menu-save').textContent(),'Save');
       assert.equal(await legacy.evaluate(()=>new Promise(resolve=>{const r=indexedDB.open('pamatcad-documents');r.onsuccess=()=>{const db=r.result;resolve(db.version);db.close();};})),2);

@@ -5,6 +5,7 @@ export type RecentDocument = {
   name: string;
   kind: "autosave" | "manual";
   modifiedAt: number;
+  size?: number;
   openedAt: number;
   thumbnail: string;
   parent?: string;
@@ -12,7 +13,8 @@ export type RecentDocument = {
 export type StoredDocument = { entry: RecentDocument; base64: string };
 export type SaveDocument = { archive: SavedArchive; recoveryId?: string; destination?: string };
 export type StorageFolder = { id: string; name: string; parent: string | null };
-export type StorageDirectory = StorageFolder & { folders: StorageFolder[]; files: RecentDocument[] };
+export type StorageDirectory = StorageFolder & { path?: string; folders: StorageFolder[]; files: RecentDocument[] };
+export type StorageStatus = { total?: number; available?: number; persistent?: boolean };
 export type BrowseOptions = { showHidden?: boolean };
 
 // Add formats here as their readers become available; unknown files remain browsable.
@@ -33,6 +35,8 @@ export interface DocumentStorage {
   forget(id: string): Promise<void>;
   delete(id: string, folder?: boolean, preserve?: string): Promise<void>;
   browse(id?: string, options?: BrowseOptions): Promise<StorageDirectory>;
+  status(folder: string): Promise<StorageStatus>;
+  requestPersistence?(): Promise<boolean>;
   createFolder(parent: string, name: string): Promise<void>;
   renameFolder(id: string, name: string): Promise<StorageFolder>;
   thumbnail?(id: string): Promise<string>;

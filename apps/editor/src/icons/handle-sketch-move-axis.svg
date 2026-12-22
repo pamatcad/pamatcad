@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="73 -11 34 22" stroke-linejoin="round">
+  <title>Translate along a sketch axis</title>
+  <path d="M76-3H89V-8.4L104 0 89 8.4V3H76Z" fill="none" stroke="#fff" stroke-width="4.2"/>
+  <path d="M76-3H89V-8.4L104 0 89 8.4V3H76Z" fill="#fff" stroke="#000" stroke-width="1.5"/>
+  <path d="M80-2.5V2.5M83-2.5V2.5M86-2.5V2.5" fill="none" stroke="#000" stroke-width=".8"/>
+</svg>

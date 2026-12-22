@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-13 -13 26 26" fill="none" stroke="var(--handle-edge)" stroke-linejoin="round" stroke-linecap="round">
+  <line class="edge-leader" stroke-dasharray="2 3" stroke-width="1.4"/>
+  <g class="edge-axis">
+    <path d="M-14 -4L-20 0 -14 4M14 -4L20 0 14 4" stroke="var(--background)" stroke-width="4.5"/>
+    <path d="M-14 -4L-20 0 -14 4M14 -4L20 0 14 4" stroke-width="1.5"/>
+  </g>
+  <path d="M0-8L8 0 0 8-8 0Z" stroke="var(--background)" stroke-width="4.7"/>
+  <path d="M0-8L8 0 0 8-8 0Z" fill="var(--handle)" stroke-width="1.8"/>
+</svg>

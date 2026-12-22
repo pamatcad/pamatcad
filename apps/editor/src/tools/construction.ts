@@ -5,6 +5,12 @@ import { FormulaInput } from "../formula-input";
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import { accepts, type SelectionItem, type SelectionFilter } from "../selection";
 import type { ToolHandle } from "../tool-handles";
+import { edgeField, pathTrack, sourceFace } from "./edge-handles";
+import pivot from "../icons/handle-sketch-pivot.svg?raw";
+import depthArrow from "../icons/handle-extrude-depth.svg?raw";
+import positionGrip from "../icons/handle-fillet-position.svg?raw";
+import pathGuide from "../icons/handle-sweep-path.svg?raw";
+import planeGuide from "../icons/handle-plane-guide.svg?raw";
 import reverseIcon from "../icons/reverse-direction.svg?raw";
 import planeIcon from "../icons/construction-plane.svg?raw";
 import axisIcon from "../icons/construction-axis.svg?raw";
@@ -45,7 +51,12 @@ export class ConstructionTool {
   private slot="source";
   private selectors=new Map<string,GeometrySelector>();
   private field:FormulaInput;
-  private canvasField=document.createElement("textarea");
+  private canvasField:ReturnType<typeof edgeField>;
+  private pivot=document.createElement("span");
+  private dial=document.createElement("span");
+  private guideArt=document.createElement("div");
+  private track?:ReturnType<typeof pathTrack>;
+  private cylinder?:{low:number;high:number};
   private version=0;private validVersion=-1;private active=true;private disposed=false;
   private previewTask?:Promise<void>;private request?:ConstructionDefinition;private saved?:ConstructionDefinition;
   private sourceChanged=false;private referenceChanged=false;private reverse=false;
@@ -66,8 +77,17 @@ export class ConstructionTool {
     panel.querySelector("#construction-value-name")!.textContent=spec.value==="Percentage"?"Position (%)":spec.value??"";
     input.value=spec.value==="Offset"?"10":spec.value==="Angle"?"45":"50";
     this.field=new FormulaInput(input,spec.value==="Offset"?"length":spec.value==="Angle"?"angle":"scalar",scene,()=>this.change(true));
-    this.canvasField.className="tool-handle-input";this.canvasField.rows=1;this.canvasField.setAttribute("aria-label",spec.name+" formula");
-    this.field.bind(this.canvasField,()=>this.updateHandles());
+    this.canvasField=edgeField("construction-canvas-value",this.isPath?"%":spec.value==="Angle"?"∠":"D",this.field,()=>{});
+    this.canvasField.input.setAttribute("aria-label",spec.name+" formula");
+    if(this.isPath)this.canvasField.element.classList.add("path-percentage");
+    for(const marker of [this.pivot,this.dial]){
+      marker.className="construction-pivot";marker.innerHTML=pivot;marker.setAttribute("aria-hidden","true");
+    }
+    // The first picked point is also the plane's preview origin.
+    if(kind==="threePointPlane")this.pivot.style.color="var(--measure-selection)";
+    this.guideArt.className=this.isPath?"sweep-path-guide":"plane-guides";
+    this.guideArt.innerHTML=this.isPath?pathGuide:planeGuide;
+    this.guideArt.classList.toggle("tangent",kind==="tangentPlane");
     const reverse=panel.querySelector<HTMLButtonElement>("#construction-reverse")!;reverse.innerHTML=reverseIcon;reverse.hidden=!this.isPath;
     if (this.isPath) root.querySelector(".tool-pick-row")!.append(reverse);
     reverse.onclick=()=>{this.reverse=!this.reverse;reverse.setAttribute("aria-pressed",String(this.reverse));this.change();};
@@ -147,41 +167,129 @@ export class ConstructionTool {
     this.version++;
     this.validVersion = -1;
     this.update();
-    if (!live) this.callbacks.changed();
+    if (!live) {
+      this.track=undefined;this.cylinder=undefined;this.callbacks.handles();
+      this.callbacks.changed();
+    }
     if (!this.pending) this.previewTask = this.preview();
   }
   private async preview(){
     if(this.pending||!this.active||this.disposed)return;const version=this.version;this.pending=true;this.callbacks.changed(true);
     try{
       const definition=await this.build();if(version!==this.version||!this.active||this.disposed)return;
-      const result=await this.scene.construction.create(definition,{preview:true,editFeature:this.editFeature});
+      const options={preview:true,editFeature:this.editFeature};
+      const track=!this.track && "path" in definition
+        ? pathTrack(definition.path,this.scene,this.sketches,this.bodies,this.guideArt) : undefined;
+      let quarter:T.Vector3|undefined;
+      if(track?.closed && definition.type==="pathPoint" && definition.path.curves[0].type==="edge"){
+        // Edge proxies omit orientation. A closed edge has identical ends, so sample its
+        // direction once per selection, before the actual preview replaces this one.
+        const probe=await this.scene.construction.create({...definition,percentage:25},options);
+        if(version!==this.version||!this.active||this.disposed)return;
+        const pose=probe.operation.type==="construction" && probe.operation.resolved;
+        if(pose && pose.type==="point")quarter=new T.Vector3(...pose.position);
+      }
+      const result=await this.scene.construction.create(definition,options);
       if(version!==this.version||!this.active||this.disposed)return;
       if(result.operation.type!=="construction"||!result.operation.resolved)throw Error("No construction preview returned");
       this.request=definition;this.geometry=result.operation.resolved;this.validVersion=version;
       this.panel.querySelector("#construction-error")!.textContent="";this.guide=result.operation.guide ?? undefined;
+      if(track && this.guide){
+        const frame=this.geometry.type==="plane"?this.geometry.frame:undefined;
+        if(track.orient(new T.Vector3(...this.guide.origin),frame?new T.Vector3(...frame.origin):quarter,
+          frame?new T.Vector3(...frame.normal):undefined))this.track=track;
+      }
       const source=this.items.source![0];
       const body=source?.kind==="face"&&"faceKey" in source.ref
         ? [...this.bodies.values()].find(p=>p.faces.some(f=>f.faceKeys.includes((source.ref as {faceKey:string}).faceKey)))
         : source&&(source.kind==="face"||source.kind==="edge")?this.bodies.get(source.ref.bodyId):undefined;
+      if(this.kind==="tangentPlane" && !this.cylinder && source?.kind==="face" && body && this.guide){
+        // The analytic cylinder origin can be anywhere along its axis. Anchor the dial at the wall's end.
+        const face=sourceFace(body,source.ref);
+        if(face){
+          const center=new T.Vector3(...this.guide.origin),axis=new T.Vector3(...this.guide.direction),point=new T.Vector3();
+          let low=Infinity,high=-Infinity;
+          for(let i=3*face.firstTriangle;i<3*(face.firstTriangle+face.triangleCount);i++){
+            const t=point.fromArray(body.positions,3*body.triangles[i]).sub(center).dot(axis);
+            low=Math.min(t,low);high=Math.max(t,high);
+          }
+          if(high>low)this.cylinder={low,high};
+        }
+      }
       this.callbacks.preview(this.geometry,this.isPath?this.guide?.origin:undefined,body?.positions);this.updateHandles();this.callbacks.status(constructionTools[this.kind].name+" preview");
-    }catch(error){if(version===this.version&&this.active&&!this.disposed){this.geometry=undefined;this.callbacks.preview();this.callbacks.handles();this.panel.querySelector("#construction-error")!.textContent=error instanceof Error?error.message:String(error);await this.callbacks.discardPreview();}}
+    }catch(error){if(version===this.version&&this.active&&!this.disposed){
+      this.geometry=undefined;this.callbacks.preview();
+      // Keep the editor mounted during incomplete expressions and drags through sharp corners.
+      if(document.activeElement!==this.canvasField.input && !this.track)this.callbacks.handles();
+      this.panel.querySelector("#construction-error")!.textContent=error instanceof Error?error.message:String(error);
+      await this.callbacks.discardPreview();
+    }}
     finally{this.pending=false;this.callbacks.changed(true);if(!this.disposed && version!==this.version)this.previewTask=this.preview();}
   }
   private updateHandles(){
-    const g=this.geometry;if(!g||g.type!=="plane"||!constructionTools[this.kind].value||this.isPath){this.callbacks.handles();return;}
-    const guide=this.guide;if(!guide){this.callbacks.handles();return;}
-    const origin=new T.Vector3(...guide.origin),direction=new T.Vector3(...guide.direction),radial=new T.Vector3(...guide.radial);
-    const handle:ToolHandle={id:this.kind==="offsetPlane"?"construction-offset":"construction-angle",label:constructionTools[this.kind].value!,
-      kind:this.kind==="offsetPlane"?"length":"angle",origin:origin.toArray(),direction:(this.kind==="offsetPlane"?direction:radial).toArray(),
-      tangent:(this.kind==="offsetPlane"?radial:direction.clone().cross(radial)).toArray(),value:this.field.value,unit:this.field.unit,style:"thin",
-      min:-Infinity,max:Infinity,
-      inputs:[{element:this.canvasField,offset:[80,0]}],change:value=>this.field.setFromHandle(value,this.canvasField)};
-    this.callbacks.handles(handle?[handle]:[]);
+    const g=this.geometry,guide=this.guide;
+    if(!this.active||this.disposed)return;
+    if(!g||g.type==="axis"||(!guide&&g.type==="point"))return this.callbacks.handles();
+    const position=g.type==="plane"?g.frame.origin:g.position;
+    const origin:ToolHandle={id:"construction-origin",label:"Plane origin",kind:"plane",style:"point",
+      origin:position,direction:[0,0,1],tangent:[1,0,0],value:0,unit:"mm",change(){},
+      inputs:[{element:this.pivot,offset:[0,0]}]};
+    if(!guide)return this.callbacks.handles([origin]);
+    const {element,input}=this.canvasField;
+    const common={label:constructionTools[this.kind].name,value:this.field.value,unit:this.field.unit,
+      inputs:[{element,offset:[0,0]}],min:-Infinity,max:Infinity,
+      change:(value:number)=>this.field.setFromHandle(value,input)} satisfies Partial<ToolHandle>;
+    if(this.request && "path" in this.request){
+      const track=this.track;
+      if(!track)return this.callbacks.handles();
+      const {slide,path}=track, at=this.field.value/100;
+      // Point at path has no required tangent. Orient its chevrons along the local segment.
+      const j=Math.max(1,slide.findIndex(sample=>sample.at>=at));
+      const direction=g.type==="plane"?guide.direction:path[j].clone().sub(path[j-1]).normalize().toArray();
+      this.callbacks.handles([
+        {...origin,id:"construction-path",label:"Construction path",inputs:[track.input]},
+        {...common,id:"construction-position",kind:"length",origin:position,direction,tangent:[0,0,0],
+          artwork:positionGrip,edge:{slide},value:at,min:0,max:1,
+          change:value=>this.field.setFromHandle(100*T.MathUtils.clamp(value,0,1),input)}
+      ]);
+      return;
+    }
+    if(g.type!=="plane")return this.callbacks.handles();
+    if(this.kind==="offsetPlane"){
+      this.callbacks.handles([
+        {...origin,origin:guide.origin,label:"Offset reference"},
+        {...common,id:"construction-offset",kind:"length",origin:guide.origin,direction:guide.direction,
+          tangent:guide.radial,artwork:depthArrow,extrude:{side:1,sign:1,radius:0}}
+      ]);
+      return;
+    }
+    const tangent=this.kind==="tangentPlane", axis=new T.Vector3(...guide.direction);
+    const radial=new T.Vector3(...guide.radial);
+    // The angle-plane guide is the zero plane's normal. Put the zero ray in that plane.
+    if(!tangent)radial.cross(axis).normalize();
+    const center=new T.Vector3(...guide.origin), contact=new T.Vector3(...position);
+    // Place the dial at the end of the hinge, on the preview's local display border.
+    const span=10/Math.max(Math.abs(axis.dot(new T.Vector3(...g.frame.u))),Math.abs(axis.dot(new T.Vector3(...g.frame.v))));
+    const {low,high}=this.cylinder??{low:-span,high:span};
+    const margin=(high-low)*.175;
+    const pivot=center.clone().addScaledVector(axis,high).toArray();
+    const radius=tangent?center.distanceTo(contact):10;
+    origin.inputs!.push({element:this.guideArt,offset:[0,0],draw:project=>{
+      const segment=(p:T.Vector3,padding:number)=>"M"+project(p.clone().addScaledVector(axis,low-padding).toArray()).toArray()+
+        "L"+project(p.clone().addScaledVector(axis,high+padding).toArray()).toArray();
+      this.guideArt.querySelector(".plane-hinge")!.setAttribute("d",segment(center,margin));
+      if(tangent)this.guideArt.querySelector(".plane-contact")!.setAttribute("d",segment(contact,0));
+    }});
+    this.callbacks.handles([origin,
+      {...origin,id:"construction-pivot",label:"Rotation center",origin:pivot,inputs:[{element:this.dial,offset:[0,0]}]},
+      {...common,id:"construction-angle",kind:"angle",origin:pivot,direction:radial.toArray(),
+        tangent:axis.clone().cross(radial).toArray(),revolve:{radius,side:1,symmetric:false}}
+    ]);
   }
   get reviewInputs() { return {sceneId: this.scene.id, definition: this.request}; }
   async apply(){if(!this.ready||!this.request)throw Error("Wait for a valid construction preview.");return this.scene.construction.create(this.request,{editFeature:this.editFeature});}
   async cancel(){this.close(false);await this.previewTask;await this.callbacks.discardPreview();}
-  suspend(){this.active=false;this.version++;}
+  suspend(){this.active=false;this.version++;this.callbacks.handles();}
   resume(){this.active=true;this.change();}
   close(discard = true) {
     this.disposed = true;

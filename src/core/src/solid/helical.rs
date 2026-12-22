@@ -1,6 +1,6 @@
 use super::{apply_boolean, sweep::resolve_profile, targets};
 use crate::{
-    engine::modeling::{ModelingCommand, ProposedChanges},
+    engine::modeling::{ModelingCommand, PreviewData, ProposedChanges},
     error::{CoreError, ErrorCode, Result},
     kernel::{CellPartition, Shape, SweepOptions},
     model::{
@@ -270,6 +270,10 @@ impl ModelingCommand for Coil {
         }
     }
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
+        self.evaluate_preview(scene, &mut PreviewData::default())
+    }
+
+    fn evaluate_preview(self, scene: &Scene, data: &mut PreviewData) -> Result<ProposedChanges> {
         let mut input = scene.bind_faces(self)?;
         let (path, frame, _, spacing) = match &mut input.trajectory {
             CoilPath::Helix { helix } => scene.helix_curve(helix)?,
@@ -319,7 +323,15 @@ impl ModelingCommand for Coil {
             Some(CoilPlacement::Outside) => 1.,
             _ => 0.,
         };
-        let section = path.coil_section(&cfg, custom.as_ref().map(|(s, i)| (s, *i)))?;
+        let mut guide = [[0.; 3]; 6];
+        let section = path.coil_section(&cfg, custom.as_ref().map(|(s, i)| (s, *i)), &mut guide)?;
+        let [start, end, origin, u, v, normal] = guide;
+        data.helical_guide = Some(HelicalGuide {
+            frame,
+            start,
+            end,
+            section: Some(PlaneFrame { origin, u, v, normal }),
+        });
         let end_scale = scalar(&mut input.end_scale, scene, 100.)? / 100.;
         if end_scale <= 0. {
             return Err(invalid("Coil end scale must be positive"));

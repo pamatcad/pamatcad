@@ -11,12 +11,32 @@
 #tool-panel .loft-actions button:hover:not(:disabled), #tool-panel #loft-use-rails:hover { background: var(--hover-background); }
 #tool-panel .loft-actions button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
 #tool-panel .loft-actions button:disabled { color: var(--foreground-muted); opacity: .6; }
-.loft-drag-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
-.loft-drag-line polyline { fill: none; stroke: var(--handle-edge); stroke-width: 2; stroke-dasharray: 4 3; }
-.loft-connection { cursor: grab; touch-action: none; }
-.loft-connection:active { cursor: grabbing; }
-.loft-connection:disabled { cursor: default; }
-
-.loft-connection { position: absolute; transform: translate(-50%, -50%); z-index: 3; border-radius: 50%; min-width: 20px; height: 20px; padding: 0 3px; border: 1px solid var(--accent-border); background: var(--field-background); color: var(--foreground-strong); font-size: 11px; }
-.loft-connection[aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
+.loft-guides { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.loft-halo { --guide-stroke: var(--background); --guide-extra: 2.25px; --guide-opacity: 0; opacity: .87; }
+#loft-profiles-outline polygon {
+  fill: var(--sketch-annotation); fill-opacity: var(--guide-opacity, .05);
+  stroke: var(--guide-stroke, var(--sketch-annotation)); stroke-width: calc(1.35px + var(--guide-extra, 0px)); stroke-dasharray: 5 4;
+}
+#loft-profiles-outline polygon.selected {
+  fill: var(--success); fill-opacity: var(--guide-opacity, .14);
+  stroke: var(--guide-stroke, var(--success)); stroke-width: calc(2.1px + var(--guide-extra, 0px)); stroke-dasharray: none;
+}
+#loft-links {
+  stroke: var(--guide-stroke, var(--sketch-annotation)); stroke-width: calc(1.2px + var(--guide-extra, 0px)); stroke-dasharray: 4 5;
+}
+.loft-pin {
+  position: absolute; transform: translate(-50%, -50%); z-index: 3; border-radius: 50%;
+  min-width: 17px; height: 17px; padding: 0 2px; border: 1.4px solid var(--highlight);
+  background: var(--background); box-shadow: 0 0 0 2px var(--background); color: var(--highlight);
+  font: 600 11px/1 var(--font-family); font-variant-numeric: tabular-nums; cursor: grab; touch-action: none;
+}
+.loft-connection {
+  z-index: 4; min-width: 21px; height: 21px; font-size: 12px;
+  color: var(--handle-edge); border: 2px solid var(--handle-edge);
+}
+.loft-pin:hover:enabled, .loft-pin[aria-pressed="true"] {
+  background: var(--handle); color: color-mix(in srgb, var(--handle) 30%, black); border-color: var(--handle-edge);
+}
+.loft-pin:active:enabled { cursor: grabbing; }
+.loft-pin:disabled { opacity: 1; cursor: default; border-style: double; border-width: 4px; color: var(--sketch-annotation); border-color: currentColor; }
 .loft-hint { margin: 8px 0; color: var(--foreground-muted); font-size: 12px; line-height: 18px; }

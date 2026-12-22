@@ -62,6 +62,8 @@ Body IDs follow the [body identity rules](../../../../body-identity.md).
 
 # Test cases
 
+- In the editor, verify the start crosshair and depth guide, drag through zero, and check that symmetric arrows oppose each other. Check independent taper scales on a two-sided extrusion. The graduated track expands for large angles and leaves the center available for model picks. Applying or clearing the profile removes its controls.
+
 - Apply an identical creation or edit preview and verify it publishes the preview volume without another modeling evaluation. Change a length or a driving parameter after preview and verify Apply evaluates the new inputs.
 
 - Select a bounded planar face as the To Object limit. Verify the cap station for all four extent choices, reject a touch beyond the face boundary, and repeat after preview, edit and replay. Touch detects a sloped face wholly inside the swept profile.

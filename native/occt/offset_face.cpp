@@ -3,13 +3,19 @@
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepOffset_Analyse.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRepTools_History.hxx>
+#include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 // OCCT can wrap an inward cylindrical offset through its axis and return a
@@ -34,18 +40,27 @@ extern "C" int pamat_offset_face(const PamatShape* body, const size_t* slots, si
     *output = nullptr;
     return checked([&]{
         BRepBuilderAPI_Copy copy(body->value,true,false);
-        TopTools_IndexedMapOfShape selected, copiedFaces;
+        TopTools_IndexedMapOfShape copiedFaces;
         TopExp::MapShapes(copy.Shape(),TopAbs_FACE,copiedFaces);
+        // MakeOffset propagates the first offset in hash order across each
+        // tangent group. Match its angular tolerance and give the group one value.
+        const double tol = std::max(Precision::Confusion(),BRep_Tool::MaxTolerance(copy.Shape(),TopAbs_VERTEX));
+        const double angle = 4*std::asin(std::min(1.,tol/(std::abs(distance)*0.5+Precision::Confusion())));
+        const BRepOffset_Analyse analysis(copy.Shape(),angle);
+        NCollection_Map<TopoDS_Shape,TopTools_ShapeMapHasher> moving;
+        TopoDS_Compound connected;
+        BRep_Builder().MakeCompound(connected);
         for (size_t i=0; i<count; ++i) {
             const auto& group = body->named_faces.at(slots[i]);
             if (group.Extent()!=1) throw std::invalid_argument("Offset Face selection is missing or ambiguous");
-            selected.Add(copy.ModifiedShape(group.FindKey(1)));
+            const auto face = TopoDS::Face(copy.ModifiedShape(group.FindKey(1)));
+            if (moving.Add(face)) analysis.AddFaces(face,connected,moving,ChFiDS_Tangential);
         }
         BRepOffset_MakeOffset offset;
         offset.Initialize(copy.Shape(),distance,Precision::Confusion(),BRepOffset_Skin,false,false,GeomAbs_Intersection);
         for (const auto& shape : copiedFaces) {
             const auto face = TopoDS::Face(shape);
-            const bool move = selected.Contains(face);
+            const bool move = moving.Contains(face);
             if (move) check_offset_radius(face,distance,"Offset Face");
             offset.SetOffsetOnFace(face,move ? distance : 0.);
         }

@@ -25,12 +25,30 @@ test("Helix and Coil retain a construction path across replay", async (t) => {
     }),
     /overlaps/,
   );
+  const preview = await core.solid.coil({
+    sceneId: scene.id,
+    trajectory: { type: "helix", helix: helix.reference },
+    section: { type: "circle", diameter: 1 },
+    orientation: "axial",
+    rotation: 90,
+    placement: "outside",
+  }, { preview: true });
+  const guide = preview.helicalGuide;
+  assert.ok(guide?.section);
+  for (const i of [0, 1, 2] as const) {
+    near(guide.start[i], points[0]![i]);
+    near(guide.end[i], points.at(-1)![i]);
+  }
+  near(guide.section.origin[0], 5.5);
+  near(guide.section.u[2], 1);
+  near(guide.section.v[0], -1);
   const result = await core.solid.coil({
     sceneId: scene.id,
     trajectory: { type: "helix", helix: helix.reference },
     section: { type: "circle", diameter: 1 },
   });
   const body = await scene.bodies.get(result.newSolids[0]!.id);
+  assert.ok(!("helicalGuide" in result));
   const v = await volume(body);
   assert.ok(Math.abs(v - (Math.PI / 4) * Math.hypot(10 * Math.PI, 3) * 2.5) < 0.02);
   const reopened = (await core.scene.open((await scene.save()).file.base64)).scene;
@@ -59,6 +77,22 @@ for (const internal of [false, true])
     await assert.rejects(core.solid.thread({ ...input, clearance: 1 }), /Clearance/);
     const preview = await core.solid.thread(input, { preview: true });
     assert.equal(preview.operation.type, "thread");
+    const guide = preview.helicalGuide;
+    assert.ok(guide && !guide.section);
+    near(guide.frame.origin[0], 5);
+    near(guide.frame.origin[1], 5);
+    near(Math.abs(guide.end[2] - guide.start[2]), 6);
+    const reversed = await core.solid.thread({
+      ...input, reverse: true, startOffset: 1, length: 1.25, starts: 2, cosmetic: true,
+    }, { preview: true });
+    const other = reversed.helicalGuide;
+    assert.ok(other);
+    near(other.frame.normal[2], -guide.frame.normal[2]);
+    near(other.frame.origin[2], guide.frame.origin[2] + 5 * guide.frame.normal[2]);
+    near(other.end[2] - other.start[2], 1.25 * other.frame.normal[2]);
+    // At one pitch a two-start thread has completed half a turn.
+    near(other.start[0] + other.end[0], 10);
+    near(other.start[1] + other.end[1], 10);
     near(await volume(body), before);
     const output = await core.solid.thread(input);
     const after = await volume(body);
@@ -213,6 +247,9 @@ test("Coil axial, rectangular, tapered, sketch and multi-turn wire", async (t) =
       { preview: true },
     );
     assert.ok(c.newSolidProperties[0]!.volume.value > 0);
+    assert.ok(c.helicalGuide?.section);
+    near(c.helicalGuide.start[0], 5);
+    near(c.helicalGuide.end[2], 7.5);
   }
   await scene.discardPreview();
 });

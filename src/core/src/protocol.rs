@@ -898,9 +898,15 @@ pub struct Feature {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FeaturePreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helical_guide: Option<HelicalGuide>,
     #[serde(skip_serializing_if="Option::is_none")]
     #[ts(optional)]
     pub pin_seam: Option<Vec<[f64;3]>>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub pin_guide: Option<ConstructionGuide>,
     #[serde(skip_serializing_if="Option::is_none")]
     #[ts(optional)]
     pub pin_mesh: Option<Vec<PinMeshPreview>>,

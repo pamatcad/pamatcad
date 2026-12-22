@@ -55,19 +55,23 @@ export async function testRevolvePicking(browser,url) {
     assert.match(await page.locator("#pick-axis").textContent(),/Line/);
     await page.locator("#clear-axis").click();await idle();assert.ok(await page.locator("#apply").isDisabled());
     await pick([0,15,0]);await ready();
+    await page.locator(".revolve-origin").waitFor();
+    assert.equal(await page.locator(".move-ring-grip").count(),0,"Full circle has no angle control");
+    assert.ok(await page.evaluate(()=>window.revolveViewport.handles.group.children.some(g=>g.userData.handle.outline?.length)));
     await page.locator('[data-revolve-extent="partial"]').click();await ready();
     // Observe the shared grip and project a real pointer path through a full turn.
     await page.locator("#angle1").fill("10deg");await ready();
     const track=await page.evaluate(()=>{
-      const v=window.revolveViewport,g=v.handles.group.children.find(g=>g.userData.handle.id==="revolve-angle-1"),h=g.userData.handle;
-      const r=document.querySelector("#model-canvas").getBoundingClientRect(),o=v.camera.position.clone().set(...h.origin);
+      const v=window.revolveViewport,g=v.handles.group.children.find(g=>g.userData.handle.id==="revolve-angle-1");
+      const r=document.querySelector("#model-canvas").getBoundingClientRect();
+      const turn=g.userData.turn, radius=turn.sweep.geometry.attributes.instanceStart.getX(0);
       const point=a=>{
-        const p=o.clone().addScaledVector(o.clone().set(...h.direction),Math.cos(a)*g.scale.x*28).addScaledVector(o.clone().set(...h.tangent),Math.sin(a)*g.scale.x*28).project(v.camera);
+        const p=g.localToWorld(g.position.clone().set(radius*Math.cos(a),radius*Math.sin(a),0)).project(v.camera);
         return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};
       };
-      return {shared:!!g.userData.arcs&&!!g.userData.angleRay,points:Array.from({length:36},(_,i)=>point((10+i*10)*Math.PI/180)),negative:Array.from({length:10},(_,i)=>point(-i*10*Math.PI/180))};
+      return {shared:!!turn.ray&&!!turn.outline&&!!turn.sweep,points:Array.from({length:36},(_,i)=>point((10+i*10)*Math.PI/180)),negative:Array.from({length:10},(_,i)=>point(-i*10*Math.PI/180))};
     });
-    assert.ok(track.shared,"Revolve must use Extrude's open arc and zero guide");
+    assert.ok(track.shared,"Revolve uses the shared graduated ring and sweep");
     const grip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
     await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
     for (const p of track.points.slice(1)) await page.mouse.move(p.x,p.y);
@@ -86,20 +90,71 @@ export async function testRevolvePicking(browser,url) {
     await page.mouse.up();await ready();
     assert.equal(parseFloat(await page.locator("#angle1").inputValue()),90,"Dragging back across zero must keep the original axis direction");
     await page.locator('[data-revolve-sides="symmetric"]').click();await page.locator("#angle1").fill("90deg");await ready();
-    let angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));
-    assert.deepEqual(angles,[45]);
+    const sweeps=()=>page.evaluate(()=>window.revolveViewport.handles.group.children.filter(g=>g.userData.turn)
+      .map(g=>({value:g.userData.handle.value,tangent:g.userData.handle.tangent,mirror:g.userData.turn.otherSweep?.visible})));
+    assert.deepEqual((await sweeps()).map(s=>[s.value,s.mirror]),[[45,true]]);
+    await page.locator(".move-ring-grip.mirrored").waitFor();
     assert.equal(await page.locator('[data-handle="revolve-angle-2"]').count(),0);
     assert.equal(await page.locator('#revolve-canvas-angle1-side2, #revolve-canvas-angle2').count(),0);
     await page.locator("#symmetric-angle").selectOption("half");await ready();
-    angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));assert.deepEqual(angles,[90]);
+    assert.deepEqual((await sweeps()).map(s=>s.value),[90]);
     await page.locator('[data-revolve-sides="twoSides"]').click();await page.locator("#angle1").fill("30deg");await page.locator("#angle2").fill("60deg");await ready();
-    angles=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value));assert.deepEqual(angles,[30,60]);
-    const tangents=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.tangent));
+    assert.deepEqual((await sweeps()).map(s=>s.value),[30,60]);
+    assert.equal(await page.locator(".move-ring-grip.mirrored").count(),0);
+    const tangents=(await sweeps()).map(s=>s.tangent);
     await page.locator("#angle1").fill("-30deg");await page.locator("#angle2").fill("-60deg");await ready();
-    const flipped=await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.tangent));
+    const flipped=(await sweeps()).map(s=>s.tangent);
     assert.deepEqual(flipped,tangents,"Signed handles must keep the picked axis orientation");
-    assert.deepEqual(await page.evaluate(()=>window.revolveViewport.handles.group.children.map(g=>g.userData.handle.value)),[-30,-60]);
+    assert.deepEqual((await sweeps()).map(s=>s.value),[-30,-60]);
+    await page.locator("#angle1").fill("-300deg");await ready();
+    const secondGrip = page.locator('[data-handle="revolve-angle-2"]');
+    await page.locator(".sweep-extended").waitFor();
+    for (const id of [1,2]) {
+      const control = page.locator('[data-handle="revolve-angle-'+id+'"]');
+      assert.ok(await control.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      }),"Both endpoints are pickable at 360 degrees");
+    }
+    await secondGrip.press("ArrowUp");await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),-300);
+    assert.equal(parseFloat(await page.locator("#angle2").inputValue()),-55);
+    const inline = page.locator("#revolve-canvas-angle2");
+    await inline.fill("-");
+    await page.waitForFunction(()=>document.querySelector("#revolve-error").textContent.length>0);
+    assert.equal(await inline.evaluate(el=>document.activeElement===el),true);
+    await inline.fill("-25 deg * 2");await ready();
+    assert.equal(parseFloat(await page.locator("#angle2").inputValue()),-50);
+    const other=await secondGrip.boundingBox();
+    await page.mouse.move(other.x+other.width/2,other.y+other.height/2);await page.mouse.down();
+    await page.mouse.move(other.x+other.width/2+40,other.y+other.height/2-30,{steps:5});
+    await page.evaluate(()=>document.querySelector("#model-canvas").dispatchEvent(
+      new PointerEvent("pointercancel",{pointerId:window.revolveViewport.handles.drag.pointer,bubbles:true})));
+    await page.mouse.up();await ready();await inline.focus();
+    assert.equal(await inline.inputValue(),"-25 deg * 2");
+    await page.locator('[data-revolve-sides="oneSide"]').click();
+    await page.locator("#angle1").fill("90 deg");await ready();
+    const savedView=await page.evaluate(()=>{
+      const v=window.revolveViewport, saved=v.captureView();
+      v.restoreView({mode:"orthographic",position:[0,5,75],target:[0,5,0],up:[0,1,0],span:60,zoom:1});
+      return saved;
+    });
+    await page.waitForFunction(()=>{
+      const g=document.querySelector(".move-ring-grip").getBoundingClientRect();
+      const o=document.querySelector(".revolve-origin").getBoundingClientRect();
+      return Math.abs(g.x+g.width/2-o.x-o.width/2)<1 && o.y-g.y>100;
+    });
+    const edgeOnGrip=await page.locator(".move-ring-grip").boundingBox();
+    const origin=await page.locator(".revolve-origin").boundingBox();
+    const cx=origin.x+origin.width/2,cy=origin.y+origin.height/2;
+    const radius=cy-edgeOnGrip.y-edgeOnGrip.height/2;
+    await page.mouse.move(cx,cy-radius);await page.mouse.down();
+    for(let d=80;d>=-40;d-=10)await page.mouse.move(cx+radius*Math.cos(d*Math.PI/180),cy-radius*Math.sin(d*Math.PI/180));
+    await page.mouse.up();await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),-40);
+    await page.evaluate(saved=>window.revolveViewport.restoreView(saved),savedView);
     await page.locator('[data-revolve-extent="fullCircle"]').click();await ready();
+    assert.equal(await page.locator(".move-ring-grip, .sweep-field").count(),0);
     await page.locator("#apply").click();await idle();
     assert.equal(await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.inputs.axis.type;'),"sketchLine");
     await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();

@@ -44,6 +44,8 @@ InvalidParameter for inconsistent selections, nonpositive dimensions, collapsed 
 
 # Test cases
 
+- Check the rim thickness grip, wall overrides, and both opposing arrows on a sealed body. Verify linked viewport values, restored editing and cleanup on Cancel.
+
 - On a 10 mm cube measure open, through and sealed volumes, inside, outside and two-sided offsets, independent bottom thicknesses and rounded transitions. Verify stable face selection and merged rims.
 - Check preview isolation, Apply, parameter rename, editing, save/open and repeat replay with downstream references.
 - Reject missing, foreign, repeated and conflicting faces, missing or invalid distances, excessive thickness and collapsed radii. Verify that a thinner wall works on the cylinder and that failed edits preserve the committed body.

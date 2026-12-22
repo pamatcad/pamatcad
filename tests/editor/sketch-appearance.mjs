@@ -30,7 +30,7 @@ export async function testSketchAppearance(page) {
       await s.constraints.add("fix", { curves: fixed.curves });
       await tool.reload(); tool.choose("select");
       tool.selected.add(selected.curves[0].id); tool.selected.add(selected.points[0].id); tool.selectionChanged();
-      const { editorTheme, lightTheme } = await import("/src/theme.ts");
+      const { editorTheme, lightTheme, darkTheme } = await import("/src/theme.ts");
       const display = viewport.sketchDisplay;
       const curve = ref => display.children.find(c => c.userData.pick?.id === ref.id && c.isLine);
       const point = ref => display.children.find(c => c.userData.pick?.id === ref.id && c.isPoints);
@@ -48,8 +48,11 @@ export async function testSketchAppearance(page) {
       const labelPixels = labels[0].material.map.image.getContext("2d").getImageData(0, 0, labels[0].material.map.image.width, 36).data;
       let darkPixels = 0;
       for (let i = 0; i < labelPixels.length; i += 4) if (labelPixels[i] < 65 && labelPixels[i + 1] < 65 && labelPixels[i + 2] < 65) darkPixels++;
-      editorTheme.set({ ...lightTheme, colors: { ...lightTheme.colors, unconstrained: "#123456", partiallyConstrained: "#234567", constrained: "#345678", fixed: "#456789", highlight: "#56789a" } });
-      const themed = colors(); editorTheme.set(lightTheme);
+      editorTheme.set({ ...lightTheme, colors: { ...lightTheme.colors, unconstrained: "#123456", partiallyConstrained: "#234567", constrained: "#345678", fixed: "#456789", measureSelection: "#56789a" } });
+      const themed = colors();
+      editorTheme.set(darkTheme);
+      const darkSelection = [curve(selected.curves[0]), point(selected.points[0])].map(n => n.material.color.getHexString());
+      editorTheme.set(lightTheme);
       const withoutFreedom = { ...tool.state, status: { ...tool.state.status, entities: tool.state.status.entities.filter(e => e.entity.id !== constrained.curves[0].id) } };
       display.set(withoutFreedom, tool.proxy, tool.selected, tool.options, lightTheme);
       const missingFreedom = curve(constrained.curves[0]).material.color.getHexString();
@@ -72,14 +75,15 @@ export async function testSketchAppearance(page) {
         const outline = getComputedStyle(input).outlineStyle; input.remove(); return outline;
       });
       window.appearanceCheck.refs = { selected, free, partial, constrained, fixed, dimension, construction };
-      return { initial, selection, themed, missingFreedom, formats, darkPixels, selectedPixel, field, focus, numeric: numeric.computed.value };
+      return { initial, selection, themed, darkSelection, missingFreedom, formats, darkPixels, selectedPixel, field, focus, numeric: numeric.computed.value };
     });
-    assert.deepEqual(result.initial, ["315e8b", "3676b4", "337a80", "1b2935", "655590"]);
+    assert.deepEqual(result.initial, ["d55e00", "3676b4", "337a80", "1b2935", "655590"]);
     assert.deepEqual(result.themed, ["56789a", "123456", "234567", "345678", "456789"]);
-    assert.deepEqual(result.selection.widths, [1, 2]); assert.deepEqual(result.selection.points, [7, 14]);
+    assert.deepEqual(result.darkSelection, ["ffae6b", "ffae6b"]);
+    assert.deepEqual(result.selection.widths, [1, 3]); assert.deepEqual(result.selection.points, [7, 14]);
     assert.ok(result.selection.lineAbove && result.selection.pointAbove && result.selection.pointsAboveLines && result.selection.screenWidth);
-    assert.equal(result.selection.color, "315e8b"); assert.equal(result.missingFreedom, "3676b4");
-    assert.deepEqual(result.selectedPixel, [49, 94, 139, 255], "Selected geometry retains its color over the region fill");
+    assert.equal(result.selection.color, "d55e00"); assert.equal(result.missingFreedom, "3676b4");
+    assert.deepEqual(result.selectedPixel, [213, 94, 0, 255], "Selected geometry retains its color over the region fill");
     assert.deepEqual(result.formats, ["1.2346", "10000.1235", "2", "0", "12.3457 mm", "2.3457 rad", "0.001 in", "width / 3", "20 / 2"]);
     assert.ok(result.darkPixels > 20, "Dimension numerals have dark pixels on their white label background");
     assert.deepEqual(result.field, { text: "12.3457 mm", value: 12.345678901 });
@@ -140,16 +144,45 @@ export async function testSketchAppearance(page) {
     for (const sample of dots) assert.ok(sample.count >= 12 && sample.missing === 0, JSON.stringify(sample));
     await page.mouse.move(5, 5);
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-appearance.png" });
-    await page.evaluate(() => {
-      const { viewport } = window.appearanceCheck;
-      window.appearanceCheck.pixelRatio = viewport.renderer.getPixelRatio();
-      viewport.renderer.setPixelRatio(2); viewport.render();
-    });
-    await page.screenshot({ path: "/private/tmp/pamatcad-sketch-appearance-retina.png" });
-    await page.evaluate(() => {
-      const { viewport, pixelRatio } = window.appearanceCheck;
-      viewport.renderer.setPixelRatio(pixelRatio); viewport.render();
-    });
+    // Change the display density without changing the layout or reopening the sketch.
+    const viewportSize = page.viewportSize();
+    const session = await page.context().newCDPSession(page);
+    try {
+      for (const [deviceScaleFactor, width] of [[1.25, 1], [1.5, 1], [2, 1.5], [1, 1]]) {
+        await session.send("Emulation.setDeviceMetricsOverride", { ...viewportSize, mobile: false, deviceScaleFactor });
+        // Chrome's metrics override alone doesn't dispatch a resolution media query change.
+        await session.send("Emulation.setEmulatedMedia", { media: "screen" });
+        await session.send("Emulation.setEmulatedMedia", { media: "" });
+        await page.waitForFunction(dpi => window.appearanceCheck.viewport.renderer.getPixelRatio() === dpi, deviceScaleFactor);
+        assert.deepEqual(await page.evaluate(() => {
+          const { viewport, refs } = window.appearanceCheck;
+          return [refs.free, refs.construction, refs.selected].map(ref => viewport.sketchDisplay.children.find(
+            n => n.isLineSegments2 && n.userData.pick.id === ref.curves[0].id).material.linewidth);
+        }), [width, width, 3]);
+        if (deviceScaleFactor === 2) await page.screenshot({ path: "/private/tmp/pamatcad-sketch-appearance-retina.png" });
+      }
+    } finally {
+      await session.detach();
+      // Detaching clears the browser override. Invalidate Playwright's cached size first.
+      await page.setViewportSize({ ...viewportSize, width: viewportSize.width + 1 });
+      await page.setViewportSize(viewportSize);
+      await page.waitForFunction(() => !window.appearanceCheck.viewport.renderPending);
+    }
+    // Move between a free line and the selected circle, then off the canvas.
+    for (const [point, expected] of [
+      [[-28.5, -18.5, 0], ["315e8b", 2]], [[-20, 5, 0], ["3676b4", 1]], [null, ["3676b4", 1]],
+    ]) {
+      const [x,y] = point ? await page.evaluate(p => window.appearanceCheck.viewport.projectToClient(p), point) : [5, 5];
+      await page.mouse.move(x, y);
+      await page.waitForFunction(() => !window.appearanceCheck.viewport.renderPending);
+      assert.deepEqual(await page.evaluate(() => {
+        const { viewport, refs } = window.appearanceCheck;
+        return [refs.free, refs.selected].map(ref => {
+          const stroke = viewport.sketchDisplay.children.find(n => n.isLineSegments2 && n.userData.pick.id === ref.curves[0].id);
+          return [stroke.material.color.getHexString(), stroke.material.linewidth];
+        });
+      }), [expected, ["d55e00", 3]]);
+    }
     const colors = () => page.evaluate(() => {
       const { refs, viewport } = window.appearanceCheck;
       const color = (ref, type) => viewport.sketchDisplay.children.find(c => c[type] && c.userData.pick?.id === ref.id).material.color.getHexString();
@@ -161,21 +194,21 @@ export async function testSketchAppearance(page) {
     const commands = await page.locator("#log summary").count();
     const normal = await colors();
     await page.getByRole("button", { name: "Unconstrained geometry", exact: true }).click();
-    assert.deepEqual(await colors(), { curves: ["315e8b", "927035", "337a80", "1b2935", "655590"], points: ["315e8b", "927035", "655590"] });
+    assert.deepEqual(await colors(), { curves: ["d55e00", "927035", "337a80", "1b2935", "655590"], points: ["d55e00", "927035", "655590"] });
     assert.equal(await noHighlight.getAttribute("aria-pressed"), "false");
     await page.getByRole("button", { name: "Constrained geometry", exact: true }).click();
-    assert.deepEqual(await colors(), { curves: ["315e8b", "3676b4", "337a80", "927035", "927035"], points: ["315e8b", "3676b4", "927035"] });
+    assert.deepEqual(await colors(), { curves: ["d55e00", "3676b4", "337a80", "927035", "927035"], points: ["d55e00", "3676b4", "927035"] });
     await page.screenshot({ path: "/private/tmp/pamatcad-sketch-highlight.png" });
     await page.evaluate(async () => {
       const { editorTheme, lightTheme } = await import("/src/theme.ts");
       editorTheme.set({ ...lightTheme, colors: { ...lightTheme.colors, geometryHighlight: "#a020c0" } });
     });
-    assert.deepEqual(await colors(), { curves: ["315e8b", "3676b4", "337a80", "a020c0", "a020c0"], points: ["315e8b", "3676b4", "a020c0"] });
+    assert.deepEqual(await colors(), { curves: ["d55e00", "3676b4", "337a80", "a020c0", "a020c0"], points: ["d55e00", "3676b4", "a020c0"] });
     await page.evaluate(async () => {
       const { editorTheme, lightTheme } = await import("/src/theme.ts"); editorTheme.set(lightTheme);
     });
     await page.getByRole("button", { name: "Partially constrained geometry", exact: true }).click();
-    assert.deepEqual(await colors(), { curves: ["315e8b", "3676b4", "927035", "1b2935", "655590"], points: normal.points });
+    assert.deepEqual(await colors(), { curves: ["d55e00", "3676b4", "927035", "1b2935", "655590"], points: normal.points });
     assert.equal(await page.locator('#sketch-highlight [aria-pressed="true"]').count(), 1);
     await page.getByRole("button", { name: "Partially constrained geometry", exact: true }).click();
     assert.deepEqual(await colors(), normal);
@@ -446,7 +479,7 @@ export async function testConstraintRelations(page) {
     assert.deepEqual(view.selected, [refs.a.id]);
     for (const c of [refs.h, refs.equal, refs.parallel, refs.ab]) assert.equal(view.constraints[c.id], "#966138");
     for (const c of [refs.bc, refs.on]) assert.equal(view.constraints[c.id], "#657889", "A line does not inherit constraints through another coincident point");
-    assert.deepEqual(view.geometry[refs.a.id], { color: "315e8b", size: 2 });
+    assert.deepEqual(view.geometry[refs.a.id], { color: "d55e00", size: 3 });
     assert.notEqual(view.geometry[refs.b.id].color, "966138", "Selecting geometry only highlights its constraints");
     view = await select([refs.a.points[1].id]);
     assert.equal(view.constraints[refs.ab.id], "#966138");
@@ -462,7 +495,7 @@ export async function testConstraintRelations(page) {
     for (const line of [refs.a, refs.b]) assert.equal(view.geometry[line.id].color, "966138");
     for (const line of [refs.c, refs.d]) assert.notEqual(view.geometry[line.id].color, "966138", "Ordinary constraint relations do not spread through coincidence");
     view = await select([refs.ab.id, refs.a.id]);
-    assert.deepEqual(view.geometry[refs.a.id], { color: "315e8b", size: 2 });
+    assert.deepEqual(view.geometry[refs.a.id], { color: "d55e00", size: 3 });
     assert.equal(view.geometry[refs.b.id].color, "966138");
     view = await select([refs.splineOn.id]);
     for (const curve of [refs.first, refs.second, refs.support]) assert.deepEqual(view.geometry[curve.id], { color: "966138", size: 1.5 });

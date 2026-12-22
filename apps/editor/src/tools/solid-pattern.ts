@@ -3,6 +3,10 @@ import { fileBase64 } from "../files/browser-file";
 import type {MeshImport} from "@pamatcad/sdk";
 import type {PartOccurrence} from "../parts";
 import type {ToolHandle} from "../tool-handles";
+import { Box3, MathUtils, Vector3 } from "three";
+import pivotMarker from "../icons/handle-sketch-pivot.svg?raw";
+import pathGuide from "../icons/handle-sweep-path.svg?raw";
+import { edgeField, edgeTrack, pathTrack, patternHandles, sourceFace } from "./edge-handles";
 import type {PartAction} from "@pamatcad/sdk";
 type Place = Extract<PartAction,{type:"place"|"moveSketches"}>;
 import {
@@ -16,6 +20,7 @@ import {
   type RevolveAxis,
   type Scene,
   type SketchProxy,
+  type SketchState,
   type SolidPattern,
   type SolidMove,
   type SolidMirror,
@@ -52,6 +57,14 @@ export class SolidPatternTool {
   private fileVersion=0;
   private get moving(){return this.kind==="move" || this.kind==="meshMove" || this.kind==="meshImport";}
   private readonly fields = new Map<string, FormulaInput>();
+  private readonly moveFields = new Map<string, HTMLLabelElement>();
+  private readonly patternFields = new Map<string, ReturnType<typeof edgeField>>();
+  private patternPivot?: HTMLElement;
+  private pathGuide?: HTMLElement;
+  private pathSketch?: SketchState;
+  private sourceBounds?: {key:string; box:Box3};
+  private moveInput = "rotateZ";
+  private movePivot?: HTMLButtonElement;
   private picks = new Map<string, GeometrySelector>();
   private items: Record<string, SelectionItem[]> = { source: [], axis: [], second: [], path: [], plane: [], pivot: [] };
   private featureIds: string[] = [];
@@ -116,10 +129,51 @@ export class SolidPatternTool {
       }
       for (const axis of ["X","Y","Z"]) this.number("translate"+axis,"Translate "+axis,"length",0);
       for (const axis of ["X","Y","Z"]) this.number("rotate"+axis,"Rotate "+axis,"angle",0);
+      for (const [id, field] of this.fields) {
+        if (!id.startsWith("translate") && !id.startsWith("rotate")) continue;
+        const label = document.createElement("label");
+        label.className = "sketch-move-field";
+        const axis = document.createElement("span");
+        axis.textContent = (id.startsWith("rotate") ? "∠" : "") + id.slice(-1);
+        const input = document.createElement("textarea");
+        input.id = "move-canvas-" + id;
+        input.rows = 1;
+        input.setAttribute("aria-label", (id.startsWith("rotate") ? "Rotate " : "Translate ") + id.slice(-1));
+        label.append(axis, input);
+        this.moveFields.set(id, label);
+        field.bind(input, () => {});
+        field.input.onfocus = () => {
+          this.moveInput = id;
+          if (this.command) this.showHandles();
+        };
+      }
+      this.movePivot = document.createElement("button");
+      this.movePivot.type = "button";
+      this.movePivot.className = "sketch-move-pivot";
+      this.movePivot.innerHTML = pivotMarker;
+      const source = document.createElement("span");
+      source.innerHTML = pivotMarker;
+      this.movePivot.append(source);
+      this.movePivot.disabled = kind === "meshImport";
+      this.movePivot.setAttribute("aria-label", this.movePivot.disabled ? "Origin" : "Pick pivot");
+      this.movePivot.dataset.tooltip = this.movePivot.getAttribute("aria-label")!;
+      this.movePivot.onclick = () => this.panel.querySelector<HTMLButtonElement>("#pick-pivot")?.click();
       this.update();
       return;
     }
+    this.patternPivot = document.createElement("span");
+    this.patternPivot.className = kind === "circular" ? "revolve-origin" : "sweep-pivot";
+    this.patternPivot.innerHTML = pivotMarker;
+    this.patternPivot.setAttribute("aria-hidden","true");
+    if (kind === "circular") {
+      const axis = document.createElement("span");
+      axis.className = "revolve-axis";
+      this.patternPivot.prepend(axis);
+    }
     if (kind === "line") {
+      this.pathGuide = document.createElement("div");
+      this.pathGuide.className = "sweep-path-guide";
+      this.pathGuide.innerHTML = pathGuide;
       this.pick("path", "Path");
       this.toggle("reverse", "Reverse path");
       this.choose("orientation", "Orientation", [
@@ -248,6 +302,7 @@ export class SolidPatternTool {
         () => {
           this.slot = slot;
           this.update();
+          if (this.moving && (slot === "pivot" || this.command)) this.showHandles();
           this.callbacks.changed();
         },
         () => {
@@ -256,9 +311,10 @@ export class SolidPatternTool {
           if (slot === "path") this.savedPath = undefined;
           if (slot === "pivot") this.savedPivot = undefined;
           if (slot === "source") { this.featureIds = []; this.selectedParts = []; }
-          this.slot = slot;
+          this.slot = slot === "pivot" ? "source" : slot;
           this.change();
         },
+        item => item.kind === "axis" ? this.scene.construction.axes.find(a => a.reference.id === item.ref.id)?.name : undefined,
       ),
     );
   }
@@ -545,6 +601,7 @@ export class SolidPatternTool {
         ["X","Y","Z"].forEach((axis,i)=>{
           this.fields.get("translate"+axis)!.load(transform.translation[i]);
           this.fields.get("rotate"+axis)!.load(transform.rotation[i]);
+          if (this.fields.get("rotate"+axis)!.value) this.moveInput = "rotate"+axis;
         });
       }
       this.change();
@@ -586,6 +643,7 @@ export class SolidPatternTool {
   private change(live = false) {
     this.version++;
     this.command = undefined;
+    if (this.kind === "circular") this.input("end").disabled = false;
     this.update();
     if (!this.pending) this.task = this.preview(live);
     this.callbacks.changed(live);
@@ -604,9 +662,42 @@ export class SolidPatternTool {
     if (live) await new Promise(requestAnimationFrame);
     const version = this.version;
     const failure = this.panel.querySelector<HTMLElement>("#pattern-error")!;
+    let pattern: SolidPattern | undefined;
     try {
       if (!this.active || this.closed) return;
       const command = this.build();
+      if ("layout" in command && command.layout.type !== "transform") {
+        pattern = command;
+        const {layout,source} = pattern;
+        if (layout.type === "line") {
+          const first = layout.path.curves[0];
+          if (first.type === "sketch" && this.pathSketch?.sketch.id !== first.curve.sketchId && !this.sketches.get(first.curve.sketchId)?.spatial) {
+            const {sceneId,sketchId:id} = first.curve;
+            this.pathSketch = await this.transport.request("sketch.state",{sketch:{sceneId,id}});
+          }
+        } else {
+          // Use committed geometry so dragging never shifts the origin to a preview copy.
+          const key = JSON.stringify(source);
+          if (this.sourceBounds?.key !== key) {
+            const box = new Box3(), point = new Vector3();
+            if (source.kind === "bodies") {
+              for (const ref of source.bodies) {
+                const body = this.bodies.get(ref.id);
+                if (body) box.union(new Box3().setFromArray(body.positions));
+              }
+            } else {
+              const faces = await Promise.all(source.features.map(id => this.scene.features.faces(id)));
+              for (const ref of faces.flat()) {
+                const body = this.bodies.get(ref.bodyId), face = body && sourceFace(body,ref);
+                if (!body || !face) continue;
+                const end = 3*(face.firstTriangle+face.triangleCount);
+                for (let i=3*face.firstTriangle;i<end;i++) box.expandByPoint(point.fromArray(body.positions,3*body.triangles[i]));
+              }
+            }
+            this.sourceBounds = {key,box};
+          }
+        }
+      }
       if (this.moving) {
         // build() has read each expression, including any programmatic edits.
         const unresolved = [...this.fields.values()].filter(field => field.needsEvaluation);
@@ -633,6 +724,7 @@ export class SolidPatternTool {
         }else this.command = command;
         this.callbacks.previewInstances(op.type==="part" && (op.inputs.action.type==="place" || op.inputs.action.type==="moveSketches") ? op.inputs.action : undefined);
         if(this.moving) this.showHandles();
+        else if (op.type === "pattern" && pattern) this.showHandles(op.parameters,proxies);
         failure.textContent = "";
         this.callbacks.preview(
           proxies,
@@ -642,7 +734,10 @@ export class SolidPatternTool {
       }
     } catch (error) {
       if (this.version === version) {
-        this.callbacks.handles();
+        // Keep the inline editor mounted while the expression is incomplete.
+        if (pattern?.layout.type === "line") this.showHandles(pattern);
+        else if (![...this.moveFields.values()].some(label => label.contains(document.activeElement)) &&
+          ![...this.patternFields.values()].some(entry => entry.input === document.activeElement)) this.callbacks.handles();
         this.callbacks.previewInstances();
         this.callbacks.preview();
         failure.textContent = error instanceof Error ? error.message : String(error);
@@ -655,7 +750,62 @@ export class SolidPatternTool {
       else this.callbacks.changed(true);
     }
   }
-  private showHandles() {
+  private showHandles(pattern?: SolidPattern, preview?: BodyProxy[]) {
+    if (pattern && this.patternPivot) {
+      const p = pattern.layout;
+      const marker: ToolHandle = {
+        id:"pattern-origin", label:"Pattern origin", style:"point", kind:"length", unit:"mm", value:0,
+        origin:[0,0,0], direction:[0,0,1], tangent:[1,0,0],
+        // Keep label layout bounded when a pattern has thousands of placements.
+        labelBounds:preview?.slice(0,64).map(body => new Box3().setFromArray(body.positions)),
+        inputs:[{element:this.patternPivot,offset:[0,0]}], change() {},
+      };
+      if (p.type === "line") {
+        const track = pathTrack(p.path,this.scene,this.sketches,this.bodies,this.pathGuide!,{sketch:this.pathSketch});
+        return this.callbacks.handles(patternHandles(p,marker,this.fields,this.patternFields,{track,preview:!!preview}));
+      }
+      if (p.type === "transform") return;
+      const bounds = this.sourceBounds?.box;
+      if (!bounds || bounds.isEmpty()) return this.callbacks.handles();
+      marker.labelBounds?.push(bounds);
+      const center = bounds.getCenter(new Vector3());
+      const axes = (p.type === "rectangular" ? p.directions.map(d => d.axis) : [p.axis]).map(axis => {
+        if (axis.type === "global" || axis.type === "construction") {
+          const ref = axis.type === "global" ? this.scene.construction.builtin.axes[axis.axis] : axis.axis;
+          const geometry = this.scene.construction.axes.find(a => a.reference.id === ref.id)?.geometry;
+          return geometry && {origin:new Vector3(...geometry.origin),direction:new Vector3(...geometry.direction).normalize()};
+        }
+        if (axis.type === "sketchLine") {
+          const line = this.sketches.get(axis.line.sketchId)?.curves.find(c => c.entity.id === axis.line.id)?.points;
+          if (!line?.length) return;
+          const origin = new Vector3(...line[0]);
+          return {origin,direction:new Vector3(...line.at(-1)!).sub(origin).normalize()};
+        }
+        const body = this.bodies.get(axis.edge.bodyId);
+        const edge = edgeTrack(body,axis.edge,axis.faces);
+        if (!edge || !axis.direction) return;
+        return {origin:new Vector3(...edge.samples[0].point),direction:new Vector3(...axis.direction).normalize()};
+      });
+      if (p.type === "rectangular") {
+        marker.origin = center.toArray();
+        const directions = axes.map(axis => axis?.direction);
+        return this.callbacks.handles(patternHandles(p,marker,this.fields,this.patternFields,{directions}));
+      }
+      if (!axes[0]) return this.callbacks.handles();
+      const {origin,direction} = axes[0];
+      origin.addScaledVector(direction,center.clone().sub(origin).dot(direction));
+      const radial = center.sub(origin), size = bounds.getSize(new Vector3());
+      const radius = radial.length() + size.length()/2;
+      if (radial.lengthSq() < 1e-14) radial.fromArray(Math.abs(direction.x)<.9 ? [1,0,0] : [0,1,0]).projectOnPlane(direction);
+      marker.origin = origin.toArray();
+      marker.direction = direction.toArray();
+      marker.tangent = radial.normalize().toArray();
+      marker.axisSpan = (Math.abs(size.x*direction.x)+Math.abs(size.y*direction.y)+Math.abs(size.z*direction.z))/2;
+      const handles = patternHandles(p,marker,this.fields,this.patternFields,{radius});
+      this.input("end").disabled = p.mode === "partial" && !handles.some(h => h.id === "pattern-end");
+      return this.callbacks.handles(handles);
+    }
+    if (this.slot === "pivot") { this.callbacks.handles(); return; }
     const p = this.items.pivot[0];
     let origin: [number,number,number] = this.input("copy").value === "instances"
       ? this.occurrences.find(part => part.instance === this.selectedParts[0])?.origin ?? [0,0,0] : [0,0,0];
@@ -666,16 +816,64 @@ export class SolidPatternTool {
       origin=body?.meshName!==undefined ? Array.from(body.positions.slice(p.ref.vertexId*3,p.ref.vertexId*3+3)) as [number,number,number]
         : body?.vertices.find(item=>item.vertex.vertexId===p.ref.vertexId)?.position ?? origin;
     }
-    origin=["X","Y","Z"].map((axis,i)=>origin[i]+this.fields.get("translate"+axis)!.value) as [number,number,number];
+    const source = origin;
+    const axes = ["X","Y","Z"];
+    origin = axes.map((axis,i) => source[i] + this.fields.get("translate"+axis)!.value) as [number,number,number];
     const directions:[number,number,number][]=[[1,0,0],[0,1,0],[0,0,1]];
-    const handles:ToolHandle[]=[];
-    for(const [i,axis] of ["X","Y","Z"].entries()) for(const prefix of ["translate","rotate"]) {
-      const field=this.fields.get(prefix+axis)!;
-      handles.push({id:prefix+axis,label:prefix+" "+axis,kind:prefix==="translate"?"length":"angle",style:"move",
-        origin,direction:directions[prefix==="rotate"?(i+1)%3:i],tangent:directions[prefix==="rotate"?(i+2)%3:(i+1)%3],value:field.value,unit:field.unit,
-        activate:()=>{field.input.focus({preventScroll:true});field.input.select();},
-        change:value=>field.setFromHandle(value)});
+    const activeAxis = this.moveInput.startsWith("plane")
+      ? axes.find(axis => !this.moveInput.includes(axis))! : this.moveInput.slice(-1);
+    const handles: ToolHandle[] = [];
+    for (const [i,axis] of axes.entries()) for (const kind of ["length","plane","angle"] as const) {
+      if (kind === "angle" && axis !== activeAxis) continue;
+      const j = (i+1)%3, k = (i+2)%3;
+      const pair = [Math.min(j,k),Math.max(j,k)];
+      const name = kind === "plane" ? pair.map(n => axes[n]).join("") : axis;
+      const id = (kind === "plane" ? "plane" : kind === "angle" ? "rotate" : "translate") + name;
+      const ids = kind === "plane" ? pair.map(n => "translate"+axes[n]) : [id];
+      const fields = ids.map(key => this.fields.get(key)!);
+      const direction = new Vector3(...directions[kind === "plane" ? pair[0] : kind === "angle" ? j : i]);
+      const tangent = new Vector3(...directions[kind === "plane" ? pair[1] : k]);
+      // The command applies X, then Y, then Z. Only later rotations move this ring's basis.
+      if (kind === "angle") for (let n = i+1; n < axes.length; n++) {
+        const turn = MathUtils.degToRad(this.fields.get("rotate"+axes[n])!.value);
+        const normal = new Vector3(...directions[n]);
+        direction.applyAxisAngle(normal, turn);
+        tangent.applyAxisAngle(normal, turn);
+      }
+      const labels = ids.map(key => this.moveFields.get(key)!);
+      let original: {expression:Formula<FormulaUnit>; value:number}[];
+      handles.push({
+        id, kind, style:"move", origin, rotationAxis:activeAxis, axisLabel:kind === "length" ? axis : undefined,
+        label:kind === "angle" ? "Rotate around "+axis : kind === "plane" ? "Move in "+name : "Move along "+axis,
+        direction:direction.toArray(), tangent:tangent.toArray(),
+        value:fields[0].value, value2:fields[1]?.value, unit:fields[0].unit,
+        inputs:this.moveInput === id ? labels.map(element => ({element,offset:[0,-40]})) : [],
+        begin:() => { original = fields.map(field => ({expression:field.expression, value:field.value})); },
+        activate:() => { this.moveInput = id; this.showHandles(); },
+        change:(value,second) => {
+          fields.forEach((field,index) => {
+            const next = index ? second! : value;
+            if (next !== field.value) field.setFromHandle(next, labels[index].querySelector("textarea")!);
+          });
+        },
+        finish:cancelled => {
+          if (!cancelled) {
+            const input = labels[0].querySelector("textarea")!;
+            if (!labels.some(label => label.contains(document.activeElement))) {
+              input.focus({preventScroll:true});
+              input.select();
+            }
+            return;
+          }
+          if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
+          fields.forEach((field,index) => field.load(original[index].expression, original[index].value));
+          this.change(true);
+        },
+      });
     }
+    handles.push({ id:"move-pivot", style:"point", kind:"plane", label:"Pick pivot", origin, guideFrom:source,
+      direction:directions[0], tangent:directions[1], unit:this.scene.units.length, value:0,
+      inputs:[{element:this.movePivot!,offset:[0,0]}], change:()=>{} });
     this.callbacks.handles(handles);
   }
   get reviewInputs() {

@@ -23,10 +23,57 @@ export async function testSweepEditor(browser) {
     const p=await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const v=window.sweepViewport;v.camera.updateMatrixWorld();const r=document.querySelector("#model-canvas").getBoundingClientRect(),p=v.camera.position.clone().set(0,0,10).project(v.camera);return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};});
     await page.mouse.click(p.x,p.y);await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden,undefined,{polling:50});
     assert.match(await page.locator("#pick-path").textContent(),/Sketch 2/);
+    await page.locator('[data-handle="sweep-rotation"]').press("ArrowLeft");
+    await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
+    assert.equal(parseFloat(await page.locator("#rotation").inputValue()),-5);
+    await page.locator('[data-handle="sweep-rotation"]').press("Enter");
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"sweep-canvas-rotation");
+    await page.locator("#sweep-canvas-rotation").fill("0 deg");
     await page.locator("#sweep-section").selectOption("scale");await page.locator("#end-percent").fill("50");await page.waitForFunction(()=>!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden,undefined,{polling:50});
     if(process.env.PAMATCAD_SWEEP_SCREENSHOT)await page.screenshot({path:process.env.PAMATCAD_SWEEP_SCREENSHOT});
     await page.locator("#apply").click();await page.waitForFunction(()=>document.querySelector("#progress").hidden&&document.querySelector("#tool-panel").hidden);assert.equal(await page.locator(".timeline-feature").count(),3);
     assert.deepEqual(errors,[]);console.log("Sweep viewport profile/path selection and percentage preview passed");
+    await page.evaluate(()=>document.querySelector("#menu-new").click());
+    await page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const rect=async w=>{
+        const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+        await s.primitives.add("rectangle",{from:[-w,-3],to:[w,3]});await s.complete();
+        return s.regions.only();
+      };
+      const a=await rect(6),b=await rect(9),c=await rect(5);
+      const p=await scene.sketches.create(scene.construction.builtin.planes.xz);
+      const l=await p.primitives.add("line",{from:[0,0],to:[0,32]});await p.complete();
+      await core.solid.sweep(a,{curves:[{type:"sketch",curve:l.curves[0]}]},
+        {section:{type:"sections",sections:[{profile:b,percentage:55},{profile:c,percentage:100}]}});
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>!document.querySelector("#js").disabled);
+    await page.locator("#toggle-output").click();await page.locator("#home").click();
+    await page.getByRole("button",{name:"Sweep 1 timeline feature",exact:true}).click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    const diamond=page.locator(".sweep-position");
+    await diamond.waitFor();
+    assert.equal(await diamond.count(),1);
+    const dragPoints=await page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      return [.55,.35].map(t=>window.sweepViewport.projectToClient([0,0,t*32]).slice(0,2));
+    });
+    await page.mouse.move(...dragPoints[0]);await page.mouse.down();await page.mouse.move(...dragPoints[1],{steps:6});await page.mouse.up();
+    await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
+    const positions=page.locator(".sweep-station textarea");
+    assert.ok(Math.abs(parseFloat(await positions.first().inputValue())-35)<1);
+    assert.equal(parseFloat(await positions.last().inputValue()),100);
+    await page.locator("#path-reverse").click();
+    await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
+    assert.ok(await diamond.evaluate(async el=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const p=window.sweepViewport.projectToClient([0,0,32*.65]),r=el.getBoundingClientRect();
+      return Math.hypot(p[0]-r.x-r.width/2,p[1]-r.y-r.height/2)<3;
+    }));
+    await page.locator("#cancel").click();await page.locator("#tool-panel").waitFor({state:"hidden"});
+    assert.equal(await page.locator(".sweep-position,.sweep-path-guide,.sweep-pivot,#sweep-canvas-rotation").count(),0);
     await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
     if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
     await page.locator("#js").fill(`

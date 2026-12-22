@@ -5,12 +5,15 @@ import type {
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
+import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField, edgeTrack } from "./edge-handles";
 
 type Request = Parameters<"solid.chamfer">;
 type Callbacks = {
   changed(live?: boolean): void;
   discardPreview(): Promise<void>;
   preview(bodies?: BodyProxy[], removed?: string[]): void;
+  handles(items?: ToolHandle[]): void;
   status(text: string): void;
 };
 const dimensions = {
@@ -25,6 +28,7 @@ export class ChamferTool {
   private edges: ChamferEdge[] = [];
   private selector: GeometrySelector;
   private fields: Record<Dimension, FormulaInput>;
+  private canvasFields = new Map<Dimension,ReturnType<typeof edgeField>>();
   private mode: HTMLSelectElement;
   private edgeScope: ChamferEdgeScope = "selectedEdges";
   private flip: HTMLButtonElement;
@@ -48,6 +52,10 @@ export class ChamferTool {
       distance: field("distance"), distance1: field("distance1"), distance2: field("distance2"),
       angle: field("angle"), throat: field("throat"), offset: field("offset"),
     };
+    const prefixes={distance:"D",distance1:"D₁",distance2:"D₂",angle:"∠",throat:"T",offset:"P"};
+    for(const name of Object.keys(this.fields) as Dimension[]){
+      this.canvasFields.set(name,edgeField("chamfer-canvas-"+name,prefixes[name],this.fields[name],()=>this.updateHandles()));
+    }
     this.selector = new GeometrySelector(panel, "edges", () => this.change(), () => {
       this.edges = [];
       this.change();
@@ -120,6 +128,7 @@ export class ChamferTool {
     const visible = new Set<Dimension>(dimensions[this.type]);
     for (const [name, field] of Object.entries(this.fields)) field.input.parentElement!.hidden = !visible.has(name as Dimension);
     this.selector.update(this.edgeSelection, true, this.sketches, this.bodies);
+    this.updateHandles();
     this.flip.hidden = !this.needsSide || !this.edges.length;
     if (this.flip.hidden) return;
     const oppositeFaces = this.edges.map(selected => {
@@ -135,6 +144,39 @@ export class ChamferTool {
       this.edges.forEach((selected, i) => { selected.referenceFace = oppositeFaces[i]; });
       this.change();
     };
+  }
+
+  private updateHandles() {
+    if(!this.active || this.disposed)return;
+    const selected=this.edges[0];
+    if(!selected){this.callbacks.handles();return;}
+    const track=edgeTrack(this.bodies.get(selected.edge.bodyId),selected.edge);
+    const station=track?.at(.5,this.referenceFace(selected));
+    if(!track || !station){this.callbacks.handles();return;}
+    const {origin,first,second,along}=station;
+    const bisector=first.clone().add(second).normalize();
+    const inward=second.clone().projectOnPlane(first).normalize();
+    const handles:ToolHandle[]=[];
+    const length=(name:Dimension,direction:typeof first)=>{
+      const field=this.canvasFields.get(name)!;
+      const label=field.field.input.getAttribute("aria-label")??name;
+      handles.push(edgeDimension("chamfer-"+name,label,field,origin,direction,along,
+        handles.length?{hideStation:true}:{guide:track.samples.map(sample=>sample.point)}));
+    };
+    switch(this.type){
+      case "equalDistance":length("distance",first);break;
+      case "twoDistances":length("distance1",first);length("distance2",second);break;
+      case "distanceAngle":{
+        length("distance",first);
+        const foot=origin.clone().addScaledVector(first,this.fields.distance.value);
+        handles.push(edgeDimension("chamfer-angle","Chamfer angle",this.canvasFields.get("angle")!,
+          foot,first.clone().negate(),inward,{}));
+        break;
+      }
+      case "constantThroat":length("throat",bisector);break;
+      case "throatWithPenetration":length("offset",inward);length("throat",bisector);break;
+    }
+    this.callbacks.handles(handles);
   }
 
   private change(live = false) {
@@ -221,10 +263,11 @@ export class ChamferTool {
     await this.task;
     await this.callbacks.discardPreview();
   }
-  suspend() { this.active = false; this.version++; }
+  suspend() { this.active = false; this.version++; this.callbacks.handles(); }
   resume() { this.active = true; this.change(); }
   close(discard = true) {
     this.disposed = true;
+    this.callbacks.handles();
     this.version++;
     for (const field of Object.values(this.fields)) field.invalidate();
     if (discard) void Promise.resolve(this.task).catch(() => {}).then(() => this.callbacks.discardPreview())

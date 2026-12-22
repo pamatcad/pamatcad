@@ -64,6 +64,61 @@ export async function testParts(browser) {
     assert.equal(await header.getAttribute("srcset"), await page.locator("#pattern-move img").getAttribute("srcset"));
     await page.emulateMedia({colorScheme:"light"});
     await page.waitForFunction(src => document.querySelector("#tool-panel h2 img").srcset === src, initialIcon);
+    await ready();
+    const grips = page.locator(".tool-move-access");
+    const pivotButton = page.locator(".sketch-move-pivot");
+    await pivotButton.click();
+    assert.equal(await page.locator("#pick-pivot").getAttribute("aria-pressed"), "true");
+    assert.equal(await grips.count(), 0, "Pivot picks cannot be intercepted by the gizmo");
+    await page.locator("#pick-source").click();
+    for (const axis of ["X","Y","Z"]) {
+      await page.locator('[data-handle="translate'+axis+'"]').click();
+      await page.locator('[data-handle="rotate'+axis+'"]').waitFor();
+      assert.equal(await page.locator(".move-ring-grip").count(), 1);
+    }
+    const pad = await page.locator('[data-handle="planeXY"]').boundingBox();
+    const delta = await page.evaluate(() => {
+      const v = window.partsViewport, p = v.projectToClient([0,0,0]), q = v.projectToClient([-4,-4,0]);
+      return [q[0]-p[0], q[1]-p[1]];
+    });
+    await page.mouse.move(pad.x+pad.width/2,pad.y+pad.height/2);
+    await page.mouse.down();
+    await page.mouse.move(pad.x+pad.width/2+delta[0],pad.y+pad.height/2+delta[1],{steps:6});
+    await page.mouse.up();
+    await ready();
+    assert.equal(await page.locator(".sketch-move-field").count(), 2);
+    for (const axis of ["X","Y"]) {
+      assert.ok(parseFloat(await page.locator("#pattern-translate"+axis).inputValue()) < 0);
+      await page.locator("#move-canvas-translate"+axis).fill("0 mm");
+      await ready();
+    }
+    assert.equal(parseFloat(await page.locator("#pattern-translateZ").inputValue()),0);
+    const ring = await page.locator('[data-handle="rotateZ"]').boundingBox();
+    const end = await page.evaluate(() => window.partsViewport.projectToClient([0,-15,0]));
+    await page.mouse.move(ring.x+ring.width/2,ring.y+ring.height/2);
+    await page.mouse.down();
+    await page.mouse.move(...end,{steps:10});
+    await page.mouse.up();
+    await ready();
+    assert.equal(parseFloat(await page.locator("#pattern-rotateZ").inputValue()),-90);
+    const angle = page.locator("#move-canvas-rotateZ");
+    await angle.fill("-");
+    await page.waitForFunction(()=>!!document.querySelector("#pattern-error").textContent);
+    await angle.fill("-5 deg * 2");
+    await ready();
+    assert.equal(parseFloat(await page.locator("#pattern-rotateZ").inputValue()), -10);
+    const turn = await page.locator('[data-handle="rotateZ"]').boundingBox();
+    await page.mouse.move(turn.x+turn.width/2,turn.y+turn.height/2);
+    await page.mouse.down();
+    await page.mouse.move(turn.x+turn.width/2,turn.y+turn.height/2+50,{steps:5});
+    await page.evaluate(() => document.querySelector("#model-canvas").dispatchEvent(
+      new PointerEvent("pointercancel",{pointerId:window.partsViewport.handles.drag.pointer,bubbles:true})));
+    await page.mouse.up();
+    await ready();
+    await angle.focus();
+    assert.equal(await angle.inputValue(), "-5 deg * 2");
+    await angle.fill("0 deg");
+    await ready();
     await page.locator("#pattern-translateZ").fill("10 mm");
     await ready();
     await page.evaluate(() => {
@@ -133,7 +188,7 @@ export async function testParts(browser) {
     await edit(move.last());
     assert.match(await page.locator("#pattern-translateZ").inputValue(),/2/);
     assert.equal(await page.locator("#pattern-copy").inputValue(),"instances");
-    assert.equal(await page.locator(".tool-move-access").count(),6);
+    assert.equal(await grips.count(),7, "Three arrows, three plane grips and one rotation ring");
     const handle=page.locator('.tool-move-access[data-handle="translateZ"]');
     const box=await handle.boundingBox();
     assert.ok(box);

@@ -1,6 +1,6 @@
 import { confirmAction } from "../confirmation";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
-import { documentFormat, documentName, type DocumentStorage, type RecentDocument, type StorageDirectory, type StorageFolder } from "./storage";
+import { documentFormat, documentName, type DocumentStorage, type RecentDocument, type StorageDirectory, type StorageFolder, type StorageStatus } from "./storage";
 import folderIcon from "../icons/folder.svg";
 import chevronIcon from "../icons/tree-chevron.svg";
 import "./store-browser.css";
@@ -18,6 +18,12 @@ export type StoreActions = {
   renameFolder(id:string,name:string):Promise<StorageFolder>;
 };
 type Cloud = { id:string; name:string };
+function formatSpace(bytes:number) {
+  const units=["B","KB","MB","GB","TB","PB"];
+  const index=Math.min(units.length-1,Math.floor(Math.log10(Math.max(1,bytes))/3));
+  const value=bytes/1000**index;
+  return value.toLocaleString(undefined,{maximumFractionDigits:value<10?2:1})+" "+units[index];
+}
 export function storeColor(id:string):string {
   return readUiSetting<Record<string,string>>("store-colors",{})[id] ?? ({autosave:"#d66b9c",local:"#50966a",recents:"#798999"}[id] ?? "#8e79b8");
 }
@@ -161,9 +167,18 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       const preview=document.createElement("div");preview.className="recent-preview";
       if(entry.thumbnail){const image=document.createElement("img");image.src=entry.thumbnail;image.alt="";image.width=256;image.height=192;preview.append(image);}open.append(preview);
     }
-    const name=document.createElement("strong");name.textContent=entry.name;
+    const heading=document.createElement("span");heading.className="recent-heading";
+    const name=document.createElement("strong");name.textContent=entry.name;name.title=entry.name;
+    heading.append(name);
+    if(entry.size!==undefined){
+      const size=document.createElement("span");size.className="recent-size";
+      size.textContent=formatSpace(entry.size);
+      size.title=entry.size.toLocaleString()+(entry.size===1?" byte":" bytes");
+      open.setAttribute("aria-description",size.title);
+      heading.append(size);
+    }
     const kind=document.createElement("span");kind.className="recent-kind";kind.textContent=supported?(entry.kind==="autosave"?"Autosave":"Saved"):"File";
-    const date=document.createElement("time");date.dateTime=new Date(entry.modifiedAt).toISOString();date.textContent=new Date(entry.modifiedAt).toLocaleString();open.append(name,kind,date);item.append(open);
+    const date=document.createElement("time");date.dateTime=new Date(entry.modifiedAt).toISOString();date.textContent=new Date(entry.modifiedAt).toLocaleString();open.append(heading,kind,date);item.append(open);
     if(options.mode!=="save"){
       attachMenu(item,`${entry.name} actions`,()=>[
         {label:"Download",run:()=>storage.download(entry)},
@@ -173,6 +188,57 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       ]);
     }
     return item;
+  }
+  async function showStatus(panel:HTMLElement,id:string,current:number){
+    const info:StorageStatus=await storage.status(id).catch(()=>({}));
+    if(current!==generation||disposed)return;
+    const title=document.createElement("strong");
+    title.textContent=desktop?"Local disk":"Browser storage";
+    const capacity=document.createElement("div");
+    const showCapacity=({total,available}:StorageStatus)=>{
+      capacity.textContent=total===undefined||available===undefined?"Space information unavailable":
+        desktop?`${formatSpace(total)} total, ${formatSpace(available)} free`:
+        `${formatSpace(total)} quota, about ${formatSpace(available)} available`;
+    };
+    showCapacity(info);
+    panel.append(title,capacity);
+    if(desktop)return;
+
+    const note=document.createElement("div");
+    panel.append(note);
+    const enabled=()=>{
+      note.className="store-persistent";
+      note.textContent="✓ Persistent storage enabled";
+    };
+    if(info.persistent){enabled();return;}
+    note.className="store-warning";
+    const message=document.createElement("div");
+    note.append(message);
+    const request=info.persistent===undefined?undefined:storage.requestPersistence;
+    if(!request){
+      message.textContent="Your browser may delete local files to free up space. Persistent storage is unavailable. Download important files.";
+      return;
+    }
+    message.textContent="Your browser may delete local files to free up space. Enable persistence to protect existing and future saves.";
+    const enable=document.createElement("button");
+    enable.type="button";
+    enable.textContent="Enable persistent storage";
+    enable.onclick=async()=>{
+      enable.disabled=true;
+      const granted=await request().catch(()=>undefined);
+      if(current!==generation||disposed)return;
+      if(granted){
+        enabled();
+        const updated=await storage.status(id).catch(()=>undefined);
+        if(updated&&current===generation&&!disposed)showCapacity(updated);
+        return;
+      }
+      message.textContent=(granted===false?"Your browser declined persistent storage. ":"Could not enable persistent storage. ")+
+        "Your browser may delete local files to free up space. Download important files.";
+      enable.textContent="Try again";
+      enable.disabled=false;
+    };
+    note.append(enable);
   }
   async function tree(parent:HTMLElement,node:StorageFolder,depth=0){
     if(disposed)return;
@@ -224,13 +290,20 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
       ],rect.left,rect.bottom);};
       const up=button("",async()=>{if(directory?.parent){folder=directory.parent;if(directory.id===root?.id)root=undefined;await refresh();}});up.disabled=!next.parent;up.className="store-up";up.setAttribute("aria-label","Up");up.title="Up";
       const upIcon=document.createElement("span");upIcon.className="store-up-icon";upIcon.style.maskImage=`url("${chevronIcon}")`;upIcon.setAttribute("aria-hidden","true");up.append(upIcon);
-      location.textContent=next.id.startsWith("file:")?next.id.slice(5):next.name;location.title=location.textContent;
+      location.textContent=next.id.startsWith("file:")?next.id.slice(5):next.path??next.name;location.title=location.textContent;
       toolbar.append(more,up);
       const filter=document.createElement("textarea");filter.rows=1;filter.className="store-filter";filter.placeholder="Filter files and folders";filter.setAttribute("aria-label","Filter files and folders");filter.value=filterValue;
       filter.onkeydown=e=>{if(e.key==="Enter")e.preventDefault();};
-      const sort=document.createElement("select");sort.setAttribute("aria-label","Sort files");for(const [value,title] of [["name","Name A–Z"],["name-desc","Name Z–A"],["date","Newest first"],["date-asc","Oldest first"]]){const option=document.createElement("option");option.value=value;option.textContent=title;sort.append(option);}sort.value=sortValue;toolbar.append(filter,sort);
+      const sort=document.createElement("select");sort.setAttribute("aria-label","Sort files");
+      for(const [value,title] of [["name","Name A–Z"],["name-desc","Name Z–A"],["date","Newest first"],["date-asc","Oldest first"],["size","Largest first"],["size-asc","Smallest first"]]){
+        const option=document.createElement("option");option.value=value;option.textContent=title;sort.append(option);
+      }
+      sort.value=sortValue;toolbar.append(filter,sort);
       const split=document.createElement("div");split.className="store-split";
+      const sidebar=document.createElement("div");sidebar.className="store-sidebar";
       const folders=document.createElement("nav");folders.className="store-tree";folders.setAttribute("aria-label","Folders");
+      const status=document.createElement("div");status.className="store-status";status.role="status";
+      sidebar.append(folders,status);
       const list=document.createElement("div");list.className="store-folder-browser";
       const render=()=>{
         const scroll=list.scrollTop;list.replaceChildren();const query=filter.value.replace(/[\r\n]+/g," ").toLocaleLowerCase();filterValue=filter.value;sortValue=sort.value;
@@ -241,7 +314,17 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
           const icon=document.createElement("span");icon.className="store-folder-icon";icon.style.maskImage=`url("${folderIcon}")`;icon.setAttribute("aria-hidden","true");open.prepend(icon);
           row.append(open);attachMenu(row,`${f.name} folder actions`,()=>folderMenu(f));folderList.append(row);
         }
-        const entries=next.files.filter(f=>f.name.toLocaleLowerCase().includes(query)).sort((a,b)=>sort.value==="date"?b.modifiedAt-a.modifiedAt:sort.value==="date-asc"?a.modifiedAt-b.modifiedAt:sort.value==="name-desc"?b.name.localeCompare(a.name):a.name.localeCompare(b.name));
+        const entries=next.files.filter(f=>f.name.toLocaleLowerCase().includes(query)).sort((a,b)=>{
+          if(sortValue==="date")return b.modifiedAt-a.modifiedAt;
+          if(sortValue==="date-asc")return a.modifiedAt-b.modifiedAt;
+          if(sortValue==="name-desc")return b.name.localeCompare(a.name);
+          if((sortValue==="size"||sortValue==="size-asc")&&a.size!==b.size){
+            if(a.size===undefined)return 1;
+            if(b.size===undefined)return -1;
+            return sortValue==="size"?b.size-a.size:a.size-b.size;
+          }
+          return a.name.localeCompare(b.name);
+        });
         const models=entries.filter(entry=>documentFormat(entry));
         const cards=document.createElement("div");cards.className="recent-documents store-models";cards.append(...models.map(card));if(models.length)list.append(cards);
         if(folderList.childElementCount)list.append(folderList);
@@ -257,7 +340,8 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
         }
       };
       filter.oninput=render;sort.onchange=render;render();
-      split.append(folders,toolbar,list);content.replaceChildren(split);list.scrollTop=fileScroll;
+      split.append(sidebar,toolbar,list);content.replaceChildren(split);list.scrollTop=fileScroll;
+      void showStatus(status,next.id,current);
       await tree(folders,root);if(current===generation)folders.scrollTop=treeScroll;
     }catch(failure){if(current===generation){report(failure);if(selected==="local")content.append(button("Back to Local",async()=>{folder=undefined;root=undefined;await refresh();}));}}
   }

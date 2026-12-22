@@ -107,7 +107,7 @@ export async function testConnectedSelection(page) {
     await double([-21,-20]);assert.equal(await page.evaluate(id=>{const s=window.connectedCheck.tool.state;return s.splines.filter(c=>c.fitPoints.some(n=>n.point.id===id&&n.mode==="independent")).length;},f.b.points[0].id),2,"A shared fit knot changes both owning splines");
     await double([-27,-12]);
     await page.evaluate(async()=>{
-      const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set({...lightTheme,colors:{...lightTheme.colors,highlight:"#123456"}});
+      const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set({...lightTheme,colors:{...lightTheme.colors,measureSelection:"#123456"}});
       const v=window.connectedCheck.tool.viewport;window.connectedCheck.view=v.captureView();v.renderer.setPixelRatio(2);v.restoreView({...window.connectedCheck.view,mode:"perspective",position:[30,45,120],target:[0,0,0],up:[0,1,0],zoom:1.4});
     });await idle();assert.equal((await marker()).corner,255);assert.equal((await marker()).color,0x123456);assert.equal((await marker()).size,squareMarker.size);
     await page.evaluate(async()=>{const {editorTheme,lightTheme}=await import("/src/theme.ts");editorTheme.set(lightTheme);window.connectedCheck.tool.viewport.restoreView(window.connectedCheck.view);});await idle();
@@ -161,11 +161,15 @@ export async function testSketchProjections(page) {
     assert.equal(await page.locator("#sketch-error").textContent(),"");assert.equal(await page.evaluate(()=>window.projectionCheck.tool.state.constraints.filter(c=>c.kind==="tangent").length),1);
     await page.keyboard.press("Escape");await page.locator('[data-tool="dimension"]').click();
     await page.mouse.click(...await screen([-10,-10]));await page.mouse.click(...await screen([-25,-12]));
-    const field=page.getByRole("combobox", { name: "Dimension formula",exact:true});await field.waitFor({state:"visible"});await field.fill("10 mm");await field.press("Enter");await idle();
+    const field=page.getByRole("combobox", { name: "Dimension formula",exact:true});await field.waitFor({state:"visible"});await field.fill("20 mm");await field.press("Enter");await idle();
     assert.equal(await page.locator("#sketch-error").textContent(),"");
-    const radius=await page.evaluate(()=>window.projectionCheck.tool.state.dimensions.find(d=>d.kind==="radius"));assert.ok(radius);assert.equal(radius.parameters.curve.id,circle.reference.id);assert.equal(radius.parameters.mode,"driven");assert.equal(radius.computed.value,10);
+    const diameter=await page.evaluate(()=>window.projectionCheck.tool.state.dimensions.find(d=>d.kind==="diameter"));assert.ok(diameter);assert.equal(diameter.parameters.curve.id,circle.reference.id);assert.equal(diameter.parameters.mode,"driven");assert.equal(diameter.computed.value,20);
+    await page.mouse.click(...await screen(diameter.parameters.annotation.position), { button: "right" });
+    await page.getByRole("button", { name: "Show as radius", exact: true }).click(); await idle();
+    const switched = await page.evaluate(id => window.projectionCheck.tool.state.dimensions.find(d => d.id === id), diameter.id);
+    assert.deepEqual(switched, { ...diameter, parameters: { ...diameter.parameters, displayKind: "radius" } });
     await page.keyboard.press("Escape");await page.mouse.move(40,100);await page.screenshot({path:"/private/tmp/pamatcad-circle-projection.png"});
-    console.log("Projection: cylinder rim picking, one circle/center, center selection, Tangent and driven radius passed");
+    console.log("Projection: cylinder rim picking, one circle/center, center selection, Tangent and driven diameter passed");
     const row=name=>page.locator("#object-list").getByRole("button",{name,exact:true});
     await page.locator("#sketches-tab").click();await row("Show Sketch 1").click();await idle();
     await page.locator('[data-tool="project"]').click();await page.mouse.click(...await screen([17,0]));await idle();
@@ -294,6 +298,10 @@ export async function testMoveControl(page) {
     });
     await select(refs.line.curves);
     assert.equal(await page.locator("button.tool-move-access").count(),4);
+    const pivotHandle=page.getByRole("button",{name:"Change move pivot"});
+    assert.ok(await pivotHandle.isVisible());
+    assert.equal(await control("sketch-move-x").getAttribute("data-axis"),"X");
+    assert.equal(await control("sketch-move-y").getAttribute("data-axis"),"Y");
     assert.deepEqual((await snapshot()).fields,[]);
     assert.equal(await page.locator("#sketch-pivot svg").count(),1);
     await control("sketch-move-x").click();await idle();
@@ -339,6 +347,7 @@ export async function testMoveControl(page) {
     await select(refs.line.curves);
     const rotation=await page.evaluate(()=>{const t=window.moveCheck.tool,v=t.viewport,h=v.handles.items[0],r=document.querySelector("#model-canvas").getBoundingClientRect();const p=v.camera.position.clone().fromArray(h.origin).project(v.camera);return [r.x+(p.x+1)*r.width/2,r.y+(1-p.y)*r.height/2];});
     const grip=await center("sketch-angle");await page.mouse.move(...grip);await page.mouse.down();
+    assert.ok(Math.abs(Math.hypot(grip[0]-rotation[0],grip[1]-rotation[1])-64)<1,"Rotation grip stays on the 64 px track");
     for(let a=60;a<=315;a+=15)await page.mouse.move(rotation[0]+64*Math.cos(a*Math.PI/180),rotation[1]-64*Math.sin(a*Math.PI/180));
     await page.mouse.up();await idle();assert.equal((await snapshot()).values[2],270);
     assert.deepEqual((await snapshot()).fields,["sketch-angle"]);
@@ -357,6 +366,11 @@ export async function testMoveControl(page) {
     console.log("Move: unrestricted rotation and rejected moves retain accepted handles, values and geometry");
 
     await select(refs.line.curves);
+    await pivotHandle.click();await idle();
+    const [centerX,centerY]=await page.evaluate(()=>window.moveCheck.tool.viewport.projectToClient([-25,-20,0]));
+    await page.mouse.move(centerX+3,centerY+1);await idle();
+    await page.mouse.click(centerX+3,centerY+1);await idle();
+    assert.deepEqual((await snapshot()).origin,[-25,-20,0],"The canvas pivot snaps to the original circle center");
     await page.locator("#sketch-pivot").click();assert.equal(await page.locator("#sketch-pivot").getAttribute("aria-pressed"),"true");
     assert.equal(await page.locator("button.tool-move-access").count(),0);
     const canvas=await page.locator("#model-canvas").boundingBox();await page.mouse.click(canvas.x+canvas.width*0.48,canvas.y+canvas.height*0.55);await idle();
@@ -430,7 +444,9 @@ export async function testSketchEditing(page) {
   const handle = id => page.evaluate(id=>{
     const t=window.editCheck.tool,v=t.viewport,h=v.handles.items.find(h=>h.id===id);if(!h)throw Error("Missing handle "+id);
     const project=p=>{const q=v.camera.position.clone().fromArray(p).project(v.camera),r=document.querySelector("#model-canvas").getBoundingClientRect();return [r.x+(q.x+1)*r.width/2,r.y+(1-q.y)*r.height/2];};
-    const tip=h.origin.map((x,i)=>x+h.direction[i]*h.value*(h.factor??1)),a=project(tip),b=project(tip.map((x,i)=>x+h.direction[i]));const n=Math.hypot(b[0]-a[0],b[1]-a[1]);return {a,axis:[(b[0]-a[0])/n,(b[1]-a[1])/n]};
+    const box=document.querySelector('button[data-handle="'+id+'"]').getBoundingClientRect();
+    const a=project(h.origin),b=project(h.origin.map((x,i)=>x+h.direction[i])),n=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    return {a:[box.x+box.width/2,box.y+box.height/2],axis:[(b[0]-a[0])/n,(b[1]-a[1])/n]};
   },id);
   const error = async () => assert.equal(await page.locator("#sketch-error").textContent(),"");
   try {
@@ -443,8 +459,33 @@ export async function testSketchEditing(page) {
       const circle=await s.primitives.add("circle",{center:[5,10],diameter:12});
       const left=await s.primitives.add("line",{from:[0,-20],to:[20,-20]}),right=await s.primitives.add("line",{from:[20,-20],to:[20,-4]});
       const cross=await s.primitives.add("line",{from:[-20,-26],to:[10,-26]}),cut1=await s.primitives.add("line",{from:[-10,-28],to:[-10,-24]}),cut2=await s.primitives.add("line",{from:[0,-28],to:[0,-24]});
-      await t.reload();return {driving,driven,target,circle,left,right,cross,cut1,cut2};
+      await t.reload();return {a,b,driving,driven,target,circle,left,right,cross,cut1,cut2};
     });
+    // The extension of the driven length runs through the second endpoint.
+    const beforeLine = await state();
+    await page.locator('[data-tool="line"]').click();
+    await page.mouse.click(...await screen([-30,20]));
+    const endpoint = await screen([-30,10]);
+    await page.mouse.move(...endpoint); await idle();
+    await page.waitForFunction(() => document.activeElement?.id === "width");
+    const hits = await page.evaluate(([clientX,clientY]) => window.editCheck.tool.viewport.sketchPicks({clientX,clientY}), endpoint);
+    assert.ok(hits.some(p => p.id === refs.driven.id) && hits.some(p => p.id === refs.b.points[0].id));
+    await page.mouse.click(...endpoint); await idle(); await error();
+    const joined = await state();
+    const connector = joined.entities.find(e => e.geometry.type === "line" && !beforeLine.entities.some(old => old.reference.id === e.reference.id));
+    assert.ok(connector, "A snapped endpoint must commit the line instead of inserting a dimension reference");
+    assert.deepEqual(joined.dimensions, beforeLine.dimensions);
+    for (const [end, side] of [["from", refs.a], ["to", refs.b]]) {
+      assert.ok(joined.constraints.some(c => c.kind === "coincident" &&
+        [connector.geometry[end], side.points[0].id].every(id => c.parameters.points.some(p => p.id === id))));
+    }
+    await page.mouse.move(...await screen([-25,4])); await idle();
+    await page.waitForFunction(() => document.activeElement?.id === "width");
+    await page.mouse.click(...await screen([-25,4])); await idle();
+    assert.equal(await page.locator("#width").inputValue(), `sketches[${joined.sketch.id}]dimension[${refs.target.id}]`);
+    await page.keyboard.press("Escape"); await idle();
+    await page.evaluate(async id => { const t = window.editCheck.tool; await t.sketch.remove([id]); await t.reload(); }, connector.reference.id);
+    await idle();
     await page.mouse.dblclick(...await screen([-25,4]));
     const formula=page.getByRole("combobox", { name: "Dimension formula",exact:true});
     const formulaPrefix="100 + "+"0 + ".repeat(10);await formula.fill(formulaPrefix+"0");
@@ -459,8 +500,18 @@ export async function testSketchEditing(page) {
     await select(refs.circle.curves,"offset");
     assert.equal(await page.locator(".sketch-variants svg").count(),3);assert.equal(await page.locator("#sketch-action").isVisible(),false);
     await page.getByRole("button",{name:"Independent",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),true);
+    assert.equal(await page.locator('.edge-grip[data-handle^="sketch-offset"] .edge-axis').count(),2);
     await page.locator(".sketch-variants").getByRole("button",{name:"Symmetric",exact:true}).click();await idle();assert.equal(await page.locator("#sketch-offset2").isVisible(),false);
+    assert.equal(await page.locator('[data-handle="sketch-offset-symmetric"]').isVisible(),true);
+    assert.equal(await page.locator(".sketch-live-dimensions output").textContent(),"2 mm");
+    await page.locator('[data-handle="sketch-offset-symmetric"]').press("ArrowUp");await idle();
+    assert.equal(await page.locator(".sketch-live-dimensions output").textContent(),await page.locator("#sketch-offset").inputValue());
     await page.getByRole("button",{name:"One sided",exact:true}).click();await idle();
+    assert.equal(await page.locator('.edge-grip[data-handle^="sketch-offset"]').count(),1);
+    const positive=await handle("sketch-offset");
+    await page.locator("#sketch-offset").fill("-2 mm");await idle();await error();
+    const negative=await handle("sketch-offset");
+    assert.ok(negative.a[0]<positive.a[0]-60,"A negative offset reverses the arrow about the same station");
     const offset=page.getByRole("combobox", { name: "Offset distance",exact:true});await offset.fill("");await page.mouse.click(...await screen([-25,19]));assert.match(await offset.inputValue(),new RegExp(refs.driving.id));
     await offset.press("End");await offset.pressSequentially(" / 5");await idle();await error();
     await page.screenshot({path:"/private/tmp/pamatcad-offset-interactive.png"});
@@ -486,14 +537,12 @@ export async function testSketchEditing(page) {
     console.log("Linked Offset: curve/distance reopening, saved formulas, source updates, stable IDs and cancellation passed");
     await select(refs.circle.curves,"offset");const original=await state();await offset.fill("4 mm");await idle();await offset.press("Escape");await idle();assert.deepEqual((await state()).entities,original.entities);
     await select(refs.circle.curves,"offset");const drag=await handle("sketch-offset");
-    assert.equal(await page.evaluate(()=>{const h=window.editCheck.tool.viewport.handles,g=h.group.children.find(g=>g.userData.handle.id==="sketch-offset");return h.items.every(h=>h.style==="thin")&&g.children[0].material.opacity===0&&g.children[1].material.opacity===1;}),true);
-    // Start off the visible thin shaft, inside its invisible pick target.
-    drag.a=[drag.a[0]+drag.axis[0]*10-drag.axis[1]*3,drag.a[1]+drag.axis[1]*10+drag.axis[0]*3];
+    assert.equal(await page.locator('[data-handle="sketch-offset"] .edge-axis path[fill="var(--handle)"]').count(),1);
+    // Start beside the shaft, inside the transparent hit area.
+    drag.a=[drag.a[0]-drag.axis[0]*18-drag.axis[1]*6,drag.a[1]-drag.axis[1]*18+drag.axis[0]*6];
     await page.mouse.move(...drag.a);await page.mouse.down();assert.equal(await page.evaluate(()=>!!window.editCheck.tool.viewport.handles.drag),true);await page.mouse.move(drag.a[0]+drag.axis[0]*35,drag.a[1]+drag.axis[1]*35,{steps:5});await page.mouse.up();await idle();await error();assert.equal((await state()).entities.filter(e=>e.geometry.type==="circle").length,3);
     await select([refs.target.parameters.line],"offset");await offset.fill("2 mm");await idle();await error();
     const lineHandle=await handle("sketch-offset");
-    // The base overlaps the movable dimension line at some viewport scales; grab the arrowhead.
-    lineHandle.a=lineHandle.a.map((v,i)=>v+lineHandle.axis[i]*36);
     await page.mouse.move(...lineHandle.a);await page.mouse.down();assert.equal(await page.evaluate(()=>!!window.editCheck.tool.viewport.handles.drag),true);
     await page.mouse.move(lineHandle.a[0]+lineHandle.axis[0]*18,lineHandle.a[1]+lineHandle.axis[1]*18,{steps:3});const lineDistance=parseFloat(await offset.inputValue());await page.mouse.up();await idle();await error();
     assert.ok((await state()).entities.some(e=>e.geometry.type==="point"&&Math.abs(e.geometry.position[1]-lineDistance)<1e-6));
@@ -506,6 +555,7 @@ export async function testSketchEditing(page) {
     await page.mouse.dblclick(...await screen(radiusLabel));await radius.waitFor({state:"visible"});await radius.fill("3 mm");await idle();await radius.press("Enter");await idle();await error();assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===fillet.id).computed.value-3)<1e-6);
     const currentLabel=await page.evaluate(id=>{const t=window.editCheck.tool;return import("/src/sketch-dimensions.ts").then(m=>m.dimensionLayout(t.state,t.state.dimensions.find(d=>d.id===id)).label);},fillet.id);
     await page.mouse.dblclick(...await screen(currentLabel));await radius.waitFor({state:"visible"});await idle();
+    assert.equal(await page.locator('[data-handle="sketch-radius"] .edge-track').first().evaluate(e=>e.points.length),3);
     const radiusDrag=await handle("sketch-radius");await page.mouse.move(...radiusDrag.a);await page.mouse.down();await page.mouse.move(radiusDrag.a[0]-radiusDrag.axis[0]*16,radiusDrag.a[1]-radiusDrag.axis[1]*16,{steps:4});const draggedRadius=parseFloat(await radius.inputValue());assert.ok(draggedRadius>3,"Dragging inward increases fillet radius");await page.mouse.up();await idle();await error();assert.ok(Math.abs((await state()).dimensions.find(d=>d.id===fillet.id).computed.value-draggedRadius)<1e-5);
     const enlargedLabel=await page.evaluate(id=>{const t=window.editCheck.tool;return import("/src/sketch-dimensions.ts").then(m=>m.dimensionLayout(t.state,t.state.dimensions.find(d=>d.id===id)).label);},fillet.id);
     await page.mouse.dblclick(...await screen(enlargedLabel));await radius.waitFor({state:"visible"});await idle();
@@ -535,6 +585,8 @@ export async function testSketchEditing(page) {
 
     await page.evaluate(()=>{window.editCheck.tool.input("sketch-copy").checked=true;});
     await select(refs.circle.curves,"scale");assert.equal(await page.locator("#sketch-copy").isVisible(),false);const count=(await state()).entities.length;
+    assert.equal(await page.getByRole("button",{name:"Change scale pivot"}).isVisible(),true);
+    assert.ok((await handle("sketch-scale")).axis.every(v=>Math.abs(v)>.1));
     const scale=page.getByRole("combobox", { name: "Scale factor",exact:true});await scale.fill("3 / 2");await idle();await scale.press("Enter");await idle();await error();assert.equal((await state()).entities.length,count);assert.ok(Math.abs((await state()).entities.find(e=>e.reference.id===refs.circle.id).geometry.radius-9)<1e-6);
     await select(refs.circle.curves,"scale");
     await page.evaluate(()=>{const t=window.editCheck.tool,transform=t.sketch.transform.bind(t.sketch);window.editCheck.calls=[];t.sketch.transform=async options=>{window.editCheck.calls.push(options);const result=await transform(options);if(options.preview&&window.editCheck.hold){window.editCheck.hold=false;await new Promise(resolve=>window.editCheck.release=resolve);}return result;};window.editCheck.hold=true;});
@@ -543,7 +595,13 @@ export async function testSketchEditing(page) {
     assert.ok(Math.abs((await state()).entities.find(e=>e.reference.id===refs.circle.id).geometry.radius-9*factor)<1e-5);assert.equal((await state()).entities.length,count);
     const calls=await page.evaluate(()=>window.editCheck.calls);assert.equal(calls.filter(c=>!c.preview).length,1);assert.ok(calls.every(c=>c.copy===false));
     assert.ok(Math.abs((await state()).entities.find(e=>e.reference.id===linkedCurve.id).geometry.radius-(9*factor+2.4))<1e-5,"Source scale updates its linked offset");
-    await select(refs.circle.curves,"move");assert.equal(await page.evaluate(()=>window.editCheck.tool.viewport.handles.items.every(h=>h.style==="move")),true);
+    await select(refs.circle.curves,"scale");
+    await page.getByRole("button",{name:"Change scale pivot"}).click();
+    const scaleEndpoint=(await state()).entities.find(e=>e.reference.id===refs.left.points[0].id).geometry.position;
+    const [px,py]=await screen(scaleEndpoint);await page.mouse.click(px+2,py+1);await idle();
+    assert.deepEqual(await page.evaluate(()=>window.editCheck.tool.pivot),scaleEndpoint,"Scale snaps its pivot to the solved endpoint");
+    await page.keyboard.press("Escape");await idle();
+    await select(refs.circle.curves,"move");assert.equal(await page.evaluate(()=>window.editCheck.tool.viewport.handles.items.every(h=>h.style==="move"||h.id==="sketch-move-pivot")),true);
     await page.screenshot({path:"/private/tmp/pamatcad-tools-interactive.png"});
     console.log("Scale: formula, no copy and delayed live drag/final release passed");
   } catch (error) { console.error(await page.evaluate(()=>({tool:window.editCheck.tool.tool,selected:[...window.editCheck.tool.selected],error:document.querySelector("#sketch-error").textContent,fillet:window.editCheck.tool.filletDimension,pending:window.editCheck.tool.pending,inputs:[...document.querySelectorAll(".sketch-live-dimensions textarea")].map(el=>[el.id,el.hidden,el.value,el.getClientRects().length])})));await page.screenshot({path:"/private/tmp/pamatcad-tools-failure.png"});throw error; } finally { await page.evaluate(()=>{window.editCheck?.tool.escape();delete window.editCheck;}); if (originalViewport) await page.setViewportSize(originalViewport); }
@@ -569,10 +627,8 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
   const select=async(refs,tool)=>{await page.evaluate(({refs,tool})=>{const t=window.placementCheck.tool;t.choose("select");t.selected.clear();refs.forEach(r=>t.selected.add(r.id));t.choose(tool);},{refs,tool});await idle();};
   const drag=async(a,b)=>{await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps:8});await page.mouse.up();await idle();};
   const shown=()=>page.evaluate(()=>window.placementCheck.tool.shownOffsetAnnotations);
-  const arrow=()=>page.evaluate(()=>{
-    const t=window.placementCheck.tool,h=t.viewport.handles.items.find(h=>h.id==="sketch-offset"),f=t.state.frame;
-    const tip=h.origin.map((v,i)=>v+h.direction[i]*h.value);
-    return [f.u.reduce((s,v,i)=>s+v*(tip[i]-f.origin[i]),0),f.v.reduce((s,v,i)=>s+v*(tip[i]-f.origin[i]),0)];
+  const arrow=()=>page.locator('button[data-handle="sketch-offset"]').evaluate(e=>{
+    const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];
   });
   try{
     await idle();
@@ -601,7 +657,7 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     await field.fill("0 mm");await idle();assert.match(await page.locator("#sketch-error").textContent(),/nonzero/);
     assert.equal(await page.evaluate(()=>window.placementCheck.tool.viewport.handles.items.every(h=>[...h.origin,...h.direction,h.value].every(Number.isFinite))),true);
     await field.fill("12 mm");await idle();assert.equal(await page.locator("#sketch-error").textContent(),"");
-    const beforeDraft=await state(),tip=await screen(await arrow());
+    const beforeDraft=await state(),tip=await arrow();
     await page.keyboard.down("Alt");await page.mouse.move(...tip);await page.mouse.down();
     assert.equal(await page.evaluate(()=>window.placementCheck.tool.viewport.handles.drag?.reposition),true);
     await page.mouse.move(tip[0]-35,tip[1]-45,{steps:8});await page.mouse.up();await page.keyboard.up("Alt");await idle();
@@ -626,7 +682,7 @@ export async function testOffsetPlacementAndFilletDefaults(page) {
     // Zoom back out so the relocated offset handle clears the floating ribbon.
     await page.evaluate(()=>{const v=window.placementCheck.tool.viewport;v.restoreView({...v.captureView(),zoom:1});});
     await idle();
-    const saved=await state(),cancelTip=await screen(await arrow());await page.keyboard.down("Alt");await page.mouse.move(...cancelTip);await page.mouse.down();await page.mouse.move(cancelTip[0]+25,cancelTip[1]-25,{steps:4});
+    const saved=await state(),cancelTip=await arrow();await page.keyboard.down("Alt");await page.mouse.move(...cancelTip);await page.mouse.down();await page.mouse.move(cancelTip[0]+25,cancelTip[1]-25,{steps:4});
     await page.evaluate(()=>{const t=window.placementCheck.tool,pointerId=t.viewport.handles.drag.pointer;document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId,button:0,bubbles:true}));});
     await page.mouse.up();await page.keyboard.up("Alt");await idle();assert.deepEqual(await page.evaluate(()=>window.placementCheck.tool.offsetPositions[0]),committedPosition);assert.deepEqual((await state()).entities,saved.entities);
     await page.keyboard.press("Escape");await idle();

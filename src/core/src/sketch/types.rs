@@ -124,6 +124,14 @@ pub enum DimensionMode {
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CircularDimensionKind {
+    Radius,
+    Diameter,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionAnnotation {
@@ -152,6 +160,9 @@ pub enum LineDistanceSide {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DimensionParameters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub display_kind: Option<CircularDimensionKind>,
     #[ts(optional)]
     pub annotation: Option<DimensionAnnotation>,
     #[ts(optional)]
@@ -569,8 +580,11 @@ pub struct AddDimension {
 }
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateDimension {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub display_kind: Option<CircularDimensionKind>,
     #[ts(optional)]
     pub annotation: Option<DimensionAnnotation>,
     pub sketch: SketchRef,
@@ -890,6 +904,7 @@ pub fn declarations() -> Vec<String> {
         SketchConstraint::decl(),
         DimensionKind::decl(),
         DimensionMode::decl(),
+        CircularDimensionKind::decl(),
         DimensionAnnotation::decl(),
         AngleBranch::decl(),
         LineDistanceSide::decl(),

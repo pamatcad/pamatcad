@@ -27,7 +27,7 @@ export function dimensionChoices(state: SketchState, ids: Set<string>): Dimensio
   const types = entities.map(e => e.geometry.type);
   if (entities.length === 1) {
     if (types[0] === "line") return ["length", "horizontalDistance", "verticalDistance", "angle"];
-    if (types[0] === "circle") return ["radius", "diameter"];
+    if (types[0] === "circle") return ["diameter", "radius"];
     if (types[0] === "arc") return ["radius", "diameter", "angle"];
     if (types[0] === "ellipse") return ["majorRadius", "minorRadius", "angle"];
   }
@@ -95,11 +95,21 @@ export function inferDimension(state: SketchState, ids: Set<string>, position?: 
   return { kind, parameters, value };
 }
 
-export type DimensionLayout = { segments: [Point, Point][]; extensions: Set<number>; arrows: { tip: Point; direction: Point }[]; label: Point; prefix: string };
+export type DimensionLayout = { segments: [Point, Point][]; extensions: Set<number>; arrows: { tip: Point; direction: Point }[]; label: Point; prefix: string; valueScale: number };
+
+// Keep formulas symbolic when converting between the displayed and referenced measures.
+export function scaleDimensionFormula(source: string, scale: number) {
+  if (scale === 1) return source;
+  const literal = source.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(\s*(?:mm|cm|m|in|ft))?$/i);
+  if (literal) return String(Number(literal[1]) * scale) + (literal[2] ?? "");
+  return `(${source}) ${scale === 2 ? "* 2" : "/ 2"}`;
+}
+
 /** Layout uses sketch millimetres; the renderer supplies screen-scaled arrowheads. */
 export function dimensionLayout(state: SketchState, dimension: Pick<SketchDimension, "kind" | "parameters">): DimensionLayout | undefined {
-  const { kind, parameters: p } = dimension;
-  const result: DimensionLayout = { segments: [], extensions: new Set(), arrows: [], label: [0, 0], prefix: "" };
+  const p = dimension.parameters, kind = p.displayKind ?? dimension.kind;
+  const valueScale = kind === dimension.kind ? 1 : kind === "diameter" ? 2 : 0.5;
+  const result: DimensionLayout = { segments: [], extensions: new Set(), arrows: [], label: [0, 0], prefix: "", valueScale };
   const segment = (a: Point, b: Point, extension = false) => {
     if (extension) result.extensions.add(result.segments.length);
     result.segments.push([a, b]);

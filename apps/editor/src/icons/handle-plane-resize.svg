@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="14" viewBox="-18 -7 36 14" stroke-linecap="round" fill="none" aria-hidden="true">
+  <path d="M-12 0H12" stroke="var(--background)" stroke-width="10"/>
+  <path d="M-12 0H12" stroke="currentColor" stroke-width="7"/>
+  <path d="M-12 0H12" stroke="var(--selection)" stroke-width="3"/>
+  <circle r="3" stroke="currentColor" fill="var(--background)" stroke-width="1.5"/>
+</svg>

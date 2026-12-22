@@ -143,7 +143,8 @@ export async function testSketchEditor(browser, url) {
     await page.locator('[data-tool="circle"]').click();
     await page.mouse.click(...drawAt(-16, 0));
     await page.mouse.move(...drawAt(-13, 0));
-    await page.locator("#sketch-radius").fill("3");
+    assert.equal(await page.locator("#sketch-radius").getAttribute("aria-label"), "Diameter");
+    await page.locator("#sketch-radius").fill("6");
     await page.locator("#sketch-radius").press("Enter");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="Circle added"&&!document.querySelector("#apply").disabled);
     assert.equal(await page.locator('[data-tool="circle"]').getAttribute("aria-pressed"), "true");
@@ -193,6 +194,7 @@ export async function testSketchEditor(browser, url) {
     const state=await evaluate('return await (await scene.sketches.get((await scene.timeline.list())[0].id)).state()');
     assert.deepEqual(state.sketch.plane,await evaluate('return scene.construction.builtin.planes.yz'));assert.equal(state.entities.filter(e=>e.geometry.type==="line").length,4);
     assert.equal(state.entities.filter(e=>e.geometry.type==="circle").length,1);assert.equal(state.dimensions.length,3);
+    assert.equal(state.dimensions.find(d => d.kind === "diameter").computed.value, 6);
     assert.ok(state.dimensions.some(d=>d.parameters.value==="20 / 2"));
     const volume=await evaluate('const s=await scene.sketches.get((await scene.timeline.list())[0].id); const f=await core.solid.extrude(await s.regions.all(),{length1:2}); return (await Promise.all(f.newSolids.map(async b=>(await (await scene.bodies.get(b.id)).properties()).volume.value))).reduce((a,b)=>a+b,0)');
     assert.ok(Math.abs(volume-(60+Math.PI*9)*2)<1e-7);

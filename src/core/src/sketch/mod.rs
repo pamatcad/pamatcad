@@ -355,6 +355,9 @@ impl Sketch {
             if p.mode == DimensionMode::Driving { self.ensure_pattern_editable(&reference.id)?; }
         }
         let invalid = |message: &str| CoreError::new(ErrorCode::InvalidParameter, message);
+        if p.display_kind.is_some() && !matches!(kind, DimensionKind::Radius | DimensionKind::Diameter) {
+            return Err(invalid("Display kind requires a radius or diameter dimension"));
+        }
         if p.annotation
             .as_ref()
             .is_some_and(|a| a.position.iter().any(|v| !v.is_finite()))

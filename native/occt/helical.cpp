@@ -137,7 +137,7 @@ extern "C" int pamat_helix(const double* frame,const double* stations,size_t cou
 }
 
 extern "C" int pamat_coil_section(const PamatShape* path,const double* cfg,const PamatShape* profile,
-    size_t slot,PamatShape** out,char* error,size_t size){
+    size_t slot,double* guide,PamatShape** out,char* error,size_t size){
     return checked([&]{
         BRepAdaptor_Curve curve(TopoDS::Edge(path->value));
         gp_Pnt start;gp_Vec tangent;
@@ -174,6 +174,16 @@ extern "C" int pamat_coil_section(const PamatShape* path,const double* cfg,const
             Bnd_Box box;BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(face,align,true).Shape(),box,false,false);
             gp_Trsf shift;shift.SetTranslation(u*(-(cfg[11]>0?box.CornerMin().X():box.CornerMax().X())));
             face=TopoDS::Face(BRepBuilderAPI_Transform(face,shift,true).Shape());
+            axes.Transform(shift);
+        }
+        const auto finish=curve.Value(curve.LastParameter());
+        for(int i=0;i<3;i++){
+            guide[i]=start.Coord(i+1);
+            guide[3+i]=finish.Coord(i+1);
+            guide[6+i]=axes.Location().Coord(i+1);
+            guide[9+i]=axes.XDirection().Coord(i+1);
+            guide[12+i]=axes.YDirection().Coord(i+1);
+            guide[15+i]=axes.Direction().Coord(i+1);
         }
         auto result=std::make_unique<PamatShape>();result->value=face;*out=result.release();
     },error,size);

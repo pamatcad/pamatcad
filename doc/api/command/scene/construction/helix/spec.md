@@ -42,6 +42,8 @@ InvalidParameter for invalid input. Reject invalid geometry atomically, retainin
 
 # Test cases
 
+- Check the two diameter grips, pitch, height and conical end diameter. Change axis and extent, verify only editable dimensions have grips, then apply and reopen.
+
 Check handedness, fractional turns, reversed and tilted axes, pitch stations, taper, closed contour, start point and plane limits. Check path consumers and parameter edits. Verify editor picking, preview, cancel, edit, undo, dependencies, stable references, save/open, CLI repeatability, native and WebAssembly execution.
 
 # History

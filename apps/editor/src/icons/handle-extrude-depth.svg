@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-13 -18 26 80" fill="none" stroke-linejoin="round">
+  <title>Adjust distance</title>
+  <line class="depth-guide" y1="60" y2="100" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 4"/>
+  <path d="M-3 60V4H-9L0-14 9 4H3V60Z" stroke="var(--background)" stroke-width="4.4"/>
+  <path d="M-3 60V4H-9L0-14 9 4H3V60Z" fill="var(--handle)" stroke="var(--handle-edge)" stroke-width="1.4"/>
+  <path d="M-2.5 7H2.5M-2.5 10H2.5M-2.5 13H2.5" stroke="var(--handle-edge)" stroke-width=".85"/>
+  <path d="M0-12V58" stroke="transparent" stroke-width="18" pointer-events="stroke"/>
+</svg>

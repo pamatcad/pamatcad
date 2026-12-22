@@ -31,6 +31,7 @@ Follow the [solid operation output rule](../../../../dev/command.md#solid-operat
 Reject unsupported features, invalid selections, degenerate layouts, excessive counts and failed Boolean operations atomically.
 
 # Test cases
+- Editor grips follow the selected bodies or features. Check two directions and both sides, zero counts, reverse, spacing and total, path travel, full-circle count, signed partial angles, single placement, shared formulas, clearing references, cancel and timeline editing.
 - Reuse a matching preview on creation or edit. Check that edits preserve surviving body IDs and replay downstream changes. Changing inputs or document revision, or discarding the preview, requires a fresh evaluation.
 - Copy bodies in one and two directions; check additional counts, signed positions, independent bodies and surviving IDs after edits.
 - Repeat a joined boss and a cut on a plate; check volume, target identity, explicit targets and Auto's resolved mode. Check New Body, Intersect and mixed feature order.

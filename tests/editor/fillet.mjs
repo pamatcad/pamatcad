@@ -79,7 +79,14 @@ export async function testFilletEditor(browser) {
     assert.equal(await page.evaluate(()=>window.filletViewport.selection[0]?.kind),"face",JSON.stringify(await page.evaluate(()=>({view:window.filletViewport.captureView(),selection:window.filletViewport.selection}))));
     await page.locator("#fillet").click();await ready();
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),4);
+    const chainingHint=page.locator("#fillet-chaining-hint");
+    await page.locator("#fillet-radius-type").selectOption("variable");await ready();
+    assert.equal(await page.locator("#fillet-chaining option:checked").textContent(),"Tangent chain");
+    assert.ok(await chainingHint.isVisible());
+    assert.match(await chainingHint.textContent(),/None of the 4 selected edges meet tangentially/);
     await page.locator("#clear-edges").click();await idle();
+    assert.ok(await chainingHint.isHidden());
+    await page.locator("#fillet-radius-type").selectOption("constant");await idle();
     // When front/back edges overlap in projection, the visible front edge wins.
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[30,5,5],target:[5,5,5],span:30,zoom:1});});
     const front=await point([10,0,5]);await page.mouse.move(front.x,front.y);
@@ -102,10 +109,21 @@ export async function testFilletEditor(browser) {
     await page.locator(`#document-tabs [data-document="${original}"]`).click();await ready();
     assert.equal(await page.locator("#fillet-radius").inputValue(),"2 mm");
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),1);
+    const grips=page.locator(".edge-grip:not(.fillet-position)");
+    const [base,tip]=await grips.locator(".edge-axis").evaluate(async axis=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return [0,-24].map(y=>{
+        const p=new DOMPoint(0,y).matrixTransform(axis.getScreenCTM());return [p.x,p.y];
+      });
+    });
+    await page.mouse.move(...base);await page.mouse.down();await page.mouse.move(...tip,{steps:4});await page.mouse.up();await ready();
+    assert.ok(parseFloat(await page.locator("#fillet-radius").inputValue())>2);
+    assert.equal(await page.locator("#fillet-canvas-radius").inputValue(),await page.locator("#fillet-radius").inputValue());
     // Panel and viewport inputs edit the same formula in every radius type.
     await page.locator("#fillet-canvas-radius").fill("1.5 mm");await ready();
     assert.equal(await page.locator("#fillet-radius").inputValue(),"1.5 mm");
     await page.locator("#fillet-radius-type").selectOption("perEdge");await ready();
+    assert.equal(await grips.count(),1);
     assert.equal(await page.locator("#fillet-edge-radii textarea").count(),1);
     await page.locator("#fillet-edge-radii textarea").fill("1.25 mm");await ready();
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').inputValue(),"1.25 mm");
@@ -113,6 +131,7 @@ export async function testFilletEditor(browser) {
     assert.match(await page.locator("#fillet-connection-hint").textContent(),/No transition/);
     await page.locator("#fillet-radius-type").selectOption("startEnd");await page.locator("#fillet-end-radius").fill("2 mm");await ready();
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
+    assert.equal(await grips.count(),2);
     assert.equal(await page.locator("#fillet-chaining").inputValue(),"chain");
     await page.locator("#fillet-chaining").selectOption("everyEdge");await ready();
     await page.locator("#fillet-radius-type").selectOption("variable");await ready();
@@ -122,6 +141,17 @@ export async function testFilletEditor(browser) {
     await page.locator(".fillet-point-row:visible textarea").fill("2.5 mm");await ready();
     await page.locator("#fillet-point-position").fill("60");await ready();
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),3);
+    assert.equal(await grips.count(),3);
+    const diamond=page.locator(".fillet-position");
+    const [pin,target]=await diamond.evaluate(async el=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const rect=el.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      const start=document.querySelector(".edge-grip .edge-station").getScreenCTM();
+      return [[x,y],[(x+start.e)/2,(y+start.f)/2]];
+    });
+    await page.mouse.move(...pin);await page.mouse.down();await page.mouse.move(...target,{steps:5});await page.mouse.up();await ready();
+    assert.ok(Math.abs(Number(await page.locator("#fillet-point-position").inputValue())-30)<1);
+    assert.deepEqual(await page.locator('.fillet-stop[aria-pressed="false"]').evaluateAll(items=>items.map(item=>item.style.left)),["0%","100%"]);
     const stop=page.locator('.fillet-stop[aria-pressed="true"]'),bounds=await stop.boundingBox(),track=await page.locator("#fillet-profile-track").boundingBox();
     await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();
     await page.mouse.move(track.x+track.width*.45,bounds.y+bounds.height/2,{steps:5});await page.mouse.up();await ready();
@@ -130,6 +160,7 @@ export async function testFilletEditor(browser) {
     await page.locator("#fillet-smoothing").fill("0.5");await ready();
     await page.screenshot({path:"/tmp/pamatcad-fillet-variable-tool.png"});
     await page.locator("#fillet-delete-point").click();await ready();assert.equal(await page.locator(".fillet-stop").count(),2);
+    await diamond.waitFor({state:"detached"});
     await page.locator("#fillet-radius-type").selectOption("constant");await page.locator("#fillet-radius").fill("2 mm");await ready();
     await page.mouse.move(900,800);
     await page.screenshot({path:"/tmp/pamatcad-fillet-tool.png"});
@@ -220,14 +251,18 @@ export async function testFilletEditor(browser) {
     await page.locator("#fillet-radius-type").selectOption("startEnd");
     await page.locator("#fillet-end-radius").fill("1 mm");await ready();
     await page.locator("#fillet-chaining").selectOption("chain");await ready();
+    assert.equal(await chainingHint.textContent(),"2 selected edges form 1 tangent chain.");
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
     await page.locator("#fillet-chaining").selectOption("everyEdge");await ready();
+    assert.equal(await chainingHint.textContent(),"The profile restarts on each selected edge.");
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),4);
     await page.locator("#fillet-radius-type").selectOption("variable");await ready();
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),4);
     await page.locator("#fillet-chaining").selectOption("chain");await ready();
+    assert.equal(await chainingHint.textContent(),"2 selected edges form 1 tangent chain.");
     assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),2);
     await page.locator("#fillet-radius-type").selectOption("perEdge");await ready();
+    assert.ok(await chainingHint.isHidden());
     for(const input of await page.locator("#fillet-edge-radii textarea").all()){await input.fill("0.5 mm");await ready();}
     await page.locator("#fillet-connection").selectOption("smooth");await ready();
     assert.match(await page.locator("#fillet-connection-hint").textContent(),/No transition/);
@@ -261,6 +296,7 @@ export async function testFilletEditor(browser) {
     assert.equal(await page.locator("#fillet-chaining").inputValue(),"chain");
     assert.equal(await page.locator("#fillet-smoothing").inputValue(),"0.5");
     await page.locator("#cancel").click();await idle();assert.equal(await page.locator('textarea[id^="fillet-canvas-"]').count(),0);
+    assert.equal(await page.locator(".edge-grip,.edge-field").count(),0);
     assert.deepEqual(errors,[]);
     await page.screenshot({path:"/tmp/pamatcad-fillet-editor.png"});
     console.log("Fillet picking, preview, Apply/Cancel, timeline Edit, hole/slot intersections and selected-edge sharp stops passed");

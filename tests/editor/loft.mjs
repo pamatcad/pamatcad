@@ -54,7 +54,11 @@ export async function testLoftEditor(browser) {
     });
     assert.ok(hintAligned,"Loft selection hint aligns with profile controls");
     await page.locator("#sketches-tab").click();
-    const ready=()=>page.waitForFunction(()=>document.querySelector("#apply") && !document.querySelector("#apply").disabled);
+    const ready=async()=>{
+      await page.waitForFunction(()=>document.querySelector("#apply") && !document.querySelector("#apply").disabled);
+      // The viewport projects new markers on the next frame after a preview or view change.
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    };
     const pick=await page.evaluate(()=>{
       const view=window.loftViewport, camera=view.camera;
       camera.updateMatrixWorld();
@@ -86,6 +90,36 @@ export async function testLoftEditor(browser) {
     }));
     const initial=await centers();
     assert.equal(initial.length,4);
+    assert.deepEqual(await page.locator(".loft-pin").allTextContents(),Array(3).fill(["1","2","3","4"]).flat());
+    const checkMatch=async number=>{
+      const active=page.locator('.loft-pin[aria-pressed="true"]');
+      assert.equal(await active.textContent(),String(number));
+      const aligned=await page.locator("#loft-match").evaluate((line,number)=>{
+        const pins=[...document.querySelectorAll(".loft-pin")].filter(pin=>pin.textContent===String(number));
+        return line.points.length===pins.length && pins.every((pin,i)=>{
+          const r=pin.getBoundingClientRect(),p=line.points.getItem(i).matrixTransform(line.getScreenCTM());
+          return Math.hypot(p.x-r.x-r.width/2,p.y-r.y-r.height/2)<1;
+        });
+      },number);
+      assert.ok(aligned,"The selected line joins the matching marker on every profile");
+    };
+    await checkMatch(1);
+    await page.getByRole("button",{name:"Drag connection point 2 on profile 1",exact:true}).click();
+    await ready();
+    assert.equal(await page.locator("#loft-profiles button").first().getAttribute("aria-pressed"),"true");
+    await checkMatch(2);
+    const onProfile=await page.locator("#loft-arrows").evaluate(arrows=>{
+      const outline=document.querySelector("#loft-profiles-outline .selected");
+      const length=arrows.getTotalLength();
+      return length>40 && [0,.25,.5,.75,1].every(t=>outline.isPointInStroke(arrows.getPointAtLength(t*length)));
+    });
+    assert.ok(onProfile,"Both grip arrows follow the circular profile");
+    const view=await page.evaluate(()=>window.loftViewport.captureView());
+    await page.evaluate(view=>window.loftViewport.restoreView({...view,zoom:view.zoom*1.2}),view);
+    await ready();
+    await checkMatch(2);
+    await page.evaluate(view=>window.loftViewport.restoreView(view),view);
+    await ready();
     const start=initial[3], end=initial[0];
     const mid=start.map((v,i)=>(v+end[i])/2);
     const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<2;
@@ -95,8 +129,11 @@ export async function testLoftEditor(browser) {
     };
     await drag(start,mid);
     await ready();
-    assert.equal(await page.locator(".loft-drag-line polyline").count(),1);
+    assert.equal(await page.locator("#loft-profiles button").last().getAttribute("aria-pressed"),"true");
+    assert.ok(near((await centers())[3],mid),"Drag a reference pin in one gesture to switch profiles and move it");
+    await checkMatch(4);
     await page.keyboard.press("Escape");await page.mouse.up();await ready();
+    await checkMatch(4);
     assert.ok((await centers()).every((p,i)=>near(p,initial[i])));
     await drag(start,mid);await page.mouse.up();await ready();
     const moved=await centers();
@@ -106,6 +143,7 @@ export async function testLoftEditor(browser) {
     await drag(start,end,true);await page.mouse.up();await page.keyboard.up("Shift");await ready();
     const shifted=await centers();
     assert.ok(shifted.every((p,i)=>near(p,initial[(i+1)%4])));
+    await checkMatch(4);
     await page.locator("#loft-up").click();
     await page.waitForFunction(()=>document.querySelector("#loft-error").textContent.includes("Order Loft profiles"));
     assert.ok(await page.locator("#apply").isDisabled());
@@ -134,8 +172,10 @@ export async function testLoftEditor(browser) {
     await page.locator("#loft-use-rails").click();await ready();
     assert.ok(await page.locator("#loft-auto").isDisabled());
     assert.equal(await page.locator(".loft-connection:disabled").count(),1);
+    assert.equal(await page.locator(".loft-pin:disabled").count(),3);
     await page.locator("#cancel").click();
     await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    assert.equal(await page.locator(".loft-pin, .loft-guides").count(),0);
     await page.locator("#toggle-output").click();
     await page.locator("#js").fill(`
       const xy=scene.construction.builtin.planes.xy;

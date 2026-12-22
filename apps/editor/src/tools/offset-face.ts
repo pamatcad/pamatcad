@@ -3,14 +3,18 @@ import type { BodyProxy, FaceRef, Formula, LengthUnit, Parameters, Scene, Sketch
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem } from "../selection";
+import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField, faceStation, sourceFace } from "./edge-handles";
 
 type Request = Parameters<"solid.offsetFace">;
-type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?:ToolHandle[]): void; status(text: string): void };
 
 export class OffsetFaceTool {
   private faces: FaceRef[] = [];
   private selector: GeometrySelector;
   private distance: FormulaInput;
+  private canvasField: ReturnType<typeof edgeField>;
+  private station?: ReturnType<typeof faceStation>;
   private error: HTMLElement;
   private version = 0;
   private active = true;
@@ -22,6 +26,7 @@ export class OffsetFaceTool {
   constructor(panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.distance = new FormulaInput(panel.querySelector("#offset-distance")!, "length", scene, () => this.change(true));
+    this.canvasField=edgeField("offset-canvas-distance","D",this.distance,()=>this.updateHandle());
     this.error = panel.querySelector("#offset-error")!;
     this.selector = new GeometrySelector(panel, "faces", () => this.callbacks.changed(), () => {
       this.faces = []; this.change();
@@ -58,8 +63,19 @@ export class OffsetFaceTool {
     this.request = undefined;
     this.error.textContent = "";
     this.selector.update(this.selection,true,this.sketches,this.bodies);
+    if(!live){
+      const ref=this.faces[0], body=ref && this.bodies.get(ref.bodyId), face=body && sourceFace(body,ref);
+      this.station=body && face ? faceStation(body,face) : undefined;
+    }
+    this.updateHandle();
     if (!live) this.callbacks.changed();
     if (this.active && !this.running) this.task = this.preview();
+  }
+  private updateHandle() {
+    if(!this.active)return;
+    if(!this.station){this.callbacks.handles();return;}
+    const {origin,normal,tangent}=this.station;
+    this.callbacks.handles([edgeDimension("offset-distance","Face offset",this.canvasField,origin,normal,tangent,{signed:true})]);
   }
   private async preview() {
     const version = this.version;
@@ -106,7 +122,7 @@ export class OffsetFaceTool {
     await this.task;
     await this.callbacks.discardPreview();
   }
-  suspend() { this.active = false; this.version++; }
+  suspend() { this.active = false; this.version++; this.callbacks.handles(); }
   resume() { this.active = true; this.change(); }
   close(discard = true) {
     this.suspend();

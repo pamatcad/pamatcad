@@ -443,21 +443,33 @@ impl Engine {
         &mut self,
         input: UpdateDimension,
     ) -> Result<SketchDimension> {
-        // Annotation-only edits do not solve, change geometry revisions, or invalidate proxies.
+        // Presentation-only edits do not solve, change geometry revisions, or invalidate proxies.
         if let Some(annotation) = &input.annotation {
             if annotation.position.iter().any(|v| !v.is_finite()) {
                 return Err(invalid("Dimension annotation coordinates must be finite"));
             }
-            if input.value.is_none() && input.name.is_none() && input.mode.is_none() {
-                let sketch = self.sketch_mut(&input.sketch)?;
-                sketch.ensure_editable()?;
-                let d = sketch
-                    .dimensions
-                    .get_mut(&input.id)
-                    .ok_or_else(|| invalid("Dimension does not exist"))?;
-                d.parameters.annotation = input.annotation;
-                return Ok(d.clone());
+        }
+        let update_presentation = |d: &mut SketchDimension| -> Result<()> {
+            if let Some(kind) = input.display_kind {
+                if !matches!(d.kind, DimensionKind::Radius | DimensionKind::Diameter) {
+                    return Err(invalid("Display kind requires a radius or diameter dimension"));
+                }
+                d.parameters.display_kind = Some(kind);
             }
+            if let Some(annotation) = &input.annotation {
+                d.parameters.annotation = Some(annotation.clone());
+            }
+            Ok(())
+        };
+        if (input.annotation.is_some() || input.display_kind.is_some())
+            && input.value.is_none() && input.name.is_none() && input.mode.is_none()
+        {
+            let sketch = self.sketch_mut(&input.sketch)?;
+            sketch.ensure_editable()?;
+            let d = sketch.dimensions.get_mut(&input.id)
+                .ok_or_else(|| invalid("Dimension does not exist"))?;
+            update_presentation(d)?;
+            return Ok(d.clone());
         }
         self.update_sketch(&input.sketch, |sketch| {
             if input.name.as_ref().is_some_and(|name| {
@@ -473,9 +485,7 @@ impl Engine {
                 .dimensions
                 .get_mut(&input.id)
                 .ok_or_else(|| invalid("Dimension does not exist"))?;
-            if let Some(annotation) = input.annotation {
-                d.parameters.annotation = Some(annotation);
-            }
+            update_presentation(d)?;
             if let Some(value) = input.value {
                 d.parameters.value = Some(value);
                 sketch.bindings.remove(&input.id);

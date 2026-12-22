@@ -1,11 +1,12 @@
 import type { BodyProxy, BodyRef, BranchDirection, ConstructionGuide, FaceRef, Formula, LengthUnit, MembraneSlot,
   Scene, SupportCutoffPlane, SupportSeparation, Transport } from "@pamatcad/sdk";
-import { CatmullRomCurve3, Vector3 } from "three";
+import { CatmullRomCurve3, Line3, Vector3 } from "three";
 import { GeometrySelector } from "../geometry-selector";
 import { FormulaInput } from "../formula-input";
 import { selectionKey, type SelectionItem } from "../selection";
 import type { ToolInput } from "../tool-window";
 import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField } from "./edge-handles";
 
 export const supportKinds = ["membraneSlot","branchedSlot","membraneBottom","branchedBottom","membraneSide","branchedSide"] as const;
 export type SupportKind = typeof supportKinds[number];
@@ -45,6 +46,7 @@ export class SlotSupportTool {
   private flip: HTMLInputElement;
   private erase: HTMLInputElement;
   private fields: Record<string, FormulaInput> = {};
+  private canvasFields: Record<string, ReturnType<typeof edgeField>> = {};
   private focus = "thickness";
   private previewMesh?: BodyProxy;
   private guide?: ConstructionGuide[];
@@ -83,13 +85,13 @@ export class SlotSupportTool {
     if (this.branched) this.fields.thickness.load(1.2);
     panel.querySelector<HTMLElement>("#slot-wall-row")!.hidden = !this.needsSurfaces;
     this.pointSelector = new GeometrySelector(panel, "slot-points",
-      () => { this.picking = "points"; this.display(); },
+      () => { this.picking = "points"; this.callbacks.handles(); this.display(); },
       () => { this.points = []; this.update(); });
     this.wallSelector = new GeometrySelector(panel, "slot-walls",
-      () => { this.picking = "walls"; this.display(); },
+      () => { this.picking = "walls"; this.callbacks.handles(); this.display(); },
       () => { this.faces = []; this.triangles.clear(); this.update(); });
     this.cutoffSelector = new GeometrySelector(panel, "slot-cutoff",
-      () => { this.picking = "cutoff"; this.display(); },
+      () => { this.picking = "cutoff"; this.callbacks.handles(); this.display(); },
       () => { this.cutoffPlane = undefined; this.picking = "points"; this.update(); });
   }
 
@@ -238,60 +240,129 @@ export class SlotSupportTool {
 
   private handle() {
     const mesh = this.previewMesh;
-    const field = this.fields[this.focus];
-    if (!mesh || field.input.parentElement!.hidden) return this.callbacks.handles();
-    const center = this.points.reduce((v,p) => v.add(new Vector3(...p)), new Vector3()).divideScalar(this.points.length);
+    if (!mesh) return this.callbacks.handles();
+    if (this.fields[this.focus].input.parentElement!.hidden) {
+      this.focus = this.separation.value === "tabs" ? "tab-width" : "plane";
+    }
+    const key = this.focus, field = this.fields[key];
+    const label = field.input.previousElementSibling!.textContent!;
+    const entry = this.canvasFields[key] ??= edgeField(field.input.id+"-canvas",label,field,()=>{});
+    const symmetric = key === "thickness" || key === "plane" || key === "end-width";
+    const tabs = this.separation.value === "tabs";
+    const thickness = this.fields.thickness.value, reach = this.fields.connection.value;
+    const origin = new Vector3(), across = new Vector3(), out = new Vector3(), along = new Vector3();
+    const parallel = this.branched && this.path && this.direction.value === "parallel";
+    const onPath = key.startsWith("tab-") || (key === "branch-spacing" && parallel);
     if (this.path) {
-      if (!this.guide?.length) return this.callbacks.handles();
-      const foot = ["bottom-extension","base-extension","end-width"].includes(this.focus);
-      const index = foot && this.side ? 0 : Math.floor((this.guide.length-1)/2);
-      const station = this.guide[index];
-      const origin = new Vector3(...station.origin);
-      const out = new Vector3(...station.direction), across = new Vector3(...station.radial);
-      const along = new Vector3(...this.guide[Math.min(index+1,this.guide.length-1)].origin)
-        .sub(new Vector3(...this.guide[Math.max(0,index-1)].origin)).normalize();
+      const guide = this.guide;
+      if (!guide || guide.length < 2) return this.callbacks.handles();
+      const foot = key === "bottom-extension" || key === "base-extension" || key === "end-width";
+      // Find a contact by distance along the evaluated guide, including two-pick paths.
+      const path = guide.map(s => new Vector3(...s.origin));
+      const lengths = [0];
+      for (let i=1;i<path.length;i++) lengths.push(lengths[i-1]+path[i].distanceTo(path[i-1]));
+      const length = lengths[lengths.length-1];
+      const pitch = this.branched ? this.fields["branch-spacing"].value : 0;
+      const count = this.branched ? this.count.valueAsNumber : 1;
+      let at = foot && this.side ? 0 : length/2;
+      if (!foot && (tabs || parallel)) {
+        // Groups are centred on the path. Tab spacing spans the gap between groups.
+        const span = parallel ? pitch*(count-1) : 0;
+        const repeat = span+(tabs ? this.fields["tab-spacing"].value : pitch);
+        const width = tabs ? this.fields["tab-width"].value : thickness;
+        const repeats = Math.max(0,Math.floor((length-span-width)/repeat));
+        at -= (repeats*repeat+span)/2;
+        if (key === "tab-spacing") at += span;
+        if (key === "tab-width") at -= width/2;
+      }
+      const i = Math.max(1,lengths.findIndex(d => d>=at));
+      const t = Math.max(0,(at-lengths[i-1])/(lengths[i]-lengths[i-1]));
+      origin.lerpVectors(path[i-1],path[i],t);
+      out.fromArray(guide[i-1].direction).lerp(new Vector3(...guide[i].direction),t).normalize();
+      across.fromArray(guide[i-1].radial).lerp(new Vector3(...guide[i].radial),t).normalize();
+      along.subVectors(path[i],path[i-1]).normalize();
       if (foot) {
         const up = this.side ? out.clone().cross(across) : out.clone().negate();
         const vertex = new Vector3();
         let base = Infinity;
         for (let i=0;i<mesh.positions.length;i+=3) base=Math.min(base,vertex.fromArray(mesh.positions,i).dot(up));
         origin.addScaledVector(up,base-origin.dot(up));
-        if (this.focus === "bottom-extension") origin.addScaledVector(across,this.fields.thickness.value/2);
-        if (this.focus === "end-width") origin.addScaledVector(out,this.fields["base-extension"].value);
+        if (key === "bottom-extension") origin.addScaledVector(across,thickness/2);
+        if (key === "end-width") origin.addScaledVector(out,this.fields["base-extension"].value);
+      } else if (!parallel && count > 1) {
+        // Start on a real branch even when an even count leaves the middle empty.
+        origin.addScaledVector(across,-pitch*(count-1)/2);
       }
-      const axial = this.focus === "connection" || this.focus === "base-extension";
-      const onPath = this.focus.startsWith("tab-") || (this.focus === "branch-spacing" && this.direction.value === "parallel");
-      const direction = axial ? out : onPath ? along : across;
-      const symmetric = ["thickness","plane","end-width"].includes(this.focus);
-      this.callbacks.handles([{id:"slot-"+this.focus,kind:"length",label:field.input.previousElementSibling!.textContent!,
-        origin:origin.toArray(),direction:direction.toArray(),tangent:(axial ? across : out).toArray(),
-        factor:symmetric ? 0.5 : 1,unit:field.unit,value:field.value,min:this.focus==="bottom-extension"?0:0.001,
-        change:value=>field.setFromHandle(value)}]);
-      return;
+    } else {
+      const center = this.points.reduce((v,p) => v.add(new Vector3(...p)),new Vector3()).divideScalar(this.points.length);
+      origin.copy(center);
+      // Either cap has the fitted plane normal. Face order varies between
+      // tessellations, so find the direction with least sample error.
+      const offsets = this.points.map(p => new Vector3(...p).sub(center));
+      const a = new Vector3(), edge = new Vector3(), n = new Vector3();
+      let best = Infinity;
+      for (let i=0;i<mesh.triangles.length;i+=3) {
+        a.fromArray(mesh.positions,mesh.triangles[i]*3);
+        edge.fromArray(mesh.positions,mesh.triangles[i+1]*3).sub(a);
+        n.fromArray(mesh.positions,mesh.triangles[i+2]*3).sub(a).cross(edge).normalize();
+        if (!n.lengthSq()) continue;
+        const error = offsets.reduce((sum,p) => sum+p.dot(n)**2,0);
+        if (error < best) { best = error; across.copy(n); }
+        if (best < 1e-14) break;
+      }
+      const dominant = across.toArray().reduce((x,y) => Math.abs(x)>Math.abs(y) ? x : y);
+      if (dominant < 0) across.negate();
+      out.copy(offsets[0]).negate().projectOnPlane(across).normalize();
+      if (key !== "thickness") {
+        // The slot preview has no path guide. Locate a contact face spanning the
+        // tip thickness near the first pick, then use its local wall direction.
+        const half = (tabs ? thickness : this.fields.plane.value)/2;
+        const vertices = [a,edge,n], wall = new Line3(), contact = new Vector3();
+        const pick = new Vector3(...this.points[0]);
+        best = Infinity;
+        for (let i=0;i<mesh.triangles.length;i+=3) {
+          for (let j=0;j<3;j++) vertices[j].fromArray(mesh.positions,mesh.triangles[i+j]*3).sub(center);
+          const za = a.dot(across), zb = edge.dot(across), zc = n.dot(across);
+          if (Math.abs(Math.max(za,zb,zc)-half)>1e-4 || Math.abs(Math.min(za,zb,zc)+half)>1e-4) continue;
+          const j = za*zb > 0 ? 0 : zb*zc > 0 ? 1 : 2;
+          wall.start.copy(vertices[j]).projectOnPlane(across).add(center);
+          wall.end.copy(vertices[(j+1)%3]).projectOnPlane(across).add(center);
+          if (wall.distanceSq()<1e-12) continue;
+          if (tabs) {
+            // Side faces run back into the sheet. Use the short span at the wall.
+            if (wall.distance()>this.fields["tab-width"].value+1e-4) continue;
+            wall.getCenter(contact);
+          } else wall.closestPointToPoint(pick,true,contact);
+          const distance = contact.distanceToSquared(pick);
+          if (distance >= best) continue;
+          best = distance;
+          origin.copy(contact);
+          wall.delta(along).normalize();
+          out.crossVectors(across,along);
+          if (out.dot(offsets[0]) > 0) out.negate();
+        }
+      }
+      if (!out.lengthSq()) out.set(Math.abs(across.x)<.9?1:0,Math.abs(across.x)<.9?0:1,0).projectOnPlane(across).normalize();
+      along.crossVectors(across,out);
+      if (along.dot(offsets[0])>0) along.negate();
+      if (key === "tab-width") origin.addScaledVector(along,-field.value/2);
     }
-    // Either cap has the fitted plane normal. Face order varies between
-    // tessellations, so find the direction with least sample error.
-    const offsets = this.points.map(p => new Vector3(...p).sub(center));
-    const a = new Vector3(), edge = new Vector3(), n = new Vector3(), normal = new Vector3();
-    let best = Infinity;
-    for (let i=0; i<mesh.triangles.length; i+=3) {
-      a.fromArray(mesh.positions, mesh.triangles[i]*3);
-      edge.fromArray(mesh.positions, mesh.triangles[i+1]*3).sub(a);
-      n.fromArray(mesh.positions, mesh.triangles[i+2]*3).sub(a).cross(edge).normalize();
-      if (!n.lengthSq()) continue;
-      const error = offsets.reduce((sum,p) => sum + p.dot(n)**2, 0);
-      if (error < best) { best = error; normal.copy(n); }
-      if (best < 1e-14) break;
+    if (key === "thickness" && this.path) origin.addScaledVector(out,reach);
+    if (key.startsWith("tab-")) origin.addScaledVector(out,reach/2);
+    const axial = key === "connection" || key === "base-extension";
+    const direction = axial ? out : onPath ? along : across;
+    const grip = edgeDimension(field.input.id,label,entry,origin,direction,axial ? across : out,
+      symmetric ? {} : {extension:onPath ? -48 : 44},symmetric ? .5 : 1);
+    // At a whole-part zoom a normal length step can exceed the thin plane itself.
+    grip.maxStep = field.unit === "in" ? 25.4/256 : .1;
+    const handles = [grip];
+    if (symmetric) handles.push({...grip,id:grip.id+"-opposite",direction:direction.clone().negate().toArray(),
+      edge:{opposite:true,hideStation:true}});
+    if (key === "bottom-extension") {
+      grip.min = 0;
+      grip.change = value => field.setFromHandle(Math.max(0,value),entry.input);
     }
-    const dominant = normal.toArray().reduce((x,y) => Math.abs(x)>Math.abs(y) ? x : y);
-    if (dominant < 0) normal.negate();
-    const tangent = new Vector3(Math.abs(normal.x)<0.9 ? 1 : 0, Math.abs(normal.x)<0.9 ? 0 : 1, 0)
-      .projectOnPlane(normal).normalize();
-    const symmetric = this.focus === "thickness" || this.focus === "plane";
-    const axial = symmetric || this.focus === "branch-spacing";
-    this.callbacks.handles([{id: "slot-"+this.focus, kind:"length", label: field.input.previousElementSibling!.textContent!,
-      origin:center.toArray(), direction:(axial ? normal : tangent).toArray(), tangent:(axial ? tangent : normal).toArray(),
-      factor:symmetric ? 0.5 : 1, unit:field.unit, value:field.value, min:0.001, change:value => field.setFromHandle(value)}]);
+    this.callbacks.handles(handles);
   }
 
   private async preview() {
@@ -348,12 +419,13 @@ export class SlotSupportTool {
       this.request = input;
       this.previewMesh = proxies[0];
       this.callbacks.preview(proxies);
-      this.handle();
+      if (this.picking !== "cutoff") this.handle();
     } catch (error) {
       if (!current()) return;
       this.previewMesh = undefined;
       this.callbacks.preview();
-      this.callbacks.handles();
+      // Keep an incomplete expression editable through the preview debounce.
+      if (this.canvasFields[this.focus]?.input !== document.activeElement) this.callbacks.handles();
       this.panel.querySelector("#slot-error")!.textContent = error instanceof Error ? error.message : String(error);
       await this.scene.discardPreview().catch(error => this.callbacks.status(String(error)));
     } finally {
@@ -381,7 +453,7 @@ export class SlotSupportTool {
     await this.task;
     await this.scene.discardPreview();
   }
-  suspend() { this.active = false; this.version++; clearTimeout(this.timer); }
+  suspend() { this.active = false; this.version++; clearTimeout(this.timer); this.callbacks.handles(); }
   resume() { this.active = true; this.update(); }
   close(discard = true) {
     this.suspend();

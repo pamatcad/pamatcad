@@ -26,7 +26,8 @@ export async function testConstructionEditor(browser) {
         const v=window.constructionViewport,group=v.handles.group.children.find(g=>g.userData.handle?.id==="construction-angle"),r=document.querySelector("#model-canvas").getBoundingClientRect();
         const value=group.userData.handle.value,steps=Math.ceil(Math.abs(delta)/15);
         group.updateMatrixWorld(true);
-        const points=Array.from({length:steps+1},(_,i)=>{const a=(value+delta*i/steps)*Math.PI/180,p=group.position.clone().set(Math.cos(a)*28,Math.sin(a)*28,0);group.localToWorld(p);p.project(v.camera);return [r.x+(p.x+1)*r.width/2,r.y+(1-p.y)*r.height/2];});
+        const radius=group.userData.turn.ray.geometry.attributes.instanceEnd.getX(0);
+        const points=Array.from({length:steps+1},(_,i)=>{const a=(value+delta*i/steps)*Math.PI/180,p=group.position.clone().set(Math.cos(a)*radius,Math.sin(a)*radius,0);group.localToWorld(p);p.project(v.camera);return [r.x+(p.x+1)*r.width/2,r.y+(1-p.y)*r.height/2];});
         return {points,value:value+delta};
       },delta);
       await page.mouse.move(...gesture.points[0]);await page.mouse.down();
@@ -52,13 +53,30 @@ export async function testConstructionEditor(browser) {
     // Each border is draggable independently, and Escape restores the original bounds.
     const edges=[{key:"minU",a:[2,10,0],b:[0,10,0]},{key:"maxU",a:[18,10,0],b:[22,10,0]},{key:"minV",a:[10,2,0],b:[10,-2,0]},{key:"maxV",a:[10,18,0],b:[10,23,0]}];
     phase("resize four borders");
+    const size=page.locator(".plane-size");
+    await size.waitFor();
+    assert.equal(await size.textContent(),"16 × 16 mm");
+    assert.equal(await page.locator(".plane-resize:visible").count(),4);
+    for(const edge of edges){
+      const [x,y]=await screen(edge.a),box=await page.locator('[data-border="'+edge.key+'"]').boundingBox();
+      assert.ok(Math.hypot(box.x+box.width/2-x,box.y+box.height/2-y)<1);
+    }
     for(const edge of edges){const a=await screen(edge.a),b=await screen(edge.b);await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps:5});await page.mouse.up();await idle();await page.waitForFunction(()=>document.querySelector("#status").textContent==="Plane display resized");}
     const resized=await page.evaluate(()=>window.constructionViewport.constructionObjects.planes[0].display);
     assert.ok(Math.abs(resized.minU)<1e-5);assert.ok(Math.abs(resized.maxU-22)<1e-5);assert.ok(Math.abs(resized.minV+2)<1e-5);assert.ok(Math.abs(resized.maxV-23)<1e-5);
-    const a=await screen([22,10,0]),b=await screen([27,10,0]);await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps:3});await page.keyboard.press("Escape");await page.mouse.up();assert.deepEqual(await page.evaluate(()=>window.constructionViewport.constructionObjects.planes[0].display),resized);
+    const a=await screen([22,10,0]),b=await screen([27,10,0]);await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps:3});
+    await page.waitForFunction(()=>document.querySelector(".plane-size").textContent==="27 × 25 mm"&&document.querySelector(".plane-resize.active")?.dataset.border==="maxU");
+    await page.keyboard.press("Escape");await page.mouse.up();
+    await page.waitForFunction(()=>document.querySelector(".plane-size").textContent==="22 × 25 mm");
+    assert.deepEqual(await page.evaluate(()=>window.constructionViewport.constructionObjects.planes[0].display),resized);
     phase("offset plane");
-    await start("offsetPlane");await ready();await page.locator("#construction-value").fill("-5mm");await ready();
-    assert.ok(await page.locator('[data-handle="construction-offset"]').isVisible());
+    await start("offsetPlane");await ready();
+    assert.equal(await page.locator(".plane-resize").count(),0);
+    const arrow=page.locator('[data-handle="construction-offset"] svg'),inline=page.locator("#construction-canvas-value");
+    const axis=await arrow.evaluate(svg=>svg.getScreenCTM().d);
+    await inline.fill("-5mm");await ready();
+    assert.ok(await arrow.evaluate((svg,d)=>svg.getScreenCTM().d*d<0,axis));
+    assert.equal(parseFloat(await page.locator("#construction-value").inputValue()),-5);
     await page.locator("#construction-value").press("Enter");await idle();assert.ok(await row("Offset plane 1").isVisible());
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();await page.locator("#construction-value").fill("-8");await ready();await page.locator("#cancel").click();await idle();
     await row("Hide Offset plane 1").click();await row("Hide XY plane").click();
@@ -69,12 +87,58 @@ export async function testConstructionEditor(browser) {
     assert.ok(await row("Show Offset plane 1").isVisible());
     await page.locator("#status").click();
     assert.ok(await page.evaluate(id => window.constructionViewport.construction.children.some(node => node.userData.plane === id && !node.visible), offsetId));
+    phase("path plane and path point");
+    const diamond=page.locator('[data-handle="construction-position"]');
+    const dragPosition=async(point,percentage)=>{
+      const box=await diamond.boundingBox();
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
+      await page.mouse.move(...await screen(point),{steps:8});await page.mouse.up();await ready();
+      assert.ok(Math.abs(parseFloat(await inline.inputValue())-percentage)<.6);
+      assert.equal(parseFloat(await inline.inputValue()),parseFloat(await page.locator("#construction-value").inputValue()));
+    };
+    await start("pathPlane");await pick([10,0,0]);await ready();
+    await dragPosition([5,0,0],25);
+    await page.locator("#construction-reverse").click();await ready();
+    const [x,y]=await screen([15,0,0]),grip=await diamond.boundingBox();
+    assert.ok(Math.hypot(x-grip.x-grip.width/2,y-grip.y-grip.height/2)<2);
+    await dragPosition([0,0,0],100);
+    await page.locator("#construction-reverse").click();await ready();
+    await pick([20,5,0],true);await ready();
+    await inline.fill(String(200/3));
+    await page.waitForFunction(()=>document.querySelector("#apply").disabled && document.querySelector("#construction-error").textContent.includes("tangent"));
+    await inline.fill("50");await ready();
+    await page.locator("#cancel").click();await idle();
+    assert.equal(await diamond.count(),0);
     await start("pathPoint");await pick([10,0,0]);await ready();assert.match(await page.locator("#pick-source").textContent(),/Line/);
     await pick([20,5,0]);await ready();assert.match(await page.locator("#pick-source").textContent(),/Line/);assert.doesNotMatch(await page.locator("#pick-source").textContent(),/2 items/);
     await pick([10,0,0],true);await ready();assert.match(await page.locator("#pick-source").textContent(),/2 items/);
     assert.ok(await page.evaluate(()=>window.constructionViewport.constructionPoints.children.some(p=>p.userData.item.ref.id==="construction-path-start")));
+    await dragPosition([20,4,0],80);
+    await inline.fill(String(200/3));await ready();
+    await inline.fill("50");await ready();
     await page.locator("#apply").click();await idle();
-    await start("twoPointAxis");await pick([0,0,0]);await pick([20,10,0]);await ready();await page.locator("#apply").click();await idle();
+    assert.equal(await page.locator(".sweep-path-guide,.path-position").count(),0);
+    await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    await diamond.press("ArrowRight");await ready();
+    assert.equal(parseFloat(await inline.inputValue()),51);
+    await page.locator("#cancel").click();await idle();
+    const pickedColors=()=>page.evaluate(()=>{
+      const v=window.constructionViewport;
+      return [...v.sourcePoints.children,...v.constructionPoints.children]
+        .filter(p=>p.visible && "#"+p.material.color.getHexString()===v.theme.colors.measureSelection)
+        .map(p=>p.userData.item.kind);
+    });
+    await start("twoPointAxis");await pick([0,0,0]);
+    await page.mouse.move(...await screen([20,10,0]));
+    assert.equal((await pickedColors()).length,1);
+    await pick([20,10,0]);await ready();
+    assert.equal((await pickedColors()).length,2);
+    await page.locator("#apply").click();await idle();
+    assert.deepEqual(await pickedColors(),[]);
+    await start("twoPointAxis");await pick([15,0,0]);
+    assert.deepEqual(await pickedColors(),["point"]);
+    await page.locator("#cancel").click();await idle();
+    assert.deepEqual(await pickedColors(),[]);
     phase("temporary origin visibility");
     await row("Hide Origin").click();
     await row("Hide Axis through two points 1").click();
@@ -118,8 +182,22 @@ export async function testConstructionEditor(browser) {
     await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
     await run('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("circle",{center:[0,0],diameter:20});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:15});');
     await page.locator("#toggle-output").click();
+    phase("closed solid rim orientation");
+    for(const kind of ["pathPoint","pathPlane"]){
+      await start(kind);await pick([7.0710678,-7.0710678,15]);await ready();
+      for(const reverse of [false,true]){
+        if(reverse){await page.locator("#construction-reverse").click();await ready();}
+        await inline.fill("25");await ready();
+        const q=await diamond.boundingBox();
+        const [px,py]=await screen([0,reverse?10:-10,15]);
+        assert.ok(Math.hypot(px-q.x-q.width/2,py-q.y-q.height/2)<2);
+        await dragPosition([-Math.SQRT1_2*10,(reverse?1:-1)*Math.SQRT1_2*10,15],37.5);
+      }
+      await page.locator("#cancel").click();await idle();
+    }
     await start("tangentPlane");await pick([7.0710678,-7.0710678,7.5]);await ready();
     await page.locator("#construction-value").fill("90deg");await ready();assert.ok(await page.locator('[data-handle="construction-angle"]').isVisible());
+    assert.ok(await page.locator(".plane-contact").evaluate(path=>path.getTotalLength()>0));
     await dragAngle(180);await dragAngle(-450);
     await page.locator("#apply").click();await idle();assert.ok(await row("Tangent plane 1").isVisible());
     phase("cylinder wall, cap and rim axes");
@@ -161,6 +239,14 @@ export async function testConstructionEditor(browser) {
     for(const point of [[-4,-3,0],[4,-3,0],[0,4,0]])await pick(point);
     await ready();assert.match(await page.locator("#pick-source").textContent(),/3 items/);
     assert.ok(await page.evaluate(id=>window.constructionViewport.selection.every(s=>s.kind==="sketchPoint"&&s.ref.sketchId===id),source.id));
+    assert.deepEqual(await pickedColors(),["sketchPoint","sketchPoint","sketchPoint"]);
+    assert.equal(await page.locator(".construction-pivot").evaluate(el=>getComputedStyle(el).color),"rgb(213, 94, 0)");
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.waitForFunction(()=>window.constructionViewport.theme.colors.measureSelection==="#ffae6b");
+    assert.equal((await pickedColors()).length,3);
+    assert.equal(await page.locator(".construction-pivot").evaluate(el=>getComputedStyle(el).color),"rgb(255, 174, 107)");
+    await page.emulateMedia({colorScheme:"light"});
+    await page.waitForFunction(()=>window.constructionViewport.theme.colors.measureSelection==="#d55e00");
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await page.screenshot({path:"/private/tmp/pamatcad-construction-points.png"});
     await page.locator("#apply").click();await idle();

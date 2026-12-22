@@ -4,6 +4,11 @@ import { FormulaInput } from "../formula-input";
 import { accepts, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
+import { Vector3 } from "three";
+import { edgeField, pathTrack, faceStation, sourceFace } from "./edge-handles";
+import positionGrip from "../icons/handle-fillet-position.svg?raw";
+import pivot from "../icons/handle-sketch-pivot.svg?raw";
+import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import reverseIcon from "../icons/reverse-direction.svg?raw";
 
 type Request = Parameters<"solid.sweep">;
@@ -13,6 +18,9 @@ export class SweepTool {
   private inputs: Record<string, SelectionItem[]> = {};
   private selectors = new Map<string, GeometrySelector>();
   private formulas = new Map<string, FormulaInput>();
+  private canvasFields=new Map<string,ReturnType<typeof edgeField>>();
+  private guide=document.createElement("div");
+  private pivot=document.createElement("div");
   private savedPaths = new Map<string, ConstructionPath>();
   private savedAxis?: RevolveAxis;
   private stations: string[] = [];
@@ -32,6 +40,9 @@ export class SweepTool {
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure=panel.querySelector("#sweep-error")!;
     this.formulas.set("rotation",new FormulaInput(this.field("rotation"),"angle",scene,()=>this.change(true)));
+    this.canvasFields.set("rotation",edgeField("sweep-canvas-rotation","∠",this.formulas.get("rotation")!,()=>{}));
+    this.guide.className="sweep-path-guide";this.guide.innerHTML=pathGuide;
+    this.pivot.className="sweep-pivot";this.pivot.innerHTML=pivot;
     this.formulas.set("end-percent",new FormulaInput(this.field("end-percent"),"scalar",scene,()=>this.change(true)));
     for(const slot of ["profiles","path","guide","axis","frame","support","targets"])this.addSelector(slot);
     for(const select of panel.querySelectorAll("select"))select.onchange=()=>{
@@ -57,8 +68,9 @@ export class SweepTool {
     row.innerHTML=`<div class="extrude-pick-group"><button id="pick-${slot}" class="extrude-pick" type="button" data-tooltip="Select section profile" aria-label="Select section profile"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select section profile…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-${slot}" class="extrude-clear" type="button" data-tooltip="Clear section profile" aria-label="Clear section profile">×</button></div><label class="extrude-row formula-field"><span>Position (%)</span><textarea id="${slot}-position" rows="1" aria-label="Section position (%)" data-tooltip="Position along the path; the last section must be at 100%">100</textarea></label><button class="sweep-remove-section" type="button" data-tooltip="Remove section">Remove section</button>`;
     this.panel.querySelector("#sweep-sections")!.append(row);this.addSelector(slot);
     const formula=new FormulaInput(this.field(slot+"-position"),"scalar",this.scene,()=>this.change(true));formula.load(percentage);this.formulas.set(slot,formula);
+    this.canvasFields.set(slot,edgeField("sweep-canvas-"+slot,"%",formula,()=>{}));
     row.querySelector<HTMLButtonElement>(".sweep-remove-section")!.onclick=()=>{
-      this.stations=this.stations.filter(s=>s!==slot);delete this.inputs[slot];this.selectors.delete(slot);this.formulas.delete(slot);row.remove();
+      this.stations=this.stations.filter(s=>s!==slot);delete this.inputs[slot];this.selectors.delete(slot);this.formulas.delete(slot);this.canvasFields.delete(slot);formula.invalidate();row.remove();
       if(this.slot===slot)this.slot="profiles";this.change();
     };
     return slot;
@@ -132,6 +144,7 @@ export class SweepTool {
     this.validVersion = -1;
     this.failure.textContent = "";
     this.updateForm();
+    if(!live)this.callbacks.handles();
     if (!live) this.callbacks.changed();
     if (!this.pending) this.previewTask = this.preview(live);
   }
@@ -172,6 +185,70 @@ export class SweepTool {
     if(targets&&!targets.length)throw new Error("Select target bodies or choose All bodies.");
     return{profile,path,parameters:{orientation,section,placement:{alignment:this.value("sweep-alignment")as"normalToPath"|"preserve",rotation:this.formulas.get("rotation")!.expression as Formula<AngleUnit>},transition:this.value("sweep-transition")as"transformed"|"miter"|"round",mode},...(targets?{targets}:{}),...(this.editFeature?{editFeature:this.editFeature}:{})};
   }
+  private updateHandles(request:Request) {
+    const track=pathTrack(request.path,this.scene,this.sketches,this.bodies,this.guide);
+    if(!track)return this.callbacks.handles();
+    const {path,slide}=track;
+    const profile=this.inputs.profiles[0];
+    let plane:Vector3, normal:Vector3, radial:Vector3, radius=0;
+    if(profile.kind==="region"){
+      const proxy=this.sketches.get(profile.ref.sketchId);
+      if(!proxy)return this.callbacks.handles();
+      plane=new Vector3(...proxy.frame.origin);normal=new Vector3(...proxy.frame.normal);radial=new Vector3(...proxy.frame.u);
+    }else if(profile.kind==="face"){
+      const body=this.bodies.get(profile.ref.bodyId),face=body && sourceFace(body,profile.ref);
+      const station=body && face && faceStation(body,face);
+      if(!station)return this.callbacks.handles();
+      plane=station.origin;normal=station.normal;radial=station.tangent;
+    }else return this.callbacks.handles();
+    const multiple=request.parameters.section?.type==="sections";
+    const origin=path[0].clone();
+    if(!multiple){
+      // Single profiles can attach in the middle or at the far end of the spine.
+      let closest=Infinity;
+      for(let i=1;i<path.length;i++){
+        const a=path[i-1].clone().sub(plane).dot(normal),b=path[i].clone().sub(plane).dot(normal);
+        const t=a===b?0:Math.min(1,Math.max(0,a/(a-b)));
+        const gap=Math.abs(a+(b-a)*t);
+        if(gap<closest){origin.copy(path[i-1]).lerp(path[i],t);closest=gap;}
+      }
+      origin.addScaledVector(normal,plane.clone().sub(origin).dot(normal));
+    }
+    if(profile.kind==="region"){
+      const proxy=this.sketches.get(profile.ref.sketchId)!;
+      const region=proxy.regions?.find(r=>r.region.id===profile.ref.id);
+      for(const p of region?.boundary??[])radius=Math.max(radius,new Vector3(...p).sub(origin).projectOnPlane(normal).length());
+    }
+    const angle=this.canvasFields.get("rotation")!,field=angle.field;
+    angle.input.setAttribute("aria-label","Profile rotation formula");
+    const handles:ToolHandle[]=[{
+      id:"sweep-path",kind:"length",style:"point",label:"Sweep path",origin:origin.toArray(),
+      direction:normal.toArray(),tangent:radial.toArray(),value:0,unit:"mm",change(){},
+      inputs:[{element:this.pivot,offset:[0,0]},track.input],
+    },{
+      id:"sweep-rotation",kind:"angle",label:"Rotate sweep profile",origin:origin.toArray(),direction:radial.toArray(),
+      tangent:normal.clone().cross(radial).toArray(),value:field.value,unit:field.unit,min:-Infinity,max:Infinity,
+      revolve:{radius,side:1,symmetric:false},inputs:[{element:angle.element,offset:[0,0]}],
+      change:value=>field.setFromHandle(value,angle.input),
+    }];
+    if(multiple && this.stations.length>1 && track.orient()){
+      const positions=this.stations.map(slot=>this.formulas.get(slot)!.value/100);
+      this.stations.slice(0,-1).forEach((slot,i)=>{
+        const at=positions[i],j=slide.findIndex(sample=>sample.at>=at);
+        if(j<1)return;
+        const t=(at-slide[j-1].at)/(slide[j].at-slide[j-1].at);
+        const point=path[j-1].clone().lerp(path[j],t),entry=this.canvasFields.get(slot)!;
+        const min=(positions[i-1]??0)+.001,max=positions[i+1]-.001;
+        if(min>max)return;
+        entry.input.setAttribute("aria-label","Sweep section "+(i+1)+" position formula");
+        handles.push({id:"sweep-"+slot,kind:"length",label:"Sweep section "+(i+1)+" position",origin:point.toArray(),
+          direction:path[j].clone().sub(path[j-1]).normalize().toArray(),tangent:radial.toArray(),unit:"scalar",
+          value:at,min,max,edge:{slide},artwork:positionGrip,inputs:[{element:entry.element,offset:[0,-49]}],
+          change:value=>entry.field.setFromHandle(100*Math.max(min,Math.min(max,value)),entry.input)});
+      });
+    }
+    this.callbacks.handles(handles);
+  }
   private async preview(live = false) {
     if (this.pending || !this.active || this.disposed) return;
     this.previewPending = true;
@@ -181,6 +258,7 @@ export class SweepTool {
     try{
       if (!this.active || this.disposed) return;
       const request=await this.build();if(version!==this.version||!this.active||this.disposed)return;
+      this.updateHandles(request);
       const result=await this.transport.request("solid.sweep",{...request,preview:true});
       if(!("revision"in result)||result.operation.type!=="sweep")throw new Error("Expected a Sweep preview");
       if(version!==this.version||!this.active||this.disposed)return;
@@ -198,7 +276,7 @@ export class SweepTool {
   get reviewInputs() { return this.request; }
   async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.sweep",this.request);}
   async cancel(){this.close(false);await this.previewTask;await this.callbacks.discardPreview();}
-  suspend(){this.active=false;this.version++;}
+  suspend(){this.active=false;this.version++;this.callbacks.handles();}
   resume(){this.active=true;this.updateForm();this.change();}
   close(discard = true) {
     this.disposed = true;

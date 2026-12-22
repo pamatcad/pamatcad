@@ -20,7 +20,7 @@ Change a wall position or hole diameter while adjoining faces extend or trim to 
 
 # Inputs
 
-Select at least one body face. Faces may belong to different bodies. Repeated selections of the same face count once.
+Select at least one body face. Faces may belong to different bodies. Repeated selections of the same face count once. Tangent-connected faces move together up to sharp edges. A group moves while any of its faces is selected. The timeline stores only the explicit picks.
 
 # Parameters
 
@@ -40,6 +40,8 @@ A missing face, invalid expression, collapsed radius, or offset that cannot form
 
 # Test cases
 
+- Drag the viewport arrow from a positive to a negative offset, check the reversed arrow and linked formula, and verify cleanup on Apply and restoration in timeline Edit.
+- On an R3 through slot, reverse the drag and toggle a straight wall, a rounded end and the plate top. Repeat distances and reverse pick order. Check slot width, plate height, volume, references and replay. Reject radius collapse even when only a straight wall is picked.
 - Offset the top and side of a box together. Verify preview isolation, signed dimensions, stable face references, parameter edits and save/open replay.
 - Offset a hole wall in both directions. Check volume and reject a distance that reaches or exceeds its radius.
 - Offset faces on two bodies. Verify one feature updates both and a failed edit preserves both.

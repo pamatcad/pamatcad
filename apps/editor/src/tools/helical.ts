@@ -6,6 +6,7 @@ import type {
   ConstructionPointInput,
   FaceRef,
   Formula,
+  HelicalGuide,
   HelixDefinition,
   HelixExtent,
   HelixShape,
@@ -23,6 +24,9 @@ import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { accepts, changeSelection, type SelectionFilter, type SelectionItem } from "../selection";
 import type { ToolHandle } from "../tool-handles";
+import { Vector2, Vector3 } from "three";
+import { edgeDimension, edgeField, edgeTrack, faceStation, sourceFace } from "./edge-handles";
+import helixGuide from "../icons/handle-helix.svg?raw";
 
 type Callbacks = {
   changed(live?: boolean): void;
@@ -54,6 +58,10 @@ export class HelicalTool {
   private picks: Record<string, SelectionItem[]> = {};
   private selectors = new Map<string, GeometrySelector>();
   private fields = new Map<string, FormulaInput>();
+  private canvasFields = new Map<string, ReturnType<typeof edgeField>>();
+  private guide = document.createElement("div");
+  private coilGuide?: HelicalGuide;
+  private sectionKey = "";
   private catalog: ThreadFamily[] = [];
   private active = true;
   private version = 0;
@@ -78,10 +86,27 @@ export class HelicalTool {
         input.id.slice(2),
         new FormulaInput(input, input.dataset.dimension as "length" | "angle" | "scalar", scene, () => this.change(true)),
       );
-    if (kind === "thread")
-      for (const key of ["pitch", "diameter"]) {
-        this.field(key).input.addEventListener("input", () => this.set("size", ""));
+    this.guide.className = "helix-guides";
+    this.guide.innerHTML = helixGuide;
+    const sectionFields = new Map([
+      ["wire", "Wire Ø"], ["size", "Side"], ["width", "Width"], ["wireHeight", "Height"], ["topWidth", "Top width"],
+    ]);
+    const dimensions = new Map([["diameter", "Ø"], ["pitch", "Pitch"]]);
+    if (kind === "thread") dimensions.set("length", "Length");
+    else dimensions.set("height", "Height").set("endDiameter", "End Ø");
+    if (kind === "coil") for (const [key, label] of sectionFields) dimensions.set(key, label);
+    for (const [key, label] of dimensions) {
+      const field = this.field(key);
+      const entry = edgeField(kind + "-canvas-" + key, label, field, () => {});
+      this.canvasFields.set(key, entry);
+      if (kind === "thread" && key !== "length") {
+        for (const input of [field.input, entry.input]) input.addEventListener("input", () => this.set("size", ""));
       }
+      if (kind === "coil") field.input.addEventListener("focus", () => {
+        this.sectionKey = sectionFields.has(key) ? key : "";
+        if (this.coilGuide && this.ready) this.handles(undefined, this.coilGuide);
+      });
+    }
     for (const key in filters)
       if (panel.querySelector("#pick-" + key)) {
         this.picks[key] = [];
@@ -110,6 +135,11 @@ export class HelicalTool {
     for (const item of panel.querySelectorAll<HTMLInputElement | HTMLSelectElement>("select,input"))
       item.onchange = () => {
         const k = item.id.slice(2);
+        if (kind === "coil" && ["trajectory", "shape", "extent"].includes(k)) this.sectionKey = "";
+        if (k === "section") {
+          const section = this.value(k);
+          this.sectionKey = section === "profile" ? "" : section === "circle" ? "wire" : section === "square" ? "size" : "width";
+        }
         if (k === "shape")
           this.slot = this.value(k) === "round" ? "source" : this.value(k) === "profile" ? "contour" : "axisRef";
         if (k === "trajectory") this.slot = this.value(k) === "helix" ? "helix" : "axisRef";
@@ -624,7 +654,11 @@ export class HelicalTool {
     this.version++;
     this.valid = undefined;
     this.update();
-    if (!live) this.callbacks.changed();
+    if (!live) {
+      // The old grips may target dimensions hidden by the new section, path, or thread span.
+      if (this.kind !== "helix") this.callbacks.handles();
+      this.callbacks.changed();
+    }
     if (this.active && !this.running) this.task = this.preview();
   }
   private async preview() {
@@ -658,13 +692,18 @@ export class HelicalTool {
         bodies,
         result.removedSolids.map((b) => b.id),
       );
+      if (op.type === "coil" || op.type === "thread") {
+        if (op.type === "coil") this.coilGuide = result.helicalGuide;
+        this.handles(undefined, result.helicalGuide);
+      }
       this.valid = request;
       this.callbacks.status("Preview ready");
     } catch (error) {
       if (current()) {
         this.callbacks.preview();
         this.callbacks.curve();
-        this.callbacks.handles();
+        // Keep the focused editor mounted while the expression is incomplete.
+        if (![...this.canvasFields.values()].some(entry => entry.input === document.activeElement)) this.callbacks.handles();
         if (this.kind === "thread") this.callbacks.annotation();
         if (this.kind === "thread") {
           this.el("info").textContent = "";
@@ -679,48 +718,164 @@ export class HelicalTool {
       if (this.active && !current()) this.task = this.preview();
     }
   }
-  private handles(points?: [number, number, number][]) {
-    if (
-      !points ||
-      this.value("axis") !== "z" ||
-      this.item("origin") ||
-      !["circular", "conical"].includes(this.value("shape"))
-    )
-      return this.callbacks.handles();
-    const field = this.field("diameter"),
-      origin = points[0],
-      dir = this.checked("reverse") ? -1 : 1;
-    const items: ToolHandle[] = [
-      {
-        id: "diameter",
-        label: "Diameter",
-        kind: "length",
-        origin: [0, 0, origin[2]],
-        direction: [1, 0, 0],
-        tangent: [0, 1, 0],
-        value: field.value,
-        unit: field.unit,
-        factor: 0.5,
-        min: 0.0001,
-        change: (n) => field.setFromHandle(n),
-      },
-    ];
-    for (const k of ["pitch", "height"])
-      if (!this.field(k).input.closest("[hidden]")) {
-        const f = this.field(k);
-        items.push({
-          id: k,
-          label: k,
-          kind: "length",
-          origin: k === "pitch" ? origin : [0, 0, origin[2]],
-          direction: [0, 0, dir],
-          tangent: [1, 0, 0],
-          value: f.value,
-          unit: f.unit,
-          min: 0.0001,
-          change: (n) => f.setFromHandle(n),
-        });
+  private handles(points?: [number, number, number][], resolved?: HelicalGuide) {
+    if (!resolved && !points?.length) return this.callbacks.handles();
+    const thread = this.kind === "thread";
+    const tool = thread ? "Thread" : this.kind === "coil" ? "Coil" : "Helix";
+    const section = resolved?.section;
+    if (section && (this.sectionKey || this.value("trajectory") === "helix")) {
+      // Show one pair at a time on the small wire section. A linked path belongs to its Helix.
+      const key = this.sectionKey || ["wire", "size", "width"].find(k => !this.field(k).input.closest("[hidden]"));
+      const entry = key && this.canvasFields.get(key);
+      if (!entry || entry.field.input.closest("[hidden]")) return this.callbacks.handles();
+      const center = new Vector3(...section.origin);
+      const u = new Vector3(...section.u), v = new Vector3(...section.v);
+      if (key === "width" || key === "topWidth")
+        center.addScaledVector(v, this.field("wireHeight").value * (key === "width" ? -.5 : .5));
+      const direction = key === "wireHeight" ? v : u;
+      const label = entry.field.input.previousElementSibling!.textContent!;
+      const grip = edgeDimension(key, "Coil " + label.toLowerCase(), entry, center, direction, key === "wireHeight" ? u : v, {}, .5);
+      grip.maxStep = entry.field.unit === "in" ? 25.4 / 256 : .05;
+      return this.callbacks.handles([grip, {
+        ...grip, id: key + "-opposite", direction: direction.clone().negate().toArray(),
+        edge: { opposite: true, hideStation: true },
+      }]);
+    }
+    const start = new Vector3(...(resolved?.start ?? points![0]));
+    const finish = new Vector3(...(resolved?.end ?? points![points!.length - 1]));
+    const shape = thread ? "round" : this.value("shape"), selected = !thread && this.value("axis") === "selected";
+    const source=this.item(shape==="round"?"source":shape==="profile"?"contour":"axisRef");
+    const origin=new Vector3(), axis=new Vector3();
+    if (resolved) {
+      origin.fromArray(resolved.frame.origin);
+      axis.fromArray(resolved.frame.normal);
+    } else if ((shape==="circular" || shape==="conical") && !selected) {
+      axis.setComponent(["x","y","z"].indexOf(this.value("axis")),1);
+    } else if (source?.kind==="axis") {
+      const geometry=this.scene.construction.axes.find(a=>a.reference.id===source.ref.id)?.geometry;
+      if(geometry){origin.fromArray(geometry.origin);axis.fromArray(geometry.direction);}
+    } else if (source?.kind==="region") {
+      const frame=this.sketches.get(source.ref.sketchId)?.frame;
+      if(frame){origin.fromArray(frame.origin);axis.fromArray(frame.normal);}
+    } else {
+      let line:[number,number,number][]|undefined;
+      if(source?.kind==="sketchCurve")
+        line=this.sketches.get(source.ref.sketchId)?.curves.find(c=>c.entity.id===source.ref.id)?.points;
+      if(source?.kind==="edge")
+        line=edgeTrack(this.bodies.get(source.ref.bodyId),source.ref)?.samples.map(p=>p.point);
+      if(source?.kind==="face"){
+        const body=this.bodies.get(source.ref.bodyId),face=body && sourceFace(body,source.ref);
+        if(body && face){
+          if(shape==="profile"){
+            const station=faceStation(body,face);
+            if(station){origin.copy(station.origin);axis.copy(station.normal);}
+          }else{
+            const rim=body.edges.find(e=>face.edgeIds.includes(e.edge.edgeId) && e.pointCount>=3);
+            if(rim)line=edgeTrack(body,rim.edge)?.samples.map(p=>p.point);
+          }
+        }
       }
+      if(line?.length){
+        origin.fromArray(line[0]);
+        if(shape!=="round")axis.fromArray(line[line.length-1]).sub(origin);
+        else if(line.length>=3){
+          // Recover the source circle's center from three separated boundary samples.
+          const u=new Vector3(...line[Math.floor(line.length/3)]).sub(origin);
+          const v=new Vector3(...line[Math.floor(line.length*2/3)]).sub(origin);
+          axis.crossVectors(u,v);
+          const scale=2*axis.lengthSq();
+          if(scale)origin.addScaledVector(v.clone().cross(axis),u.lengthSq()/scale)
+            .addScaledVector(axis.clone().cross(u),v.lengthSq()/scale);
+        }
+      }
+    }
+    if(!axis.lengthSq())return this.callbacks.handles();
+    axis.normalize();
+    if(finish.clone().sub(start).dot(axis)<0)axis.negate();
+    // Use the evaluated endpoints for start offset, custom phase, reversal and derived extents.
+    origin.addScaledVector(axis,start.clone().sub(origin).dot(axis));
+    const height=finish.clone().sub(origin).dot(axis), top=origin.clone().addScaledVector(axis,height);
+    const radial=start.clone().sub(origin), radius=radial.length(), topRadius=finish.distanceTo(top);
+    if(!radius)radial.set(Math.abs(axis.x)<.9?1:0,Math.abs(axis.x)<.9?0:1,0).projectOnPlane(axis);
+    radial.normalize();
+    const tangent=axis.clone().cross(radial);
+    const ring=(center:Vector3,r:number)=>Array.from({length:64},(_,i)=>{
+      const a=i*Math.PI/32;
+      return center.clone().addScaledVector(radial,r*Math.cos(a)).addScaledVector(tangent,r*Math.sin(a)).toArray();
+    });
+    const baseRing=ring(origin,radius),topRing=ring(top,topRadius);
+    const items:ToolHandle[]=[];
+    const add=(name:string,opposite=false)=>{
+      const entry=this.canvasFields.get(name);
+      if(!entry || entry.field.input.closest("[hidden]"))return;
+      const dimension={position:new Vector2(),axis:new Vector2(),scale:1,input:entry.input};
+      const diameter=name==="diameter" || name==="endDiameter";
+      const label = name === "endDiameter" ? "end diameter" : thread && diameter ? "major diameter" : name;
+      const handle=edgeDimension(opposite?name+"-opposite":name,tool+" "+label,
+        entry,name==="endDiameter"?top:origin,diameter?radial:axis,tangent,{dimension},diameter ? .5 : 1);
+      if (thread) handle.maxStep = entry.field.unit === "in" ? 25.4 / 256 : .05;
+      if(opposite)handle.inputs=[];
+      items.push(handle);
+      return handle;
+    };
+    const diameter=add("diameter"), opposite=add("diameter",true), rise=add(thread ? "length" : "height"), pitch=add("pitch");
+    const endDiameter=add("endDiameter"), endOpposite=add("endDiameter",true);
+    const guide=this.guide;
+    items.unshift({id:this.kind+"-axis",style:"point",kind:"length",label:tool+" dimensions",
+      origin:origin.toArray(),direction:axis.toArray(),tangent:radial.toArray(),value:0,unit:"mm",change(){},
+      inputs:[{element:guide,offset:[0,0],draw:project=>{
+        const base=project(origin.toArray()),end=project(top.toArray());
+        const up=end.clone().sub(base), projected=up.length();
+        if(projected<1)up.set(0,-1);else up.normalize();
+        const across=new Vector2(-up.y,up.x);
+        const offset=(p:Vector2,x:number,y:number)=>p.clone().addScaledVector(across,x).addScaledVector(up,y);
+        const lower=baseRing.map(project),upper=topRing.map(project);
+        const width=(ring:Vector2[],center:Vector2)=>Math.max(...ring.map(p=>Math.abs(p.clone().sub(center).dot(across))));
+        const r=width(lower,base),r2=width(upper,end),span=Math.max(r,r2);
+        const depth=Math.max(...lower.map(p=>base.clone().sub(p).dot(up)));
+        const mm=Math.max(.000001,project(origin.clone().add(radial).toArray()).distanceTo(base),project(origin.clone().add(tangent).toArray()).distanceTo(base));
+        const axial=projected<1?mm:projected/height;
+        const segment=(a:Vector2,b:Vector2)=>"M"+a.toArray()+"L"+b.toArray();
+        const outline=(ring:Vector2[])=>"M"+ring.map(p=>p.toArray()).join("L")+"Z";
+        const mark=(selector:string,p:Vector2)=>guide.querySelector(selector)!.setAttribute("transform","translate("+p.toArray()+")");
+        mark(".helix-origin",base);mark(".helix-top",end);
+        mark(".helix-start",project(start.toArray()));mark(".helix-end",project(finish.toArray()));
+        guide.querySelector(".helix-axis")!.setAttribute("d",segment(offset(base,0,-depth-9),offset(end,0,depth+9)));
+        guide.querySelector(".helix-envelope")!.setAttribute("d",shape==="profile"?"":outline(lower)+outline(upper)+
+          segment(offset(base,-r,0),offset(end,-r2,0))+segment(offset(base,r,0),offset(end,r2,0)));
+        let extensions="",dimensions="";
+        const upperDepth=Math.max(...upper.map(p=>p.clone().sub(end).dot(up)));
+        for(const [positive,negative,station,width,radiusAtStation,out] of [
+          [diameter,opposite,base,r,radius,-depth-28],
+          [endDiameter,endOpposite,end,r2,topRadius,upperDepth+28],
+        ] as const){
+          if(!positive || !negative)continue;
+          const center=offset(station,0,out);
+          dimensions+=segment(offset(center,-width,0),offset(center,width,0));
+          for(const [item,side] of [[positive,1],[negative,-1]] as const){
+            const d=item.edge!.dimension!;
+            d.axis.copy(across).multiplyScalar(side);d.scale=2*radiusAtStation/Math.max(width,.001);
+            d.position.copy(offset(center,side*(width<50?width+28:width-14),0));
+            extensions+=segment(offset(station,side*width,0),offset(center,side*width,6*Math.sign(out)));
+            if(!item.inputs?.length)continue;
+            item.inputs[0].offset=offset(center,0,width<90?24*Math.sign(out):0).sub(d.position).toArray();
+          }
+        }
+        for(const [item,side] of [[rise,-1],[pitch,1]] as const){
+          if(!item)continue;
+          const d=item.edge!.dimension!,amount=item===rise?projected:project(origin.clone().addScaledVector(axis,item.value).toArray()).sub(base).dot(up);
+          const lane=side*(span+32),a=offset(base,lane,0),b=offset(a,0,amount);
+          const tick=(p:Vector2)=>segment(offset(p,-6,0),offset(p,6,0));
+          extensions+=segment(offset(base,side*r,0),offset(a,side*6,0))+
+            segment(offset(b,side*(item===rise?r2:r)-lane,0),offset(b,side*6,0));
+          dimensions+=segment(a,b)+tick(a)+tick(b);
+          d.axis.copy(up);d.scale=1/axial;
+          d.position.copy(offset(b,0,amount<46?29:-14));
+          item.inputs![0].offset=offset(new Vector2(),side*20,36).toArray();
+        }
+        guide.querySelector(".helix-extensions")!.setAttribute("d",extensions);
+        for(const line of guide.querySelectorAll(".helix-dimensions"))line.setAttribute("d",dimensions);
+      }}]});
     this.callbacks.handles(items);
   }
   private plot(section: ThreadSection) {

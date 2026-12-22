@@ -101,10 +101,38 @@ export async function testChamferEditor(browser) {
     await ready();
     assert.ok(await page.locator("#chamfer-distance").isVisible());
     assert.ok(await page.locator("#chamfer-angle").isHidden());
+    const grips=page.locator(".edge-grip");
+    const drag=async(selector,points)=>{
+      const [from,to]=await page.locator(selector).evaluate(async (node,points)=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return points.map(([x,y])=>{
+          const p=new DOMPoint(x,y).matrixTransform(node.getScreenCTM());return [p.x,p.y];
+        });
+      },points);
+      await page.mouse.move(...from);await page.mouse.down();await page.mouse.move(...to,{steps:5});await page.mouse.up();await ready();
+    };
+    assert.equal(await grips.count(),1);
+    await drag(".edge-grip .edge-axis",[[0,0],[0,-21]]);
+    assert.ok(parseFloat(await page.locator("#chamfer-distance").inputValue())>1);
+    await page.locator("#chamfer-canvas-distance").fill("1 mm");await ready();
+    assert.equal(await page.locator("#chamfer-distance").inputValue(),"1 mm");
+    await page.locator("#chamfer-mode").selectOption("distanceAngle");await ready();
+    await drag(".chamfer-arc",[45,30].map(a=>[78*Math.cos(a*Math.PI/180),78*Math.sin(a*Math.PI/180)]));
+    assert.equal(parseFloat(await page.locator("#chamfer-angle").inputValue()),30);
+    assert.equal(await page.locator("#chamfer-canvas-angle").inputValue(),await page.locator("#chamfer-angle").inputValue());
+    await page.locator("#chamfer-mode").selectOption("constantThroat");await ready();
+    assert.equal(await grips.getAttribute("data-handle"),"chamfer-throat");
     await page.locator("#chamfer-mode").selectOption("twoDistances");
     assert.ok(await page.locator("#chamfer-distance2").isVisible());
     await ready();
     const original = await highlightedSide();
+    const directions=()=>grips.locator(".edge-axis").evaluateAll(async axes=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return axes.map(axis=>axis.getAttribute("transform"));
+    });
+    const initialDirections=await directions();
+    assert.equal(initialDirections.length,2);
+    assert.notEqual(...initialDirections);
     assert.ok(original.selected && original.visible, JSON.stringify(original));
     const flip = page.getByRole("button", {name: "Flip side", exact: true});
     const firstDistance = await page.locator("#chamfer-distance1").inputValue();
@@ -128,11 +156,13 @@ export async function testChamferEditor(browser) {
     const flipped = await highlightedSide();
     assert.ok(flipped.selected && flipped.visible, JSON.stringify(flipped));
     assert.notEqual(flipped.selected, original.selected);
+    assert.deepEqual(await directions(),initialDirections.reverse());
     assert.equal(await page.locator("#chamfer-distance1").inputValue(), firstDistance);
     assert.equal(await page.locator("#chamfer-distance2").inputValue(), secondDistance);
     await page.locator("#chamfer-mode").selectOption("throatWithPenetration");
     await ready();
     assert.ok(await page.locator("#chamfer-offset").isVisible());
+    assert.deepEqual(await grips.evaluateAll(items=>items.map(item=>item.dataset.handle)),["chamfer-offset","chamfer-throat"]);
     await page.locator("#chamfer-mode").selectOption("twoDistances");
     await ready();
     assert.deepEqual(await highlightedSide(), flipped);
@@ -157,6 +187,7 @@ export async function testChamferEditor(browser) {
     await ready();
     await page.locator("#cancel").click();
     await page.locator("#tool-panel").waitFor({state: "hidden"});
+    assert.equal(await page.locator(".edge-grip,.edge-field").count(),0);
     assert.ok(Math.abs(await run('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;') - 990) < 1e-6);
     assert.deepEqual(errors, []);
   } finally {

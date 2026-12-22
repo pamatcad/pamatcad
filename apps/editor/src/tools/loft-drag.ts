@@ -8,22 +8,23 @@ function wrap(value: number) {
   return result < 1e-10 || result > 1 - 1e-10 ? 0 : result;
 }
 
-export function profileTrack(row: LoftConnection[], project: ProjectLoftPoint) {
+export function profileTrack(row: LoftConnection[]) {
   const samples = row.flatMap((point, i) => {
     const next = row[(i+1)%row.length];
     const width = wrap(next.parameter-point.parameter) || 1;
     const points = [point.position, ...(point.samples ?? [])];
     return points.map((position, j) => ({
       parameter:wrap(point.parameter+width*j/points.length), position,
-      screen:project(position), stop:j===0,
+      stop:j===0,
     }));
   }).sort((a,b)=>a.parameter-b.parameter);
   return {
-    nearest(x: number, y: number) {
+    samples,
+    nearest(screen: ReturnType<ProjectLoftPoint>[], x: number, y: number) {
       let best = Infinity, at = 0, snapDistance = 5, snap: number | undefined;
       for (const [i,a] of samples.entries()) {
         const b=samples[(i+1)%samples.length];
-        const [ax,ay,aw]=a.screen, [bx,by,bw]=b.screen;
+        const [ax,ay,aw]=screen[i], [bx,by,bw]=screen[(i+1)%samples.length];
         const dx=bx-ax, dy=by-ay;
         const fromStart=Math.hypot(x-ax,y-ay);
         if(a.stop && fromStart<snapDistance){snapDistance=fromStart;snap=a.parameter;}

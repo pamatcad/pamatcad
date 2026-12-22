@@ -3,9 +3,12 @@ import type { BodyProxy, FaceRef, Formula, LengthUnit, Parameters, Scene, ShellC
 import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem, type SelectionFilter } from "../selection";
+import { Vector3 } from "three";
+import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField, edgeTrack, faceStation, sourceFace } from "./edge-handles";
 
 type Request = Parameters<"solid.shell">;
-type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[]): void; status(text: string): void };
+type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[]): void; handles(items?:ToolHandle[]): void; status(text: string): void };
 type Field = "body" | "faces" | "walls";
 type Dimensions = { thickness: FormulaInput; outside: FormulaInput };
 type Wall = Dimensions & { face: FaceRef; row: HTMLElement };
@@ -21,6 +24,8 @@ export class ShellTool {
   // Keep the offset join mode when editing older Rounded features.
   private corners: ShellCorners = "sharp";
   private defaults: Dimensions;
+  private canvasFields=new WeakMap<FormulaInput,ReturnType<typeof edgeField>>();
+  private stations=new Map<Dimensions,NonNullable<ReturnType<typeof faceStation>>>();
   private fillets: { key: "internalFillet" | "externalFillet"; enabled: HTMLInputElement; radius: FormulaInput }[];
   private error: HTMLElement;
   private wallSerial = 0;
@@ -188,11 +193,58 @@ export class ShellTool {
       fields.outside.input.closest("label")!.hidden = !this.both;
     }
   }
+  private locateWalls() {
+    this.stations.clear();
+    const body=this.target && this.bodies.get(this.target);
+    if(!body || (!this.hollow.checked && !this.faces.length))return;
+    const openings=this.hollow.checked?[]:this.faces.map(ref=>sourceFace(body,ref));
+    const rimIds=new Set(openings.flatMap(face=>face?.edgeIds??[]));
+    const overrides=this.walls.map(wall=>sourceFace(body,wall.face));
+    const retained=body.faces.filter(face=>!openings.includes(face) && !overrides.includes(face));
+    // At an opening the original rim separates the two independently adjustable thicknesses.
+    const primary=retained.find(face=>face.edgeIds.some(id=>rimIds.has(id)))??retained[0];
+    [primary,...overrides].forEach((face,i)=>{
+      if(!face)return;
+      const rim=body.edges.find(edge=>rimIds.has(edge.edge.edgeId) && face.edgeIds.includes(edge.edge.edgeId));
+      const samples=rim && edgeTrack(body,rim.edge)?.samples;
+      let anchor:Vector3|undefined;
+      if(samples){
+        const j=samples.findIndex(sample=>sample.at>=.5);
+        const a=samples[j-1],b=samples[j];
+        anchor=new Vector3(...a.point).lerp(new Vector3(...b.point),(.5-a.at)/(b.at-a.at));
+      }
+      const station=faceStation(body,face,anchor);
+      if(station)this.stations.set(i===0?this.defaults:this.walls[i-1],station);
+    });
+  }
+  private updateHandles() {
+    if(!this.active)return;
+    const handles:ToolHandle[]=[];
+    for(const [group,{origin,normal,tangent}] of this.stations){
+      for(const field of this.both?[group.thickness,group.outside]:[group.thickness]){
+        const outside=this.both?field===group.outside:this.direction.value==="outside";
+        const side=outside?"Outside":"Inside";
+        let entry=this.canvasFields.get(field);
+        if(!entry){
+          entry=edgeField(field.input.id+"-canvas",side,field,()=>{});
+          this.canvasFields.set(field,entry);
+        }
+        entry.element.firstChild!.textContent=side;
+        const wall=this.walls.findIndex(w=>w===group);
+        const label=side+" thickness"+(wall<0?"":", wall "+(wall+1));
+        handles.push(edgeDimension(field.input.id,label,entry,origin,outside?normal:normal.clone().negate(),tangent,
+          {hideStation:this.both && outside}));
+      }
+    }
+    this.callbacks.handles(handles);
+  }
   private change(live = false) {
     this.version++;
     this.request = undefined;
     this.error.textContent = "";
     this.updateSelectors();
+    if(!live)this.locateWalls();
+    this.updateHandles();
     if (!live) this.callbacks.changed();
     if (this.active && !this.running) this.task = this.preview();
   }
@@ -212,6 +264,7 @@ export class ShellTool {
       for (const {enabled,radius} of this.fillets) if (enabled.checked) lengths.push(radius);
       await Promise.all(lengths.map(field => field.evaluate()));
       if (!current()) return;
+      this.updateHandles();
       const dimensions = (group: Dimensions) => ({
         thickness: group.thickness.expression as Formula<LengthUnit>,
         outsideThickness: this.both ? group.outside.expression as Formula<LengthUnit> : undefined,
@@ -255,7 +308,7 @@ export class ShellTool {
     await this.task;
     await this.callbacks.discardPreview();
   }
-  suspend() { this.active = false; this.version++; }
+  suspend() { this.active = false; this.version++; this.callbacks.handles(); }
   resume() { this.active = true; this.change(); }
   close(discard = true) {
     this.suspend();

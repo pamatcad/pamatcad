@@ -3,6 +3,7 @@ import type { BodyProxy, ConstructionCurve, ConstructionPath, Loft, LoftContinui
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
+import loftGuides from "../icons/handle-loft.svg?raw";
 import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag";
 import "./loft.css";
 
@@ -18,6 +19,7 @@ export class LoftTool {
   private savedWalls = new Map<string, LoftEnd>();
   private slot: "profiles" | "curves" | "bodies" = "profiles";
   private cancelDrag?: () => void;
+  private activeSource?: number;
   private connections: LoftConnection[][] = [];
   private targetSelector: GeometrySelector;
   private version = 0;
@@ -188,54 +190,112 @@ export class LoftTool {
   }
   private showConnections() {
     if(this.cancelDrag)return;
-    const handles:ToolHandle[]=[];
-    const row=this.connections[this.index]??[];
-    const points=row.filter(p=>p.editable);
-    points.forEach((point,i)=>{
-      const button=document.createElement("button");
-      button.type="button";button.className="loft-connection";button.textContent=String(i+1);
-      button.disabled=point.guided;
-      const label=point.guided?"Rail intersection":"Drag connection point "+(i+1)+" on profile "+(this.index+1);
-      button.setAttribute("aria-label",label);button.dataset.tooltip=label;
-      button.onpointerdown=e=>this.startDrag(e,button,row,points,point,handles);
-      handles.push({id:"loft-connection-"+i,kind:"length",style:"point",label,origin:point.position,
-        direction:[1,0,0],tangent:[0,1,0],value:0,unit:"mm",inputs:[{element:button,offset:[0,0]}],change(){}});
+    const points=this.connections.map(row=>row.filter(point=>point.editable));
+    const current=points[this.index];
+    if(!current?.length){this.callbacks.handles();return;}
+    // The preview supplies the same ordered sources on each profile, even across a wrapped seam.
+    let active=current.findIndex(p=>p.source===this.activeSource && !p.guided);
+    if(active<0)active=current.findIndex(p=>!p.guided);
+    const guides=document.createElement("div");
+    guides.className="loft-guides";guides.innerHTML=loftGuides;
+    const outlines=guides.querySelector("#loft-profiles-outline")!, links=guides.querySelector("#loft-links")!;
+    const match=guides.querySelector("#loft-match")!, arrows=guides.querySelector("#loft-arrows")!;
+    const paths=current.map(()=>{
+      const path=document.createElementNS("http://www.w3.org/2000/svg","polyline");
+      links.append(path);return path;
     });
-    this.callbacks.handles(handles);
+    const profiles=this.connections.map((row,index)=>{
+      const outline=document.createElementNS("http://www.w3.org/2000/svg","polygon");
+      outlines.append(outline);
+      const track=profileTrack(row);
+      const pins=points[index].map((point,i):ToolHandle=>{
+        const button=document.createElement("button");
+        button.type="button";button.textContent=String(i+1);
+        button.disabled=point.guided;
+        // Keep the new reference pins out of the way when picking rails and target bodies.
+        button.inert=this.slot!=="profiles" && index!==this.index;
+        const label=(point.guided?"Rail intersection ":"Drag connection point ")+(i+1)+" on profile "+(index+1);
+        button.setAttribute("aria-label",label);button.dataset.tooltip=label;
+        button.onpointerdown=e=>{
+          if(e.button!==0 || this.cancelDrag || point.guided)return;
+          select(index,i);
+          this.startDrag(e,button,track,points[index],point,pins,handles);
+        };
+        button.onclick=e=>{if(e.detail===0 && !this.cancelDrag)select(index,i);};
+        return {id:"loft-connection-"+index+"-"+i,kind:"length",style:"point",label,origin:point.position,
+          direction:[1,0,0],tangent:[0,1,0],value:point.parameter,unit:"mm",inputs:[{element:button,offset:[0,0]}],change(){}};
+      });
+      return {outline,track,pins};
+    });
+    const handles=profiles.flatMap(profile=>profile.pins);
+    const select=(index:number,i:number)=>{
+      const switched=index!==this.index;
+      this.index=index;active=i;this.activeSource=points[index][i]?.source;
+      if(switched){this.updateForm();this.callbacks.changed();}
+      profiles.forEach(({outline,pins},row)=>{
+        outline.classList.toggle("selected",row===index);
+        pins.forEach((pin,column)=>{
+          const button=pin.inputs![0].element;
+          button.className=row===index?"loft-pin loft-connection":"loft-pin loft-reference";
+          button.setAttribute("aria-pressed",String(row===index && column===active));
+        });
+      });
+      this.callbacks.handles(handles);
+    };
+    handles[0].inputs!.push({element:guides,offset:[0,0],draw:project=>{
+      const positions=profiles.map(({pins})=>pins.map(pin=>project(pin.origin)));
+      paths.forEach((path,i)=>{
+        const line=positions.map(row=>row[i].toArray()).join(" ");
+        path.setAttribute("points",i===active?"":line);
+        if(i===active)match.setAttribute("points",line);
+      });
+      profiles.forEach(({track,outline,pins},row)=>{
+        const boundary=track.samples.map(sample=>project(sample.position));
+        outline.setAttribute("points",boundary.map(p=>p.toArray()).join(" "));
+        if(row!==this.index || active<0)return;
+        // Walk from the moving pin in both directions, measuring grip length in screen pixels.
+        const center=positions[row][active], count=boundary.length;
+        const next=track.samples.findIndex(sample=>sample.parameter>pins[active].value);
+        const start=next<0?0:next;
+        const sides=[-1,1].map(direction=>{
+          const neighbor=positions[row][(active+direction+pins.length)%pins.length];
+          let from=center, remaining=pins.length===1?32:Math.min(32,center.distanceTo(neighbor)-15);
+          const side:number[][]=[];
+          if(remaining<20)return side;
+          for(let step=0;step<count && remaining>0;step++){
+            const offset=direction===1?step:-step-1;
+            const to=boundary[(start+offset+count)%count];
+            const distance=from.distanceTo(to);
+            if(distance>0.001)side.push(from.clone().lerp(to,Math.min(1,remaining/distance)).toArray());
+            from=to;remaining-=distance;
+          }
+          return side;
+        });
+        const grip=[...sides[0].reverse(),center.toArray(),...sides[1]];
+        arrows.setAttribute("d",sides.every(side=>side.length)?"M"+grip.join(" L"):"");
+      });
+    }});
+    select(this.index,active);
   }
-  private startDrag(event:PointerEvent,button:HTMLButtonElement,row:LoftConnection[],points:LoftConnection[],
-    point:LoftConnection,handles:ToolHandle[]) {
-    if(event.button!==0 || this.cancelDrag)return;
+  private startDrag(event:PointerEvent,button:HTMLButtonElement,track:ReturnType<typeof profileTrack>,points:LoftConnection[],
+    point:LoftConnection,pins:ToolHandle[],handles:ToolHandle[]) {
     event.preventDefault();event.stopPropagation();
-    const host=button.parentElement!;
     const index=this.index, section=this.sections[index], before=structuredClone(section);
-    const track=profileTrack(row,this.callbacks.project);
+    const screen=track.samples.map(sample=>this.callbacks.project(sample.position));
     const group=event.shiftKey, pointer=event.pointerId;
-    const line=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    const path=document.createElementNS(line.namespaceURI,"polyline");
-    line.classList.add("loft-drag-line");line.append(path);host.append(line);
-    const adjacent=[this.connections[index-1],this.connections[index+1]].map(r=>r?.find(p=>p.source===point.source)?.position);
     const origin=this.callbacks.project(point.position);
     const dx=origin[0]-event.clientX, dy=origin[1]-event.clientY;
     let last=point.parameter, changed=false;
-    const drawLine=(position:LoftConnection["position"])=>{
-      const rect=host.getBoundingClientRect();
-      path.setAttribute("points",[adjacent[0],position,adjacent[1]].flatMap(p=>{
-        if(!p)return [];
-        const [x,y]=this.callbacks.project(p);
-        return [(x-rect.left)+","+(y-rect.top)];
-      }).join(" "));
-    };
     const move=(e:PointerEvent)=>{
       if(e.pointerId!==pointer)return;
-      const parameter=track.nearest(e.clientX+dx,e.clientY+dy);
+      const parameter=track.nearest(screen,e.clientX+dx,e.clientY+dy);
       if(Math.abs(parameter-last)<1e-8)return;
       const pairs=draggedPairing(points,point,parameter,group);
       if(!pairs)return;
       last=parameter;changed=true;
       section.points=pairs;delete section.offset;
-      handles.forEach((h,i)=>{h.origin=track.position(pairs[i][1]);});
-      this.callbacks.handles(handles);drawLine(track.position(parameter));
+      pins.forEach((pin,i)=>{pin.value=pairs[i][1];pin.origin=track.position(pin.value);});
+      this.callbacks.handles(handles);
       this.change(true);
     };
     const escape=(e:KeyboardEvent)=>{
@@ -246,11 +306,10 @@ export class LoftTool {
       button.onpointermove=button.onpointerup=button.onpointercancel=button.onlostpointercapture=null;
       window.removeEventListener("keydown",escape,true);
       if(button.hasPointerCapture(pointer))button.releasePointerCapture(pointer);
-      line.remove();
       if(cancelled && changed){
         this.sections[index]=before;
         this.change();
-      }else this.showConnections();
+      }else if(changed && !this.pending)this.showConnections();
     };
     this.cancelDrag=()=>finish(true);
     button.onpointermove=move;
@@ -258,7 +317,6 @@ export class LoftTool {
     button.onpointercancel=button.onlostpointercapture=e=>{if(e.pointerId===pointer)finish(true);};
     window.addEventListener("keydown",escape,true);
     button.setPointerCapture(pointer);
-    drawLine(point.position);
   }
   private change(preserveHandles=false){
     this.version++;this.validVersion=-1;

@@ -773,13 +773,35 @@ pub(super) fn solve(
             }
         }
     }
+    // Index explicit pairs only. Equal coordinates do not imply coincidence.
+    let mut coincident = std::collections::BTreeSet::new();
+    for constraint in sketch.constraints.values() {
+        if constraint.kind == ConstraintKind::Coincident {
+            if let [a, b] = constraint.parameters.points.as_slice() {
+                coincident.insert((&a.id, &b.id));
+                coincident.insert((&b.id, &a.id));
+            }
+        }
+    }
+    let mut validation_only = Vec::new();
     for (index, constraint) in sketch.constraints.values().enumerate() {
         if constraint.kind == ConstraintKind::Fix {
             continue;
         }
+        let equations = system.constraint(constraint)?;
+        if constraint.kind == ConstraintKind::PointOnCurve {
+            let p = &constraint.parameters;
+            if let SketchGeometry::Arc { from, to, .. } = system.geometry(&p.curves[0].id)? {
+                // The arc equations already place each endpoint on its circle.
+                let point = &p.points[0].id;
+                if [from, to].iter().any(|&end| point == end || coincident.contains(&(point, end))) {
+                    validation_only.extend(equations.into_iter().map(|e| (&constraint.id, e)));
+                    continue;
+                }
+            }
+        }
         residuals.extend(
-            system
-                .constraint(constraint)?
+            equations
                 .into_iter()
                 .map(|e| (index as i32 + 1, e)),
         );
@@ -946,6 +968,11 @@ pub(super) fn solve(
         &sketch.solver_cache,
         started.map(|_| &mut profile),
     )?;
+    for (id, equation) in validation_only {
+        if equation.evaluate(&values)?.abs() > LINEAR_TOLERANCE {
+            return Err(invalid(format!("Constraint {id} is not satisfied after solving")));
+        }
+    }
     if let Some(started) = started {
         eprintln!(
             "{}",

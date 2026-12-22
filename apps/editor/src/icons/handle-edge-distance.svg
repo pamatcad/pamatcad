@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-13 -13 26 26" fill="none" stroke="var(--handle-edge)" stroke-linejoin="round" stroke-linecap="round">
+  <polyline class="edge-track" stroke="var(--background)" stroke-width="4" stroke-dasharray="6 4"/>
+  <polyline class="edge-track" stroke="var(--success)" stroke-width="1.7" stroke-dasharray="6 4"/>
+  <polyline class="edge-section" stroke="var(--background)" stroke-width="3.8"/>
+  <polyline class="edge-section" stroke-width="1.5"/>
+  <line class="edge-leader" stroke-width="1.25" stroke-dasharray="2 4"/>
+  <g class="edge-extensions" display="none" stroke="var(--background)" stroke-width="1.6" fill="var(--success)">
+    <g>
+      <line stroke-dasharray="3 3" stroke-width="3.5"/>
+      <line stroke-dasharray="3 3" stroke="var(--sketch-annotation)" stroke-width="1.25"/>
+      <circle r="3.8"/>
+    </g>
+    <g>
+      <line stroke-dasharray="3 3" stroke-width="3.5"/>
+      <line stroke-dasharray="3 3" stroke="var(--sketch-annotation)" stroke-width="1.25"/>
+      <circle r="3.8"/>
+    </g>
+  </g>
+  <g class="edge-axis">
+    <g class="edge-tick">
+      <line y1="27" stroke="var(--background)" stroke-width="3.6" stroke-dasharray="3 3"/>
+      <line y1="27" stroke-width="1.4" stroke-dasharray="3 3"/>
+      <path d="M-6 27H6" stroke="var(--background)" stroke-width="3.8"/>
+      <path d="M-6 27H6" stroke-width="1.5"/>
+    </g>
+    <path d="M-3 29V4H-9L0-14 9 4H3V29Z" stroke="var(--background)" stroke-width="4.4"/>
+    <path d="M-3 29V4H-9L0-14 9 4H3V29Z" fill="var(--handle)" stroke-width="1.4"/>
+    <path d="M-2.5 7H2.5M-2.5 10H2.5M-2.5 13H2.5" stroke-width=".85"/>
+    <path d="M0-12V28" stroke="transparent" stroke-width="18" pointer-events="stroke"/>
+  </g>
+  <g class="edge-station" stroke="var(--success)">
+    <circle r="6" stroke="var(--background)" stroke-width="3" fill="var(--background)"/>
+    <circle r="5" stroke-width="1.8"/>
+    <circle r="1.5" fill="var(--success)"/>
+  </g>
+</svg>

@@ -1231,13 +1231,18 @@ extern "C" int pamat_cut_pin_mesh(PinCut* cut,Split* split,const Face* faces,
             }
             attempt(direction*high);
         }
+        auto base=split->world(*cut,V(0,0,surface.shift));
         for (int i=0;i<2;++i) {
             int side=i?split->small:1-split->small;
             auto& p=split->parts[side];
             Point shift=coords(xyz(cut->normal)*(i?(side?2.:-2.)*cut->depth:0.));
+            if (side!=socket) base+=xyz(shift);
             receive(context,p.points.data(),p.points.size(),p.faces.data(),p.faces.size(),
                     p.runs.data(),p.runs.size(),p.unchanged,&shift);
         }
+        // Keep the cached split in the original frame, including on orientation changes.
+        cut->origin=coords(base);
+        cut->normal=coords(xyz(cut->normal)*sign);
     },error,size);
 }
 } // namespace

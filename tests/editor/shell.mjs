@@ -79,6 +79,10 @@ export async function testShellEditor(browser) {
     await pick([21,5,10]);
     assert.ok(await page.locator("#apply").isDisabled());
     await pick([5,5,10]); await ready();
+    assert.equal(await page.locator(".edge-grip").count(),1);
+    await page.locator("#shell-thickness-canvas").fill("1.5 mm");await ready();
+    assert.equal(await page.locator("#shell-thickness").inputValue(),"1.5 mm");
+    await page.locator("#shell-thickness-canvas").fill("2 mm");await ready();
     const label=await page.locator("#pick-shell-faces").textContent();
     assert.match(label,/Face .*Body 1/);
     assert.deepEqual(await highlight(facePick),active);
@@ -116,6 +120,8 @@ export async function testShellEditor(browser) {
     await page.locator("#pick-shell-walls").click();
     await pick([5,0,5]);
     await page.locator("#shell-wall-list textarea").first().fill("1 mm"); await ready();
+    assert.equal(await page.locator(".edge-grip").count(),2);
+    assert.equal(parseFloat(await page.locator('.edge-field textarea[id^="shell-wall-"]').inputValue()),1);
     if (process.env.PAMATCAD_TEST_REPORT_DIR)
       await page.screenshot({path:resolve(process.env.PAMATCAD_TEST_REPORT_DIR,"shell-open.png")});
     await page.locator("#shell-wall-list h4 button").click();
@@ -135,6 +141,12 @@ export async function testShellEditor(browser) {
     assert.ok(await page.locator("#shell-outside").evaluate(e=>
       document.activeElement===e && e.selectionStart===0 && e.selectionEnd===e.value.length));
     await page.locator("#shell-outside").fill("1.5 mm"); await ready();
+    const directions=await page.locator(".edge-grip .edge-axis").evaluateAll(async nodes=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      return nodes.map(node=>node.getScreenCTM()).map(m=>[m.c,m.d]);
+    });
+    assert.equal(directions.length,2);
+    assert.ok(directions[0][0]*directions[1][0]+directions[0][1]*directions[1][1]<-.99);
     await internal.check(); await ready();
     await external.check(); await ready();
     if (process.env.PAMATCAD_TEST_REPORT_DIR)
@@ -148,12 +160,14 @@ export async function testShellEditor(browser) {
     assert.ok(await page.locator("#shell-openings").isHidden());
     assert.match(await page.locator("#pick-shell-body").textContent(),/Body 2/);
     assert.equal(await page.locator("#shell-direction").inputValue(),"both");
+    assert.equal(parseFloat(await page.locator("#shell-outside-canvas").inputValue()),1.5);
     assert.match(await page.locator("#shell-outside").inputValue(),/1\.5/);
     assert.ok(await internal.isChecked() && await external.isChecked());
     assert.match(await innerRadius.inputValue(),/1\.25/);
     assert.match(await outerRadius.inputValue(),/1\.75/);
     await page.locator("#cancel").click();
     await page.locator("#tool-panel").waitFor({state:"hidden"});
+    assert.equal(await page.locator(".edge-field,.edge-grip").count(),0);
     assert.equal(await entry.count(),1);
 
     // Older Rounded shells must keep their join mode through a UI edit.

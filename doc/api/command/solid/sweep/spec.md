@@ -55,6 +55,8 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 
 # Test cases
 
+- Rotate the profile from the viewport. Drag an intermediate section along the path, check its percentage and the fixed final section, then reverse traversal and cancel.
+
 - Verify the [curved Intersect Sketch regression](../../sketch/intersect/spec.md#test-cases) with the default Sweep settings. Check that collinear path segments leave no redundant face boundary and that a real miter remains selectable on both sides. Check the merged solid's volume after a scale edit and a concentric cut.
 - Straight circular and rectangular sweeps: analytic volume, cap dimensions and boundary ancestry; compare preview/commit and repeat replay. Repeat with planar face input, holes (including a cleaned outer sweep), multiple disjoint profiles, reverse path and closed circular path.
 - Percentage scale 50/100/200 along a straight path: exact frustum volume and end-section dimensions, with matching Apply reusing the preview evaluation; parameter edits, formula rename, and rejection of zero/negative/nonfinite values. Check unequal-length path edges use traveled distance.

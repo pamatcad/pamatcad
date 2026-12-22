@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { documentFormat, documentName, type BrowseOptions, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageDirectory, type StorageFolder } from "./storage";
+import { documentFormat, documentName, type BrowseOptions, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageDirectory, type StorageFolder, type StorageStatus } from "./storage";
 
 export class NativeDocumentStorage implements DocumentStorage {
   async chooseOpen():Promise<StoredDocument|null> {
@@ -15,6 +15,7 @@ export class NativeDocumentStorage implements DocumentStorage {
   forget(id:string):Promise<void> {return invoke("document_storage",{request:{type:"forget",id}});}
   delete(id:string,folder=false,preserve?:string):Promise<void> {return invoke("document_storage",{request:{type:"delete",id,folder,preserve}});}
   browse(id?:string,options:BrowseOptions={}):Promise<StorageDirectory> {return invoke("document_storage",{request:{type:"browse",id,showHidden:options.showHidden??false}});}
+  status(id:string):Promise<StorageStatus> {return invoke("document_storage",{request:{type:"status",id}});}
   thumbnail(id:string):Promise<string> {return invoke("document_storage",{request:{type:"thumbnail",id}});}
   renameFolder(id:string,name:string):Promise<StorageFolder> {return invoke("document_storage",{request:{type:"renameFolder",id,name:documentName(name,false)}});}
   createFolder(parent:string,name:string):Promise<void> {return invoke("document_storage",{request:{type:"createFolder",parent,name:documentName(name,false)}});}

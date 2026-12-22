@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    engine::modeling::BodyUpdate,
-    kernel::{PinCut, PinMeshSplit},
+    engine::modeling::{BodyUpdate, PreviewData},
+    kernel::PinCut,
     model::{
         construction::{dot, plane, sub},
         Body,
@@ -23,14 +23,15 @@ impl ModelingCommand for CutWithPins {
     }
 
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
-        self.evaluate_preview(scene, &mut None)
+        self.evaluate_preview(scene, &mut PreviewData::default())
     }
 
     fn evaluate_preview(
         mut self,
         scene: &Scene,
-        cache: &mut Option<PinMeshSplit>,
+        data: &mut PreviewData,
     ) -> Result<ProposedChanges> {
+        let cache = &mut data.pin_split;
         let (origins, normal) = fit_planes(&[&self.points])?;
         let frame = plane(origins[0], normal, None)?;
         let mut span: f64 = 0.;
@@ -156,6 +157,15 @@ impl ModelingCommand for CutWithPins {
         };
         if let Operation::CutWithPins { depth, .. } = &mut result.operation {
             *depth = Some(cut.depth);
+        }
+        if let Some(split) = cache {
+            let [origin, u, v, direction] = cut.axes;
+            split.guide = Some(ConstructionGuide {
+                origin,
+                direction,
+                // The first triangular wall is opposite the vertex on +V.
+                radial: if sides == 3 { v.map(|x| -x) } else { u },
+            });
         }
         Ok(result)
     }

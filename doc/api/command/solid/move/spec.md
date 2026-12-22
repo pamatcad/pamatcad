@@ -42,6 +42,8 @@ Reject missing references, grounded instance moves and construction geometry.
 
 Move a body by +2 mm, edit the original value, and verify recompute and reopening. Rotate a copied body 90° about a picked vertex, translate it by 2 mm and check its bounds. Use a copied sketch in a downstream extrusion. Check cancellation, selected instances, formula persistence and grounding.
 
+Drag the XY grip to negative X and Y, leaving Z unchanged. Check that the pivot enables reference picking, each arrow selects its rotation ring, and a negative quarter turn agrees with the panel. Verify an inline formula survives incomplete input and cancelling a drag restores its value.
+
 # History
 
 2026-12-10: Initial design.

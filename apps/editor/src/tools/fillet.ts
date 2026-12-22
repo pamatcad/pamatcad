@@ -4,6 +4,8 @@ import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import { selectionKey, type SelectionItem, type SelectionFilter } from "../selection";
 import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField, edgeTrack } from "./edge-handles";
+import positionGrip from "../icons/handle-fillet-position.svg?raw";
 
 type Request = Parameters<"solid.fillet">;
 type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
@@ -21,7 +23,7 @@ export class FilletTool {
   private selectedPoint?: ControlPoint;
   private chains: FilletChain[] = [];
   private reverse = false; // Preserve direction in existing saves/API features.
-  private canvasFields = new Map<string, {field: FormulaInput; element: HTMLTextAreaElement}>();
+  private canvasFields = new Map<string, ReturnType<typeof edgeField> & {percent?:HTMLElement}>();
   private serial = 0;
   private updatingHandles = false;
   private failure: HTMLElement;
@@ -199,6 +201,13 @@ export class FilletTool {
     const keys=new Set(this.edges.map(e=>this.edgeKey(e)));
     for(const [key,value] of this.edgeFields)if(!keys.has(key)){value.field.invalidate();value.row.remove();this.edgeFields.delete(key);}
     for(const edge of this.edges)if(!this.edgeFields.has(this.edgeKey(edge)))this.edgeFields.set(this.edgeKey(edge),this.newField(this.panel.querySelector("#fillet-edge-radii")!,`Edge ${edge.edgeId} radius`,this.radius.expression as Formula<LengthUnit>));
+    const chainingHint=this.panel.querySelector<HTMLElement>("#fillet-chaining-hint")!;
+    const edgeCount=this.edges.length, chainCount=this.chains.length;
+    chainingHint.hidden=(type!=="startEnd"&&type!=="variable")||edgeCount<2||!chainCount;
+    chainingHint.textContent=chainingHint.hidden?"":this.chaining==="everyEdge"?
+      "The profile restarts on each selected edge.":chainCount===edgeCount?
+      `None of the ${edgeCount} selected edges meet tangentially. Each gets its own profile.`:
+      `${edgeCount} selected edges form ${chainCount} tangent chain${chainCount===1?"":"s"}.`;
     const hint=this.panel.querySelector<HTMLElement>("#fillet-connection-hint")!;
     hint.hidden=type!=="perEdge"||this.panel.querySelector<HTMLSelectElement>("#fillet-connection")!.value!=="smooth";
     if(!hint.hidden){
@@ -228,28 +237,6 @@ export class FilletTool {
     this.updateForm(); this.scheduleHandles(); if (!live) this.callbacks.changed();
     if (!this.pending) this.previewTask = this.preview();
   }
-  private edgePoint(index: number, position: number): [number,number,number] | undefined {
-    const ref=this.edges[index];if(!ref)return;
-    const body=this.bodies.get(ref.bodyId),edge=body?.edges.find(e=>e.edge.edgeId===ref.edgeId);if(!body||!edge)return;
-    const points=Array.from({length:edge.pointCount},(_,i)=>Array.from(body.edgePoints.slice((edge.firstPoint+i)*3,(edge.firstPoint+i+1)*3)) as [number,number,number]);
-    if(edge.closed)points.push(points[0]!);
-    const lengths=points.slice(1).map((p,i)=>Math.hypot(...p.map((v,k)=>v-points[i]![k]!)));
-    let remaining=Math.max(0,Math.min(1,position))*lengths.reduce((a,b)=>a+b,0);
-    for(let i=0;i<lengths.length;i++){
-      const length=lengths[i]!;
-      if(remaining<=length || i===lengths.length-1){const t=length?remaining/length:0;return points[i]!.map((v,k)=>v+t*(points[i+1]![k]!-v)) as [number,number,number];}
-      remaining-=length;
-    }
-    return points[0];
-  }
-  private chainPoint(chain: FilletChain, position: number) {
-    let remaining=position*chain.edges.reduce((sum,e)=>sum+e.length,0);
-    for(let i=0;i<chain.edges.length;i++){
-      const edge=chain.edges[i]!;
-      if(remaining<=edge.length || i===chain.edges.length-1){const at=edge.length?remaining/edge.length:0;return this.edgePoint(edge.edge,edge.reversed?1-at:at);}
-      remaining-=edge.length;
-    }
-  }
   private layoutFrame = 0;
   private scheduleHandles() {
     if (this.layoutFrame || !this.active || this.disposed) return;
@@ -266,27 +253,82 @@ export class FilletTool {
     try {
       if(!this.active || !this.edges.length){this.callbacks.handles();return;}
       const handles:ToolHandle[]=[];
-      const add=(id:string,label:string,field:FormulaInput,origin?:[number,number,number])=>{
-        if(!origin)return;
+      const tracks=this.edges.map(ref=>edgeTrack(this.bodies.get(ref.bodyId),ref));
+      const add=(id:string,label:string,field:FormulaInput,index:number,at:number,
+        path:{point:[number,number,number];at:number}[],showPath:boolean,point?:ControlPoint)=>{
+        const station=tracks[index]?.at(at);
+        if(!station)return;
         let entry=this.canvasFields.get(id);
         if(!entry || entry.field!==field){
-          const element=document.createElement("textarea");element.id="fillet-canvas-"+id;element.className="tool-handle-input";element.rows=1;
-          element.setAttribute("aria-label",label);element.dataset.tooltip=label;
-          element.addEventListener("focus",()=>{const point=this.points.find(p=>p.field===field);if(point){this.selectedPoint=point;this.updateForm();}});
-          entry={field,element};this.canvasFields.set(id,entry);field.bind(element,()=>this.scheduleHandles());
+          entry=edgeField("fillet-canvas-"+id,"R",field,()=>this.scheduleHandles());
+          entry.input.addEventListener("focus",()=>{if(point){this.selectedPoint=point;this.updateForm();}});
+          this.canvasFields.set(id,entry);
         }
-        entry.element.setAttribute("aria-label",label);entry.element.dataset.tooltip=label;
-        handles.push({id:"fillet-"+id,label,style:"label",kind:"length",origin,direction:[0,0,1],tangent:[1,0,0],value:field.value,unit:field.unit,
-          inputs:[{element:entry.element,offset:[0,-22]}],change:value=>field.setFromHandle(value,entry!.element)});
+        const {origin,first,second,along}=station;
+        const half=first.angleTo(second)/2;
+        const factor=1/Math.max(.001,Math.tan(half));
+        // The radius is normal to the tangent point on each supporting face.
+        const center=origin.clone().addScaledVector(first.clone().add(second).normalize(),field.value/Math.max(.001,Math.sin(half)));
+        const start=origin.clone().addScaledVector(first,field.value*factor).sub(center);
+        const end=origin.clone().addScaledVector(second,field.value*factor).sub(center);
+        const normal=start.clone().cross(end).normalize(), sweep=start.angleTo(end);
+        const section=Array.from({length:25},(_,i)=>start.clone().applyAxisAngle(normal,sweep*i/24).add(center).toArray());
+        const slot=point?this.points.indexOf(point):-1, movable=slot>0 && slot<this.points.length-1;
+        const radius=edgeDimension("fillet-"+id,label,entry,origin,first,along,{
+          guide:showPath?path.map(p=>p.point):undefined,section,hideStation:movable,
+          toward:movable?undefined:path.find(sample=>sample.at===(showPath?1:0))?.point,
+        },factor);
+        if(point)radius.activate=()=>{this.selectedPoint=point;this.updateForm();};
+        handles.push(radius);
+        if(!point || !movable)return;
+        const percent=entry.percent??=document.createElement("span");
+        percent.className="edge-field";percent.textContent=Number((point.position*100).toFixed(2))+"%";
+        const min=this.points[slot-1].position+.001,max=this.points[slot+1].position-.001;
+        handles.push({id:"fillet-position-"+id,label:"Position along edge",origin:origin.toArray(),
+          direction:along.toArray(),tangent:first.toArray(),kind:"length",unit:"scalar",value:point.position,
+          artwork:positionGrip,edge:{slide:path},inputs:[{element:percent,offset:[0,-49]}],min,max,
+          activate:()=>{
+            this.panel.querySelector<HTMLInputElement>("#fillet-point-position")!.blur();
+            this.selectedPoint=point;this.updateForm();
+          },change:value=>{
+            this.selectedPoint=point;
+            point.position=Math.max(min,Math.min(max,value));this.change(true);
+          }});
       };
-      if(this.type==="constant")add("radius","Fillet radius",this.radius,this.edgePoint(0,.5));
-      else if(this.type==="perEdge")this.edges.forEach((edge,i)=>{const entry=this.edgeFields.get(this.edgeKey(edge));if(entry)add(entry.id,`Edge ${edge.edgeId} radius`,entry.field,this.edgePoint(i,.5));});
+      if(this.type==="constant")add("radius","Fillet radius",this.radius,0,.5,tracks[0]?.samples??[],true);
+      else if(this.type==="perEdge")this.edges.forEach((edge,i)=>{
+        const entry=this.edgeFields.get(this.edgeKey(edge));
+        if(entry)add(entry.id,"Edge "+edge.edgeId+" radius",entry.field,i,.5,tracks[i]?.samples??[],true);
+      });
       else {
         const chains=this.chains.length?this.chains:this.edges.map((_,i)=>({closed:false,edges:[{edge:i,reversed:false,length:1}]}));
         chains.forEach((chain,i)=>{
-          const at=(position:number)=>this.chainPoint(chain,this.reverse?1-position:position);
-          if(this.type==="startEnd"){add("start-"+i,`Start radius · chain ${i+1}`,this.radius,at(0));add("end-"+i,`End radius · chain ${i+1}`,this.endRadius,at(1));}
-          else this.points.forEach(point=>add(point.id+"-"+i,`Radius at ${Number((point.position*100).toFixed(2))}% · chain ${i+1}`,point.field,at(point.position)));
+          const length=chain.edges.reduce((sum,e)=>sum+e.length,0);
+          let offset=0;
+          const path=chain.edges.flatMap(e=>{
+            const samples=tracks[e.edge]?.samples??[];
+            const part=(e.reversed?[...samples].reverse():samples).map(({point,at})=>{
+              const t=(offset+e.length*(e.reversed?1-at:at))/length;
+              return {point,at:this.reverse?1-t:t};
+            });
+            offset+=e.length;
+            return part;
+          });
+          const station=(position:number,id:string,label:string,field:FormulaInput,point?:ControlPoint)=>{
+            let remaining=(this.reverse?1-position:position)*length;
+            for(const [j,e] of chain.edges.entries()){
+              if(remaining<=e.length || j===chain.edges.length-1){
+                const at=e.length?remaining/e.length:0;
+                add(id+"-"+i,label+", chain "+(i+1),field,e.edge,e.reversed?1-at:at,path,position===0,point);
+                return;
+              }
+              remaining-=e.length;
+            }
+          };
+          if(this.type==="startEnd"){
+            station(0,"start","Start radius",this.radius);station(1,"end","End radius",this.endRadius);
+          }else for(const point of this.points)
+            station(point.position,point.id,"Radius at "+Number((point.position*100).toFixed(2))+"%",point.field,point);
         });
       }
       this.callbacks.handles(handles);

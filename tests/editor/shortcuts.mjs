@@ -423,7 +423,7 @@ export async function testShortcuts(browser, url) {
     await page.keyboard.press("Enter");
     assert.equal(await variant.getAttribute("aria-label"), "Centered");
     assert.deepEqual(await searchCommands("circle"), [
-      "Circle — Center and radius", "Circle — Two points and radius", "Circle — Three points",
+      "Circle — Center and diameter", "Circle — Two points and radius", "Circle — Three points",
       "Circle — Two tangents and radius", "Circle — Three tangents",
     ]);
     await page.keyboard.press("Escape");

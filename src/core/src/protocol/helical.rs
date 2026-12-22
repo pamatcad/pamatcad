@@ -1,4 +1,16 @@
 use super::*;
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HelicalGuide {
+    pub frame: PlaneFrame,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub section: Option<PlaneFrame>,
+}
+
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -399,6 +411,7 @@ pub struct ThreadSection {
 pub(super) fn helical_declarations() -> Vec<String> {
     vec![
         HelixRef::decl(),
+        HelicalGuide::decl(),
         ConstructionHelix::decl(),
         PitchStation::decl(),
         HelixShape::decl(),

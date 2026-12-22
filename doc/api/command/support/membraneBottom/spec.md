@@ -29,6 +29,8 @@ Store ordered XYZ picks, body, selected face references or triangle indices, bas
 InvalidParameter for missing or foreign selections, degenerate paths, invalid dimensions, insufficient clearance, unreachable contacts, intersections with the source or an empty result. Publish no partial result.
 
 # Test cases
+Check paired thickness grips, connection width guides and zero bottom extension in the viewport.
+
 Verify straight and curved paths, selected faces and painted triangles, both separations and outputs, formulas, invalid input, unintended intersections, source preservation, base trimming on XY and rotated planes, watertightness, preview, edit, cancel, deterministic replay, CLI reopening and export. Check foot width, 45 degree slope and zero extension.
 
 Verify base cuts through the foot, branches, tabs and connection, multiple surviving bodies, preview, face references, mesh persistence and replay.

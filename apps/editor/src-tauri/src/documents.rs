@@ -27,6 +27,8 @@ pub struct Entry {
     name: String,
     kind: String,
     modified_at: u64,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
     opened_at: u64,
     thumbnail: String,
     #[serde(default = "listed_by_default")]
@@ -49,6 +51,7 @@ pub enum Request {
         #[serde(default)]
         show_hidden: bool,
     },
+    Status { id: String },
     Thumbnail { id: String },
     RenameFolder { id: String, name: String },
     CreateFolder {
@@ -154,7 +157,7 @@ impl Storage {
         let _guard = self.lock.lock().map_err(|_| "Document storage stopped")?;
         let mut entries = self.entries()?;
         match request {
-            Request::Thumbnail { .. } => unreachable!("Thumbnail extraction bypasses the document storage lock"),
+            Request::Thumbnail { .. } | Request::Status { .. } => unreachable!("Independent reads bypass the document storage lock"),
             Request::Browse { id, show_hidden } => {
                 let path = match id {
                     Some(id) => self.path(&id)?,
@@ -295,6 +298,7 @@ impl Storage {
                 for entry in &mut items {
                     if let Ok(m) = std::fs::metadata(self.path(&entry.id)?) {
                         entry.modified_at = modified(&m);
+                        entry.size = m.is_file().then(|| m.len());
                     }
                 }
                 items.sort_by_key(|e| std::cmp::Reverse(e.opened_at));
@@ -318,11 +322,13 @@ impl Storage {
                     }
                     .into(),
                     modified_at: modified(&m),
+                    size: None,
                     opened_at: now(),
                     thumbnail: String::new(),
                     listed: true,
                 });
                 entry.modified_at = modified(&m);
+                entry.size = Some(m.len());
                 Ok(serde_json::json!({"entry":entry,"base64":STANDARD.encode(bytes)}))
             }
             Request::Write {
@@ -373,6 +379,7 @@ impl Storage {
                     }
                     .into(),
                     modified_at: modified(&std::fs::metadata(path).map_err(|e| e.to_string())?),
+                    size: Some(bytes.len() as u64),
                     opened_at: now(),
                     thumbnail,
                     listed: true,
@@ -443,6 +450,7 @@ fn file_entry(
         name: String::new(),
         kind: "manual".into(),
         modified_at: 0,
+        size: None,
         opened_at: 0,
         thumbnail: String::new(),
         listed: true,
@@ -452,6 +460,7 @@ fn file_entry(
         .to_string_lossy()
         .into();
     entry.modified_at = modified(metadata);
+    entry.size = Some(metadata.len());
     entry
 }
 fn modified(m: &std::fs::Metadata) -> u64 {
@@ -468,6 +477,13 @@ pub async fn document_storage(
 ) -> Result<serde_json::Value, String> {
     let storage = storage.inner().clone();
     tauri::async_runtime::spawn_blocking(move || match request {
+        Request::Status { id } => {
+            let stats = fs4::statvfs(storage.path(&id)?).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({
+                "total": stats.total_space(),
+                "available": stats.available_space(),
+            }))
+        }
         Request::Thumbnail { id } => super::thumbnails::cached(&storage.root, &storage.path(&id)?).map(serde_json::Value::String),
         request => storage.execute(request),
     })

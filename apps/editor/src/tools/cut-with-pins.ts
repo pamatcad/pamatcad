@@ -1,19 +1,24 @@
 import { CoreError } from "@pamatcad/sdk";
-import type { BodyProxy, BodyRef, CutWithPins, Scene, Transport } from "@pamatcad/sdk";
+import type { BodyProxy, BodyRef, ConstructionGuide, CutWithPins, Scene, Transport } from "@pamatcad/sdk";
+import { Vector3 } from "three";
 import { FormulaInput, formatDimension, unitScale } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
 import type { ToolInput } from "../tool-window";
+import type { ToolHandle } from "../tool-handles";
+import { edgeDimension, edgeField } from "./edge-handles";
 
 type Callbacks = {
   changed(): void;
   samples(points: CutWithPins["points"]): void;
   seam(points?: CutWithPins["points"], failed?: boolean): void;
   preview(pieces?: BodyProxy[]): void;
+  handles(items?: ToolHandle[]): void;
   status(text: string): void;
 };
 
 const dimensions = ["baseSize", "depth", "offset", "taper"] as const;
+type PinDimension = typeof dimensions[number];
 
 export class CutWithPinsTool {
   readonly filter = "slotSamples";
@@ -26,6 +31,9 @@ export class CutWithPinsTool {
   private points: CutWithPins["points"] = [];
   private selector: GeometrySelector;
   private fields: Record<string, FormulaInput> = {};
+  private canvasFields: Partial<Record<PinDimension, ReturnType<typeof edgeField>>> = {};
+  private focus: PinDimension = "baseSize";
+  private resolved?: {guide: ConstructionGuide; values: Record<PinDimension, number>};
   private surface: HTMLSelectElement;
   private style: HTMLSelectElement;
   private reverse: HTMLInputElement;
@@ -44,6 +52,8 @@ export class CutWithPinsTool {
     this.style.onchange = this.surface.onchange = this.reverse.onchange = () => this.update();
     this.selector = new GeometrySelector(panel, "pin-points", () => {
       // Restore the unsplit body for additional surface picks.
+      this.resolved = undefined;
+      this.callbacks.handles();
       this.callbacks.preview();
       const n = this.points.length;
       this.selector.show(n ? [String(n)] : [], true, "Points · " + n);
@@ -51,6 +61,7 @@ export class CutWithPinsTool {
     for (const key of dimensions) {
       this.fields[key] = new FormulaInput(panel.querySelector("#pin-" + key)!, key === "taper" ? "angle" : "length",
         scene, () => this.update(true), {optional:true});
+      this.fields[key].input.addEventListener("focus", () => { this.focus = key; this.handle(); });
     }
   }
 
@@ -92,6 +103,8 @@ export class CutWithPinsTool {
     if (!n) this.body = undefined;
     this.selector.show(n ? [String(n)] : [], true, "Points · " + n);
     if (!debounce) {
+      this.resolved = undefined;
+      this.callbacks.handles();
       this.callbacks.preview();
       this.callbacks.seam();
       this.callbacks.samples(this.points);
@@ -119,6 +132,44 @@ export class CutWithPinsTool {
     base.input.placeholder = auto(span/2);
     this.fields.offset.input.placeholder = auto(size/10);
     this.fields.depth.input.placeholder = auto(depth ?? span/3);
+    return size;
+  }
+
+  private handle() {
+    if (!this.resolved) return this.callbacks.handles();
+    const {guide,values} = this.resolved;
+    const key = this.focus, field = this.fields[key];
+    const label = field.input.previousElementSibling!.textContent!;
+    const entry = this.canvasFields[key] ??= edgeField(field.input.id+"-canvas",label,field,()=>{});
+    // A computed placeholder keeps automatic dimensions absent from the command.
+    const value = values[key];
+    const automatic = !field.input.value.trim();
+    entry.input.placeholder = automatic ? "Auto " + formatDimension(value / unitScale[field.unit]) + " " + field.unit : "Auto";
+    entry.input.style.minWidth = automatic ? (entry.input.placeholder.length+1)+"ch" : "";
+    const base = new Vector3(...guide.origin), axis = new Vector3(...guide.direction);
+    const radial = new Vector3(...guide.radial);
+    const width = key === "baseSize", taper = key === "taper";
+    // The triangular width is the circumdiameter. Clearance and taper start at a flat wall.
+    const triangle = this.style.value === "triangle";
+    const radius = values.baseSize / (triangle ? 4 : 2);
+    if (taper || key === "offset") base.addScaledVector(radial,radius);
+    const direction = width || key === "offset" ? radial : axis;
+    const tangent = taper ? radial.clone().negate() : key === "depth" ? radial : axis;
+    const grip = edgeDimension(field.input.id,label,entry,base,direction,tangent,
+      key === "offset" ? {extension:44} : {},width ? .5 : 1);
+    if (width && triangle) {
+      grip.edge!.guide = Array.from({length:65},(_,i) =>
+        radial.clone().applyAxisAngle(axis,i*Math.PI/32).multiplyScalar(value/2).add(base).toArray());
+    }
+    grip.value = value;
+    grip.min = taper || key === "offset" ? 0 : .001;
+    grip.max = taper ? 89.9 : Infinity;
+    grip.maxStep = taper ? 1 : field.unit === "in" ? 25.4/256 : key === "offset" ? .05 : .1;
+    grip.change = v => field.setFromHandle(Math.min(grip.max!,Math.max(grip.min!,v)),entry.input);
+    const handles = [grip];
+    if (width) handles.push({...grip,id:grip.id+"-opposite",direction:radial.clone().negate().toArray(),
+      edge:{opposite:true,hideStation:true}});
+    this.callbacks.handles(handles);
   }
 
   private async preview() {
@@ -177,15 +228,24 @@ export class CutWithPinsTool {
         })
         : await Promise.all(refs.map(body => this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
       if (!current()) return;
-      this.defaults(result.operation.depth ?? undefined);
+      const depth = result.operation.depth;
+      const baseSize = this.defaults(depth ?? undefined);
+      this.resolved = result.pinGuide && depth != null ? {guide:result.pinGuide, values:{
+        baseSize, depth,
+        offset:entered.includes("offset") ? this.fields.offset.value : baseSize/10,
+        taper:entered.includes("taper") ? this.fields.taper.value : 10,
+      }} : undefined;
       this.request = request;
       this.selector.show([String(this.points.length)], false, "Points · " + this.points.length);
       this.callbacks.preview(pieces);
+      this.handle();
       const seam=result.pinSeam;
       this.callbacks.seam(seam?.length ? [...seam, seam[0]] : []);
       this.callbacks.status("Cut with Pins preview · " + pieces.length + " bodies");
     } catch (error) {
       if (!current()) return;
+      this.resolved = undefined;
+      if (this.canvasFields[this.focus]?.input !== document.activeElement) this.callbacks.handles();
       this.callbacks.preview();
       const highlight = error instanceof CoreError ? error.details?.highlight : undefined;
       this.callbacks.seam(highlight, true);
@@ -209,7 +269,7 @@ export class CutWithPinsTool {
     await this.task;
     await this.scene.discardPreview();
   }
-  suspend() { this.callbacks.seam(); this.active = false; this.version++; clearTimeout(this.timer); }
+  suspend() { this.callbacks.handles(); this.callbacks.seam(); this.active = false; this.version++; clearTimeout(this.timer); }
   resume() { this.active = true; this.update(); }
   close(discard = true) {
     this.suspend();

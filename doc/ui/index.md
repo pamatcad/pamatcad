@@ -51,7 +51,7 @@ Below this row, one tabbed store browser combines Autosave, Recents, Local and a
 
 **Recents** uses the same preview-list layout, with **Download**, **Remove from recents**, **Delete** and **Save as...** actions. Remove from recents clears only the listing. Delete requires confirmation and removes the underlying file and its listing. Save as... opens the same save modal; preserving the original is controlled by its checkbox.
 
-**Local** is the main storage: a virtual folder tree in IndexedDB on web, or the local filesystem starting in the user's home directory on desktop. Support browsing, creating, renaming and deleting folders and files, filtering and sorting. Folder rename preserves browser IDs and updates desktop recent/open-document paths. Folders have a Rename/Remove menu; confirm recursive removal. Keep scroll positions while navigating; show folder icons in the right pane and spacing before the file grid. Saving chooses a folder in the platform's Local store and a filename. Filter by name and sort files by name or modification date in either direction. New file creates a blank document and opens Save in the selected folder. Confirm overwrites and folder deletion, including all contents; reject conflicting rename destinations.
+**Local** is the main storage: a virtual folder tree in IndexedDB on web, or the local filesystem starting in the user's home directory on desktop. Support browsing, creating, renaming and deleting folders and files, filtering and sorting. Folder rename preserves browser IDs and updates desktop recent/open-document paths. Folders have a Rename/Remove menu; confirm recursive removal. Keep scroll positions while navigating; show folder icons in the right pane and spacing before the file grid. Saving chooses a folder in the platform's Local store and a filename. Filter by name and sort files by name, modification date or byte size in either direction. New file creates a blank document and opens Save in the selected folder. Confirm overwrites and folder deletion, including all contents; reject conflicting rename destinations.
 
 **Add a cloud store** is a button available only in Home; it shows an alert saying **not implemented**. Existing cloud placeholder tabs show **Coming soon** and have a right-click **Remove** menu. They cannot open or save files.
 
@@ -61,6 +61,10 @@ Desktop Local defaults to hiding hidden files/folders; the menu toggle exposes t
 
 Each store has an editable color; Autosave defaults to pinkish and Local to green. Show a small dot in that color before the store name in store-browser tabs and before the filename in open document tabs. Document dots follow the document's current store, including after saving an autosave elsewhere. Persist color choices across reload/restart.
 
+Show each file’s size beside its name in Local, Recents and Autosave. Keep the size visible when truncating long names. Omit unavailable sizes and sort them last.
+
+Pin Local storage status below the scrolling folder tree. Show the selected volume's total and free space on desktop or the site's estimated quota and remaining space on web. For temporary browser storage, warn that the browser may delete files and offer **Enable persistent storage**. Show the result inline. If unavailable, recommend downloading important files. Keep the full path at the bottom, starting with `Local/` on web.
+
 Use the same store browser in modals:
 
 - **Open:** includes Autosave, Recents and storage tabs; choosing a document opens it.
@@ -69,6 +73,9 @@ Use the same store browser in modals:
 Cancellation or a failed write preserves the source document, autosave and existing saved files. Report storage errors without publishing a successful save or closing the document. See the [File menu](top_menu.md) for actions by document state.
 
 #### Store-browser checks
+
+- Verify file sizes on both platforms, including zero bytes and long names. Check **Largest first** and **Smallest first** across units and rounded ties, keeping folders alphabetical and file groups intact.
+- Check the full path after nested navigation and renaming an ancestor. Scroll both panes and verify storage status stays visible. Check desktop capacity after navigation and web estimates, opt-in, denial, persistence and unavailable APIs. Status failures must not block browsing or saving.
 
 - Verify file ellipsis/right-click menus expose identical actions, keyboard dismissal works, and Modified does not overlap the control. Verify folder Rename/Remove menus in both panes, collision rejection, and no inline Delete folder action. Folder navigation preserves tree scroll; folder renaming preserves IDs on web and updates open-document/recent paths on desktop.
 - Desktop: verify hidden entries are initially absent and appear with the menu toggle; 3D files mode shows .pamatcad files above folders and hides other files; All files adds other files below folders. Verify the toolbar menu/submenu, keyboard access, bottom path, transparent folder icons, and native Sort styling. Extract thumbnails for unindexed archives, reuse cached previews, invalidate changed files, tolerate invalid/missing/oversized previews, and navigate while previews are pending without stale updates.

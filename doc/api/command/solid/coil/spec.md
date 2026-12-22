@@ -30,6 +30,8 @@ Set positive section dimensions and final scale in percent (default 100). Align 
 
 Preview and Apply evaluate the same geometry. Apply creates or edits one timeline entry. Cancel discards the preview.
 
+Preview returns `helicalGuide` with the evaluated path frame, endpoints and placed section frame. Linked paths and sketch sections retain their source dimensions.
+
 # Topology and references
 
 Preserve section and path ancestry through Boolean operations.
@@ -39,6 +41,8 @@ Preserve section and path ancestry through Boolean operations.
 InvalidParameter for invalid input. Reject invalid geometry atomically, retaining committed state.
 
 # Test cases
+
+Check inline and linked path grips, section rotation and placement, and formula edits.
 
 Check cutting a cylindrical wall with a referenced Helix, circular wire volume, placement, built-in and sketch profiles, taper, holes, both hands, overlap rejection and Boolean results. Verify editor picking, preview, cancel, edit, undo, dependencies, stable references, save/open, CLI repeatability, native and WebAssembly execution.
 

@@ -8,7 +8,7 @@ Create reference planes, axes and points from existing geometry.
 
 # Description
 
-Each construction command has its own icon button and tooltip in the Construction ribbon section. Narrow windows use the shared ribbon overflow. Pick its inputs, adjust the formula or drag the thin handle, then Apply. Select a plane and drag any dotted border to resize its display; Escape cancels the resize. Right-click a construction feature in the timeline to edit it.
+Each construction command has its own icon button and tooltip in the Construction ribbon section. Narrow windows use the shared ribbon overflow. Pick its inputs, adjust the formula or drag the viewport handle, then Apply. Select a plane and drag any dotted border to resize its display. Escape cancels the resize. Right-click a construction feature in the timeline to edit it.
 
 # Scope
 Planes, axes and points in the Construction ribbon section, with the same commands in the SDK and CLI.
@@ -45,6 +45,8 @@ Construction objects use stable scene/object IDs; their feature is the producer 
 InvalidParameter for unsupported input geometry, disconnected/branched paths, degenerate geometry, percentages outside the range, reference planes not containing the line, and ambiguous edge/vertex references. Missing referenced geometry is reported during recomputation with the last successful state retained.
 
 # Test cases
+- Plane through three points and Axis through two points show each picked point in the theme's Measure selection color through preview. Check hover, both themes, Apply and Cancel.
+- Editor controls — check the four display grips and live size, signed offset arrow, graduated plane and tangent rings, and the linked formula fields. Drag both path tools along chains and closed solid rims, reverse the path, check endpoints and sharp corners, then verify timeline editing and cleanup.
 - All eleven construction commands produce expected frames, axes or positions; positive/negative offsets and angles, explicit reference plane, and builtin plane frames.
 - Circle/cylinder axes, cylindrical tangent plane, non-axis-aligned three-point plane, midpoint and perpendicular axis.
 - Translated and tilted cylinders produce the same centerline from wall, cap and circular rim; upstream edits, replay and source-only save/load preserve it. Circular annular caps are accepted; noncircular/nonconcentric faces are rejected, and tangent planes reject planar caps.

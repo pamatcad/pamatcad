@@ -33,6 +33,8 @@ Store body reference, sample coordinates, output choice and optional cutoff refe
 InvalidParameter for ambiguous planes, unsuitable sections, insufficient clearance or invalid dimensions. Reject tied votes (including all samples on the plane), nonplanar faces, degenerate or missing triangles, foreign or missing cutoff references, and a cutoff leaving no solid or disconnected solids. No partial result.
 
 # Test cases
+Check paired thickness and thin-plane grips, inline formulas and recovery after invalid input. Switch to tabs, drag the width grip and verify spacing guides and cleanup.
+
 Verify tabs on every sampled wall of a nonparallel open slot with uneven pick heights, including a cutoff face that retains the upper portion of a wall. Compare clipped and unclipped wall contacts using both outputs.
 
 Exercise broken scan sections, pick order and crossed picks, 5% expansion, warnings, painted contacts, both outputs and replay. Verify intact sections stay exact and selection errors remain blocking.

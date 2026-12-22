@@ -38,6 +38,8 @@ BSW, BSF, BSPP, BSPT, NPT, NPTF, ACME and Tr have selected nominal sizes. Square
 
 Preview and Apply evaluate the same geometry. Apply creates or edits one timeline entry. Cancel discards the preview.
 
+Preview returns `helicalGuide` with the oriented start frame and endpoints on the major diameter. Pitch measures adjacent teeth even for multiple starts.
+
 # Topology and references
 
 Preserve body identity and surviving source faces. Distinguish generated flanks, crests, roots and rounded transitions. Cosmetic output leaves the solid unchanged.
@@ -47,6 +49,8 @@ Preserve body identity and surviving source faces. Distinguish generated flanks,
 InvalidParameter for invalid input. The trimmed cutter must be one valid solid of positive volume. A modeled thread must retain faces from the helical profile. Reject invalid geometry atomically, retaining committed state.
 
 # Test cases
+
+Check reversed and offset guides, manual sizing from a catalog entry, and length grips only for partial threads.
 
 For a full-length, single-start M16×2 thread with zero clearance, check right-handed bores of length 6, 10, 10.5, 19.5, 20, 20.5 and 21 mm, a left-handed 20 mm bore and a 20 mm shaft. Verify the actual helical edges, handedness and diameter range (13.83494–16 mm) in preview and after Apply. Check the 20 mm right-handed bore after replay and STEP import. A smooth preparation cylinder must fail these checks.
 

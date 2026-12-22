@@ -25,6 +25,7 @@ export async function testSketchDimensions(page) {
     const refs = await page.evaluate(async () => {
       const { tool } = window.dimensionCheck, s = tool.sketch;
       const circle = await s.primitives.add("circle", { center: [-18, 0], diameter: 10 });
+      const arc = await s.primitives.add("arc", { center: [30, -15], radius: 4, start: 0, end: 90 });
       const line = await s.primitives.add("line", { from: [0, 0], to: [15, 0] });
       const parallel = await s.primitives.add("line", { from: [15, 12], to: [0, 12] });
       const diagonal = await s.primitives.add("line", { from: [0, -15], to: [15, -5] });
@@ -43,7 +44,7 @@ export async function testSketchDimensions(page) {
       window.dimensionCheck.annotations = []; window.dimensionCheck.proxyCalls = 0;
       s.dimensions.update = (...args) => { window.dimensionCheck.annotations.push(args); return update(...args); };
       s.getProxy = (...args) => { window.dimensionCheck.proxyCalls++; return proxy(...args); };
-      return { circle, line, parallel, diagonal, point };
+      return { circle, arc, line, parallel, diagonal, point };
     });
     const inference = await page.evaluate(async refs => {
       const { inferDimension, dimensionChoices, dimensionLayout } = await import("/src/sketch-dimensions.ts"), state = window.dimensionCheck.tool.state;
@@ -55,13 +56,15 @@ export async function testSketchDimensions(page) {
       const horizontal = infer([refs.parallel.curves[0]], undefined, "horizontalDistance");
       const alternatives = dimensionChoices(state, new Set(refs.circle.curves.map(r => r.id)));
       const branches = [[25, 2], [25, -3], [18, -2], [18, 2]].map(at => infer([...refs.line.curves, ...refs.diagonal.curves], at));
-      return { circle, line, parallel, angle, pointLine, reversed, points, horizontal, alternatives, branches,
+      return { circle, arc: infer(refs.arc.curves), line, parallel, angle, pointLine, reversed, points, horizontal, alternatives, branches,
         layout: dimensionLayout(state, { kind: "length", parameters: { line: refs.line.curves[0], mode: "driving", annotation: { position: [7, 5] } } }) };
     }, refs);
-    assert.equal(inference.circle.kind, "radius"); assert.equal(inference.line.kind, "length"); assert.equal(inference.parallel.kind, "distance");
+    assert.equal(inference.circle.kind, "diameter"); assert.equal(inference.circle.value, 10);
+    assert.equal(inference.arc.kind, "radius"); assert.equal(inference.arc.value, 4);
+    assert.equal(inference.line.kind, "length"); assert.equal(inference.parallel.kind, "distance");
     assert.equal(inference.angle.kind, "angle"); assert.equal(inference.pointLine.value, 18); assert.equal(inference.reversed.value, 18);
     assert.equal(inference.points.kind, "distance"); assert.equal(inference.horizontal.value, 15);
-    assert.deepEqual(inference.alternatives, ["radius", "diameter"]);
+    assert.deepEqual(inference.alternatives, ["diameter", "radius"]);
     assert.ok(inference.branches.every(b => b.value > 0 && b.value < 180));
     assert.ok(new Set(inference.branches.map(b => Math.round(b.value))).size === 2, "Placement chooses either angular sector");
     assert.equal(inference.layout.segments.length, 3); assert.equal(inference.layout.arrows.length, 2);
@@ -197,6 +200,22 @@ export async function testSketchDimensions(page) {
     assert.equal(await page.locator(".sketch-dimension-error").count(), 0);
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions[0].computed.value), 12);
 
+    const switchDisplay = async kind => {
+      await page.mouse.click(...await screen(after.position), { button: "right" });
+      await page.getByRole("button", { name: "Show as " + kind, exact: true }).click(); await idle();
+      return page.evaluate(async () => {
+        const { dimensionLayout } = await import("/src/sketch-dimensions.ts");
+        const { state } = window.dimensionCheck.tool, d = state.dimensions[0];
+        const layout = dimensionLayout(state, d);
+        return [d.id, d.kind, d.computed.value, layout.prefix, d.computed.value * layout.valueScale, layout.arrows.length];
+      });
+    };
+    assert.deepEqual(await switchDisplay("radius"), [original.id, "diameter", 12, "R", 6, 1]);
+    await page.mouse.dblclick(...await screen(after.position));
+    assert.equal(await formula.inputValue(), "6 mm");
+    await formula.fill("3 mm + 4 mm"); await formula.press("Enter"); await idle();
+    assert.deepEqual(await switchDisplay("diameter"), [original.id, "diameter", 14, "Ø", 14, 2]);
+
     // Tool-first workflow accumulates selections; a length dimension uses a single line.
     await page.keyboard.press("Escape"); await page.keyboard.press("d");
     await page.mouse.click(...await screen([8, 0])); await page.mouse.click(...await screen([8, 5]));
@@ -209,6 +228,7 @@ export async function testSketchDimensions(page) {
     // Context menu owns mode/name, while double-click only edits the formula.
     const lengthPosition = await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).parameters.annotation.position);
     await page.mouse.click(...await screen(lengthPosition), { button: "right" });
+    assert.equal(await page.getByRole("button", { name: /^Show as (radius|diameter)$/ }).count(), 0);
     await page.getByRole("textbox", { name: "Dimension name" }).fill("width");
     await page.getByRole("button", { name: "Rename", exact: true }).click(); await idle();
     await page.mouse.dblclick(...await screen(lengthPosition)); await idle();

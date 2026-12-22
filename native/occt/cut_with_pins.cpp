@@ -426,6 +426,7 @@ extern "C" int pamat_cut_with_pins(PinCut* cut, const PamatShape* source,
         for (size_t i=0;i<count;++i)
             overlap=std::max(overlap,(lift-samples[i][2])*(socket==above ? 1. : -1.)+20*tol);
         fit_depth(*cut,walls,direction,overlap);
+        gp_Vec pinShift;
         std::vector<std::unique_ptr<PamatShape>> results;
         for (size_t i=0;i<pieces.size();++i) {
             const auto& piece=pieces[i];
@@ -445,8 +446,13 @@ extern "C" int pamat_cut_with_pins(PinCut* cut, const PamatShape* source,
             }
             const bool positive=i==above || (i!=below && gp_Vec(centre,piece.centre).Dot(cut->axis())>0);
             auto shift=cut->axis()*(i==0 ? 0. : (positive ? 2. : -2.)*cut->depth);
+            if (i==pin) pinShift=shift;
             results.push_back(finish_piece(*source,splitter,piece.shape,joint.get(),shift));
         }
+        // Return the displayed base and tip direction once the fitting frame is no longer needed.
+        const auto base=centre.Translated(pinShift);
+        cut->origin={base.X(),base.Y(),base.Z()};
+        cut->normal={direction.X(),direction.Y(),direction.Z()};
         for (auto& result:results) sink(context,result.release());
     },error,error_size);
 }

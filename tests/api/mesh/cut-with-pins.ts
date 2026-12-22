@@ -16,6 +16,9 @@ test("Cut with Pins retains the large solid, sizes the peg and reverses on edit"
   const preview = await core.body.cutWithPins(input,{preview:true});
   assert.ok("revision" in preview && preview.operation.type==="cutWithPins");
   near(preview.operation.depth!,autoDepth);
+  assert.ok(preview.pinGuide);
+  near(preview.pinGuide.origin[2],3-2*autoDepth);
+  near(preview.pinGuide.direction[2],1);
   near(await volume(original),1000);
   assert.deepEqual(preview.affectedSolids,[body]);
   const cone = (r:number,h:number) => {
@@ -448,6 +451,9 @@ test("Mesh pin cut deepens into the larger piece while retaining the rim",async 
     const arm=cut.newMeshes![0]!,before=await scene.getProxyFor(arm);
     const tip=Math.max(...before.positions.filter((_,i)=>i%3===2).map(z=>sign*z))+2*autoDepth;
     assert.ok(tip>5+autoDepth && tip<3+Math.sqrt(200)+autoDepth);
+    assert.ok(preview.pinGuide && edited.pinGuide);
+    near(preview.pinGuide.direction[2],sign);
+    near(sign*preview.pinGuide.origin[2]+3*autoDepth,tip,1e-4);
     await scene.export({format:"3mf"});
     const {branch}=await scene.timeline.status();
     assert.ok((await scene.timeline.replay({branch,after:null})).success);
@@ -489,7 +495,17 @@ for (const mesh of [false,true]) test("Cut with Pins matches tapered polygon pro
     const preview=await core.body.cutWithPins(command,{...options,preview:true});
     assert.ok("revision" in preview && preview.operation.type==="cutWithPins");
     assert.equal(preview.operation.inputs.pinStyle,pinStyle);
+    assert.ok(preview.pinGuide);
+    const {origin,direction,radial}=preview.pinGuide;
+    near(origin[0],5);
+    near(origin[1],5);
+    near(origin[2],reverse?3:-1);
+    near(direction[2],reverse?-1:1);
+    near(Math.hypot(...radial),1);
+    near(radial[2],0);
+    near(square?radial[0]:Math.abs(radial[1]),1);
     const cut=await core.body.cutWithPins(command,options);
+    assert.ok(!("pinGuide" in cut));
     assert.ok("id" in cut && cut.operation.type==="cutWithPins");
     editFeature=cut.id;
     const small=mesh?cut.newMeshes![0]!:cut.newSolids[0]!;
@@ -560,7 +576,10 @@ for(const mesh of [false,true]) test("Concave "+(mesh?"mesh":"solid")+" outline 
   const body=mesh?(await core.mesh.tessellate({bodies:[ref],keepOriginalBody:false})).newMeshes![0]!:ref;
   const picks:CutWithPins["points"]=[[0,0,3],[10,0,3],[10,2,3],[2,2,3],[2,10,3],[0,10,3]];
   for(let i=1;i<=5;i++) picks.push([i/5,0,3],[0,i/5,3]);
-  const cut=await core.body.cutWithPins({body,points:picks,pinStyle:"square",baseSize:1,depth:1,taper:0});
+  const command:CutWithPins={body,points:picks,pinStyle:"square",baseSize:1,depth:1,taper:0};
+  const preview=await core.body.cutWithPins(command,{preview:true});
+  assert.ok("revision" in preview && preview.pinGuide);
+  const cut=await core.body.cutWithPins(command);
   const part=mesh?cut.newMeshes![0]!:cut.newSolids[0]!;
   const {positions:p}=await scene.getProxyFor(part);
   const xy=[0,1].map(axis=>{
@@ -569,6 +588,9 @@ for(const mesh of [false,true]) test("Concave "+(mesh?"mesh":"solid")+" outline 
   }).sort((a,b)=>a-b);
   near(xy[0]!,2-0.6,0.005);
   near(xy[1]!,116/36,0.06);
+  const seat=preview.pinGuide.origin.slice(0,2).sort((a,b)=>a-b);
+  near(seat[0]!,xy[0]!,1e-4);
+  near(seat[1]!,xy[1]!,1e-4);
 });
 
 test("Rectangular pins in old timelines retain their dimensions and pick centre on replay",async t=>{

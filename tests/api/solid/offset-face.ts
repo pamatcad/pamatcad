@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startCore } from "../../support/core.js";
 import { block, circle, near, volume } from "../../support/extrude.js";
+import { slotPlate } from "../../support/fillet.js";
 
 test("Offset Face offsets adjacent walls together and replays a renamed length formula",async t=>{
   const {core,scene}=await startCore(t,"Offset Face dimensions");
@@ -30,6 +31,37 @@ test("Offset Face offsets adjacent walls together and replays a renamed length f
   near(await volume(await reopened.bodies.get(ref.id)),810);
   await core.solid.offsetFace({faces:[top],distance:"0.5 cm"},{editFeature:feature.id});
   near(await volume(body),1500);
+});
+
+test("Offset Face moves a tangent slot consistently across drag reversals and wall toggles",async t=>{
+  const {core}=await startCore(t,"Offset Face tangent walls");
+  const {scene,ref,body,feature,profile,rim}=await slotPlate(core);
+  const top=await feature.faces.endCap1({profile}).only();
+  const end=await feature.faces.sideFaces1({profile,edge:rim.curves[0]!}).only();
+  const wall=await feature.faces.sideFaces1({profile,edge:rim.curves[3]!}).only();
+  const length=(await body.faces.properties(wall)).areaMm2/5;
+  const initial=await volume(body);
+  for(const picks of [[wall],[wall,end],[end,wall],[end],[wall,end,top],[wall]]){
+    for(const distance of [2,-1,2]){
+      const preview=await core.solid.offsetFace({faces:picks,distance},{preview:true});
+      assert.equal(preview.operation.inputs.faces.length,picks.length);
+      const proxy=await scene.getProxyFor(ref,{preview:true,revision:preview.revision});
+      const xs=proxy.vertices.filter(v=>Math.abs(v.position[1])<4).map(v=>v.position[0]);
+      near(Math.max(...xs)-Math.min(...xs),2*(3-distance));
+      near(Math.max(...proxy.vertices.map(v=>v.position[2])),5+(picks.includes(top)?distance:0));
+      await scene.discardPreview();
+    }
+  }
+  await assert.rejects(core.solid.offsetFace({faces:[wall],distance:3}),/collapse/);
+  near(await volume(body),initial);
+  await core.solid.offsetFace({faces:[wall],distance:2});
+  // The slot radius shrinks from 3 to 1 along the whole 5 mm depth.
+  const expected=initial+5*(4*length+8*Math.PI);
+  near(await volume(body),expected);
+  near((await body.faces.properties(end)).areaMm2,5*Math.PI);
+  const reopened=(await core.scene.open((await scene.save()).file.base64)).scene;
+  await reopened.timeline.replay({branch:(await reopened.timeline.status()).branch,after:null});
+  near(await volume(await reopened.bodies.get(ref.id)),expected);
 });
 
 test("Offset Face narrows and widens a through hole and rejects a collapsed radius",async t=>{

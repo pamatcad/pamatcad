@@ -1,5 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -65 66 66">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-155 -155 310 310" fill="none" stroke-linecap="round">
   <title>Rotate around pivot</title>
-  <path d="M0-64A64 64 0 0 1 40.08-49.03M49.03-40.08A64 64 0 0 1 64 0" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>
-  <circle cx="45.255" cy="-45.255" r="4.5" fill="#fff" stroke="#000" stroke-width="1.5"/>
+  <circle r="150" stroke="#fff" stroke-width="4.2"/>
+  <circle id="track" r="150" stroke="#000" stroke-width="1.6"/>
+  <path d="M140 0L152 0 M0 140L0 152 M-140 0L-152 0 M0 -140L0 -152" stroke="#000" stroke-width="1.75"/>
+  <path d="M140.06 37.53L145.85 39.08 M125.57 72.5L130.77 75.5 M102.53 102.53L106.77 106.77 M72.5 125.57L75.5 130.77 M37.53 140.06L39.08 145.85 M-37.53 140.06L-39.08 145.85 M-72.5 125.57L-75.5 130.77 M-102.53 102.53L-106.77 106.77 M-125.57 72.5L-130.77 75.5 M-140.06 37.53L-145.85 39.08 M-140.06 -37.53L-145.85 -39.08 M-125.57 -72.5L-130.77 -75.5 M-102.53 -102.53L-106.77 -106.77 M-72.5 -125.57L-75.5 -130.77 M-37.53 -140.06L-39.08 -145.85 M37.53 -140.06L39.08 -145.85 M72.5 -125.57L75.5 -130.77 M102.53 -102.53L106.77 -106.77 M125.57 -72.5L130.77 -75.5 M140.06 -37.53L145.85 -39.08" stroke="#000" stroke-width="1.25"/>
 </svg>

@@ -234,6 +234,80 @@ test("dragging a vertical rectangle edge preserves the opposite edge", async t =
   sameContract(before, after);
 });
 
+test("redundant arc endpoint incidence preserves connector drag and survives reopen", async t => {
+  const { core, scene } = await startCore(t, "arc-connector");
+  for (const redundant of [true, false]) {
+    const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+    // Keep the original precision: rounding these joints can hide the stalled drag.
+    const outer = await sketch.primitives.add("line", { from: [47.021686214024214, 0], to: [57.374448018125044, 38.63703305156273] });
+    const inner = await sketch.primitives.add("line", { from: [50.12751475525447, 0], to: [60.480276559355296, 38.63703305156273] });
+    const sides = [outer.curves[0]!, inner.curves[0]!];
+    await sketch.constraints.add("parallel", { curves: sides });
+    await sketch.dimensions.add("distance", { curves: sides, value: 3, mode: "driving" });
+    await sketch.constraints.add("horizontal", { points: [outer.points[0]!, inner.points[0]!] });
+    const base = await sketch.primitives.add("line", { from: [-10, 0], to: [10, 0], construction: true });
+    await sketch.constraints.add("fix", { curves: base.curves });
+    await sketch.dimensions.add("angle", { curves: [base.curves[0]!, inner.curves[0]!], value: 75, mode: "driving" });
+    const ends = [];
+    for (const [side, radius, start, x, y] of [
+      [inner, 8.735658482839035, 44, 68.91827469760828, 36.37607826471018],
+      [outer, 11.259914142849654, 53, 68.25068989050106, 35.72275282517402],
+    ] as const) {
+      const arc = await sketch.primitives.add("arc", { center: [x, y], radius, start, end: 165 });
+      await sketch.constraints.add("coincident", { points: [side.points[1]!, arc.points[2]!] });
+      if (redundant) await sketch.constraints.add("pointOnCurve", { points: [side.points[1]!], curves: arc.curves });
+      await sketch.constraints.add("tangent", { curves: [...arc.curves, ...side.curves] });
+      ends.push(arc.points[1]!);
+    }
+    const state = await sketch.state();
+    const from = position(state, ends[0]!.id), to = position(state, ends[1]!.id);
+    const line = await sketch.primitives.add("line", { from, to });
+    for (const [i, end] of ends.entries()) await sketch.constraints.add("coincident", { points: [end, line.points[i]!] });
+    await sketch.complete();
+    const opened = await core.scene.open((await scene.save()).file.base64);
+    try {
+      for (const model of [sketch, await opened.scene.sketches.get(sketch.id)]) {
+        await model.edit();
+        const before = await model.state();
+        assert.equal(before.constraints.filter(c => c.kind === "pointOnCurve").length, redundant ? 2 : 0);
+        const connector = before.entities.find(e => e.reference.id === line.id)!.reference;
+        const targets = { from: [from[0] + 1, from[1]] as [number, number], to: [to[0] + 1, to[1]] as [number, number] };
+        for (let i = 0; i < 2; i++) {
+          const after = await model.drag(connector, targets);
+          assert.equal(after.status.degreesOfFreedom, 8);
+          assert.deepEqual(after.constraints, before.constraints);
+          for (const [j, target] of [targets.from, targets.to].entries()) {
+            const ids = pointsAt(after, ...target).map(p => p.id);
+            assert.ok(ids.includes(ends[j]!.id) && ids.includes(line.points[j]!.id), "Both joined endpoints must follow the cursor");
+          }
+        }
+        await model.cancel();
+      }
+    } finally { await opened.scene.close(); }
+  }
+});
+
+test("removing coincidence reactivates arc incidence even at identical coordinates", async t => {
+  const { scene } = await startCore(t, "arc-incidence");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const arc = await sketch.primitives.add("arc", { center: [0, 0], radius: 10, start: 0, end: 90 });
+  await sketch.constraints.add("fix", { curves: arc.curves });
+  const point = (await sketch.primitives.add("point", { position: [10, 0] })).points[0]!;
+  const link = await sketch.constraints.add("coincident", { points: [arc.points[1]!, point] });
+  const incidence = await sketch.constraints.add("pointOnCurve", { points: [point], curves: arc.curves });
+  assert.equal((await sketch.state()).status.degreesOfFreedom, 0);
+  await sketch.remove([link.id]);
+  const after = await sketch.drag(point, [12, 9]);
+  assert.equal(after.status.degreesOfFreedom, 1);
+  assert.ok(after.constraints.some(c => c.id === incidence.id));
+  const [x, y] = position(after, point.id);
+  near(x, 8); near(y, 6);
+  await assert.rejects(sketch.dimensions.add("distance", {
+    points: [arc.points[0]!, point], value: 12, mode: "driving",
+  }));
+  assert.deepEqual(await sketch.state(), after);
+});
+
 test("line drag targets are absolute and leave unrelated geometry unchanged", async t => {
   const { scene } = await startCore(t, "drag-free-line");
   const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);

@@ -6,6 +6,7 @@ import { accepts, type SelectionFilter, type SelectionItem } from "../selection"
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
 import reverseIcon from "../icons/reverse-direction.svg?raw";
+import originMarker from "../icons/handle-sketch-pivot.svg?raw";
 
 type Slot = "profiles" | "axis" | "limit" | "targets";
 type Request = Parameters<"solid.revolve">;
@@ -17,6 +18,8 @@ export class RevolveTool {
   private slot: Slot = "profiles";
   private formulas = new Map<string, FormulaInput>();
   private canvasFields = new Map<string, HTMLTextAreaElement>();
+  private originMarker = document.createElement("span");
+  private outline?: { profiles: SelectionItem[]; segments: number[] };
   private version = 0;
   private interaction = 0;
   private previewPending = false;
@@ -34,12 +37,18 @@ export class RevolveTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure = panel.querySelector("#revolve-error")!;
+    this.originMarker.className = "revolve-origin";
+    this.originMarker.innerHTML = originMarker;
+    this.originMarker.setAttribute("aria-hidden", "true");
+    const guide = document.createElement("span");
+    guide.className = "revolve-axis";
+    this.originMarker.prepend(guide);
     for (const id of ["angle1", "angle2"]) this.formulas.set(id, new FormulaInput(this.field(id), "angle", scene, () => this.change(true)));
     for (const id of ["angle1", "angle2"]) {
       const field = this.formulas.get(id)!;
       const input = document.createElement("textarea");
       input.id = "revolve-canvas-" + id;
-      input.className = "tool-handle-input";
+      input.className = "tool-handle-input sweep-field";
       input.rows = 1;
       this.canvasFields.set(id, input);
       field.bind(input, () => { if (!this.handleInput && this.resolvedAxis) this.scheduleHandles(); });
@@ -150,7 +159,8 @@ export class RevolveTool {
   private change(live = false) {
     this.version++; if (!this.handleInput) this.interaction++;
     this.validVersion = -1; this.failure.textContent = ""; this.updateForm(); if (!live) this.callbacks.changed();
-    if (this.value("revolve-extent") !== "partial") this.callbacks.handles();
+    if (!this.resolvedAxis || !this.inputs.profiles.length) this.callbacks.handles();
+    else if (!live) this.updateHandles();
     if (!this.pending) this.previewTask = this.preview(live);
   }
   private async build(): Promise<Request> {
@@ -199,27 +209,66 @@ export class RevolveTool {
   private updateHandles() {
     cancelAnimationFrame(this.layoutFrame);
     this.layoutFrame = 0;
-    if (!this.resolvedAxis || this.value("revolve-extent") !== "partial") { this.callbacks.handles(); return; }
-    const region = this.inputs.profiles[0]; if (region?.kind !== "region") return;
+    const region = this.inputs.profiles[0];
+    if (!this.resolvedAxis || region?.kind !== "region") { this.callbacks.handles(); return; }
     const proxy = this.sketches.get(region.ref.sketchId)!;
-    const points = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].filter(r => this.inputs.profiles.some(i => i.kind === "region" && i.ref.id === r.region.id)).flatMap(r => r.boundary);
-    const center = points.reduce((v,p) => v.add(new T.Vector3(...p)), new T.Vector3()).divideScalar(points.length || 1);
+    if (this.outline?.profiles !== this.inputs.profiles) {
+      const segments: number[] = [];
+      for (const profile of [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])]) {
+        if (!this.inputs.profiles.some(i => i.kind === "region" && i.ref.id === profile.region.id)) continue;
+        for (const loop of [profile.boundary, ...profile.holes]) {
+          for (let i=0; i<loop.length; i++) segments.push(...loop[i], ...loop[(i+1)%loop.length]);
+        }
+      }
+      this.outline = {profiles:this.inputs.profiles,segments};
+    }
+    const {segments} = this.outline;
+    if (!segments.length) { this.callbacks.handles(); return; }
     const axis = new T.Vector3(...this.resolvedAxis.direction), origin = new T.Vector3(...this.resolvedAxis.origin);
-    origin.addScaledVector(axis, center.clone().sub(origin).dot(axis));
-    const radial = center.clone().sub(origin).normalize();
-    if (radial.lengthSq() < .5) radial.crossVectors(axis,new T.Vector3(...proxy.frame.normal)).normalize();
-    const sides = this.value("revolve-sides"), handles: ToolHandle[] = [];
+    // Locate the ring from the actual profile bounds, independent of curve tessellation density.
+    const radial = axis.clone().cross(new T.Vector3(...proxy.frame.normal)).normalize();
+    const point = new T.Vector3();
+    let low = Infinity, high = -Infinity, reach = 0;
+    for (let i=0; i<segments.length; i+=6) {
+      point.fromArray(segments,i).sub(origin);
+      const height = point.dot(axis), distance = point.dot(radial);
+      low = Math.min(low,height); high = Math.max(high,height);
+      if (Math.abs(distance) > Math.abs(reach)) reach = distance;
+    }
+    if (reach < 0) radial.negate();
+    origin.addScaledVector(axis,(low+high)/2);
+    const handles: ToolHandle[] = [{
+      id:"revolve-origin", label:"Revolution axis", style:"point", kind:"plane", origin:origin.toArray(),
+      direction:axis.toArray(), tangent:radial.toArray(), axisSpan:(high-low)/2, outline:segments,
+      unit:this.scene.units.length, value:0, inputs:[{element:this.originMarker,offset:[0,0]}], change:()=>{},
+    }];
+    if (this.value("revolve-extent") !== "partial") { this.callbacks.handles(handles); return; }
+    const sides = this.value("revolve-sides");
     for (const side of sides === "twoSides" ? [1,2] : [1]) {
-      const id = side === 1 || sides === "symmetric" ? "angle1" : "angle2", field = this.formulas.get(id)!;
+      const id = "angle"+side, field = this.formulas.get(id)!;
       const input = this.canvasFields.get(id)!;
-      input.setAttribute("aria-label", (sides === "symmetric" ? "Symmetric angle" : "Revolve angle " + side) + " formula");
       const factor = sides === "symmetric" && this.value("symmetric-angle") === "total" ? .5 : 1;
+      const label = sides === "symmetric" ? (factor === .5 ? "Symmetric total angle" : "Symmetric half-angle") : "Revolve angle " + side;
+      input.setAttribute("aria-label", label + " formula");
+      input.dataset.tooltip = label;
       const tangent = axis.clone().cross(radial).multiplyScalar(side === 1 ? 1 : -1);
-      const at = origin.clone().addScaledVector(axis, side === 1 ? 0 : -Math.max(3,center.distanceTo(origin) * .5));
       const limit = sides === "symmetric" ? 180 : 360;
-      handles.push({id: "revolve-angle-" + side,label: "Revolve angle " + side,kind: "angle",min: -limit,max: limit,origin: at.toArray(),direction: radial.toArray(),tangent: tangent.toArray(),value: field.value * factor,unit: field.unit,
-        inputs: [{ element: input, offset: [(input.offsetWidth || 112) / 2 + 56, 0] }],
-        activate: () => { input.focus(); },
+      const initial = field.value;
+      let expression: Formula<AngleUnit>;
+      handles.push({id: "revolve-angle-" + side,label,kind: "angle",min: -limit,max: limit,origin: origin.toArray(),direction: radial.toArray(),tangent: tangent.toArray(),value: field.value * factor,unit: field.unit,
+        revolve:{radius:Math.abs(reach),side,symmetric:sides === "symmetric"},
+        inputs: [{ element: input, offset: [0,0] }],
+        begin: () => {
+          expression = field.expression as Formula<AngleUnit>;
+          input.focus({preventScroll:true});
+          input.select();
+        },
+        finish: cancelled => {
+          if (!cancelled) return;
+          input.blur();
+          field.load(expression,initial);
+          this.change(true);
+        },
         change: value => { this.handleInput = true; try { field.setFromHandle((value || (field.value < 0 ? -.1 : .1) * factor) / factor, input); } finally { this.handleInput = false; } }});
     }
     this.callbacks.handles(handles);
@@ -253,7 +302,9 @@ export class RevolveTool {
       this.callbacks.preview(proxies,result.removedSolids.map(b=>b.id));this.callbacks.status("Revolve preview");
     } catch(error) {
       if(version === this.version && interaction === this.interaction && this.active && !this.disposed) {
-        this.validVersion=-1;this.callbacks.preview();this.callbacks.handles();
+        this.validVersion=-1;this.callbacks.preview();
+        // An unfinished inline expression must remain editable while Apply is disabled.
+        if (![...this.canvasFields.values()].includes(document.activeElement as HTMLTextAreaElement)) this.callbacks.handles();
         this.failure.textContent = error instanceof Error ? error.message : String(error);this.callbacks.status(this.failure.textContent);
         await this.callbacks.discardPreview();
       }

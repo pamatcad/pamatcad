@@ -3,7 +3,7 @@ import type { Point } from "../viewport";
 export const variants = {
   select: ["Select"], point: ["Point"], line: ["Two points"],
   rectangle: ["Two corners", "Three points", "Centered"],
-  circle: ["Center and radius", "Two points and radius", "Three points", "Two tangents and radius", "Three tangents"],
+  circle: ["Center and diameter", "Two points and radius", "Three points", "Two tangents and radius", "Three tangents"],
   arc: ["Center, point and angle", "Three points"],
   ellipse: ["Center, width and height", "Rectangle", "Center, side point and radius"],
   slot: ["Three points", "Center and line", "Center to center"],
@@ -79,7 +79,7 @@ export function drawing(tool: SketchToolName, variant: number, points: Point[], 
         const offset = c && d ? ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / d : 0;
         if (!f.radiusTyped) radius = c ? Math.hypot(d / 2, offset) : Math.max(radius, d / 2);
         if (!d || d > 2 * radius) {
-          throw new Error("Radius must be at least half the distance between the points.");
+          throw new Error(variant === 2 ? "Diameter must be at least the distance between the points." : "Radius must be at least half the distance between the points.");
         }
         const h = Math.sqrt(radius * radius - d * d / 4);
         const side = offset < 0 ? -1 : 1;

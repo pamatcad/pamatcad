@@ -38,6 +38,8 @@ async function testFilletNative() {
   check(find("fillet-connection-hint").textContent.includes("No transition"),"Explain Smooth without unequal tangent radii");
   await mode("startEnd");await input(find("fillet-end-radius"),"2 mm");check(canvas().length===2,"Start and end viewport radii");
   check(find("fillet-chaining").value==="chain","Default tangent chaining");
+  check(find("fillet-chaining").selectedOptions[0].textContent==="Tangent chain","Tangent chain label");
+  check(find("fillet-chaining-hint").hidden,"Hide chaining hint for a single edge");
   find("fillet-chaining").value="everyEdge";find("fillet-chaining").dispatchEvent(new Event("change",{bubbles:true}));await ready();
   await mode("variable");check(find("fillet-smoothing").value==="0.5","Default smoothing");
   find("fillet-add-point").click();await ready();

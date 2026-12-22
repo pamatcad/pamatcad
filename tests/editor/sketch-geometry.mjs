@@ -222,6 +222,16 @@ export async function testSketchDrawingStages(page) {
     near(arc.radius, 10); near((arc.end - arc.start) * 180 / Math.PI, 135);
     assert.equal(current.state.dimensions.length, 0, "An untyped angle stays undimensioned");
 
+    const arcSnaps = await page.evaluate(async () => {
+      const t = window.geometryCheck, ids = [];
+      for (const position of [[-10, -10], [10, -10], [0, -20]]) {
+        const point = await t.sketch.primitives.add("point", { position });
+        ids.push(point.points[0].id);
+      }
+      await t.reload();
+      return ids;
+    });
+    await page.getByRole("button", { name: "Snap to geometry", exact: true }).click();
     await choose("arc", "Three points");
     const beforeThree = (await state()).state;
     await click([-10, -10]); await click([10, -10]);
@@ -235,6 +245,13 @@ export async function testSketchDrawingStages(page) {
     const arcPoints = current.state.entities.filter(e => [arc.from, arc.to].includes(e.reference.id)).map(e => e.geometry.position);
     assert.ok(arcPoints.some(p => Math.hypot(p[0]+10,p[1]+10)<1e-5));
     assert.ok(arcPoints.some(p => Math.hypot(p[0]-10,p[1]+10)<1e-5));
+    const relations = current.state.constraints.filter(c => !beforeThree.constraints.some(old => old.id === c.id));
+    assert.deepEqual(relations.map(c => c.kind).sort(), ["coincident", "coincident", "pointOnCurve"]);
+    for (const id of arcSnaps.slice(0, 2)) {
+      assert.ok(relations.some(c => c.kind === "coincident" && c.parameters.points.some(p => p.id === id)));
+    }
+    assert.equal(relations.find(c => c.kind === "pointOnCurve").parameters.points[0].id, arcSnaps[2]);
+    await page.getByRole("button", { name: "Snap to geometry", exact: true }).click();
 
     await choose("arc", "Center, point and angle");
     await click([15, 10]); await click([15, 15]); await move([9, 15]);
@@ -345,7 +362,8 @@ export async function testSketchDrawingStages(page) {
     await choose("circle");
     await click([-10, -10]); await move([-6, -10]);
     const radius = page.locator("#sketch-radius");
-    assert.equal(await radius.inputValue(), "4 mm");
+    assert.equal(await radius.getAttribute("aria-label"), "Diameter");
+    assert.equal(await radius.inputValue(), "8 mm");
     await radius.fill("10 / 3"); await idle();
     await radius.evaluate(f => f.blur());
     await page.waitForFunction(() => document.querySelector("#sketch-radius").value === "3.3333 mm");
@@ -474,6 +492,7 @@ export async function testSketchDrawingFixes(page) {
 
     await choose("circle", "Two points and radius");
     await click([-8, 8]); await click([2, 8]); await move([-3, 12]);
+    assert.equal(await page.locator("#sketch-radius").getAttribute("aria-label"), "Radius");
     const radius1 = Number.parseFloat(await page.locator("#sketch-radius").inputValue());
     await move([-3, 16]);
     const radius2 = Number.parseFloat(await page.locator("#sketch-radius").inputValue());
@@ -486,13 +505,16 @@ export async function testSketchDrawingFixes(page) {
     await page.locator('#tool-panel .tool-window-toggle').click();
     await click([10, -15]); await click([20, -15]);
     assert.ok(await page.locator("#sketch-radius").isVisible());
-    await move([15, -8]); await page.locator("#sketch-radius").fill("8 mm"); await click([15, -8]);
-    s = await state(); near(s.entities.filter(e => e.geometry.type === "circle").at(-1).geometry.radius, 8);
+    await move([15, -8]); await page.locator("#sketch-radius").fill("16 mm"); await click([15, -8]);
+    s = await state();
+    const diameter = s.dimensions.find(d => d.kind === "diameter");
+    assert.ok(diameter); near(diameter.computed.value, 16);
+    near(s.entities.find(e => e.reference.id === diameter.parameters.curve.id).geometry.radius, 8);
     await page.locator('#tool-panel .tool-window-toggle').click();
     await choose("circle", "Three points"); await click([-20, 15]); await click([-10, 15]);
     await page.locator("#sketch-radius").fill("2 mm"); await click([-15, 20]);
-    assert.match(await page.locator("#sketch-error").textContent(), /radius/i);
-    await page.locator("#sketch-radius").fill("6 mm"); await click([-12, 18]);
+    assert.match(await page.locator("#sketch-error").textContent(), /diameter/i);
+    await page.locator("#sketch-radius").fill("12 mm"); await click([-12, 18]);
     assert.equal((await state()).entities.filter(e => e.geometry.type === "circle").length, 3);
 
     const refs = await page.evaluate(async () => {

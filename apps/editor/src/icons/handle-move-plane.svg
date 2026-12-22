@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -28 32 32">
-  <title>Move freely in sketch plane</title>
-  <circle cx="0" cy="0" r="3" fill="#000"/>
-  <path d="M10-26H26V-10H10Z" fill="#fff" stroke="#000" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 -32 24 24">
+  <title>Move in plane</title>
+  <path d="M11-29H29V-11H11Z" fill="none" stroke="#fff" stroke-width="4.5"/>
+  <path d="M11-29H29V-11H11Z" fill="#fff" stroke="#000" stroke-width="1.6"/>
+  <circle cx="17.5" cy="-22.5" r="1.1" fill="#000"/>
+  <circle cx="22.5" cy="-22.5" r="1.1" fill="#000"/>
+  <circle cx="17.5" cy="-17.5" r="1.1" fill="#000"/>
+  <circle cx="22.5" cy="-17.5" r="1.1" fill="#000"/>
 </svg>

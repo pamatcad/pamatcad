@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <marker id="loft-direction" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="14" refX="9" refY="7" orient="auto-start-reverse">
+      <path d="M3 3L9 7 3 11" stroke="var(--background)" stroke-width="4.6"/>
+      <path d="M3 3L9 7 3 11" stroke="var(--handle-edge)" stroke-width="1.8"/>
+    </marker>
+  </defs>
+  <use href="#loft-profiles-outline" class="loft-halo"/>
+  <g id="loft-profiles-outline"/>
+  <use href="#loft-links" class="loft-halo"/>
+  <g id="loft-links"/>
+  <g class="loft-drag-line" stroke="var(--handle-edge)" stroke-width="2">
+    <use href="#loft-match" stroke="var(--background)" stroke-width="4.6"/>
+    <polyline id="loft-match"/>
+    <use href="#loft-arrows" stroke="var(--background)" stroke-width="4.6"/>
+    <path id="loft-arrows" marker-start="url(#loft-direction)" marker-end="url(#loft-direction)"/>
+  </g>
+</svg>

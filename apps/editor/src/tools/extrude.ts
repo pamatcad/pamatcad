@@ -5,6 +5,9 @@ import { FormulaInput } from "../formula-input";
 import { accepts, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
+import originMarker from "../icons/handle-sketch-pivot.svg?raw";
+import depthArrow from "../icons/handle-extrude-depth.svg?raw";
+import taperArc from "../icons/handle-extrude-taper.svg?raw";
 
 type Slot = "profiles" | "start" | "limit1" | "limit2" | "targets";
 type Callbacks = {
@@ -36,6 +39,8 @@ export class ExtrudeTool {
   private inputs: Record<Slot, SelectionItem[]> = { profiles: [], start: [], limit1: [], limit2: [], targets: [] };
   private formulas = new Map<string, FormulaInput>();
   private canvasFields = new Map<string, HTMLTextAreaElement>();
+  private originMarker = document.createElement("span");
+  private outline?: { profiles: SelectionItem[]; segments: number[] };
   private faces = new Map<string, FaceProperties>();
   private frame?: PlaneFrame;
   private center: [number, number, number] = [0, 0, 0];
@@ -50,6 +55,9 @@ export class ExtrudeTool {
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
     this.failure = panel.querySelector<HTMLElement>("#extrude-error")!;
+    this.originMarker.className = "extrude-origin";
+    this.originMarker.innerHTML = originMarker;
+    this.originMarker.setAttribute("aria-hidden", "true");
     for (const [id, dimension] of [["length", "length"], ["length2", "length"], ["offset", "length"],
       ["taper1", "angle"], ["taper2", "angle"]] as const) {
       this.formulas.set(id, new FormulaInput(this.panel.querySelector<HTMLTextAreaElement>("#" + id)!, dimension, scene, () => this.change(true)));
@@ -58,7 +66,7 @@ export class ExtrudeTool {
       const field = this.formulas.get(id === "length-side2" ? "length" : id)!;
       const input = document.createElement("textarea");
       input.id = "extrude-canvas-" + id;
-      input.className = "tool-handle-input";
+      input.className = "tool-handle-input extrude-field";
       input.rows = 1;
       this.canvasFields.set(id, input);
       field.bind(input, () => { if (!this.handleInput && this.frame) this.scheduleHandles(); });
@@ -276,6 +284,8 @@ export class ExtrudeTool {
     if (!selected.length) throw new Error("Select an extrusion profile.");
     let profile: Profiles;
     const points: number[][] = [];
+    // Reuse the same boundary while dragging. Only the start plane moves.
+    const segments = this.outline?.profiles === selected ? undefined : [] as number[];
     if (selected[0].kind === "region") {
       const regions = selected.map((item) => (item as Extract<SelectionItem, { kind: "region" }>).ref);
       profile = regions;
@@ -285,6 +295,9 @@ export class ExtrudeTool {
         const selected = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].find(r => r.region.id === region.id);
         if (!selected) throw new Error("The selected sketch profile is unavailable; select a replacement.");
         points.push(...selected.boundary);
+        if (segments) for (const loop of [selected.boundary, ...selected.holes]) {
+          for (let i=0; i<loop.length; i++) segments.push(...loop[i], ...loop[(i+1)%loop.length]);
+        }
       }
     } else {
       const faces = selected as Extract<SelectionItem, { kind: "face" }>[];
@@ -293,12 +306,23 @@ export class ExtrudeTool {
       for (const item of faces) {
         const proxy = this.bodies.get(item.ref.bodyId)!;
         const range = proxy.faces.find((f) => selectionKey({ kind: "face", ref: f.face, revision: proxy.revision }) === selectionKey(item))!;
+        if (segments) {
+          const edges = new Set(range.edgeIds);
+          for (const edge of proxy.edges) if (edges.has(edge.edge.edgeId)) {
+            for (let i=0; i<edge.pointCount-(edge.closed ? 0 : 1); i++) {
+              const a = (edge.firstPoint+i)*3, b = (edge.firstPoint+(i+1)%edge.pointCount)*3;
+              const p = proxy.edgePoints;
+              segments.push(p[a],p[a+1],p[a+2],p[b],p[b+1],p[b+2]);
+            }
+          }
+        }
         for (let i = range.firstTriangle * 3; i < (range.firstTriangle + range.triangleCount) * 3; i++) {
           const index = proxy.triangles[i] * 3;
           points.push(Array.from(proxy.positions.subarray(index, index + 3)));
         }
       }
     }
+    if (segments) this.outline = {profiles:selected,segments};
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (const point of points) for (let i = 0; i < 3; i++) {
       min[i] = Math.min(min[i], point[i]); max[i] = Math.max(max[i], point[i]);
@@ -389,21 +413,29 @@ export class ExtrudeTool {
       }
     }
     const origin = this.center.map((n, i) => n + normal[i] * offset) as [number, number, number];
-    const handles: ToolHandle[] = [];
-    const add = (id: string, label: string, at: [number, number, number], direction: [number, number, number], factor = 1, handleId = id) => {
+    const handles: ToolHandle[] = [{
+      id:"extrude-origin", label:"Extrusion start", style:"point", kind:"plane", origin,
+      outline:this.outline?.segments, guideFrom:this.center,
+      direction:normal, tangent:u, value:0, unit:this.scene.units.length,
+      inputs:[{element:this.originMarker,offset:[0,0]}], change:() => {},
+    }];
+    const add = (id: string, label: string, at: [number, number, number], direction: [number, number, number], side: number, factor = 1, handleId = id) => {
       const field = this.formulas.get(id)!;
+      const taper = field.dimension === "angle";
       const input = this.canvasFields.get(handleId === "length-side2" ? handleId : id)!;
       input.setAttribute("aria-label", label + " formula");
       input.dataset.tooltip = label;
-      handles.push({ id: handleId, label, origin: at, direction, tangent: u, kind: field.dimension === "angle" ? "angle" : "length", value: field.value, unit: field.unit, factor,
-        inputs: [{ element: input, offset: [(input.offsetWidth || 112) / 2 + (field.dimension === "angle" ? 56 : 20), 0] }],
+      handles.push({ id: handleId, label, origin: at, direction, tangent: u, kind: taper ? "angle" : "length", value: field.value, unit: field.unit, factor,
+        artwork:taper ? taperArc : depthArrow,
+        extrude:{side, radius:this.radius, sign:direction.reduce((sum,n,i) => sum+n*normal[i],0) < 0 ? -1 : 1},
+        inputs: [{ element: input, offset: [0,0] }],
         change: (value) => {
           this.handleInput = true;
           try { field.setFromHandle(value, input); }
           finally { this.handleInput = false; }
         } });
     };
-    if (this.value("extrude-start") === "offset") add("offset", "Start offset", this.center, normal);
+    if (this.value("extrude-start") === "offset") add("offset", "Start offset", this.center, normal, 0);
     const type = this.value("extrude-type");
     for (const side of (type === "oneSide" ? [1] : [1, 2])) {
       const extent = type === "symmetric" ? "length" : this.value("extent" + side);
@@ -412,7 +444,7 @@ export class ExtrudeTool {
       const factor = type === "symmetric" && this.value("symmetric-length") === "total" ? 0.5 : 1;
       if (extent === "length") {
         add(id, type === "symmetric" ? "Symmetric " + (this.value("symmetric-length") === "total" ? "total length" : "half-length") : "Length " + side,
-          origin, direction, factor, type === "symmetric" ? id + "-side" + side : id);
+          origin, direction, side, factor, type === "symmetric" ? id + "-side" + side : id);
       }
       if (type !== "symmetric" || side === 1) {
         const reverse = extent === "length" ? this.formulas.get(id)!.value < 0 : this.field("extrude-reverse").checked;
@@ -436,8 +468,7 @@ export class ExtrudeTool {
           }
         }
         const taperDirection = direction.map((n) => n * toward * (reverse ? -1 : 1)) as [number, number, number];
-        const at = origin.map((n, i) => n + u[i] * (this.radius + 4) * (side === 1 ? 1 : -1) + taperDirection[i] * 2) as [number, number, number];
-        add("taper" + side, "Taper " + side, at, taperDirection);
+        add("taper" + side, "Taper " + side, origin, taperDirection, side);
       }
     }
     this.callbacks.handles(handles);

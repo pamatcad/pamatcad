@@ -56,6 +56,7 @@ export async function testSlotSupport(browser) {
     const ready = async () => {
       await page.waitForFunction(()=>document.querySelector("#slot-error")?.textContent || document.querySelector("#apply")?.disabled===false);
       assert.equal(await page.locator("#slot-error").textContent(),"");
+      await page.locator('.edge-field textarea[id^="slot-"]').waitFor({state:"visible"});
     };
     const capture = async (name,x=0) => {
       if (!process.env.PAMATCAD_TEST_REPORT_DIR) return;
@@ -95,6 +96,39 @@ export async function testSlotSupport(browser) {
     assert.equal(await page.locator("#slot-output").inputValue(),"solid");
     await sample(0,true);
     await ready();
+    assert.equal(await page.locator('button[data-handle^="slot-thickness"]').count(),2);
+    // Both grips must stay usable when the thickness axis points at the camera.
+    await page.evaluate(async()=>{
+      window.slotView.restoreView({mode:"orthographic",position:[0,0,65],target:[0,0,5],up:[0,1,0],span:60,zoom:1});
+      await new Promise(requestAnimationFrame);
+    });
+    const upper=await page.locator('button[data-handle="slot-thickness"]').boundingBox();
+    const lower=await page.locator('button[data-handle="slot-thickness-opposite"]').boundingBox();
+    assert.ok(lower.y>upper.y+upper.height);
+    await page.mouse.move(lower.x+lower.width/2,lower.y+lower.height/2);
+    await page.mouse.down();
+    await page.mouse.move(lower.x+lower.width/2,lower.y+lower.height/2+6,{steps:3});
+    await page.mouse.up();
+    await ready();
+    const width=await page.locator("#slot-thickness").inputValue();
+    assert.ok(parseFloat(width)>2);
+    assert.equal(await page.locator("#slot-thickness-canvas").inputValue(),width);
+    await page.locator("#slot-thickness-canvas").fill("2 mm");
+    await ready();
+    await wall(0,1);
+    await page.locator("#slot-plane").focus();
+    const thin = page.locator("#slot-plane-canvas");
+    await thin.fill("0.2 mm +");
+    await page.waitForFunction(()=>document.querySelector("#slot-error").textContent);
+    assert.ok(await thin.evaluate(el=>document.activeElement===el));
+    assert.ok(await page.locator("#apply").isDisabled());
+    await thin.fill("0.2 mm + 0.2 mm");
+    await ready();
+    assert.equal(await page.locator("#slot-plane").inputValue(),"0.4 mm");
+    await page.locator('button[data-handle="slot-plane-opposite"]').press("ArrowUp");
+    await ready();
+    assert.equal(await page.locator("#slot-plane").inputValue(),"0.5 mm");
+    await page.locator("#slot-thickness").focus();
     assert.ok(await page.locator("#slot-warning").isHidden());
     await page.locator("#pick-slot-cutoff").click();
     await page.locator("#construction-tab").click();
@@ -119,14 +153,35 @@ export async function testSlotSupport(browser) {
     await page.locator("#clear-slot-cutoff").click();
     await ready();
     assert.equal(await page.locator("#slot-tab-width").isVisible(),false);
+    await page.locator("#slot-plane").focus();
     await page.locator("#slot-separation").selectOption("tabs");
     await ready();
     assert.equal(await page.locator("#slot-plane").isVisible(),false);
+    assert.equal(await page.locator("#slot-plane-canvas").count(),0);
+    const tabGrip=page.locator('button[data-handle="slot-tab-width"]');
+    const [x,y,dx,dy]=await tabGrip.evaluate(el=>{
+      const box=el.getBoundingClientRect(), axis=el.querySelector(".edge-axis").getScreenCTM();
+      return [box.x+box.width/2,box.y+box.height/2,-axis.c,-axis.d];
+    });
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx*8,y+dy*8,{steps:4});
+    await page.mouse.up();
+    await ready();
+    assert.ok(parseFloat(await page.locator("#slot-tab-width").inputValue())>1);
+    await page.locator("#slot-tab-spacing").focus();
+    await page.locator('[data-handle="slot-tab-spacing"] .edge-extensions circle').first().waitFor({state:"visible"});
+    const tab=await page.evaluate(()=>{
+      const {origin,direction}=window.slotView.handles.items[0];
+      return {origin,direction};
+    });
+    assert.ok(Math.abs(tab.direction[1])>.999 && Math.abs(tab.origin[0]+9)<.001);
     await capture("membrane-slot");
     await page.locator("#slot-output").selectOption("mesh");
     await ready();
     await page.locator("#clear-slot-points").click();
     assert.ok(await page.locator("#apply").isDisabled());
+    assert.equal(await page.locator('button[data-handle^="slot-"],.edge-field').count(),0);
     await close("cancel");
     await page.locator("#branchedSlot").click();
     assert.equal(await page.locator("#slot-output").inputValue(),"solid");
@@ -144,6 +199,11 @@ export async function testSlotSupport(browser) {
     }
     await ready();
     assert.match(await page.locator("#pick-slot-walls .extrude-pick-label").textContent(),/4$/);
+    await page.locator("#slot-branch-spacing").focus();
+    await page.locator("#slot-branch-spacing-canvas").fill("3.1 mm");
+    await ready();
+    const normal=await page.evaluate(()=>window.slotView.handles.items[0].direction);
+    assert.ok(normal[2]>.99 && Math.abs(normal[0]+.04)<.001 && Math.abs(normal[1]+.03)<.001);
     await capture("branched-slot");
     await close("apply");
     await page.locator('.timeline-feature[data-icon="branchedSlot"]').click({button:"right"});
@@ -151,6 +211,7 @@ export async function testSlotSupport(browser) {
     await ready();
     assert.equal(await page.locator("#slot-output").inputValue(),"solid");
     assert.match(await page.locator("#pick-slot-walls .extrude-pick-label").textContent(),/4$/);
+    assert.equal(await page.locator("#slot-branch-spacing").inputValue(),"3.1 mm");
     await page.locator("#slot-output").selectOption("mesh");
     await ready();
     await close("apply");
@@ -174,6 +235,7 @@ export async function testSlotSupport(browser) {
     assert.match(await page.locator("#pick-slot-walls .extrude-pick-label").textContent(),/1$/);
     await ready();
     await page.locator("#pick-slot-cutoff").click();
+    assert.equal(await page.locator(".edge-field").count(),0);
     await page.mouse.click(...await at(0));
     await ready();
     assert.match(await page.locator("#pick-slot-cutoff .extrude-pick-label").textContent(),/Polygon/);
@@ -223,6 +285,30 @@ export async function testSlotSupport(browser) {
       await page.locator("#pick-slot-walls").click();
       await page.mouse.click(...await pick(0));
       await ready();
+      assert.equal(await page.locator('button[data-handle^="slot-thickness"]').count(),2);
+      if(side){
+        await page.locator("#slot-end-width").focus();
+        await page.locator('button[data-handle="slot-end-width-opposite"]').waitFor();
+        const end=await page.evaluate(()=>window.slotView.handles.items[0].origin);
+        assert.ok(Math.abs(end[0]-160)<.001 && Math.abs(end[2])<.001);
+        await page.locator("#slot-base-extension").focus();
+        await page.locator("#slot-base-extension-canvas").waitFor();
+      }else if(kind==="membraneBottom"){
+        await page.locator("#slot-connection").focus();
+        await page.locator('[data-handle="slot-connection"] .edge-extensions circle').first().waitFor();
+        await page.locator("#slot-bottom-extension").focus();
+        await page.locator("#slot-bottom-extension-canvas").fill("0 mm");
+        await ready();
+        await page.locator('button[data-handle="slot-bottom-extension"]').press("ArrowDown");
+        await ready();
+        assert.equal(await page.locator("#slot-bottom-extension").inputValue(),"0 mm");
+        await page.locator("#slot-bottom-extension").fill("3 mm");
+        await ready();
+      }
+      if(kind.startsWith("branched")){
+        await page.locator("#slot-branch-spacing").focus();
+        assert.ok(await page.evaluate(()=>window.slotView.handles.items[0].direction[1]>.99));
+      }
       if(process.env.PAMATCAD_TEST_REPORT_DIR){
         await page.evaluate(async side=>{
           window.slotView.restoreView({mode:"orthographic",position:side?[182,-70,38]:[190,-19,0],
@@ -241,6 +327,7 @@ export async function testSlotSupport(browser) {
         assert.equal(await pieceCount(),3);
         await page.locator("#slot-direction").selectOption("parallel");
         await ready();
+        assert.ok(await page.evaluate(()=>window.slotView.handles.items[0].direction[0]>.99));
         assert.equal(await pieceCount(),6);
         await page.locator("#slot-output").selectOption("mesh");
         await ready();
@@ -249,6 +336,13 @@ export async function testSlotSupport(browser) {
       if(kind==="branchedSide"){
         await page.locator("#slot-direction").selectOption("parallel");
         await ready();
+        assert.ok(await page.evaluate(()=>window.slotView.handles.items[0].direction[2]>.99));
+        await page.locator("#slot-separation").selectOption("tabs");
+        await ready();
+        await page.locator("#slot-tab-spacing").focus();
+        await page.locator("#slot-tab-spacing-canvas").fill("4 mm");
+        await ready();
+        assert.equal(await page.locator("#slot-tab-spacing").inputValue(),"4 mm");
         if(process.env.PAMATCAD_TEST_REPORT_DIR)
           await page.screenshot({path:resolve(process.env.PAMATCAD_TEST_REPORT_DIR,"branchedSide-parallel.png")});
         await close("apply");

@@ -79,7 +79,7 @@ impl PinCut {
 
 use crate::{
     model::mesh::{IndexedBody, MeshAsset, PlacedMesh},
-    protocol::{PinMeshPreview, PlacementMatrix},
+    protocol::{ConstructionGuide, PinMeshPreview, PlacementMatrix},
 };
 use std::sync::{Arc, Weak};
 
@@ -90,6 +90,7 @@ type Face = [u32; 3];
 // Never reuse it for another asset, placement, set of picks or surface.
 pub(crate) struct PinMeshSplit {
     pub preview: Vec<PinMeshPreview>,
+    pub guide: Option<ConstructionGuide>,
     source: Weak<MeshAsset>,
     index: usize,
     matrix: PlacementMatrix,
@@ -214,6 +215,7 @@ impl PinCut {
             }
             *cache = Some(PinMeshSplit {
                 preview: Vec::new(),
+                guide: None,
                 source,
                 index: mesh.index,
                 matrix: mesh.matrix,

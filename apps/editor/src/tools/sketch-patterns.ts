@@ -1,5 +1,10 @@
-import type { Formula, FormulaDimension, FormulaUnit, LengthUnit, AngleUnit, Scene, Sketch, SketchEntityRef, SketchPattern, SketchPatternParameters, SketchState, PatternDirection, AxisRef } from "@pamatcad/sdk";
+import { Box3, Vector3 } from "three";
+import type { Formula, FormulaDimension, FormulaUnit, LengthUnit, AngleUnit, Scene, Sketch, SketchEntityRef, SketchPattern, SketchPatternParameters, SketchProxy, SketchState, PatternDirection, AxisRef } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
+import type { ToolHandle } from "../tool-handles";
+import { edgeField, patternHandles, pathTrack } from "./edge-handles";
+import pivot from "../icons/handle-sketch-pivot.svg?raw";
+import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import { GeometrySelector } from "../geometry-selector";
 import type { SketchPick } from "../sketch-display";
 import type { SelectionItem } from "../selection";
@@ -20,9 +25,15 @@ export class PatternControls {
   private refs: Record<Role, Reference[]> = { direction0: [], direction1: [], center: [], path: [] };
   private selectors = new Map<Role, GeometrySelector>();
   private formulas = new Map<string, FormulaInput>();
+  private canvasFields = new Map<string, ReturnType<typeof edgeField>>();
+  private preview?: SketchPatternParameters;
+  private pivot = document.createElement("div");
+  private guide = document.createElement("div");
   private root: HTMLElement;
   constructor(panel: HTMLElement, private scene: Scene, sketch: () => Sketch | undefined, private changed: () => void, cancel: () => void) {
     this.root = panel.querySelector("#sketch-pattern-controls")!;
+    this.pivot.className = "sweep-pivot"; this.pivot.innerHTML = pivot;
+    this.guide.className = "sweep-path-guide"; this.guide.innerHTML = pathGuide;
     for (const field of this.root.querySelectorAll<HTMLTextAreaElement>("textarea[data-pattern-dimension]")) {
       this.formulas.set(field.id, new FormulaInput(field, field.dataset.patternDimension as FormulaDimension, scene,
         () => { this.layout(); changed(); }, { sketch, error: panel.querySelector<HTMLElement>("#sketch-error")! }));
@@ -61,6 +72,7 @@ export class PatternControls {
   private formula<U extends FormulaUnit>(id: string) { return this.formulas.get(id)!.expression as Formula<U>; }
   private load(id: string, formula: Formula<FormulaUnit>) { this.formulas.get(id)!.load(formula); }
   activate(tool: SketchToolName, sources: SketchEntityRef[], pattern?: SketchPattern) {
+    this.preview = undefined;
     this.type = toolType[tool as keyof typeof toolType]; this.id = pattern?.id; this.role = undefined;
     this.sources = [...sources]; this.refs = { direction0: [], direction1: [], center: [], path: [] };
     this.root.querySelector("#pattern-result")!.textContent = "";
@@ -136,8 +148,53 @@ export class PatternControls {
     return { type: "alongLine", sources, path: [...this.refs.path] as SketchEntityRef[], reverse: this.checked("pattern-path-reverse"), mode, count, distance: this.formula<LengthUnit>("pattern-distance"), orientation: this.field("pattern-orientation").value as "keep" | "tangent" };
   }
   result(pattern?: SketchPattern) {
+    this.preview = pattern?.parameters;
     if (pattern?.parameters.type === "circular" && typeof pattern.parameters.count === "object") (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = pattern.parameters.count.computed.value === 1;
     this.root.querySelector("#pattern-result")!.textContent = pattern ? `${pattern.generatedCount} new ${pattern.generatedCount === 1 ? "copy" : "copies"}` : "";
+  }
+  handles(proxy: SketchProxy, state: SketchState): ToolHandle[] {
+    // A short path can reject the initial spacing. Offer a correction at its last valid station.
+    const p = this.preview ?? (this.type === "alongLine" && this.completeSelection ? this.parameters() : undefined);
+    if (!p) return [];
+    const { frame } = proxy, normal = new Vector3(...frame.normal);
+    const marker: ToolHandle = {
+      id:"pattern-origin", label:"Pattern origin", style:"point", kind:"length", unit:"mm", value:0,
+      origin:frame.origin, direction:frame.normal, tangent:frame.u, inputs:[{element:this.pivot,offset:[0,0]}], change() {},
+    };
+    if (p.type === "alongLine") {
+      const curves = p.path.map(curve => ({ type:"sketch" as const, curve }));
+      const track = pathTrack({curves, reverse:p.reverse}, this.scene, new Map([[proxy.sketch.id,proxy]]), new Map(), this.guide, {sketch:state});
+      return patternHandles(p,marker,this.formulas,this.canvasFields,{track,preview:!!this.preview});
+    }
+
+    const ids = new Set(p.sources.map(r => r.id)), bounds = new Box3(), sample = new Vector3();
+    for (const point of proxy.points) if (ids.has(point.entity.id)) bounds.expandByPoint(sample.fromArray(point.position));
+    for (const curve of proxy.curves) if (ids.has(curve.entity.id)) {
+      for (const point of curve.points) bounds.expandByPoint(sample.fromArray(point));
+    }
+    if (bounds.isEmpty()) return [];
+    const origin = bounds.getCenter(new Vector3());
+    // A world-aligned bounding box can have its center outside a tilted sketch plane.
+    origin.addScaledVector(normal, normal.dot(sample.fromArray(frame.origin).sub(origin)));
+    if (p.type === "grid") {
+      marker.origin = origin.toArray();
+      const directions = p.directions.map(d => {
+        const line = d.line && proxy.curves.find(c => c.entity.id === d.line!.id)?.points;
+        const axis = d.axis && this.scene.construction.axes.find(a => a.reference.id === d.axis!.id)?.geometry;
+        return line ? new Vector3(...line.at(-1)!).sub(new Vector3(...line[0]))
+          : axis && new Vector3(...axis.direction).projectOnPlane(normal);
+      });
+      return patternHandles(p,marker,this.formulas,this.canvasFields,{directions});
+    }
+
+    const center = proxy.points.find(point => point.entity.id === p.center.id);
+    if (!center) return [];
+    marker.origin = center.position;
+    const radial = origin.sub(new Vector3(...center.position)), radius = radial.length();
+    if (radius < 1e-7) radial.fromArray(frame.u);
+    radial.normalize();
+    marker.tangent = radial.toArray();
+    return patternHandles(p,marker,this.formulas,this.canvasFields,{radius});
   }
   private oneCount() { const f = this.formula<FormulaUnit>("pattern-count"); return typeof f === "object" ? f.computed.value === 1 : Number(f) === 1; }
   private layout() {

@@ -78,10 +78,12 @@
 <div class="sketch-live-dimensions" hidden>
   <label class="sketch-move-field" data-tools="move" data-move-field="sketch-move-x" hidden><span>X</span><textarea id="sketch-move-x" data-tools="move" data-dimension="length" aria-label="Move X" autocomplete="off" spellcheck="false" rows="1">0</textarea></label>
   <label class="sketch-move-field" data-tools="move" data-move-field="sketch-move-y" hidden><span>Y</span><textarea id="sketch-move-y" data-tools="move" data-dimension="length" aria-label="Move Y" autocomplete="off" spellcheck="false" rows="1">0</textarea></label>
-  <label class="sketch-move-field" data-tools="move" data-move-field="sketch-angle" hidden><span>Angle</span></label>
-  <textarea id="sketch-offset" data-tools="offset" data-dimension="length" aria-label="Offset distance" autocomplete="off" spellcheck="false" rows="1">2</textarea>
-  <textarea id="sketch-offset2" data-tools="offset" data-dimension="length" aria-label="Second offset distance" autocomplete="off" spellcheck="false" rows="1">2</textarea>
-  <textarea id="sketch-scale" data-tools="scale" aria-label="Scale factor" autocomplete="off" spellcheck="false" rows="1">1</textarea>
+  <label class="sketch-move-field" data-tools="move" data-move-field="sketch-angle" hidden><span aria-hidden="true">↻</span></label>
+  <label class="edge-field" data-tools="offset"><textarea id="sketch-offset" data-tools="offset" data-dimension="length" aria-label="Offset distance" autocomplete="off" spellcheck="false" rows="1">2</textarea></label>
+  <label class="edge-field" data-tools="offset"><textarea id="sketch-offset2" data-tools="offset" data-dimension="length" aria-label="Second offset distance" autocomplete="off" spellcheck="false" rows="1">2</textarea></label>
+  <label class="edge-field" data-tools="scale"><textarea id="sketch-scale" data-tools="scale" aria-label="Scale factor" autocomplete="off" spellcheck="false" rows="1">1</textarea><span aria-hidden="true">×</span></label>
+  <label class="edge-field" data-tools="rounding"><span aria-hidden="true">R</span></label>
+  <output class="edge-field" data-tools="offset" hidden></output>
   <textarea id="width" data-tools="rectangle ellipse line" data-dimension="length" aria-label="Width" autocomplete="off" spellcheck="false" rows="1">10</textarea>
   <textarea id="height" data-tools="rectangle ellipse" data-dimension="length" aria-label="Height" autocomplete="off" spellcheck="false" rows="1">10</textarea>
   <textarea id="sketch-radius" data-tooltip="Radius" data-tools="circle arc slot rounding" data-dimension="length" aria-label="Radius" autocomplete="off" spellcheck="false" rows="1">5</textarea>

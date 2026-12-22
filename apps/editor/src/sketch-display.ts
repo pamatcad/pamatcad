@@ -1,4 +1,5 @@
-import { formatDimension } from "./formula-input";
+import { formatDimension, unitScale } from "./formula-input";
+import sketchPivot from "./icons/handle-sketch-pivot.svg?raw";
 import * as T from "three";
 import { dashedLine } from "./dashed-line";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -7,13 +8,17 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { dimensionLayout } from "./sketch-dimensions";
 import { constraintBuckets, constraintIconSize, layoutConstraintBuckets, type ConstraintBucket } from "./sketch-constraint-layout";
 import { constraintHighlights } from "./tools/sketch-constraints";
-import type { ConstraintKind, SketchProxy, SketchState, PatternDirection, ConstructionAxis } from "@pamatcad/sdk";
+import type { ConstraintKind, SketchProxy, SketchState, LengthUnit, PatternDirection, ConstructionAxis } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 export type SketchPick = {
   kind: "geometry" | "dimension" | "constraint" | "text" | "pattern" | "patternOutput";
   id: string;
 };
 export type SketchDisplayOptions = {
+  move?: { source: SketchProxy; copy?: boolean };
+  lengthUnit?: LengthUnit;
+  dragging?: string;
+  dragSource?: SketchProxy;
   patternHighlight?: string;
   patternInputs?: string[];
   patternDirections?: Pick<PatternDirection, "line" | "axis" | "reverse">[];
@@ -31,6 +36,7 @@ const constraintIcons = import.meta.glob<string>("./icons/sketch-*.svg", { query
 export class SketchDisplay extends T.Group {
   inputs: { element: HTMLElement; position: [number, number, number]; dimension?: string; avoid?: [number, number] }[] = [];
   private labels: T.Sprite[] = [];
+  private hovered?: { id: string; material: LineMaterial | T.PointsMaterial; color: number; width: number };
   private dimensionError = document.createElement("small");
   private patternSprites: T.Sprite[] = [];
   private directionGuides: {line:T.LineSegments; anchor:T.Vector3; direction:T.Vector3; normal:T.Vector3}[] = [];
@@ -75,6 +81,7 @@ export class SketchDisplay extends T.Group {
       }
     });
     this.clear();
+    this.hovered = undefined;
     this.labels = [];
     this.patternSprites = [];
     this.directionGuides = [];
@@ -90,6 +97,45 @@ export class SketchDisplay extends T.Group {
     const related = constraintHighlights(state, selected);
     const relatedColor = theme.colors.sketchRelated;
     const entities = new Map(state.entities.map(e => [e.reference.id, e]));
+    type FitPoint = SketchState["splines"][number]["fitPoints"][number];
+    const fitPoints = new Map<string, FitPoint>(), tips = new Map<string, FitPoint>();
+    const tangents = new Map<string, FitPoint>();
+    const poles = new Set<string>(), ends = new Set<string>(), polygon = new Set<string>();
+    const original = new Set<string>();
+    for (const spline of state.splines) {
+      if (!spline.fitPoints.length) {
+        const entity = entities.get(spline.curve.id), curve = entity?.geometry;
+        if (entity?.projected || curve?.type !== "spline" || curve.fit || !spline.envelope.length) continue;
+        for (const id of curve.points) poles.add(id);
+        if (!curve.closed) {
+          ends.add(curve.points[0]); ends.add(curve.points.at(-1)!);
+        }
+        const drag = options.dragSource && options.dragging;
+        if (drag && curve.points.includes(drag)) original.add(spline.curve.id);
+        for (const ref of spline.envelope) {
+          polygon.add(ref.id);
+          const line = entities.get(ref.id)?.geometry;
+          if (drag && line?.type === "line" && (line.from === drag || line.to === drag)) original.add(ref.id);
+        }
+        continue;
+      }
+      for (const knot of spline.fitPoints) {
+        fitPoints.set(knot.point.id,knot);
+        for (const tip of [knot.incoming,knot.outgoing]) if (tip) tips.set(tip.id,knot);
+      }
+      for (const ref of spline.envelope) {
+        const line = entities.get(ref.id)?.geometry;
+        if (line?.type !== "line") continue;
+        const knot = tips.get(line.from) ?? tips.get(line.to);
+        if (knot) tangents.set(ref.id,knot);
+      }
+    }
+    const focus = options.dragging ?? (selected.size === 1 ? selected.values().next().value : undefined);
+    const pole = options.dragSource && options.dragging && poles.has(options.dragging) ? options.dragging : undefined;
+    const start = pole && options.dragSource?.points.find(p => p.entity.id === pole);
+    const activeKnot = focus && (fitPoints.get(focus) ?? tips.get(focus) ?? tangents.get(focus))?.point.id;
+    const radius = this.inputs.find(input => input.element.id === "sketch-radius")?.dimension;
+    const fillet = radius && state.dimensions.find(d => d.id === radius)?.parameters.curve?.id;
     const linked = (id: string) => {
       const geometry = entities.get(id)?.geometry;
       if (!geometry) {
@@ -120,7 +166,10 @@ export class SketchDisplay extends T.Group {
     };
     expand(patternInputs);
     const patternOutputs = new Set(activePattern?.instances.flatMap(i=>Object.values(i.entities).map(r=>r!.id)) ?? []);
-    const emphasized = (id:string) => selected.has(id) || patternInputs.has(id) || patternOutputs.has(id);
+    const move = options.move;
+    const originals = move?.copy ? new Set([...move.source.curves, ...move.source.points].map(p => p.entity.id)) : undefined;
+    const moved = (id: string) => !!move && (originals ? !originals.has(id) : selected.has(id));
+    const emphasized = (id:string) => id === pole || selected.has(id) || patternInputs.has(id) || patternOutputs.has(id);
     const fixed = new Set(state.constraints.filter(c => c.kind === "fix").flatMap(c =>
       [...(c.parameters.points ?? []), ...(c.parameters.curves ?? [])].flatMap(r => {
         const geometry = entities.get(r.id)?.geometry;
@@ -133,13 +182,18 @@ export class SketchDisplay extends T.Group {
     }]));
     const lostProjectionEntities = new Set(state.projections.flatMap(p => p.warning ? p.entities.map(ref => ref.id) : []));
     const color = (id: string, projected: boolean) => {
+      if (moved(id)) return theme.colors.success;
+      if (options.patternInputs && selected.has(id)) return theme.colors.measureSelection;
       if (patternInputs.has(id)) return theme.colors.highlight;
       if (patternOutputs.has(id)) return theme.colors.sketchPatternOutput;
-      if (selected.has(id) || id === hover || textOwners.get(id) === hover && hover !== undefined) {
+      if (id === pole || selected.has(id)) return theme.colors.measureSelection;
+      if (id === fillet) return theme.colors.success;
+      if (id === hover || textOwners.get(id) === hover && hover !== undefined) {
         return theme.colors.highlight;
       }
       if (lostProjectionEntities.has(id)) return theme.colors.error;
       if (related.geometry.has(id)) return relatedColor;
+      if (tips.has(id) || tangents.has(id) || poles.has(id) || polygon.has(id)) return theme.colors.handleEdge;
       if (projected) {
         return theme.colors.sketchProjected;
       }
@@ -152,42 +206,151 @@ export class SketchDisplay extends T.Group {
       return status === "constrained" ? theme.colors.constrained : status === "partial" ? theme.colors.partiallyConstrained : theme.colors.unconstrained;
     };
     if (options.lines || patternInputs.size || patternOutputs.size) {
+      const normalWidth = devicePixelRatio >= 2 ? 1.5 : 1;
+      const source = start ? options.dragSource : move && !move.copy ? move.source : undefined;
+      if (options.lines && source) {
+        const ids = start ? original : selected;
+        for (const curve of source.curves) {
+          if (!ids.has(curve.entity.id) || curve.points.length < 2 || curve.construction && !options.construction || curve.projected && !options.projections) continue;
+          const segments = curve.points.slice(1).flatMap((p,i) => [...curve.points[i], ...p]);
+          const helper = start && polygon.has(curve.entity.id);
+          const ghost = dashedLine(segments, {color:theme.colors.sketchAnnotation, linewidth:helper ? 1 : 1.3, dashSize:helper ? 2 : 5, gapSize:4, opacity:helper ? .48 : .63, depthTest:false});
+          ghost.renderOrder = 8;
+          this.add(ghost);
+        }
+      }
       for (const curve of proxy.curves) {
-        if (!patternInputs.has(curve.entity.id) && !patternOutputs.has(curve.entity.id) && (!options.lines || curve.construction && !options.construction || curve.projected && !options.projections)) {
+        const id = curve.entity.id;
+        const pattern = patternInputs.has(id) || patternOutputs.has(id);
+        if (!pattern && (!options.lines || curve.construction && !options.construction || curve.projected && !options.projections)) {
           continue;
         }
-        const material = new T.LineBasicMaterial({ color: color(curve.entity.id, curve.projected), depthTest: false, toneMapped: false });
+        const material = new T.LineBasicMaterial({ color: color(id, curve.projected), depthTest: false, toneMapped: false });
         const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
-        // Keep native curve picking; both visible widths use CSS pixels on high-DPI screens.
+        // Keep native curve picking independent of the visible stroke width in CSS pixels.
         material.visible = false;
-        const owner = textOwners.get(curve.entity.id);
-        line.userData.pick = patternOwners.has(curve.entity.id) ? {kind:"patternOutput",id:patternOwners.get(curve.entity.id)!} : owner ? { kind: "text", id: owner } : { kind: "geometry", id: curve.entity.id };
-        line.renderOrder = emphasized(curve.entity.id) ? 10.5 : related.geometry.has(curve.entity.id) ? 10.25 : 10;
+        const owner = textOwners.get(id);
+        line.userData.pick = patternOwners.has(id) ? { kind: "patternOutput", id: patternOwners.get(id)! } : owner ? { kind: "text", id: owner } : { kind: "geometry", id };
+        line.renderOrder = emphasized(id) ? 10.5 : related.geometry.has(id) ? 10.25 : 10;
         this.add(line);
         const segments = curve.points.slice(1).flatMap((p, i) => [...curve.points[i], ...p]);
+        const preview = moved(id) || pattern;
+        const tangent = tangents.get(id);
+        const linewidth = preview ? 2 : selected.has(id) ? 3 : id === fillet ? 2.4 : line.userData.pick.id === hover ? 2
+          : tangent ? tangent.point.id === activeKnot ? 1.8 : 1.35 : polygon.has(id) ? 1.35 : related.geometry.has(id) ? 1.5 : normalWidth;
         const style = {
-          color: material.color, linewidth: emphasized(curve.entity.id) ? 2 : related.geometry.has(curve.entity.id) ? 1.5 : 1, worldUnits: false, depthTest: false, depthWrite: false, transparent: true,
+          color: material.color, linewidth, worldUnits: false, depthTest: false, depthWrite: false, transparent: true,
           toneMapped: false,
         };
-        const stroke = curve.construction ? dashedLine(segments, style)
+        const stroke = tangent?.mode === "independent" || polygon.has(id) ? dashedLine(segments, {...style, dashSize:4, gapSize:3})
+          : curve.construction && !tangent ? dashedLine(segments, style)
           : new LineSegments2(new LineSegmentsGeometry().setPositions(segments), new LineMaterial(style));
         stroke.raycast = () => {};
         stroke.userData.pick = line.userData.pick;
+        stroke.userData.hoverable = !preview && !selected.has(id);
         stroke.renderOrder = line.renderOrder;
         this.add(stroke);
       }
     }
     if (options.points || patternInputs.size || patternOutputs.size) {
-      const independent = new Set(state.splines.flatMap(s => s.fitPoints.filter(p => p.mode === "independent").map(p => p.point.id)));
+      if (options.points && move && !move.copy) {
+        const source = move.source.points.filter(p => selected.has(p.entity.id) &&
+          (!p.construction || options.construction) && (!p.projected || options.projections));
+        if (source.length) {
+          const ghost = new T.Points(new T.BufferGeometry().setFromPoints(source.map(p => new T.Vector3(...p.position))),
+            new T.PointsMaterial({color:theme.colors.sketchAnnotation, size:7, map:this.pointTexture, sizeAttenuation:false,
+              transparent:true, opacity:0.63, depthTest:false, depthWrite:false, toneMapped:false}));
+          ghost.renderOrder = 8;
+          ghost.raycast = () => {};
+          this.add(ghost);
+        }
+      }
+      const grips: T.Vector3[] = [], squares: T.Vector3[] = [], endsOfCurves: T.Vector3[] = [];
+      const selectedSquares: T.Vector3[] = [], selectedEnds: T.Vector3[] = [];
       for (const point of proxy.points) {
         if (textOwners.has(point.entity.id)) continue;
         if (!patternInputs.has(point.entity.id) && !patternOutputs.has(point.entity.id) && (!options.points || point.construction && !options.construction || point.projected && !options.projections)) {
           continue;
         }
-        const marker = new T.Points(new T.BufferGeometry().setFromPoints([new T.Vector3(...point.position)]), new T.PointsMaterial({ color: color(point.entity.id, point.projected), size: emphasized(point.entity.id) ? 14 : related.geometry.has(point.entity.id) ? 10.5 : 7, map: independent.has(point.entity.id) ? this.squarePointTexture : this.pointTexture, alphaTest: 0.4, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
+        const id = point.entity.id, fit = fitPoints.get(id), tip = tips.get(id);
+        const control = poles.has(id) && !fit && !tip;
+        const square = control && !ends.has(id);
+        const picked = control && (selected.has(id) || id === pole) && !moved(id) && !patternInputs.has(id) && !patternOutputs.has(id);
+        const position = new T.Vector3(...point.position);
+        const size = control ? picked ? 30 : 20 : tip ? emphasized(id) ? 23 : 21 : emphasized(id) ? 14 : fit || related.geometry.has(id) ? 10.5 : 7;
+        const marker = new T.Points(new T.BufferGeometry().setFromPoints([position]), new T.PointsMaterial({
+          color: color(id, point.projected), size, map: square || fit?.mode === "independent" ? this.squarePointTexture : this.pointTexture,
+          alphaTest: 0.4, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
         marker.userData.pick = patternOwners.has(point.entity.id) ? {kind:"patternOutput",id:patternOwners.get(point.entity.id)!} : { kind: "geometry", id: point.entity.id };
+        marker.userData.hoverable = !emphasized(point.entity.id) && !moved(point.entity.id);
         marker.renderOrder = emphasized(point.entity.id) ? 11.5 : related.geometry.has(point.entity.id) ? 11.25 : 11;
         this.add(marker);
+        if (control) {
+          // Include the corners of the 15 px grip without expanding other sketch pick targets.
+          marker.raycast = (ray, hits) => {
+            const threshold = ray.params.Points.threshold;
+            ray.params.Points.threshold = threshold * (square ? 11 : 8) / 6;
+            try { T.Points.prototype.raycast.call(marker, ray, hits); }
+            finally { ray.params.Points.threshold = threshold; }
+          };
+          const batch = picked ? (square ? selectedSquares : selectedEnds) : (square ? squares : endsOfCurves);
+          batch.push(position);
+          if (start && id === pole) {
+            const from = new T.Vector3(...start.position), delta = position.clone().sub(from);
+            if (delta.lengthSq() > 1e-18) {
+              const guide = dashedLine([...start.position,...point.position], {color:theme.colors.sketchAnnotation, linewidth:1.3, dashSize:2, gapSize:3, opacity:.7, depthTest:false});
+              guide.renderOrder=8; this.add(guide);
+              const outline = document.createElement("canvas");
+              outline.width = outline.height = 40;
+              const ctx = outline.getContext("2d")!;
+              ctx.strokeStyle = theme.colors.sketchAnnotation; ctx.lineWidth = 3; ctx.setLineDash([6,6]);
+              if (square) ctx.rect(5,5,30,30); else ctx.arc(20,20,15,0,Math.PI*2);
+              ctx.stroke();
+              const texture = new T.CanvasTexture(outline);
+              texture.colorSpace = T.SRGBColorSpace;
+              const ghost = new T.Points(new T.BufferGeometry().setFromPoints([from]),new T.PointsMaterial({
+                map:texture, size:20, sizeAttenuation:false, transparent:true, opacity:.75, depthTest:false, depthWrite:false, toneMapped:false }));
+              ghost.renderOrder=8.5; ghost.raycast=()=>{}; this.add(ghost);
+              const unit = options.lengthUnit ?? "mm";
+              const values = [proxy.frame.u,proxy.frame.v].map(axis => {
+                const value = formatDimension(delta.dot(new T.Vector3(...axis))/unitScale[unit]);
+                return (Number(value)>0 ? "+" : "") + value + " " + unit;
+              });
+              this.label(values,position,marker.userData.pick,theme.colors.handleEdge,theme,from);
+            }
+          }
+          continue;
+        }
+        if (fit && id === activeKnot && fit.mode === "aligned") {
+          const pivot = new T.Points(marker.geometry, new T.PointsMaterial({
+            map:this.constraintTexture("pivot",color(id,point.projected),theme), size:24, sizeAttenuation:false,
+            transparent:true, depthTest:false, depthWrite:false, toneMapped:false }));
+          pivot.renderOrder=11.9; pivot.raycast=()=>{}; this.add(pivot);
+        }
+        if (!tip) continue;
+        grips.push(position);
+        if (activeKnot === tip.point.id && options.dimensions) {
+          const knot = entities.get(tip.point.id)?.geometry, end = entities.get(id)?.geometry;
+          if (knot?.type !== "point" || end?.type !== "point") continue;
+          const length = Math.hypot(knot.position[0]-end.position[0],knot.position[1]-end.position[1]);
+          const unit = options.lengthUnit ?? "mm";
+          const anchor = new T.Vector3(...proxy.frame.origin).addScaledVector(new T.Vector3(...proxy.frame.u),knot.position[0]).addScaledVector(new T.Vector3(...proxy.frame.v),knot.position[1]);
+          this.label(formatDimension(length/unitScale[unit])+" "+unit, position, marker.userData.pick, theme.colors.handleEdge, theme, anchor);
+        }
+      }
+      // Batch screen-sized fills and dots. Only the original points participate in picking.
+      for (const points of [grips,endsOfCurves,squares,selectedEnds,selectedSquares]) {
+        if (!points.length) continue;
+        const picked = points === selectedEnds || points === selectedSquares;
+        const shape = points === squares || points === selectedSquares ? this.squarePointTexture : this.pointTexture;
+        const layers = picked
+          ? [[26,theme.colors.background,11.6],[20,theme.colors.measureSelection,11.7],[6,theme.colors.background,11.8]] as const
+          : [[points === grips ? 16 : 15,theme.colors.handle,11.6],[6,theme.colors.handleEdge,11.7]] as const;
+        for (const [size,ink,order] of layers) {
+          const layer = new T.Points(new T.BufferGeometry().setFromPoints(points), new T.PointsMaterial({
+            color:ink, size, map:size===6 ? this.pointTexture : shape, sizeAttenuation:false, transparent:true, depthTest:false, depthWrite:false, toneMapped:false }));
+          layer.raycast=()=>{}; layer.renderOrder=order; this.add(layer);
+        }
       }
     }
     if (options.points) for (const text of state.texts) {
@@ -203,7 +366,10 @@ export class SketchDisplay extends T.Group {
         const layout = dimensionLayout(state, dimension);
         if (!layout) continue;
         const world = (p: [number, number]) => new T.Vector3(...proxy.frame.origin).addScaledVector(new T.Vector3(...proxy.frame.u), p[0]).addScaledVector(new T.Vector3(...proxy.frame.v), p[1]);
-        const emphasized = selected.has(dimension.id) || dimension.id === hover || this.inputs.some(input => input.dimension === dimension.id);
+        const input = this.inputs.find(input => input.dimension === dimension.id);
+        const grip = input?.element.parentElement?.classList.contains("edge-field");
+        if (grip && dimension.kind === "radius") continue;
+        const emphasized = selected.has(dimension.id) || dimension.id === hover || !!input;
         const color = emphasized ? theme.colors.highlight : theme.colors.sketchAnnotation;
         const pick: SketchPick = { kind: "dimension", id: dimension.id };
         const geometry = new T.BufferGeometry().setFromPoints(layout.segments.flatMap(s => s.map(world)));
@@ -215,12 +381,14 @@ export class SketchDisplay extends T.Group {
         lines.userData.pick = pick;
         lines.renderOrder = 9;
         this.add(lines);
+        // Keep the dimension line pickable for placement while the grip supplies its own ticks and leader.
+        if (grip) { lines.material.visible = false; continue; }
         for (const arrow of layout.arrows) {
           const head = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color, side: T.DoubleSide, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
           head.userData.pick = pick; head.renderOrder = 9; this.add(head);
           this.arrows.push({ head, tip: world(arrow.tip), direction: new T.Vector3(...proxy.frame.u).multiplyScalar(arrow.direction[0]).addScaledVector(new T.Vector3(...proxy.frame.v), arrow.direction[1]), normal: new T.Vector3(...proxy.frame.normal) });
         }
-        const value = formatDimension(dimension.computed.value);
+        const value = formatDimension(dimension.computed.value * layout.valueScale);
         const unit = dimension.computed.unit === "deg" ? "°" : " " + dimension.computed.unit;
         this.label(`${dimension.parameters.name ? dimension.parameters.name + " = " : ""}${dimension.parameters.mode === "driven" ? "(" : ""}${layout.prefix}${value}${unit}${dimension.parameters.mode === "driven" ? ")" : ""}`, world(layout.label), pick, emphasized || dimension.parameters.mode === "driven" ? color : theme.colors.sketchDimension, theme);
       }
@@ -273,7 +441,7 @@ export class SketchDisplay extends T.Group {
       }
     }
   }
-  private constraintTexture(kind: ConstraintKind | "gridPattern" | "circularPattern" | "alongLinePattern", emphasis: string | undefined, theme: ThemeDefinition): T.Texture {
+  private constraintTexture(kind: ConstraintKind | "gridPattern" | "circularPattern" | "alongLinePattern" | "pivot", emphasis: string | undefined, theme: ThemeDefinition): T.Texture {
     const palette = [theme.colors.sketchConstraint, theme.colors.constructionEdge, theme.colors.geometryHighlight, theme.colors.highlight, theme.colors.sketchRelated, theme.colors.background].join("|");
     if (palette !== this.iconTheme) {
       for (const texture of this.iconTextures.values()) texture.dispose();
@@ -282,8 +450,9 @@ export class SketchDisplay extends T.Group {
     const key = `${kind}:${emphasis ?? "normal"}`, cached = this.iconTextures.get(key);
     if (cached) return cached;
     const name = kind.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-    const source = constraintIcons[`./icons/sketch-${kind.endsWith("Pattern") ? "" : "constraint-"}${name}.svg`];
     const color = emphasis ?? theme.colors.sketchConstraint;
+    const source = kind === "pivot" ? sketchPivot.replaceAll("currentColor",color).replaceAll("var(--background)",theme.colors.background)
+      : constraintIcons[`./icons/sketch-${kind.endsWith("Pattern") ? "" : "constraint-"}${name}.svg`];
     const style = `<style>.icon-solid-edge{stroke:${color}}.icon-solid-edge-fill{fill:${color}}.icon-construction{stroke:${emphasis ?? theme.colors.constructionEdge}}.icon-geometry-highlight{stroke:${emphasis ?? theme.colors.geometryHighlight}}</style>`;
     const image = new Image(), texture = new T.Texture(image);
     texture.colorSpace = T.SRGBColorSpace;
@@ -293,24 +462,50 @@ export class SketchDisplay extends T.Group {
     this.iconTextures.set(key, texture);
     return texture;
   }
-  private label(text: string, position: T.Vector3, pick: SketchPick, color: string, theme: ThemeDefinition) {
+  private label(text: string | string[], position: T.Vector3, pick: SketchPick, color: string, theme: ThemeDefinition, from?: T.Vector3) {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
     ctx.font = `500 22px ${theme.typography.fontFamily}`;
-    canvas.width = Math.ceil(ctx.measureText(text).width) + 8;
-    canvas.height = 32;
-    ctx.font = `500 22px ${theme.typography.fontFamily}`;
-    ctx.fillStyle = theme.colors.background;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = color;
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, 4, 16);
+    if (Array.isArray(text)) {
+      const font = `500 26px ${theme.typography.fontFamily}`;
+      ctx.font = font;
+      canvas.width = Math.max(188,...text.map(value=>Math.ceil(ctx.measureText(value).width)+72));
+      canvas.height = 112;
+      ctx.font = font; ctx.textBaseline = "middle";
+      for (const [i,value] of text.entries()) {
+        const top = 60*i;
+        ctx.beginPath(); ctx.roundRect(1,top+1,canvas.width-2,50,6);
+        ctx.fillStyle=theme.colors.background; ctx.fill();
+        ctx.fillStyle=theme.colors.handle; ctx.globalAlpha=.13; ctx.fill(); ctx.globalAlpha=1;
+        ctx.strokeStyle=color; ctx.lineWidth=2; ctx.stroke();
+        ctx.fillStyle=color; ctx.textAlign="left"; ctx.fillText(i ? "Y" : "X",16,top+26);
+        ctx.textAlign="right"; ctx.fillText(value,canvas.width-16,top+26);
+      }
+    } else {
+      canvas.width = Math.ceil(ctx.measureText(text).width) + (from ? 24 : 8);
+      canvas.height = from ? 44 : 32;
+      ctx.font = `500 22px ${theme.typography.fontFamily}`;
+      ctx.fillStyle = theme.colors.background;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (from) {
+        ctx.strokeStyle=color; ctx.lineWidth=2;
+        ctx.beginPath(); ctx.roundRect(1,1,canvas.width-2,canvas.height-2,6); ctx.stroke();
+      }
+      ctx.fillStyle = color;
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, from ? 12 : 4, canvas.height/2);
+    }
     const texture = new T.CanvasTexture(canvas);
     texture.colorSpace = T.SRGBColorSpace;
     const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, depthTest: false, transparent: true, toneMapped: false }));
     sprite.position.copy(position);
     sprite.userData.anchor = position.clone();
     sprite.userData.pick = pick;
+    if (from) {
+      if (Array.isArray(text)) sprite.userData.displacement = {from, values:text};
+      else sprite.userData.tangent=from;
+      sprite.raycast=()=>{};
+    }
     sprite.userData.width = canvas.width / 2;
     sprite.userData.height = canvas.height / 2;
     sprite.renderOrder = 12;
@@ -336,8 +531,10 @@ export class SketchDisplay extends T.Group {
     }[] = [];
     let invalid = false;
     for (const { element, position, avoid } of this.inputs) {
+      const grip = element.parentElement?.classList.contains("edge-field") ? element.parentElement : undefined;
+      if (grip && (!element.matches(":invalid") || element !== document.activeElement)) continue;
       const p = new T.Vector3(...position).project(camera);
-      const w = element.offsetWidth, h = element.offsetHeight;
+      const w = (grip ?? element).offsetWidth, h = (grip ?? element).offsetHeight;
       let x = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, (p.x + 1) * width / 2));
       let y = Math.max(h / 2 + 4, Math.min(height - h / 2 - 4, (1 - p.y) * height / 2));
       while (placed.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < (r.h + h) / 2)) y += h + 4;
@@ -347,15 +544,15 @@ export class SketchDisplay extends T.Group {
         else if (avoid[1] + 8 + h <= height - 4) y = avoid[1] + 8 + h / 2;
         else y = Math.max(h / 2 + 4, avoid[1] - 8 - h / 2);
       }
-      element.style.left = x + "px";
-      element.style.top = y + "px";
+      if (grip) { x = grip.offsetLeft; y = grip.offsetTop; }
+      else { element.style.left = x + "px"; element.style.top = y + "px"; }
       placed.push({ x, y, w, h });
       if (element instanceof HTMLTextAreaElement && element.isConnected && element.validationMessage &&
           (element === document.activeElement || element.classList.contains("sketch-dimension-input"))) {
         invalid = true;
         const error = this.dimensionError;
         if (error.textContent !== element.validationMessage) error.textContent = element.validationMessage;
-        if (error.parentElement !== element.parentElement) element.after(error);
+        if (error.parentElement !== (grip ?? element).parentElement) (grip ?? element).after(error);
         const below = y + h / 2 + 4;
         error.style.left = Math.max(4, Math.min(x - w / 2, width - error.offsetWidth - 4)) + "px";
         error.style.top = (below + error.offsetHeight < height ? below : Math.max(4, y - h / 2 - 4 - error.offsetHeight)) + "px";
@@ -369,6 +566,21 @@ export class SketchDisplay extends T.Group {
       const projected = (label.userData.anchor as T.Vector3).clone().project(camera);
       const x = (projected.x + 1) * width / 2, y = (1 - projected.y) * height / 2;
       const chosen = { x, y, w: label.userData.width + 6, h: label.userData.height + 4 };
+      if (label.userData.displacement) {
+        const start = (label.userData.displacement.from as T.Vector3).clone().project(camera);
+        const side = start.x > projected.x ? -1 : 1;
+        const offset = chosen.w/2+23;
+        chosen.x += side*offset;
+        if (chosen.x < chosen.w/2 || chosen.x > width-chosen.w/2) chosen.x = x-side*offset;
+        chosen.y = Math.max(chosen.h/2, Math.min(height-chosen.h/2,y));
+        const pixel = new T.Vector3(projected.x+2/width,projected.y,projected.z).unproject(camera).distanceTo(label.userData.anchor);
+        label.scale.set(label.userData.width*pixel, label.userData.height*pixel, 1);
+      } else if (label.userData.tangent) {
+        const knot = (label.userData.tangent as T.Vector3).clone().project(camera);
+        const side = Math.abs(knot.y-projected.y) < .02 ? Math.sign(knot.x-projected.x) : Math.sign(knot.y-projected.y);
+        chosen.y += 30 * (side || 1);
+        if (chosen.y < chosen.h/2 || chosen.y > height-chosen.h/2) chosen.y = y-30*(side || 1);
+      }
       placed.push(chosen);
       label.position.set(chosen.x / width * 2 - 1, 1 - chosen.y / height * 2, projected.z).unproject(camera);
     }
@@ -391,7 +603,27 @@ export class SketchDisplay extends T.Group {
       }
     }
   }
-  picks(ray: T.Raycaster): SketchPick[] {
+  // Pointer feedback only changes the hit material. Keep the pick geometry and draw order intact.
+  hoverGeometry(pick: SketchPick | undefined, color: string) {
+    const id = pick?.kind === "geometry" ? pick.id : undefined;
+    if (this.hovered?.id === id) return;
+    if (this.hovered) {
+      const { material, color, width } = this.hovered;
+      material.color.setHex(color);
+      if (material instanceof LineMaterial) material.linewidth = width;
+      this.hovered = undefined;
+    }
+    if (id === undefined) return;
+    const node = this.children.find(n => n.userData.hoverable && n.userData.pick.id === id);
+    if (!(node instanceof LineSegments2 || node instanceof T.Points)) return;
+    const material = node.material;
+    this.hovered = { id, material, color: material.color.getHex(), width: material instanceof LineMaterial ? material.linewidth : 0 };
+    material.color.set(color);
+    if (material instanceof LineMaterial) material.linewidth = 2;
+  }
+  picks(ray: T.Raycaster, pixelLength: number): SketchPick[] {
+    ray.params.Line.threshold = ray.params.Points.threshold = pixelLength * 6;
+    this.updateMatrixWorld(true);
     const result: SketchPick[] = [];
     // Match visible stacking: a label drawn over geometry is the first selection.
     const hits = ray.intersectObjects(this.children, false).sort((a, b) =>

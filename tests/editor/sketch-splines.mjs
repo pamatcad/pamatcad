@@ -31,9 +31,25 @@ export async function testSketchSplines(page) {
     assert.equal(first.envelope.length,4);assert.equal(node.mode,"aligned");
     assert.ok(first.fitPoints.flatMap(p=>[p.incoming,p.outgoing].filter(Boolean)).every(r=>s.entities.find(e=>e.reference.id===r.id).construction));
     await page.keyboard.press("Escape");await idle();
+    const grips=()=>page.evaluate(async()=>{
+      const {editorTheme}=await import("/src/theme.ts"),t=window.splineCheck,knot=t.state.splines[0].fitPoints[1];
+      const nodes=t.viewport.sketchDisplay.children;
+      const tip=nodes.find(o=>o.isPoints&&o.userData.pick?.id===knot.outgoing.id);
+      const guide=t.state.entities.find(e=>e.geometry.type==="line"&&[e.geometry.from,e.geometry.to].includes(knot.outgoing.id));
+      const line=nodes.find(o=>o.isLineSegments2&&o.userData.pick?.id===guide.reference.id);
+      return {color:tip?.material.color.getHexString(),outline:editorTheme.definition.colors.handleEdge.slice(1).toLowerCase(),
+        dashed:line?.material.dashed,labels:nodes.filter(o=>o.userData.tangent).length};
+    });
+    await click([-18,0]);
+    const aligned=await grips();
+    assert.equal(aligned.color,aligned.outline);assert.equal(aligned.dashed,false);assert.equal(aligned.labels,2);
+    await page.evaluate(()=>{const t=window.splineCheck;t.options.construction=false;t.display();});await idle();
+    const hidden=await grips();assert.equal(hidden.color,undefined);assert.equal(hidden.dashed,undefined);assert.equal(hidden.labels,0);
+    await page.evaluate(()=>{const t=window.splineCheck;t.options.construction=true;t.display();});await idle();
     const before=s.entities;
     await page.mouse.dblclick(...await screen([-18,0]));await idle();
     s=await state();assert.equal(s.splines[0].fitPoints[1].mode,"independent");assert.deepEqual(s.entities,before);
+    assert.equal((await grips()).dashed,true);
     await page.evaluate(async()=>{const t=window.splineCheck;await t.sketch.constraints.add("fix",{points:t.state.splines[0].fitPoints.map(p=>p.point)});await t.reload();});
     const tip= s.entities.find(e=>e.reference.id===node.outgoing.id).geometry.position;
     await page.mouse.move(...await screen(tip));await page.mouse.down();await page.mouse.move(...await screen([-12,4]),{steps:5});await page.mouse.up();await idle();
@@ -128,6 +144,28 @@ export async function testSplineCurveDragging(page) {
         };
         return { curve, unrelated, state: t.state, points: check.points, view: t.viewport.captureView() };
       }, { fit, closed });
+      if (!fit) {
+        const appearance = await page.evaluate(async () => {
+          const { editorTheme } = await import("/src/theme.ts");
+          const {tool:t,curve,points} = window.splineDragCheck, v = t.viewport, display = v.sketchDisplay;
+          const markers = points.map(p=>display.children.find(o=>o.isPoints && o.userData.pick?.id===p.reference.id));
+          const polygon = t.state.splines.find(s=>s.curve.id===curve.id).envelope;
+          const guides = polygon.map(r=>display.children.find(o=>o.isLineSegments2 && o.userData.pick?.id===r.id));
+          const [x,y] = v.projectToClient([...points[1].geometry.position,0]);
+          const corner = v.sketchPicks({clientX:x+6,clientY:y+6})[0];
+          const copper = editorTheme.definition.colors.handleEdge.slice(1).toLowerCase();
+          const shapes = markers.map(m=>m.material.map===display.squarePointTexture ? "square" : "round");
+          const outline = [...markers,...guides].every(o=>o.material.color.getHexString()===copper);
+          const dashed = guides.every(o=>o.material.dashed);
+          t.options.construction=false; t.display();
+          const hidden = polygon.every(r=>!display.children.some(o=>o.userData.pick?.id===r.id));
+          t.options.construction=true; t.display();
+          return {shapes,outline,dashed,hidden,corner};
+        });
+        assert.deepEqual(appearance.shapes,closed ? Array(5).fill("square") : ["round","square","square","round"]);
+        assert.ok(appearance.outline && appearance.dashed && appearance.hidden);
+        assert.equal(appearance.corner.id,setup.points[1].reference.id);
+      }
       const curvePoint = () => page.evaluate(() => {
         const { tool: t, curve } = window.splineDragCheck, v = t.viewport;
         v.renderFrame(); const r = v.host.getBoundingClientRect(), panel = document.querySelector("#tool-panel").getBoundingClientRect();
@@ -185,9 +223,40 @@ export async function testSplineCurveDragging(page) {
       const constrained = await page.evaluate(ref => ({ point: window.splineDragCheck.tool.state.entities.find(e => e.reference.id === ref.id).geometry.position,
         calls: window.splineDragCheck.calls.length, error: document.querySelector("#sketch-error").textContent }), fixed.ref);
       assert.deepEqual(constrained.point, fixed.position); assert.ok(constrained.calls > 0); assert.equal(constrained.error, "");
+      if (!fit) {
+        const drag = await page.evaluate(async () => {
+          const {tool:t,curve} = window.splineDragCheck, v = t.viewport;
+          const id=curve.points[1].id, start=t.state.entities.find(e=>e.reference.id===id).geometry.position;
+          const target=[start[0]+3.5,start[1]-4];
+          await t.sketch.primitives.add("point",{position:target}); await t.reload();
+          t.selected.clear(); t.selectionChanged();
+          return {id,start,target,a:v.projectToClient([...start,0]),b:v.projectToClient([...target,0])};
+        });
+        await page.mouse.move(drag.a[0],drag.a[1]);await page.mouse.down();
+        await page.mouse.move(drag.b[0]+2,drag.b[1]+1,{steps:5});await idle();
+        const feedback = await page.evaluate(async id=>{
+          const {editorTheme}=await import("/src/theme.ts"), d=window.splineDragCheck.tool.viewport.sketchDisplay;
+          const marker=d.children.find(o=>o.isPoints && o.userData.pick?.id===id);
+          return {values:d.labels.find(l=>l.userData.displacement)?.userData.displacement.values,
+            orange:marker.material.color.getHexString()===editorTheme.definition.colors.measureSelection.slice(1).toLowerCase(),
+            ghosts:d.children.filter(o=>o.renderOrder===8 && o.isLineSegments2 && o.material.dashed && !o.userData.pick).length};
+        },drag.id);
+        assert.deepEqual(feedback.values,["+3.5 mm","-4 mm"],"Displacement follows the snapped position in sketch coordinates");
+        assert.ok(feedback.orange && feedback.ghosts>=4,"The original spline, adjacent spans and displacement guide are visible");
+        if (closed) await page.evaluate(()=>document.querySelector("#model-canvas").dispatchEvent(new PointerEvent("pointercancel",{pointerId:1,bubbles:true})));
+        await page.mouse.up();await idle();
+        const finished=await page.evaluate(id=>{
+          const t=window.splineDragCheck.tool,d=t.viewport.sketchDisplay;
+          return {position:t.state.entities.find(e=>e.reference.id===id).geometry.position,
+            preview:d.children.some(o=>o.userData.displacement || o.renderOrder===8 && o.isLineSegments2)};
+        },drag.id);
+        assert.equal(finished.preview,false);
+        const expected=closed?drag.start:drag.target;
+        assert.ok(Math.hypot(finished.position[0]-expected[0],finished.position[1]-expected[1])<1e-6);
+      }
       await page.screenshot({ path: `/private/tmp/pamatcad-${fit ? "fit" : "control"}-${closed ? "closed" : "open"}-spline-drag.png` });
       await page.locator("#apply").click(); await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
     } finally { await page.evaluate(() => { if (window.splineDragCheck.release) window.splineDragCheck.release(); delete window.splineDragCheck; }); }
   }
-  console.log("Whole spline dragging: fit/control, open/closed, real curve gestures, absolute queued/release targets, fixed nodes, self-snapping exclusions and camera preservation passed");
+  console.log("Spline dragging passed for open and closed curves, point grips, signed displacement, snapping, cancellation, queued updates, fixed nodes and camera preservation");
 }

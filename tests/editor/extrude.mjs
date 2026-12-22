@@ -130,6 +130,7 @@ export async function testExtrudeEditor(browser, url) {
     await page.waitForFunction(() => !document.querySelector("#ui-tooltip").hidden && document.querySelector("#ui-tooltip").textContent.includes("Region 1 · Sketch 1"));
     await page.locator("#clear-profiles").click();
     assert.ok(await page.locator("#apply").isDisabled());
+    assert.equal(await page.locator(".extrude-origin, .extrude-grip").count(), 0);
     assert.ok(await page.locator("#clear-profiles").isDisabled());
     await page.locator("#extrude-profiles-heading").hover();
     await page.locator("#clear-profiles").hover({ force: true });
@@ -153,6 +154,13 @@ export async function testExtrudeEditor(browser, url) {
     assert.equal(await page.locator("#length").inputValue(), "80 / 2", "Typed formulas keep cursor editing");
     await page.locator("#length").fill("8 / 2"); await ready();
     const handle = page.locator('[data-handle="length"]');
+    await page.locator(".extrude-origin").waitFor();
+    assert.equal(await handle.locator(".depth-guide").count(), 1);
+    assert.ok(await page.locator(".taper-track").evaluate(track => {
+      const box = track.ownerSVGElement.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+      return hit?.id === "model-canvas";
+    }), "The open taper center leaves the model pickable");
     const h = await handle.boundingBox();
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
     await page.mouse.down(); await page.mouse.move(h.x + h.width / 2, h.y - 60, { steps: 8 }); await page.mouse.up();
@@ -295,7 +303,14 @@ export async function testExtrudeEditor(browser, url) {
       assert.equal(await page.locator('[data-extrude-type="symmetric"]').getAttribute("aria-pressed"), "true");
       assert.equal(await page.locator("#length1-label").textContent(), half === "total" ? "Total length" : "Half-length");
       assert.ok(await page.locator("#side2").isHidden());
-      await page.locator("#length").fill("8"); await apply();
+      await page.locator("#length").fill("8"); await ready();
+      await page.waitForFunction(() => {
+        const [a,b] = [...document.querySelectorAll(".extrude-grip:not(.move-ring-grip)")].map(el => el.getBoundingClientRect());
+        const pivot = document.querySelector(".extrude-origin").getBoundingClientRect();
+        return a && b && (a.y-pivot.y)*(b.y-pivot.y) < 0;
+      });
+      assert.equal(await page.locator(".taper-track").count(), 1, "Both symmetric sides share a taper");
+      await apply();
       await volumes([half === "total" ? 800 : 1600]);
     }
 
@@ -435,7 +450,12 @@ export async function testExtrudeEditor(browser, url) {
       await s.primitives.add("circle", {center:[0,0],diameter:20}); await s.complete();`);
     await sketch(); await start(); await choose("extrude-type", "twoSides");
     await page.locator("#length").fill("4"); await page.locator("#length2").fill("4");
-    await page.locator("#taper1").fill("45 deg"); await page.locator("#taper2").fill("0"); await apply();
+    await page.locator("#taper1").fill("45 deg"); await page.locator("#taper2").fill("0"); await ready();
+    await page.waitForFunction(() => {
+      const tracks = [...document.querySelectorAll(".taper-track")];
+      return tracks.length === 2 && parseFloat(tracks[0].getAttribute("stroke-dasharray")) > parseFloat(tracks[1].getAttribute("stroke-dasharray"));
+    });
+    await apply();
     assert.ok(Math.abs((await volume())[0] - Math.PI * (4 * (100 + 140 + 196) / 3 + 400)) < 1e-7);
     await fresh(base + `await scene.parameters.add({name:"height",unit:"mm",formula:"6"});
       await scene.parameters.add({name:"draft_angle",unit:"deg",formula:"5"});`);
@@ -485,6 +505,7 @@ export async function testExtrudeEditor(browser, url) {
     await canvasAngle.fill("0 deg"); await ready();
     await apply(); await volumes([2400]);
     assert.equal(await page.locator(".tool-handle-input").count(), 0);
+    assert.equal(await page.locator(".extrude-origin, .extrude-grip").count(), 0);
     assert.equal(await page.locator(".tool-handle-label").count(), 0);
     await fresh(`const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
       await s.primitives.add("spline", {points:[[0,0],[5,8],[15,8],[20,0]],fit:true});

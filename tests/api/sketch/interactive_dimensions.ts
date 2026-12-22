@@ -377,3 +377,54 @@ test("legacy circle drag requests remain supported", async t => {
   if (geometry.type !== "circle") assert.fail("circle");
   near(geometry.radius, 10);
 });
+
+test("circular display changes preserve existing and future dimension references", async t => {
+  const { core, scene } = await startCore(t, "circular-display");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const circle = await sketch.primitives.add("circle", { center: [0, 0], diameter: 20 });
+  const original = await sketch.dimensions.add("diameter", {
+    curve: circle.curves[0]!, name: "bore", mode: "driving", value: "40 mm / 2", annotation: { position: [15, 15] },
+  });
+  const reference = async (x: number) => {
+    const other = await sketch.primitives.add("circle", { center: [x, 0], diameter: 20 });
+    return sketch.dimensions.add("diameter", { curve: other.curves[0]!, mode: "driving", value: "dimension[bore]" });
+  };
+  const existing = await reference(40);
+  const before = await sketch.state();
+  const shown = await sketch.dimensions.update(original.id, { displayKind: "radius" });
+  assert.deepEqual(shown, { ...original, parameters: { ...original.parameters, displayKind: "radius" } });
+  const after = await sketch.state();
+  assert.deepEqual(after.entities, before.entities);
+  assert.deepEqual(after.status, before.status);
+  assert.equal(after.revision, before.revision);
+  await scene.history.undo();
+  assert.deepEqual(await sketch.dimensions.get(original.id), original);
+  await scene.history.redo();
+  assert.deepEqual(await sketch.dimensions.get(original.id), shown);
+  const future = await reference(80);
+  for (const d of [existing, future]) near((await sketch.dimensions.get(d.id)).computed.value, 20);
+  await sketch.dimensions.update(original.id, { value: "24 mm" });
+  for (const d of [existing, future]) near((await sketch.dimensions.get(d.id)).computed.value, 24);
+  await sketch.complete();
+  const { scene: restored } = await core.scene.open((await scene.save()).file.base64);
+  const reopened = await restored.sketches.get(sketch.id);
+  assert.equal((await reopened.dimensions.get(original.id)).parameters.displayKind, "radius");
+  for (const d of [original, existing, future]) near((await reopened.dimensions.get(d.id)).computed.value, 24);
+  await restored.close();
+});
+
+test("driven arc radius can display diameter and linear dimensions reject displayKind", async t => {
+  const { scene } = await startCore(t, "arc-display");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const arc = await sketch.primitives.add("arc", { center: [0, 0], radius: 7, start: 0, end: 90 });
+  const radius = await sketch.dimensions.add("radius", { curve: arc.curves[0]!, name: "rim", mode: "driven" });
+  const shown = await sketch.dimensions.update(radius.id, { displayKind: "diameter" });
+  assert.deepEqual(shown, { ...radius, parameters: { ...radius.parameters, displayKind: "diameter" } });
+  near((await scene.evaluateFormula("dimension[rim]", { expectedDimension: "length", sketch })).computed.value, 7);
+  const line = await sketch.primitives.add("line", { from: [20, 0], to: [30, 0] });
+  const length = await sketch.dimensions.add("length", { line: line.curves[0]!, mode: "driven" });
+  const before = await sketch.state();
+  await assert.rejects(sketch.dimensions.update(length.id, { displayKind: "radius", annotation: { position: [1, 2] } }), /radius or diameter/);
+  await assert.rejects(sketch.dimensions.add("length", { ...length.parameters, displayKind: "diameter" }), /radius or diameter/);
+  assert.deepEqual(await sketch.state(), before);
+});

@@ -17,6 +17,7 @@ extern "C" {
         config: *const f64,
         profile: *const c_void,
         slot: usize,
+        guide: *mut [f64; 3],
         out: *mut *mut c_void,
         error: *mut c_char,
         size: usize,
@@ -82,10 +83,11 @@ impl Shape {
         &self,
         config: &[f64; 12],
         profile: Option<(&Shape, Option<usize>)>,
+        guide: &mut [[f64; 3]; 6],
     ) -> Result<Shape> {
         let (p, i) = reference(profile);
         build(|out, err, len| unsafe {
-            pamat_coil_section(self.raw.as_ptr(), config.as_ptr(), p, i, out, err, len)
+            pamat_coil_section(self.raw.as_ptr(), config.as_ptr(), p, i, guide.as_mut_ptr(), out, err, len)
         })
     }
     pub(crate) fn thread_face(&self, slot: usize) -> Result<[f64; 16]> {

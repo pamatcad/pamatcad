@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -68 71 71" fill="none" stroke-linecap="round">
+  <title>Rotate in the sketch plane</title>
+  <path d="M0-64A64 64 0 0 1 64 0" stroke="#fff" stroke-width="4.2"/>
+  <path id="track" d="M0-64A64 64 0 0 1 64 0" stroke="#000" stroke-width="1.65"/>
+  <path d="M0-58V-65 M15.79-58.92 16.82-62.79 M30.5-52.83 32.5-56.29 M52.83-30.5 56.29-32.5 M58.92-15.79 62.79-16.82 M58 0H65" stroke="#000" stroke-width="1.25"/>
+  <circle cx="45.255" cy="-45.255" r="8.5" stroke="#fff" stroke-width="2.7"/>
+  <circle cx="45.255" cy="-45.255" r="7.3" fill="#fff" stroke="#000" stroke-width="1.75"/>
+  <circle cx="45.255" cy="-45.255" r="2.3" fill="#000"/>
+</svg>

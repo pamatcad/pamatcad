@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <marker id="sweep-end" markerUnits="userSpaceOnUse" markerWidth="24" markerHeight="18" refX="17" refY="9" orient="auto">
+      <path d="M3 4L11 9 3 14" stroke="var(--background)" stroke-width="4.5"/>
+      <path d="M3 4L11 9 3 14" stroke="var(--success)" stroke-width="1.8"/>
+      <circle cx="17" cy="9" r="4" fill="var(--background)" stroke="var(--success)" stroke-width="1.8"/>
+    </marker>
+  </defs>
+  <polyline stroke="var(--background)" stroke-width="4" stroke-dasharray="6 4"/>
+  <polyline stroke="var(--success)" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#sweep-end)"/>
+  <circle r="4" fill="var(--background)" stroke="var(--success)" stroke-width="1.6"/>
+</svg>

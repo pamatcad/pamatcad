@@ -135,7 +135,7 @@ export async function testSketchPanel(page) {
     assert.equal(await page.getByText("View & snapping", { exact: true }).count(), 0);
     const toolChoices = {
       point: [], line: [], rectangle: ["Two corners", "Three points", "Centered"],
-      circle: ["Center and radius", "Two points and radius", "Three points", "Two tangents and radius", "Three tangents"],
+      circle: ["Center and diameter", "Two points and radius", "Three points", "Two tangents and radius", "Three tangents"],
       arc: ["Center, point and angle", "Three points"], ellipse: ["Center, width and height", "Rectangle", "Center, side point and radius"],
       slot: ["Three points", "Center and line", "Center to center"], spline: ["Fit points", "Control points"], text: [],
     };

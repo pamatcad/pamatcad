@@ -2,7 +2,7 @@ mod catalog;
 mod profile;
 use super::helical::{angle, changes, invalid, length, scalar};
 use crate::{
-    engine::modeling::{BodyUpdate, ModelingCommand, ProposedChanges},
+    engine::modeling::{BodyUpdate, ModelingCommand, PreviewData, ProposedChanges},
     error::Result,
     model::{Body, Scene},
     protocol::*,
@@ -36,6 +36,10 @@ impl ModelingCommand for Thread {
         }
     }
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
+        self.evaluate_preview(scene, &mut PreviewData::default())
+    }
+
+    fn evaluate_preview(self, scene: &Scene, data: &mut PreviewData) -> Result<ProposedChanges> {
         let mut t = scene.bind_faces(self)?;
         let (body, slot) = scene.resolve_face(&t.face)?;
         let wall = body.shape.thread_face(slot)?;
@@ -144,24 +148,45 @@ impl ModelingCommand for Thread {
             0.,
         ];
         let cosmetic = t.cosmetic.unwrap_or(false);
+        let mut annotation = ThreadAnnotation {
+            body_id: body.reference.id.clone(),
+            frame: PlaneFrame {
+                origin: [0.; 3],
+                normal: [0.; 3],
+                u: [0.; 3],
+                v: [0.; 3],
+            },
+            radius: 0.,
+            slope: 0.,
+            start: if reverse { total - start } else { start },
+            length: if reverse { -len } else { len },
+            phase: if reverse { -first } else { first },
+            starts: starts as u32,
+            lead: pitch * starts * config[5],
+        };
+        annotation.attach(&wall);
+        let mut frame = annotation.frame;
+        for i in 0..3 {
+            frame.origin[i] += frame.normal[i] * annotation.start;
+        }
+        if reverse {
+            frame.normal = frame.normal.map(|x| -x);
+            frame.v = frame.v.map(|x| -x);
+        }
+        let point = |z: f64| {
+            let (sin, cos) = (first + std::f64::consts::TAU * z / annotation.lead).sin_cos();
+            std::array::from_fn(|i| {
+                frame.origin[i] + z * frame.normal[i]
+                    + (hi + slope * z) * (cos * frame.u[i] + sin * frame.v[i])
+            })
+        };
+        data.helical_guide = Some(HelicalGuide {
+            frame,
+            start: point(0.),
+            end: point(len),
+            section: None,
+        });
         if cosmetic {
-            let mut annotation = ThreadAnnotation {
-                body_id: body.reference.id.clone(),
-                frame: PlaneFrame {
-                    origin: [0.; 3],
-                    normal: [0.; 3],
-                    u: [0.; 3],
-                    v: [0.; 3],
-                },
-                radius: 0.,
-                slope: 0.,
-                start: if reverse { total - start } else { start },
-                length: if reverse { -len } else { len },
-                phase: if reverse { -first } else { first },
-                starts: starts as u32,
-                lead: pitch * starts * config[5],
-            };
-            annotation.attach(&wall);
             section.annotation = Some(annotation);
         }
         let mut result = changes(Operation::Thread {

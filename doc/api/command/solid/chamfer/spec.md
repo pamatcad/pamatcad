@@ -48,6 +48,8 @@ Report invalid formulas, distances, selections and incompatible chamfer geometry
 
 # Test cases
 
+- Drag a distance and an angle in the viewport. Check synchronized formulas, the active grips for each sizing mode, and reversal of both distance controls on Flip side. Reopen and cancel to check handle cleanup.
+
 - Chamfer a vertical edge of a 10 × 10 × 10 mm box using each sizing mode. Check face count, the cross-section or removed volume, stable body identity, and a valid Preview and Apply. For the penetration mode, check the plane and offsets of the right-angle section.
 - Reverse the reference face on an asymmetric box chamfer. Check that the bevel orientation reverses while material removal follows the corresponding setbacks. Reject a face that does not bound the seed.
 - Chamfer a tangent contour from one seed and check that the bevel continues across the adjoining tangent segment.

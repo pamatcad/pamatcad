@@ -25,7 +25,7 @@ body {
   height: 100vh;
   min-height: 530px;
   display: grid;
-  grid-template-rows: 40px 32px minmax(200px, 1fr) calc(var(--timeline-height, 70px) + 6px) var(--output-height, 0px) 28px;
+  grid-template-rows: auto 32px minmax(200px, 1fr) calc(var(--timeline-height, 70px) + 6px) var(--output-height, 0px) 28px;
 }
 button,
 select,
@@ -117,6 +117,7 @@ button:active:not(:disabled) {
 [data-tooltip] svg { pointer-events: none; }
 .menubar {
   display: flex;
+  height: 40px;
   align-items: center;
   gap: 15px;
   background: var(--panel-background);
@@ -124,6 +125,12 @@ button:active:not(:disabled) {
   border-bottom: 1px solid var(--border);
   position: relative;
   z-index: 30;
+}
+.menubar:has(#web-menu[hidden]) {
+  height: 0;
+  border: 0;
+  visibility: hidden;
+  overflow: hidden;
 }
 .wordmark {
   width: 101px;
@@ -1270,9 +1277,108 @@ dialog::backdrop {
 .sketch-popup form { display: grid; gap: 6px; }
 .sketch-popup input, .sketch-popup select { min-width: 0; padding: 4px 6px; }
 .sketch-live-dimensions { position: absolute; inset: 0; pointer-events: none; }
-.sketch-move-field { position: absolute; z-index: 2; transform: translate(-50%, -50%); pointer-events: auto; display: flex; align-items: center; width: max-content; max-width: calc(100% - 8px); min-height: 28px; padding: 2px; border: 1px solid var(--handle-edge); border-radius: 3px; background: var(--field-background); }
-.sketch-move-field > span { flex: 0 0 34px; text-align: center; color: var(--handle-edge); font-size: 12px; }
-.sketch-move-field > textarea[id] { min-width: 0; min-height: 0; flex: 0 1 auto; padding: 2px 4px; border: 0; color: var(--foreground-strong); background: var(--field-background); font: 12px/18px var(--font-family); font-variant-numeric: tabular-nums; }
+.edge-field, .sketch-move-field, textarea.tool-handle-input:is(.extrude-field,.sweep-field)[id] {
+  position: absolute; z-index: 2; transform: translate(-50%, -50%); pointer-events: auto;
+  display: flex; align-items: center; gap: 4px; width: max-content; max-width: calc(100% - 8px);
+  min-height: 26px; padding: 2px 6px; border: 1px solid var(--handle-edge); border-radius: 3px;
+  background: color-mix(in srgb, var(--handle) 13%, var(--panel-background));
+  color: var(--handle-edge); font: 500 12px/18px var(--font-family);
+}
+.edge-field:focus-within, .sketch-move-field:focus-within, textarea.tool-handle-input:is(.extrude-field,.sweep-field)[id]:focus { border-color: var(--accent-border); color: var(--highlight); background: var(--field-background); }
+textarea.tool-handle-input:is(.extrude-field,.sweep-field)[id] { display: block; font-size: 13px; text-align: center; }
+textarea.tool-handle-input:is(.extrude-field,.sweep-field)[id][aria-invalid="true"] { border-color: var(--error); color: var(--error); }
+.sweep-path-guide, .helix-guides, .plane-guides { position: absolute; inset: 0; pointer-events: none; }
+.plane-guides.tangent .plane-hinge { stroke-dasharray: 9 4 2 4; }
+.plane-controls { position: absolute; inset: 0; pointer-events: none; color: var(--highlight); }
+.plane-resize { position: absolute; width: 36px; height: 14px; }
+.plane-resize.active { color: var(--handle-edge); --selection: var(--handle); }
+.plane-size.edge-field { background: var(--panel-background); color: var(--highlight); border-color: currentColor; }
+.dimension-grip :is(.edge-tick,.edge-station,.edge-leader) { display: none; }
+.extrude-origin, .revolve-origin, .sweep-pivot, .construction-pivot {
+  position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px;
+  pointer-events: none; color: var(--success); z-index: 1;
+}
+.extrude-origin svg, .revolve-origin svg, .sweep-pivot svg, .construction-pivot svg { position: relative; display: block; width: 100%; height: 100%; }
+.revolve-axis {
+  position: absolute; left: 50%; top: 50%; width: var(--axis-length); height: 1.65px;
+  transform: translate(-50%,-50%) rotate(var(--axis-angle));
+  background: repeating-linear-gradient(to right, currentColor 0 10px, transparent 10px 14px, currentColor 14px 16px, transparent 16px 20px);
+}
+.revolve-axis::before, .revolve-axis::after {
+  content: ""; position: absolute; top: 50%; width: 6px; height: 6px; border-radius: 50%;
+  transform: translate(-50%,-50%); border: 1.5px solid currentColor; background: var(--background);
+}
+.revolve-axis::after { left: 100%; }
+.revolve-axis::before { left: 0; }
+.sweep-zero > span {
+  position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--background); border: 1.5px solid var(--handle-edge); pointer-events: none;
+  transform: translate(-50%,-50%) translate(var(--zero-x),var(--zero-y));
+}
+.sweep-extended::after {
+  content: ""; position: absolute; top: 50%; right: 50%; width: max(0px,calc(var(--sweep-leader) - 18px));
+  border-top: 1.5px dashed var(--handle-edge); pointer-events: none;
+  transform-origin: right center; transform: rotate(var(--sweep-angle)) translateX(-9px); z-index: -1;
+}
+.tool-move-access.move-ring-grip.mirrored::after {
+  content: ""; position: absolute; inset: 4px; border: 2px solid var(--handle-edge);
+  border-radius: 50%; box-shadow: 0 0 0 2px var(--background); pointer-events: none;
+  background: radial-gradient(circle, var(--handle-edge) 2px, var(--background) 2.5px);
+  transform: translate(var(--mirror-x),var(--mirror-y));
+}
+.tool-move-access.extrude-grip, .tool-move-access.edge-grip { overflow: visible; }
+.edge-grip > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.edge-grip.move-ring-grip::before { z-index: 1; }
+.edge-grip[data-handle^="sketch-"] .edge-station { color: var(--success); }
+.edge-grip:is([data-handle^="slot-"],[data-handle^="pin-"]) .edge-station { color: var(--highlight); }
+.edge-grip[data-handle="pin-taper"] .chamfer-track { stroke-dasharray: 90 180; }
+.edge-grip[data-handle="pin-taper"] .chamfer-obtuse { display: none; }
+.edge-field textarea[id^="pin-"]::placeholder { color: inherit; opacity: .9; }
+.edge-grip[data-handle="sketch-radius"] .edge-track + .edge-track { stroke: var(--sketch-annotation); }
+.edge-grip[data-handle="sketch-radius"] .edge-track { stroke-dasharray: 4 4; }
+.edge-grip[data-handle="sketch-radius"] .edge-section { stroke-dasharray: 3 3; }
+.edge-grip[data-handle="sketch-radius"] .edge-tick { display: none; }
+.edge-grip:is(.fillet-position,.sweep-position,.path-position) { z-index: 2; cursor: move; }
+.edge-field:has([id^="sweep-canvas-section-"]), .edge-field.path-percentage { flex-direction: row-reverse; }
+.edge-field { z-index: 3; font-variant-numeric: tabular-nums; }
+.edge-field:not(:has(textarea)) { pointer-events: none; }
+.extrude-grip > svg { position: absolute; overflow: visible; pointer-events: none; }
+.extrude-grip:not(.move-ring-grip) > svg {
+  left: calc(50% - 13px); top: calc(50% - 18px); width: 26px; height: 80px; transform-origin: 13px 18px;
+}
+.extrude-grip.move-ring-grip > svg { left: 50%; top: 50%; width: 208px; height: 208px; }
+.extrude-grip.move-ring-grip::before { z-index: 1; }
+.sketch-move-field[data-move-field="sketch-angle"] > span { font-size: 16px; }
+:is(.sketch-move-field,.edge-field):has([aria-invalid="true"]) { border-color: var(--error); color: var(--error); }
+:is(.sketch-move-field,.edge-field) > textarea[id] {
+  min-width: 0; min-height: 0; flex: 0 1 auto; padding: 1px 0; border: 0; text-align: right;
+  color: inherit; background: transparent; font: 500 13px/18px var(--font-family); font-variant-numeric: tabular-nums;
+}
+.sketch-move-pivot {
+  position: absolute; transform: translate(-50%, -50%); z-index: 1; cursor: crosshair;
+  width: 24px; height: 24px; border: 0; padding: 0; border-radius: 50%; color: var(--highlight);
+}
+.sketch-move-pivot:disabled { pointer-events: none; opacity: 1; }
+.sketch-move-pivot.snapped:disabled { color: var(--success); box-shadow: 0 0 0 1px currentColor; }
+.sketch-move-pivot svg { position: relative; display: block; width: 24px; height: 24px; }
+.sketch-move-pivot > span { display: none; pointer-events: none; }
+.sketch-move-pivot.displaced:enabled > span {
+  display: block; position: absolute; z-index: -1; top: 50%; left: 50%;
+  width: var(--guide-length); transform-origin: 0 0; transform: rotate(var(--guide-angle));
+  border-top: 1px dashed var(--sketch-annotation); color: var(--success);
+}
+.sketch-move-pivot > span svg { position: absolute; right: -12px; top: -13px; transform: rotate(calc(-1 * var(--guide-angle))); }
+.tool-move-access[data-axis]::after {
+  content: attr(data-axis); position: absolute; left: calc(50% + var(--axis-x)); top: calc(50% + var(--axis-y));
+  transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
+  background: var(--background); color: var(--handle-edge); font: 600 12px/18px var(--font-family);
+}
+.tool-move-access:is([data-handle="sketch-move-xy"], [data-handle^="plane"]) { cursor: move; }
+.tool-move-access.move-ring-grip::before {
+  content: ""; position: absolute; inset: 4px; border: 2px solid var(--handle-edge);
+  border-radius: 50%; box-shadow: 0 0 0 2px var(--background);
+  background: radial-gradient(circle, var(--handle-edge) 2px, var(--handle) 2.5px);
+}
 .tool-move-access { position: absolute; z-index: 1; transform: translate(-50%, -50%); width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: transparent; touch-action: none; cursor: grab; }
 .tool-move-access:hover:not(:disabled), .tool-move-access:active:not(:disabled) { background: transparent; }
 .sketch-cursor-symbol { position: fixed; z-index: 60; width: 16px; height: 16px; pointer-events: none; user-select: none; }

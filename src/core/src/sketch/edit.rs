@@ -766,6 +766,7 @@ impl Sketch {
                     id,
                     kind: DimensionKind::Radius,
                     parameters: DimensionParameters {
+                        display_kind: None,
                         annotation: None,
                         angle_branch: None,
                         line_distance_side: None,

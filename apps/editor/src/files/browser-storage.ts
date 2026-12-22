@@ -1,4 +1,4 @@
-import { documentName, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageFolder, type StorageDirectory } from "./storage";
+import { documentName, type DocumentStorage, type RecentDocument, type SaveDocument, type StoredDocument, type StorageFolder, type StorageDirectory, type StorageStatus } from "./storage";
 import { chooseBrowserFile, fileBase64 } from "./browser-file";
 
 type Stored = RecentDocument & { file: Blob; listed: boolean };
@@ -24,19 +24,44 @@ export class BrowserDocumentStorage implements DocumentStorage {
       tx.onerror = tx.onabort = () => reject(tx.error ?? request.error ?? new Error("Document storage failed."));
     });
   }
-  private metadata({file:_,listed:__,...entry}:Stored):RecentDocument { return entry; }
+  private metadata({file,listed:_,...entry}:Stored):RecentDocument { return {...entry,size:file.size}; }
   async chooseOpen():Promise<StoredDocument|null> {
     const file = await chooseBrowserFile(".pamatcad");
     if (!file) return null;
     // Publish only after the engine has validated the uploaded archive.
-    return {entry:{id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"autosave",modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:""},base64:await fileBase64(file)};
+    return {entry:{id:crypto.randomUUID(),name:file.name.replace(/\.pamatcad$/i,""),kind:"autosave",size:file.size,modifiedAt:file.lastModified,openedAt:Date.now(),thumbnail:""},base64:await fileBase64(file)};
+  }
+  async status():Promise<StorageStatus> {
+    const manager=navigator.storage;
+    const [estimate,persistent]=await Promise.all([
+      manager?.estimate?.().catch(()=>undefined),
+      manager?.persisted?.().catch(()=>undefined),
+    ]);
+    const {quota,usage}=estimate??{};
+    return {
+      total:quota,
+      available:quota!==undefined&&usage!==undefined?Math.max(0,quota-usage):undefined,
+      persistent,
+    };
+  }
+  get requestPersistence() {
+    return navigator.storage?.persist?.bind(navigator.storage);
   }
   async browse(id="root"):Promise<StorageDirectory> {
     const folders = await this.transaction<StorageFolder[]>("readonly",s=>s.getAll(),"folders");
-    const current = id==="root" ? {id,name:"Local",parent:null} : folders.find(f=>f.id===id);
+    const byId=new Map(folders.map(f=>[f.id,f]));
+    byId.set("root",{id:"root",name:"Local",parent:null});
+    const current=byId.get(id);
     if (!current) throw new Error("This folder no longer exists.");
+    const names=[current.name];
+    for(let parent=current.parent;parent;){
+      const ancestor=byId.get(parent);
+      if(!ancestor||names.length>=byId.size)throw new Error("Invalid folder path.");
+      names.push(ancestor.name);
+      parent=ancestor.parent;
+    }
     const files = await this.transaction<Stored[]>("readonly",s=>s.getAll());
-    return {...current,folders:folders.filter(f=>f.parent===id),files:files.filter(f=>f.kind==="manual"&&(f.parent??"root")===id).map(f=>this.metadata(f))};
+    return {...current,path:names.reverse().join("/"),folders:folders.filter(f=>f.parent===id),files:files.filter(f=>f.kind==="manual"&&(f.parent??"root")===id).map(f=>this.metadata(f))};
   }
   async createFolder(parent:string,name:string):Promise<void> {
     name=documentName(name,false);

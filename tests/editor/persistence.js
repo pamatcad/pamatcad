@@ -38,6 +38,7 @@ async function testPersistenceEditor() {
     check(card,"Committed features autosave");const recovery=card.dataset.fileId;
     await card.querySelector("img").decode();check(card.querySelector("img").naturalWidth===512,"Generated thumbnail");
     check(card.querySelector("time").dateTime&&card.textContent.includes("Autosave"),"Date and autosave label");
+    check(card.querySelector(".recent-size")?.textContent.endsWith("B"),"Autosave file size");
     card.querySelector(".recent-open").click();
     await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Open recovery");
     check(find("document-tabs").querySelector('[aria-selected="true"]').dataset.document===unsavedId,"Opening an active recovery reuses its tab");
@@ -74,6 +75,7 @@ async function testPersistenceEditor() {
     await wait(()=>document.querySelector('.recent-document[data-kind="manual"]')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Recents saved file");
     const manual=[...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector("strong").textContent===savedName);
     check(manual,"Saved file listed in Recents");const manualId=manual.dataset.fileId;
+    check(manual.querySelector(".recent-size")?.textContent.endsWith("B"),"Recent file size");
     manual.querySelector(".store-more").click();
     [...document.querySelectorAll('.store-context-menu:popover-open button')].find(b=>b.textContent==="Download").click();
     await wait(()=>!document.querySelector('.store-browser[aria-busy="true"]'),"Download complete");
@@ -87,6 +89,9 @@ async function testPersistenceEditor() {
       check(preview.startsWith("data:image/png;base64,")&&preview===stored.entry.thumbnail,"Worker extracts archive thumbnail");
       check(await invoke({type:"thumbnail",id:manualId})===preview,"Thumbnail cache reused");
       const local=await invoke({type:"browse"});
+      check(local.files.find(file=>file.id===manualId)?.size===atob(stored.base64).length,"Desktop size matches archive bytes");
+      const space=await invoke({type:"status",id:local.id});
+      check(space.total>0&&space.available>=0&&space.available<=space.total,"Local filesystem capacity");
       const unindexed=local.id+"/Thumbnail.pamatcad";
       await invoke({type:"download",id:manualId,destination:unindexed.slice(5)});
       check(await invoke({type:"thumbnail",id:unindexed})===preview,"Unindexed archive preview extracted");
@@ -99,6 +104,7 @@ async function testPersistenceEditor() {
       await invoke({type:"write",base64:stored.base64,thumbnail:"",name:"notes",destination:local.id.slice(5)+"/A-notes.txt"});
       [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Local").click();
       await wait(()=>document.querySelector('.store-toolbar-menu')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Desktop browser menu");
+      await wait(()=>document.querySelector('.store-status')?.textContent.includes(" free"),"Local disk status");
       const menuItem=(role,label)=>[...document.querySelectorAll(`.store-context-menu:popover-open [role="${role}"]`)].find(b=>b.textContent.replace('✓','')===label);
       const display=async label=>{
         document.querySelector('.store-toolbar-menu').click();menuItem('menuitem','Show...').click();menuItem('menuitemradio',label).click();
@@ -113,6 +119,7 @@ async function testPersistenceEditor() {
       check(!names().includes("A-notes.txt"),"3D mode hides other files");
       await display('All files');
       check(names().at(-1)==="A-notes.txt","Other files stay after 3D files and folders");
+      check(document.querySelector(".store-other-files .recent-size")?.textContent.endsWith("B"),"Other desktop files show sizes");
       document.querySelector('.store-toolbar-menu').click();menuItem('menuitemcheckbox','Show hidden files and folders').click();
       await wait(()=>document.querySelector('.store-folders')?.textContent.includes('.hidden'),"Hidden folder menu toggle");
       const groups=[...document.querySelector('.store-folder-browser').children].map(el=>el.className);

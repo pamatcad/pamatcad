@@ -36,6 +36,8 @@ Try the original centre first. If the mesh centre is outside, the seat lacks mat
 
 A successful preview includes the ordered, implicitly closed loop in `pinSeam`. Draw the seam in green. If a failure includes a `highlight` polyline, draw it in red.
 
+`pinGuide` gives the pin base centre after separation, the unit direction toward the tip and a radial unit vector perpendicular to a pin wall in the base plane. The editor uses it for the active dimension. Clearing an inline formula restores automatic sizing.
+
 For mesh previews, `pinMesh` lists the retained and new pieces in that order. Each entry gives half-open pairs of original triangle indices in `runs`, their translation in `shift`, and the added triangle corners as Base64 little-endian float32 XYZ triples in final positions. Full proxies remain available.
 
 # Topology and references
@@ -45,6 +47,7 @@ Retain the largest piece's body ID. Track inherited faces and cut and connector 
 Reject ambiguous samples, incomplete separation, invalid dimensions, invalid mesh shells or insufficient material without partial results.
 
 # Test cases
+- Check guide placement on solid and mesh previews, including reversed pins, cached edits and recessed seats. Verify paired width grips, depth, clearance, taper, zero values, formula recovery, automatic sizing and cleanup on repick or close.
 - Pick shuffled corners on a box. Verify preview isolation, retained ID, exact volumes, automatic dimensions, separation, edit, reversed orientation, cylindrical pins, formula overrides, undo and replay.
 - Cut a rectangular post with picks midway along the walls and with eight uneven wall picks away from corners. Verify both surface modes on solids and meshes, unchanged automatic sizing and replay. Cut a round body from sparse picks. Keep the opposite arm of a U intact for solid and mesh sources.
 - Exercise nonplanar picks in both modes, tilted cuts, thin material, explicit breakthrough, oversized pins, missed and partial cuts, wrong bodies and degenerate points. Check distant material is unchanged.

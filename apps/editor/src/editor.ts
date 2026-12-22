@@ -402,6 +402,8 @@ function drawViewportSelection() {
   viewport.regionDisplay = regionTool?.displayMode ?? (doc?.workbench === "mesh" ? doc.regionDisplay : undefined) ?? "normal";
   viewport.regionPreview = regionTool?.regionPreview;
   viewport.pickMeshPivot=doc?.solidTool instanceof SolidPatternTool && doc.solidTool.kind==="meshMove" && doc.solidTool.filter==="points";
+  viewport.highlightPickedPoints=doc?.solidTool instanceof ConstructionTool &&
+    (doc.solidTool.kind==="threePointPlane" || doc.solidTool.kind==="twoPointAxis");
   viewport.setSelection(currentSelection(), doc?.solidTool?.filter ?? doc?.sketchTool?.filter ?? (doc?.measureTool ? "measure" : "all"), [...visibleHighlight,...agentInputs]);
 }
 
@@ -770,6 +772,7 @@ async function changeHistory(redo: boolean) {
 }
 
 function displayObjects(doc?:EditorDocument, occurrences=doc?.occurrences) {
+  viewport.lengthUnit=doc?.scene.units.length??"mm";
   viewport.setPartContext(doc?.parts?.owners,occurrences,doc?.activePartPath);
   viewport.setBodies(doc?.proxies ?? new Map(),doc?.materials);
   viewport.setHelices(doc?.scene.construction.helices ?? []);
