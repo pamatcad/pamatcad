@@ -207,7 +207,202 @@ export async function testLoftEditor(browser) {
     await editBlend();
     assert.equal(await continuity(1).inputValue(),"g2");
     await page.locator("#cancel").click();
+    const idle=()=>page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    const freshSurface=async source=>{
+      await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden && !document.querySelector("#menu-new").disabled && document.querySelector("#progress").hidden);
+      await page.evaluate(()=>document.querySelector("#menu-new").click());
+      await page.waitForFunction(()=>!document.querySelector(".timeline-feature") && document.querySelector("#progress").hidden);
+      if(await page.evaluate(()=>document.querySelector("#workbench").value)!=="surface"){
+        await page.locator("#workbench").click();
+        await page.locator('#workbench-menu button[value="surface"]').click();
+      }
+      if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+      await page.locator("#js").fill(source+'\nreturn "surface scene ready";');
+      await page.locator("#js").press("Enter");
+      await page.waitForFunction(()=>!document.querySelector("#js").disabled && document.querySelector("#console-output").lastElementChild?.textContent.includes("surface scene ready"));
+      await page.locator("#toggle-output").click();await idle();
+      await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[4,-62,43],target:[4,0,12],span:55,zoom:1,up:[0,0,1]}));
+    };
+    const screenPoint=point=>page.evaluate(point=>{
+      const v=window.loftViewport;v.camera.updateMatrixWorld();
+      const p=v.camera.position.clone().set(...point).project(v.camera);
+      const r=document.querySelector("#model-canvas").getBoundingClientRect();
+      return [r.x+(1+p.x)*r.width/2,r.y+(1-p.y)*r.height/2];
+    },point);
+    const clickAt=async(point,shift=false)=>{
+      const [x,y]=await screenPoint(point);
+      if(shift)await page.keyboard.down("Shift");
+      await page.mouse.move(x,y);await page.mouse.click(x,y);
+      if(shift)await page.keyboard.up("Shift");
+      await idle();
+    };
+    const editLast=async()=>{
+      await page.locator(".timeline-feature").last().click({button:"right"});
+      await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+      await ready();
+    };
+    await freshSurface(`
+      const xy=scene.construction.builtin.planes.xy;
+      for(const z of [0,12,24]){
+        const support=z?{sceneId:scene.id,id:(await scene.construction.create({type:"offsetPlane",support:xy,offset:z})).id}:xy;
+        const s=await scene.sketches.create(support);
+        const mid=z===12?4:0;
+        await s.primitives.add("line",{from:[-10,0],to:[0,mid]});
+        await s.primitives.add("line",{from:[0,mid],to:[12,0]});
+        await s.complete();
+      }`);
+    await page.locator("#surfaceLoft").click();await idle();
+    assert.ok(await page.locator("#loft-mode").isHidden());
+    await clickAt([-5,0,0]);await clickAt([6,0,0],true);
+    assert.match(await page.locator("#loft-profiles").textContent(),/Sketch 1, 2 curves/);
+    await page.locator("#sketches-tab").click();
+    for(const n of [2,3]){
+      await page.locator("#object-list").getByRole("button",{name:"Sketch "+n,exact:true}).click();
+      await ready();
+    }
+    assert.equal(await page.locator("#loft-profiles select").count(),3);
+    await continuity(2).selectOption("g2");await ready();
+    assert.equal(await page.locator("#loft-profiles-outline polyline").count(),3);
+    assert.equal(await page.locator(".loft-connection:disabled").count(),2);
+    const free=page.locator(".loft-connection:enabled").first();
+    const box=await free.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
+    await page.mouse.move(...await screenPoint([3,3,12]),{steps:6});await page.mouse.up();
+    await ready();
+    assert.ok(await page.locator("#loft-auto").isEnabled());
+    if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/loft.png"});
+    await page.locator("#apply").click();await idle();
+    await editLast();
+    assert.equal(await continuity(2).inputValue(),"g2");
+    await page.locator("#loft-profiles button").nth(1).click();
+    assert.ok(await page.locator("#loft-auto").isEnabled());
+    await page.locator("#loft-auto").click();await ready();
+    await page.locator("#apply").click();await idle();
+    await freshSurface(`
+      const plane=scene.construction.builtin.planes.xy;
+      for(const offset of [0,6,12,18,24])await core.surface.patch({sceneId:scene.id,grid:{plane,width:10,height:5,offset}});`);
+    const labels=()=>page.locator("#object-list .object-row").evaluateAll(rows=>rows.map(r=>r.textContent.trim()));
+    assert.deepEqual(await labels(),[1,2,3,4,5].map(n=>"Surface "+n));
+    await clickAt([5,2.5,6]);await clickAt([5,2.5,18],true);
+    assert.deepEqual(await page.evaluate(()=>window.loftViewport.selection.map(i=>i.kind)),["face","face"]);
+    await page.locator("#surfaceMoveFaces").click();await ready();
+    assert.match(await page.locator("#pick-source").textContent(),/2 items/);
+    await page.locator("#pattern-translateX").fill("3 mm");await ready();
+    // Hit the moved sheet outside its original footprint, then select it again.
+    await clickAt([12,2.5,18],true);await ready();
+    assert.match(await page.locator("#pick-source").textContent(),/Surface 2, face/);
+    await clickAt([5,2.5,18],true);await ready();
+    assert.match(await page.locator("#pick-source").textContent(),/2 items/);
+    await page.locator("#cancel").click();await idle();
+    assert.deepEqual(await labels(),[1,2,3,4,5].map(n=>"Surface "+n));
+    await page.keyboard.press("Backspace");await idle();
+    await page.waitForFunction(()=>document.querySelectorAll(".timeline-feature").length===6);
+    assert.deepEqual(await labels(),["Surface 1","Surface 3","Surface 5"]);
+    await editLast();
+    assert.match(await page.locator("#pick-surface-faces").textContent(),/2 items/);
+    await page.locator("#cancel").click();await idle();
+    await clickAt([5,2.5,12]);
+    await page.locator("#surfaceDeleteFaces").click();await ready();
+    await page.locator("#cancel").click();await idle();
+    assert.equal((await labels()).length,3);
+    await page.keyboard.press("Delete");await idle();
+    assert.deepEqual(await labels(),["Surface 1","Surface 5"]);
+    console.log("Surface Loft curves, open handles, G2, timeline editing, grouped deletion and stable surface numbers passed");
+    await freshSurface(`
+      const sceneId=scene.id;
+      const xy=scene.construction.builtin.planes.xy;
+      const sketch=await scene.sketches.create(xy);
+      const a=await sketch.primitives.add("line",{from:[0,12],to:[0,0]});
+      const b=await sketch.primitives.add("line",{from:[0,0],to:[12,0]});
+      await sketch.complete();
+      const src=await core.surface.extrude({sceneId,profile:{curves:[...a.curves,...b.curves].map(curve=>({type:"sketch",curve}))},distance:15});
+      const xz=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xz,offset:10});
+      const target=await scene.sketches.create({sceneId,id:xz.id});
+      const line=await target.primitives.add("line",{from:[-10,15],to:[-10,0]});
+      await target.complete();`);
+    await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[-45,-85,45],target:[0,0,7],span:44,zoom:1,up:[0,0,1]}));
+    await page.locator("#surfaceLoft").click();await idle();
+    await clickAt([0,0,7]);await clickAt([-10,-10,7]);await ready();
+    assert.match(await page.locator("#loft-profiles").textContent(),/Surface 1, edge/);
+    const support=page.locator("#pick-loft-support-0-0");
+    assert.equal(await support.count(),0);
+    await continuity(1).selectOption("g2");
+    await support.waitFor();
+    assert.equal(await support.getAttribute("aria-pressed"),"true");
+    assert.ok(await page.locator("#apply").isDisabled());
+    await clickAt([0,6,7]);await ready();
+    const firstSupport=await support.textContent();
+    assert.match(firstSupport,/Surface 1, face/);
+    await support.click();
+    await clickAt([6,0,7]);await ready();
+    const secondSupport=await support.textContent();
+    assert.notEqual(firstSupport,secondSupport);
+    if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/loft-support.png"});
+    await page.locator("#apply").click();await idle();
+    await editLast();
+    assert.equal(await support.textContent(),secondSupport);
+    await page.locator("#clear-loft-support-0-0").click();
+    assert.ok(await page.locator("#apply").isDisabled());
+    await continuity(1).selectOption("g0");await ready();
+    assert.equal(await support.count(),0);
+    await page.locator("#cancel").click();await idle();
+
+    await freshSurface(`
+      const sceneId=scene.id;
+      const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});
+      await s.complete();
+      const cube=await core.solid.extrude(await s.regions.only(),{length1:10});
+      const body=await scene.bodies.get(cube.newSolids[0].id);
+      const faces=await Promise.all([[1,0,0],[0,-1,0],[0,0,1]].map(normal=>body.faces.query({normal}).only()));
+      const split=await core.surface.unstitch({sceneId,faces});
+      const parts=await Promise.all(split.newSurfaces.map(ref=>scene.getProxyFor(ref)));
+      await core.surface.deleteFaces({sceneId,faces:[parts[0].faces[0].face,parts[2].faces[0].face]});`);
+    await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[50,-25,32],target:[6,5,5],span:25,zoom:1,up:[0,0,1]}));
+    await page.locator("#surfaceLoft").click();await idle();
+    await clickAt([10,10,5]);await clickAt([10,0,5]);await ready();
+    const reverse=page.locator("#loft-reverse");
+    assert.equal(await reverse.getAttribute("aria-pressed"),"true");
+    await reverse.click();
+    await page.waitForFunction(()=>document.querySelector("#loft-error").textContent.length>0);
+    assert.ok(await page.locator("#apply").isDisabled());
+    await reverse.click();await ready();
+    for(const mode of ["g1","g2"]){
+      for(const n of [1,2]){await continuity(n).selectOption(mode);await ready();}
+      if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/loft-cube-"+mode+".png"});
+    }
+    await page.locator("#apply").click();await idle();
+    await editLast();
+    assert.equal(await reverse.getAttribute("aria-pressed"),"true");
+    for(const n of [1,2])assert.equal(await continuity(n).inputValue(),"g2");
+    await page.locator("#cancel").click();await idle();
+    console.log("Surface Loft pairs unstitched cube edges, honors reversal and reopens the rounded blend");
+
+    await freshSurface(`
+      const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      const arc=await s.primitives.add("arc",{center:[0,0],radius:20,start:45,end:315});
+      await s.complete();
+      await core.surface.extrude({sceneId:scene.id,profile:{curves:arc.curves.map(curve=>({type:"sketch",curve}))},distance:10});`);
+    await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[90,14,66],target:[0,0,4],span:55,zoom:1,up:[0,0,1]}));
+    await page.locator("#surfaceLoft").click();await idle();
+    const r=Math.sqrt(200);
+    await clickAt([r,r,5]);await clickAt([r,-r,5]);await ready();
+    assert.equal(await reverse.getAttribute("aria-pressed"),"true");
+    for(const n of [1,2]){
+      await continuity(n).selectOption("g2");await ready();
+      assert.equal(await page.locator('[id^="pick-loft-support"]').count(),0);
+    }
+    if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/loft-g2.png"});
+    await page.locator("#apply").click();await idle();
+    await editLast();
+    for(const n of [1,2])assert.equal(await continuity(n).inputValue(),"g2");
+    await page.locator("#cancel").click();
+    console.log("Surface Loft free-edge continuity and shared-edge support selection passed");
     assert.deepEqual(errors,[]);
     console.log("Loft viewport picking, connection handles, validation, apply and timeline editing passed");
+  } catch (error) {
+    if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/loft-failure.png"});
+    console.error(await page.locator("#status").textContent(),errors);
+    throw error;
   } finally {await page.close();await server.close();}
 }

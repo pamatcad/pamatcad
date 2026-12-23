@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
+<title>Import</title><desc>Read open surfaces from STEP or BREP.</desc>
+<g transform="translate(12 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 16L15 10L30 17L17 26Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M2 16L17 26L30 17" stroke="#526d80" stroke-width="1.2"/></g>
+<path stroke="#607886" stroke-width="5" d="M232 128h48l-15-15m15 15-15 15"/>
+<g transform="translate(287 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 16L15 10L30 17L17 26Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M2 16L17 26L30 17" stroke="#526d80" stroke-width="1.2"/><path class="icon-handle-edge" d="M16 2V18L10 12M16 18L22 12" stroke="#a6602c" stroke-width="1.9"/></g>
+</svg>

@@ -5,6 +5,7 @@ mod fillet;
 mod chamfer;
 mod offset_face;
 mod shell;
+pub(crate) mod surface;
 mod split_body;
 pub(crate) use split_body::SplitTool;
 mod revolve;
@@ -183,6 +184,8 @@ extern "C" {
         shape: *const c_void,
         cache: *mut c_void,
         cache_budget: usize,
+        coil_level: *mut i32,
+        triangle_limit: usize,
         face_sink: extern "C" fn(
             *mut c_void,
             usize,
@@ -535,6 +538,9 @@ impl Shape {
     }
 
     pub(crate) fn import_solids(bytes: &[u8], step: bool, scale: f64) -> Result<Vec<Self>> {
+        Self::read_shapes(bytes,i32::from(step),scale)
+    }
+    pub(crate) fn read_shapes(bytes: &[u8], format: i32, scale: f64) -> Result<Vec<Self>> {
         extern "C" fn receive(context: *mut c_void, shape: *mut c_void) {
             let shape = Shape::from_raw(NonNull::new(shape).expect("OCCT returned a null imported shape"));
             unsafe { (*context.cast::<Vec<Shape>>()).push(shape); }
@@ -542,7 +548,7 @@ impl Shape {
         let mut shapes = Vec::new();
         let mut error = [0; 1024];
         let status = unsafe {
-            pamat_read_solid(bytes.as_ptr(), bytes.len(), i32::from(step), scale,
+            pamat_read_solid(bytes.as_ptr(), bytes.len(), format, scale,
                 receive, (&mut shapes as *mut Vec<Shape>).cast(), error.as_mut_ptr(), error.len())
         };
         if status != 0 { return Err(failure(&error)); }
@@ -613,7 +619,8 @@ impl Shape {
     }
 
     pub(crate) fn proxy(&self, body: BodyRef, revision: String,
-        cache: &mut DisplayMeshCache, cache_budget: usize) -> Result<BodyProxy> {
+        cache: &mut DisplayMeshCache, cache_budget: usize,
+        coil: Option<(&mut i32, usize)>) -> Result<BodyProxy> {
         if cache_budget != 0 && cache.0.is_none() {
             cache.0 = NonNull::new(unsafe { pamat_proxy_cache_new() });
         }
@@ -669,6 +676,7 @@ impl Shape {
                         scene_id: p.body.scene_id.clone(),
                         body_id: p.body.id.clone(),
                         edge_id: id,
+                        boundary:None,
                         revision: p.revision.clone(),
                     },
                     first_point: p.edge_points.len() / 3,
@@ -680,6 +688,8 @@ impl Shape {
             }
         }
         let mut p = BodyProxy {
+            surface_number: None,
+            kind: self.kind(),
             mesh_name: None,
             regions: None,
             body,
@@ -693,11 +703,14 @@ impl Shape {
             vertices,
         };
         let mut error = [0; 1024];
+        let (level, limit) = coil.map_or((std::ptr::null_mut(), 0), |(level, limit)| (level as *mut i32, limit));
         let status = unsafe {
             pamat_proxy(
                 self.raw.as_ptr(),
                 cache.0.map_or(std::ptr::null_mut(), NonNull::as_ptr),
                 cache_budget,
+                level,
+                limit,
                 face,
                 edge,
                 (&mut p as *mut BodyProxy).cast(),
@@ -770,6 +783,7 @@ impl Shape {
     }
 
     pub fn volume(&self) -> Result<f64> {
+        if !self.is_solid() { return Err(CoreError::new(ErrorCode::InvalidParameter, "An open surface has area but no volume")); }
         let mut output = 0.0;
         let mut error = [0; 1024];
         let status = unsafe {

@@ -1,4 +1,4 @@
-# OCCT 8.0.1 does not poll progress inside its polyhedral self-intersection
+# OCCT does not poll progress inside its polyhedral self-intersection
 # search. Sweep supplies a scoped work budget; all other operations are unchanged.
 function(pamat_sweep_patch relative original replacement)
   set(source "${OCCT_SOURCE}/src/ModelingAlgorithms/TKGeomAlgo/${relative}")
@@ -31,6 +31,32 @@ configure_file("${CMAKE_CURRENT_LIST_DIR}/../sweep_validation.hxx"
   "${package}/IntPatch_PamatSweepValidation.hxx" COPYONLY)
 pamat_sweep_patch("IntPatch/FILES.cmake" "set(OCCT_IntPatch_FILES\n"
   "set(OCCT_IntPatch_FILES\n  IntPatch_PamatSweepValidation.hxx\n")
+
+# Wrap only synchronous launches made within a validation. Keep OCCT public
+# headers and the global pool layout unchanged.
+set(pool "../../FoundationClasses/TKernel/OSD/OSD_ThreadPool.cxx")
+pamat_sweep_patch("${pool}" "#include <OSD_ThreadPool.hxx>"
+  "#include <OSD_ThreadPool.hxx>\n#include \"../../../ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_PamatSweepValidation.hxx\"")
+pamat_sweep_patch("${pool}" "  run(theJob);\n  wait();"
+  [=[  if (auto* aBudget = pamat::SweepValidationBudget::Current())
+  {
+    struct ValidationJob final : JobInterface
+    {
+      JobInterface& job;
+      pamat::SweepValidationBudget* budget;
+      ValidationJob(JobInterface& j, pamat::SweepValidationBudget* b) : job(j), budget(b) {}
+      void Perform(int index) override
+      {
+        pamat::SweepValidationBudget::Worker scope(budget);
+        job.Perform(index);
+      }
+    } aJob(theJob, aBudget);
+    run(aJob);
+    wait();
+    return;
+  }
+  run(theJob);
+  wait();]=])
 
 foreach(name IntPatch_BVHTraversal IntPatch_InterferencePolyhedron)
   pamat_sweep_patch("IntPatch/${name}.cxx" "#include <${name}.hxx>"

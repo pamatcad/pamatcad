@@ -6,7 +6,7 @@ import { initSettings, type ViewportSettings } from "./settings";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { diagnostics: () => void; materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
+export function initMenu(actions: { diagnostics: () => void; materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importSurface:()=>void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -34,6 +34,7 @@ export function initMenu(actions: { diagnostics: () => void; materials: Core["ma
           <summary aria-controls="import-menu-items" aria-expanded="false">Import <span aria-hidden="true">›</span></summary>
           <div class="menu-items" id="import-menu-items">
             <button id="menu-import-solid" type="button" data-action="importSolid">Solid…</button>
+            <button id="menu-import-surface" type="button" data-action="importSurface">Surface…</button>
             <button id="menu-import-mesh" type="button" data-action="importMesh">Mesh…</button>
           </div>
         </details>
@@ -155,6 +156,7 @@ export function initMenu(actions: { diagnostics: () => void; materials: Core["ma
     if (id === "diagnostics") actions.diagnostics();
     if (id === "new" && !newScene.disabled) actions.newScene();
     if (id === "open" && !newScene.disabled) actions.open();
+    if (id === "importSurface" && !importSolid.disabled) actions.importSurface();
     if (id === "importSolid" && !importSolid.disabled) actions.importSolid();
     if (id === "importMesh" && !importMesh.disabled) actions.importMesh();
     if ((id === "exportSolid" || id === "exportMesh" || id === "exportWeb") && !nav.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!.disabled) actions[id]();
@@ -269,6 +271,7 @@ export function initMenu(actions: { diagnostics: () => void; materials: Core["ma
 
       newScene.disabled = resetUi.disabled = settings.disabled = busy;
       importSolid.disabled = busy || !hasDocument;
+      nav.querySelector<HTMLButtonElement>("#menu-import-surface")!.disabled=importSolid.disabled;
       importMesh.disabled = !canImportMesh;
       nav.querySelector<HTMLButtonElement>("#menu-export-solid")!.disabled = busy || !canExportSolid;
       nav.querySelector<HTMLButtonElement>("#menu-export-web")!.disabled = busy || !canExport;

@@ -33,6 +33,7 @@ import { testShortcuts } from "./shortcuts.mjs";
 import { testMeasure } from "./measure.mjs";
 import { testIntersectSketch } from "./intersect-sketch.mjs";
 import { testBoolean } from "./boolean.mjs";
+import { testSurface } from "./surface.mjs";
 import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
 import { testCutWithPins } from "./cut-with-pins.mjs";
@@ -110,6 +111,8 @@ try {
     await testIntersectSketch(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "boolean") {
     await testBoolean(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "surface") {
+    await testSurface(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "split-body") {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "import-solid") {
@@ -329,6 +332,7 @@ try {
   await testRevolvePicking(browser);
   await testFilletEditor(browser);
   await testChamferEditor(browser);
+  await testSurface(browser, "http://127.0.0.1:" + server.address().port);
   await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   await testIntersectSketch(browser);
   await testBoolean(browser);

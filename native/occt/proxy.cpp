@@ -2,6 +2,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <BRep_Builder.hxx>
 #include <BinTools.hxx>
@@ -10,6 +11,7 @@
 #include <BinTools_Curve2dSet.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <Poly_PolygonOnTriangulation.hxx>
+#include <iterator>
 #include <unordered_map>
 #include <sstream>
 #include <memory>
@@ -28,6 +30,7 @@ static void append_xyz(std::vector<float>& target, const Point& point) {
 namespace {
 struct ProxyMeshCache {
     size_t bytes = 0;
+    int coil_level = -1;
     std::unordered_map<std::string, TopoDS_Face> faces;
 };
 
@@ -178,10 +181,14 @@ extern "C" size_t pamat_proxy_cache_bytes(const void* cache) {
 }
 
 extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t cache_budget,
+                           int* coil_level, size_t triangle_limit,
                            PamatProxyFace face_sink, PamatProxyEdge edge_sink,
                            void* context, char* error, size_t error_size) {
     return checked([&] {
         auto* cache = static_cast<ProxyMeshCache*>(cache_handle);
+        int level = coil_level ? *coil_level : -1;
+        if (coil_level && (level < 0 || size_t(level) >= std::size(coil_mesh_levels)))
+            throw std::invalid_argument("Invalid Coil display level");
         BRepBuilderAPI_Copy copy(shape->value, false, false);
         double deflection;
         std::vector<std::string> keys;
@@ -199,8 +206,8 @@ extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t c
             }
         }
         try {
-            // OCCT compares each seed's achieved deflection with the new request.
-            if (!keys.empty())
+            // OCCT checks the achieved deflection. Isolate angular quality too.
+            if (!keys.empty() && cache->coil_level == level)
                 for (int f = 1; f <= shape->faces.Extent(); ++f) {
                     if (keys[f - 1].empty()) continue;
                     const auto old = cache->faces.find(keys[f - 1]);
@@ -215,26 +222,54 @@ extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t c
                         }
                     }
                 }
-            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent() - seeded);
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent() - seeded, level);
             if (seeded && !matching_mesh_boundaries(copy.Shape()))
                 throw std::runtime_error("Cached face meshes no longer share matching edge samples");
         } catch (const Standard_Failure&) {
             if (!matched) throw;
             remeshed = true;
             copy.Perform(shape->value, false, false);
-            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent());
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent(), level);
         } catch (const std::runtime_error&) {
             if (!matched) throw;
             remeshed = true;
             copy.Perform(shape->value, false, false);
-            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent());
+            deflection = mesh_for_display(copy.Shape(), shape->faces.Extent(), level);
+        }
+
+        // Check before computing normals or publishing any face. Clear the
+        // display copy on retry or OCCT can keep a finer triangulation.
+        bool edges_only = false;
+        if (coil_level) {
+            for (;;) {
+                size_t triangles = 0;
+                for (const auto& original : shape->faces) {
+                    TopLoc_Location location;
+                    const auto mesh = BRep_Tool::Triangulation(TopoDS::Face(copy.ModifiedShape(original)), location);
+                    if (mesh.IsNull()) throw std::runtime_error("Coil preview face has no triangulation");
+                    triangles += mesh->NbTriangles();
+                }
+                if (profiling)
+                    std::fprintf(stderr, "Coil preview: level %d, %zu triangles, limit %zu\n", level, triangles, triangle_limit);
+                if (triangles <= triangle_limit) break;
+                if (size_t(level + 1) == std::size(coil_mesh_levels)) {
+                    edges_only = true;
+                    break;
+                }
+                ++level;
+                if (level < 3 && triangles > 2 * triangle_limit) level = 3;
+                BRepTools::Clean(copy.Shape(), true);
+                deflection = mesh_for_display(copy.Shape(), shape->faces.Extent(), level);
+            }
+            *coil_level = level;
         }
 
         ProxyMeshCache next;
+        next.coil_level = level;
         size_t reused = 0;
         TopTools_IndexedMapOfShape edges;
         TopExp::MapShapes(shape->value, TopAbs_EDGE, edges);
-        for (int f = 1; f <= shape->faces.Extent(); ++f) {
+        for (int f = 1; !edges_only && f <= shape->faces.Extent(); ++f) {
             const auto& original = shape->faces.FindKey(f);
             const auto face = TopoDS::Face(copy.ModifiedShape(original));
             TopLoc_Location location;
@@ -260,7 +295,13 @@ extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t c
             TopTools_IndexedMapOfShape boundary;
             TopExp::MapShapes(original, TopAbs_EDGE, boundary);
             std::vector<size_t> edge_ids;
-            for (const auto& edge : boundary) if (!BRep_Tool::Degenerated(TopoDS::Edge(edge))) edge_ids.push_back(edges.FindIndex(edge) - 1);
+            for (const auto& edge : boundary) {
+                const auto& e = TopoDS::Edge(edge);
+                if (BRep_Tool::Degenerated(e)) continue;
+                // A periodic seam is internal to the face, so it is not a sheet boundary.
+                if (shape->value.ShapeType() != TopAbs_SOLID && BRep_Tool::IsClosed(e, TopoDS::Face(original))) continue;
+                edge_ids.push_back(edges.FindIndex(edge) - 1);
+            }
             if (!keys.empty() && !keys[f - 1].empty()) {
                 auto& key = keys[f - 1];
                 const size_t cost = key.size() + 512 + size_t(mesh->NbNodes()) * 64 + size_t(mesh->NbTriangles()) * 12;

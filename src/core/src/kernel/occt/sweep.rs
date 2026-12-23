@@ -12,6 +12,7 @@ pub(crate) struct SweepOptions {
     pub frame: [f64; 12],
     pub rotation: f64,
     pub end_scale: f64,
+    pub separated_coil: i32,
 }
 impl Shape {
     pub(crate) fn sweep(

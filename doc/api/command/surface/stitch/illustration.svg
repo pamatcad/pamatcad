@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
+<title>Stitch</title><desc>Join matching sheet edges and form solids wherever the result closes.</desc>
+<g transform="translate(12 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 11L13 5L17 23L6 29ZM13 5L26 3L30 21L17 23Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M13 5L17 23" stroke="#526d80" stroke-width="1.2"/></g>
+<path stroke="#607886" stroke-width="5" d="M232 128h48l-15-15m15 15-15 15"/>
+<g transform="translate(287 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 11L13 5L17 23L6 29ZM13 5L26 3L30 21L17 23Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M13 5L17 23" stroke="#526d80" stroke-width="1.2"/><path class="icon-handle-edge" d="M10 11L18 8M11 16L19 13M12 21L20 18" stroke="#a6602c" stroke-width="1.9"/></g>
+</svg>

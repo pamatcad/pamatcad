@@ -197,7 +197,7 @@ fn preview(document: &[u8], config: &Config) -> Result<Vec<u8>> {
             .map(|e| (e.first_point, e.point_count, e.closed))
             .collect();
         bodies.push(serde_json::json!({
-            "id":proxy.body.id, "meshName":proxy.mesh_name, "material":body.material,
+            "id":proxy.body.id, "kind":proxy.kind, "meshName":proxy.mesh_name, "material":body.material,
             "name":status.metadata.get(&proxy.body.id).and_then(|m| m.name.as_ref()),
             "lengths":[proxy.positions.len(),proxy.normals.len(),proxy.triangles.len(),proxy.edge_points.len()],
             "edges":edges

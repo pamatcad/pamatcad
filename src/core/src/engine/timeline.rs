@@ -195,17 +195,18 @@ impl ArtifactCache {
     pub(super) fn proxy(&self, body: &Body, query: BodyRef, revision: String) -> Result<BodyProxy> {
         let key = format!("{}:{}:{}", query.scene_id, query.id, body.revision);
         let Some(entry) = self.entries.get(&key) else {
-            return self.display_proxy(&body.shape, query, revision);
+            return self.display_proxy(&body.shape, query, revision, None);
         };
         if let Some(proxy) = entry.proxy.borrow().as_ref() {
             return Ok(proxy.clone());
         }
-        let proxy = self.display_proxy(&body.shape, query, revision)?;
+        let proxy = self.display_proxy(&body.shape, query, revision, None)?;
         *entry.proxy.borrow_mut() = Some(proxy.clone());
         Ok(proxy)
     }
-    pub(super) fn display_proxy(&self, shape: &Shape, query: BodyRef, revision: String) -> Result<BodyProxy> {
-        shape.proxy(query, revision, &mut self.display_mesh.borrow_mut(), self.budget / 4)
+    pub(super) fn display_proxy(&self, shape: &Shape, query: BodyRef, revision: String,
+        coil: Option<(&mut i32, usize)>) -> Result<BodyProxy> {
+        shape.proxy(query, revision, &mut self.display_mesh.borrow_mut(), self.budget / 4, coil)
     }
 
     pub(super) fn clear_display_mesh(&mut self) {
@@ -893,7 +894,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                 | TimelineEntry::MeshGenerateRegions {id}
                 | TimelineEntry::MeshRegenerateRegions {id}
                 | TimelineEntry::MeshCombineRegions {id}

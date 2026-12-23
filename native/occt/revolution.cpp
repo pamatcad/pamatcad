@@ -3,6 +3,12 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <gp_Lin.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -38,24 +44,70 @@ bool touches(const TopoDS_Shape& shape,const TopoDS_Shape& limit) {
     if(!distance.IsDone()) throw std::invalid_argument("Could not determine contact with the limiting object");
     return distance.InnerSolution() || distance.Value() <= Precision::Confusion() * 0.25;
 }
-TopoDS_Shape sweep(const TopoDS_Face& face, const gp_Ax1& axis, double angle) {
-    BRepPrimAPI_MakeRevol op(face,axis,angle,true);
+std::optional<gp_Lin> edge_line(const TopoDS_Edge& edge) {
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() == GeomAbs_Line) return curve.Line();
+    // A ruled taper produces straight Bezier side edges. Check the entire
+    // trimmed control polygon, since the endpoints alone also fit a curved arc.
+    if (curve.GetType() == GeomAbs_BezierCurve || curve.GetType() == GeomAbs_BSplineCurve) {
+        double a, b;
+        auto source = BRep_Tool::Curve(edge, a, b);
+        auto spline = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(source, a, b, true, false));
+        gp_Vec span(spline->StartPoint(), spline->EndPoint());
+        if (span.Magnitude() > Precision::Confusion()) {
+            gp_Lin line(spline->StartPoint(), gp_Dir(span));
+            for (int i = 1; i <= spline->NbPoles(); ++i)
+                if (line.Distance(spline->Pole(i)) > Precision::Confusion())
+                    return std::nullopt;
+            return line;
+        }
+    }
+    return std::nullopt;
+}
+TopoDS_Shape sweep(const TopoDS_Shape& section, const gp_Ax1& axis, double angle) {
+    BRepPrimAPI_MakeRevol op(section,axis,angle,true);
     if(!op.IsDone() || op.Shape().IsNull()) throw std::invalid_argument("This profile cannot be revolved around the selected axis");
     return op.Shape();
 }
 }
+// Supply the actual trimmed edges for both limit detection and surface creation.
+extern "C" int pamat_revolve_boundary(const PamatShape* body, size_t slot,
+    void (*sink)(void*, PamatShape*), void* context, char* error, size_t error_size) {
+    return checked([&] {
+        auto face = slot == SIZE_MAX ? profile_face(body) : TopoDS::Face(limit_shape(body, slot));
+        for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+            for (BRepTools_WireExplorer edges(TopoDS::Wire(it.Current()), face); edges.More(); edges.Next()) {
+                const auto& edge = edges.Current();
+                if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) continue;
+                auto result = std::make_unique<PamatShape>();
+                result->value = edge;
+                sink(context, result.release());
+            }
+        }
+    }, error, error_size);
+}
 extern "C" int pamat_revolve_contact(const PamatShape* profile,const double* origin,const double* direction,
     const PamatShape* limit,size_t slot,double* angle,char* error,size_t error_size) {
     return checked([&]{
-        const auto face=profile_face(profile); const auto axis=axis_from(origin,direction); const auto target=limit_shape(limit,slot);
-        if(touches(face,target)) throw std::invalid_argument("The profile already touches or intersects the limiting object");
-        if(!touches(sweep(face,axis,tau),target)) { *angle=std::numeric_limits<double>::infinity(); return; }
-        // Contact with a growing swept volume is monotone. Bisection cannot skip
+        const auto& section=profile->value;
+        const auto axis=axis_from(origin,direction); const auto target=limit_shape(limit,slot);
+        if(touches(section,target)) throw std::invalid_argument("The profile already touches or intersects the limiting object");
+        // An edge on the axis stays fixed and contributes no swept face.
+        if (section.ShapeType() == TopAbs_EDGE) {
+            const auto line = edge_line(TopoDS::Edge(section));
+            if (line && axis.Direction().IsParallel(line->Direction(), Precision::Angular()) &&
+                line->Distance(axis.Location()) <= Precision::Confusion()) {
+                *angle = std::numeric_limits<double>::infinity();
+                return;
+            }
+        }
+        if(!touches(sweep(section,axis,tau),target)) { *angle=std::numeric_limits<double>::infinity(); return; }
+        // Contact with a growing sweep is monotone. Bisection cannot skip
         // thin bodies or a tangency, unlike sampling successive cap positions.
         double lo=0.,hi=tau;
         for(int i=0;i<44;++i){ double mid=(lo+hi)*.5;
             if(mid<1e-10) break;
-            if(touches(sweep(face,axis,mid),target)) hi=mid; else lo=mid;
+            if(touches(sweep(section,axis,mid),target)) hi=mid; else lo=mid;
         }
         if(hi<1e-9) throw std::invalid_argument("The limiting object leaves no positive revolve angle");
         *angle=hi;
@@ -125,8 +177,12 @@ extern "C" int pamat_revolve_edge_axis(const PamatShape* body,size_t edge_id,con
     double* geometry,void(*sink)(void*,size_t),void* context,char* error,size_t error_size) {
     return checked([&]{
         const auto selected=TopoDS::Edge(construction_subshape(body,false,edge_id,slots,count));
-        BRepAdaptor_Curve curve(selected);if(curve.GetType()!=GeomAbs_Line)throw std::invalid_argument("Revolve axis must be a straight edge");
-        const auto line=curve.Line();for(int i=1;i<=3;++i){geometry[i-1]=line.Location().Coord(i);geometry[i+2]=line.Direction().Coord(i);}
+        const auto line = edge_line(selected);
+        if (!line) throw std::invalid_argument("Revolve axis must be a straight edge");
+        for (int i = 1; i <= 3; ++i) {
+            geometry[i - 1] = line->Location().Coord(i);
+            geometry[i + 2] = line->Direction().Coord(i);
+        }
         for(int i=1;i<=body->faces.Extent();++i){TopTools_IndexedMapOfShape boundary;TopExp::MapShapes(body->faces.FindKey(i),TopAbs_EDGE,boundary);
             if(boundary.Contains(selected))sink(context,body->selectable_slots[i]);}
     },error,error_size);

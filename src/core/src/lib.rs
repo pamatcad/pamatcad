@@ -6,6 +6,7 @@ mod formula;
 mod kernel;
 mod model;
 mod sketch;
+mod surface;
 mod solid;
 
 pub mod error;

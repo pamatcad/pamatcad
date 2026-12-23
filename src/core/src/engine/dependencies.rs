@@ -2,6 +2,39 @@ use super::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+fn add_body_set(graph: &mut DependencyGraph, id: &str, writers: &BTreeMap<String, String>) {
+    let query = format!("{id}:body-set");
+    graph.nodes.push(DependencyNode {
+        id: query.clone(),
+        kind: "query".into(),
+        label: "Bodies before this feature".into(),
+        feature: Some(id.to_owned()),
+        definition_version: fingerprint(
+            &serde_json::to_value(&writers).unwrap(),
+        ),
+        outputs: vec![],
+        diagnostics: vec![],
+    });
+    for (body, producer) in writers {
+        edge(
+            graph,
+            producer,
+            &query,
+            "queryMember",
+            "inputs.targets[*]",
+            body,
+        );
+    }
+    edge(
+        graph,
+        &query,
+        id,
+        "bodySetQuery",
+        "inputs.targets",
+        "all bodies at input boundary",
+    );
+}
+
 // Deterministic definition fingerprint, deliberately independent of display names
 // and evaluated numeric values. The immutable definition itself remains in the
 // feature/sketch record; fingerprints never stand in for reference identities.
@@ -13,7 +46,7 @@ pub(super) fn fingerprint(value: &Value) -> String {
                     .iter()
                     .filter(|(k, _)| {
                         // Loft handle positions and their display samples are evaluated output.
-                        if k.as_str() == "connections" && fields.get("type").and_then(Value::as_str) == Some("loft") {
+                        if k.as_str() == "connections" && matches!(fields.get("type").and_then(Value::as_str), Some("loft" | "surfaceLoft")) {
                             return false;
                         }
                         !matches!(
@@ -137,7 +170,7 @@ fn construction_inputs(graph:&mut DependencyGraph,value:&Value,target:&str,path:
                 edge(graph,sketch,target,"construction",path,fields.get("id").and_then(Value::as_str).unwrap_or(sketch));return;
             }
             if let Some(body)=fields.get("bodyId").and_then(Value::as_str){body_input(graph,body,target,"construction",path,writers);return;}
-            if let Some(id)=fields.get("id").and_then(Value::as_str){edge(graph,id,target,"construction",path,id);return;}
+            if let Some(id)=fields.get("id").and_then(Value::as_str){if writers.contains_key(id){body_input(graph,id,target,"construction",path,writers);}else{edge(graph,id,target,"construction",path,id);}return;}
         }
         if let Some(references)=fields.get("references").and_then(Value::as_array) {
             for reference in references {if let Ok(r)=serde_json::from_value::<FormulaReference>(reference.clone()){parameter_input(graph,&r.reference(),target,path);}}
@@ -511,6 +544,23 @@ impl Engine {
                     for body in &feature.removed_solids { writers.remove(&body.id); }
                     for body in outputs { writers.insert(body.id, id.clone()); }
                 }
+                TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} => {
+                    let Some(stored)=scene.features.get(id) else { continue };
+                    let feature=&stored.data;
+                    let value=serde_json::to_value(&feature.operation).unwrap();
+                    let outputs:Vec<_>=feature.new_surfaces.iter().chain(&feature.affected_surfaces)
+                        .chain(&feature.new_solids).chain(&feature.affected_solids).cloned().collect();
+                    graph.nodes.push(DependencyNode {id:id.clone(),kind:value["type"].as_str().unwrap().into(),label:id.clone(),
+                        feature:Some(id.clone()),definition_version:fingerprint(&value),outputs:outputs.clone(),diagnostics:vec![]});
+                    construction_inputs(&mut graph,&value["inputs"],id,"inputs",&writers,&scene.face_topology,input_faces);
+                    if let Operation::SurfaceExtrude { inputs } = &feature.operation {
+                        if inputs.parameters.as_ref().is_some_and(ExtrudeParameters::through_all) {
+                            add_body_set(&mut graph, id, &writers);
+                        }
+                    }
+                    for r in feature.removed_solids.iter().chain(&feature.removed_surfaces) {writers.remove(&r.id);}
+                    for r in outputs {writers.insert(r.id,id.clone());}
+                }
                 TimelineEntry::SplitBody { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
@@ -694,7 +744,7 @@ impl Engine {
                             | Operation::MeshReassignTriangles {..}
                             | Operation::MeshAssignSurface {..}
                             | Operation::MeshRefitRegions {..}
-                            | Operation::MeshRemoveRegions {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                            | Operation::MeshRemoveRegions {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -871,36 +921,7 @@ impl Engine {
                     if target_selection.is_none()
                         && (mode.unwrap_or(ExtrudeMode::NewBody) != ExtrudeMode::NewBody || through_all)
                     {
-                        let query = format!("{id}:body-set");
-                        graph.nodes.push(DependencyNode {
-                            id: query.clone(),
-                            kind: "query".into(),
-                            label: "Bodies before this feature".into(),
-                            feature: Some(id.clone()),
-                            definition_version: fingerprint(
-                                &serde_json::to_value(&writers).unwrap(),
-                            ),
-                            outputs: vec![],
-                            diagnostics: vec![],
-                        });
-                        for (body, producer) in &writers {
-                            edge(
-                                &mut graph,
-                                producer,
-                                &query,
-                                "queryMember",
-                                "inputs.targets[*]",
-                                body,
-                            );
-                        }
-                        edge(
-                            &mut graph,
-                            &query,
-                            id,
-                            "bodySetQuery",
-                            "inputs.targets",
-                            "all bodies at input boundary",
-                        );
+                        add_body_set(&mut graph, id, &writers);
                     }
                     // Output identities survive source-only archive loading;
                     // evaluated face-slot maps do not exist until rebuilding.
@@ -1031,7 +1052,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
             | TimelineEntry::MeshGenerateRegions {id}
             | TimelineEntry::MeshRegenerateRegions {id}
             | TimelineEntry::MeshCombineRegions {id}

@@ -23,6 +23,8 @@ mod shell;
 pub use shell::*;
 mod boolean;
 pub use boolean::*;
+mod surface;
+pub use surface::*;
 mod split_body;
 pub use split_body::*;
 
@@ -579,7 +581,7 @@ pub enum ExtrudeDirection {
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtrudeParameters {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -808,6 +810,49 @@ pub enum Operation {
     Shell { inputs: Box<Shell> },
     #[serde(rename = "offsetFace")]
     OffsetFace { inputs: Box<OffsetFace> },
+    #[serde(rename="surfacePatch")]
+    SurfacePatch { inputs: Box<SurfacePatch> },
+    #[serde(rename="surfaceExtrude")]
+    SurfaceExtrude { inputs: Box<SurfaceExtrude> },
+    #[serde(rename="surfaceSweep")]
+    SurfaceSweep { inputs: Box<SurfaceSweep> },
+    #[serde(rename="surfaceRevolve")]
+    SurfaceRevolve {
+        inputs: Box<SurfaceRevolve>,
+        #[serde(rename = "resolvedAngle", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedAngle")]
+        resolved_angle: Option<f64>,
+        #[serde(rename = "resolvedAxis", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "resolvedAxis")]
+        resolved_axis: Option<AxisGeometry>,
+    },
+    #[serde(rename="surfaceLoft")]
+    SurfaceLoft {
+        inputs: Box<SurfaceLoft>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<_>")]
+        connections: Vec<Vec<LoftConnection>>,
+    },
+    #[serde(rename="surfaceTrim")]
+    SurfaceTrim { inputs: Box<SurfaceTrim> },
+    #[serde(rename="surfaceStitch")]
+    SurfaceStitch { inputs: Box<SurfaceStitch> },
+    #[serde(rename="surfaceUnstitch")]
+    SurfaceUnstitch { inputs: Box<SurfaceUnstitch> },
+    #[serde(rename="surfaceMoveFaces")]
+    SurfaceMoveFaces { inputs: Box<SurfaceMoveFaces> },
+    #[serde(rename="surfaceDeleteFaces")]
+    SurfaceDeleteFaces { inputs: Box<SurfaceDeleteFaces> },
+    #[serde(rename="surfaceReverseNormals")]
+    SurfaceReverseNormals { inputs: Box<SurfaceReverseNormals> },
+    #[serde(rename="surfaceExtend")]
+    SurfaceExtend { inputs: Box<SurfaceExtend> },
+    #[serde(rename="surfaceCutByPlane")]
+    SurfaceCutByPlane { inputs: Box<SurfaceCutByPlane> },
+    #[serde(rename="surfaceEditControlPoints")]
+    SurfaceEditControlPoints { inputs: Box<SurfaceEditControlPoints> },
+    #[serde(rename="surfaceImport")]
+    SurfaceImport { inputs: Box<SurfaceImport> },
     #[serde(rename = "splitBody")]
     SplitBody { inputs: Box<SplitBody> },
     Boolean { inputs: Box<SolidBoolean> },
@@ -889,6 +934,12 @@ pub struct Feature {
     pub new_meshes: Vec<BodyRef>,
     #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
     pub affected_meshes: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub new_surfaces: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub affected_surfaces: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub removed_surfaces: Vec<BodyRef>,
     pub new_solids: Vec<BodyRef>,
     pub affected_solids: Vec<BodyRef>,
     #[serde(default)]
@@ -898,6 +949,12 @@ pub struct Feature {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FeaturePreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub control_net: Option<SurfaceNetInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub extend_handle: Option<AxisGeometry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub helical_guide: Option<HelicalGuide>,
@@ -919,6 +976,12 @@ pub struct FeaturePreview {
     pub new_meshes: Vec<BodyRef>,
     #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
     pub affected_meshes: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub new_surfaces: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub affected_surfaces: Vec<BodyRef>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] #[ts(optional,as="Option<_>")]
+    pub removed_surfaces: Vec<BodyRef>,
     pub new_solids: Vec<BodyRef>,
     pub new_solid_properties: Vec<BodyProperties>,
     pub affected_solids: Vec<BodyRef>,
@@ -1035,6 +1098,36 @@ pub enum TimelineEntry {
     Shell { id: String },
     #[serde(rename = "offsetFace")]
     OffsetFace { id: String },
+    #[serde(rename="surfacePatch")]
+    SurfacePatch { id: String },
+    #[serde(rename="surfaceExtrude")]
+    SurfaceExtrude { id: String },
+    #[serde(rename="surfaceSweep")]
+    SurfaceSweep { id: String },
+    #[serde(rename="surfaceRevolve")]
+    SurfaceRevolve { id: String },
+    #[serde(rename="surfaceLoft")]
+    SurfaceLoft { id: String },
+    #[serde(rename="surfaceTrim")]
+    SurfaceTrim { id: String },
+    #[serde(rename="surfaceStitch")]
+    SurfaceStitch { id: String },
+    #[serde(rename="surfaceUnstitch")]
+    SurfaceUnstitch { id: String },
+    #[serde(rename="surfaceMoveFaces")]
+    SurfaceMoveFaces { id: String },
+    #[serde(rename="surfaceDeleteFaces")]
+    SurfaceDeleteFaces { id: String },
+    #[serde(rename="surfaceReverseNormals")]
+    SurfaceReverseNormals { id: String },
+    #[serde(rename="surfaceExtend")]
+    SurfaceExtend { id: String },
+    #[serde(rename="surfaceCutByPlane")]
+    SurfaceCutByPlane { id: String },
+    #[serde(rename="surfaceEditControlPoints")]
+    SurfaceEditControlPoints { id: String },
+    #[serde(rename="surfaceImport")]
+    SurfaceImport { id: String },
     #[serde(rename = "splitBody")]
     SplitBody { id: String },
     Boolean { id: String },
@@ -1053,7 +1146,7 @@ impl TimelineEntry {
             | Self::MeshReassignTriangles {id}
             | Self::MeshAssignSurface {id}
             | Self::MeshRefitRegions {id}
-            | Self::MeshRemoveRegions {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+            | Self::MeshRemoveRegions {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -1094,6 +1187,21 @@ impl Feature {
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
             Operation::IntersectSketch { .. } => TimelineEntry::IntersectSketch { id: self.id.clone() },
             Operation::Boolean { .. } => TimelineEntry::Boolean { id: self.id.clone() },
+            Operation::SurfacePatch {..} => TimelineEntry::SurfacePatch { id: self.id.clone() },
+            Operation::SurfaceExtrude {..} => TimelineEntry::SurfaceExtrude { id: self.id.clone() },
+            Operation::SurfaceSweep {..} => TimelineEntry::SurfaceSweep { id: self.id.clone() },
+            Operation::SurfaceRevolve {..} => TimelineEntry::SurfaceRevolve { id: self.id.clone() },
+            Operation::SurfaceLoft {..} => TimelineEntry::SurfaceLoft { id: self.id.clone() },
+            Operation::SurfaceTrim {..} => TimelineEntry::SurfaceTrim { id: self.id.clone() },
+            Operation::SurfaceStitch {..} => TimelineEntry::SurfaceStitch { id: self.id.clone() },
+            Operation::SurfaceUnstitch {..} => TimelineEntry::SurfaceUnstitch { id: self.id.clone() },
+            Operation::SurfaceMoveFaces {..} => TimelineEntry::SurfaceMoveFaces { id: self.id.clone() },
+            Operation::SurfaceDeleteFaces {..} => TimelineEntry::SurfaceDeleteFaces { id: self.id.clone() },
+            Operation::SurfaceReverseNormals {..} => TimelineEntry::SurfaceReverseNormals { id: self.id.clone() },
+            Operation::SurfaceExtend {..} => TimelineEntry::SurfaceExtend { id: self.id.clone() },
+            Operation::SurfaceCutByPlane {..} => TimelineEntry::SurfaceCutByPlane { id: self.id.clone() },
+            Operation::SurfaceEditControlPoints {..} => TimelineEntry::SurfaceEditControlPoints { id: self.id.clone() },
+            Operation::SurfaceImport {..} => TimelineEntry::SurfaceImport { id: self.id.clone() },
             Operation::SplitBody { .. } => TimelineEntry::SplitBody { id: self.id.clone() },
             Operation::Chamfer { .. } => TimelineEntry::Chamfer { id: self.id.clone() },
             Operation::Construction { ref definition, .. } => TimelineEntry::Construction { id: self.id.clone(), kind: definition.kind() },
@@ -1244,6 +1352,8 @@ pub struct ModelingRequest<T> {
 pub struct EdgeRef {
     pub scene_id: String,
     pub body_id: String,
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)]
+    pub boundary: Option<String>,
     pub edge_id: usize,
     pub revision: String,
 }
@@ -1270,6 +1380,7 @@ pub struct ProxyEdge {
 
 #[derive(Debug, Serialize, TS)]
 pub struct BodyRevision {
+    pub kind: BodyKind,
     #[serde(skip_serializing_if="Option::is_none")]
     #[ts(optional)]
     pub material: Option<SolidMaterial>,
@@ -1286,6 +1397,10 @@ pub struct BodyVertex {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BodyProxy {
+    pub kind: BodyKind,
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
+    pub surface_number: Option<usize>,
     #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
     pub mesh_name: Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
@@ -1616,6 +1731,23 @@ api! {
     SolidShell(ModelingRequest<Shell>) -> ShellResult = "solid.shell",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
     SolidBoolean(ModelingRequest<SolidBoolean>) -> FeatureResult = "solid.boolean",
+    SurfacePatch(ModelingRequest<SurfacePatch>) -> FeatureResult = "surface.patch",
+    SurfaceExtrude(ModelingRequest<SurfaceExtrude>) -> FeatureResult = "surface.extrude",
+    SurfaceSweep(ModelingRequest<SurfaceSweep>) -> FeatureResult = "surface.sweep",
+    SurfaceRevolve(ModelingRequest<SurfaceRevolve>) -> FeatureResult = "surface.revolve",
+    SurfaceLoft(ModelingRequest<SurfaceLoft>) -> FeatureResult = "surface.loft",
+    SurfaceTrim(ModelingRequest<SurfaceTrim>) -> FeatureResult = "surface.trim",
+    SurfaceStitch(ModelingRequest<SurfaceStitch>) -> FeatureResult = "surface.stitch",
+    SurfaceUnstitch(ModelingRequest<SurfaceUnstitch>) -> FeatureResult = "surface.unstitch",
+    SurfaceMoveFaces(ModelingRequest<SurfaceMoveFaces>) -> FeatureResult = "surface.moveFaces",
+    SurfaceDeleteFaces(ModelingRequest<SurfaceDeleteFaces>) -> FeatureResult = "surface.deleteFaces",
+    SurfaceReverseNormals(ModelingRequest<SurfaceReverseNormals>) -> FeatureResult = "surface.reverseNormals",
+    SurfaceExtend(ModelingRequest<SurfaceExtend>) -> FeatureResult = "surface.extend",
+    SurfaceCutByPlane(ModelingRequest<SurfaceCutByPlane>) -> FeatureResult = "surface.cutByPlane",
+    SurfaceEditControlPoints(ModelingRequest<SurfaceEditControlPoints>) -> FeatureResult = "surface.editControlPoints",
+    SurfaceImport(ModelingRequest<SurfaceImport>) -> FeatureResult = "surface.import",
+    SurfaceNetQuery(SurfaceNetQuery) -> SurfaceNetInfo = "surface.controlNet",
+    SurfaceProperties(BodyQuery) -> SurfaceProperties = "surface.properties",
     SolidSplitBody(ModelingRequest<SplitBody>) -> FeatureResult = "solid.splitBody",
     SolidChamfer(ModelingRequest<Chamfer>) -> ChamferResult = "solid.chamfer",
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
@@ -1747,6 +1879,30 @@ pub fn typescript() -> String {
         RemoveTarget::decl(), RemoveObjects::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         BooleanMode::decl(),
         SolidBoolean::decl(),
+        BodyKind::decl(),
+        SurfaceGrid::decl(),
+        SurfaceNet::decl(),
+        SurfacePoleChange::decl(),
+        SurfacePatch::decl(),
+        SurfaceExtrude::decl(),
+        SurfaceRevolve::decl(),
+        SurfaceSweep::decl(),
+        SurfaceLoftSection::decl(),
+        SurfaceLoft::decl(),
+        SurfaceStitch::decl(),
+        SurfaceUnstitch::decl(),
+        SurfaceMoveFaces::decl(),
+        SurfaceDeleteFaces::decl(),
+        SurfaceReverseNormals::decl(),
+        SurfaceTrim::decl(),
+        SurfaceCutByPlane::decl(),
+        SurfaceExtendMode::decl(),
+        SurfaceExtend::decl(),
+        SurfaceEditControlPoints::decl(),
+        SurfaceImport::decl(),
+        SurfaceNetQuery::decl(),
+        SurfaceNetInfo::decl(),
+        SurfaceProperties::decl(),
         SplitBodyTool::decl(),
         SplitBody::decl(),
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),

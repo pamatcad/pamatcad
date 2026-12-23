@@ -37,8 +37,7 @@ impl ModelingCommand for Extrude {
                 "New-body extrusion does not accept targets",
             ));
         }
-        let needs_bounds = matches!(self.parameters.extent1, Some(ExtrudeExtent::ThroughAll))
-            || matches!(self.parameters.extent2, Some(ExtrudeExtent::ThroughAll));
+        let needs_bounds = self.parameters.through_all();
         let bodies = if mode != ExtrudeMode::NewBody || needs_bounds {
             targets(scene, self.targets.as_deref())?
         } else {

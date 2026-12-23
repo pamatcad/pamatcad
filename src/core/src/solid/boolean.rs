@@ -27,7 +27,7 @@ impl ModelingCommand for SolidBoolean {
                     "Choose distinct solid bodies from the same document",
                 ));
             }
-            scene.bodies.get(&reference.id).ok_or_else(|| {
+            scene.bodies.get(&reference.id).filter(|b| b.shape.is_solid()).ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::NotFound,
                     "Boolean requires existing solid bodies",

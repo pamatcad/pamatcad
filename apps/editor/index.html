@@ -42,6 +42,33 @@
           <label for="workbench">Workbench</label>
           <div id="workbench-menu" role="menu" aria-label="Workbenches" hidden></div>
         </div>
+        <div id="surface-ribbon" class="workbench-tools" hidden>
+          <div class="tool-group">
+            <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create">
+              <button id="surface-sketch" data-tooltip="Create Sketch" aria-label="Create Sketch" data-tooltip-command="sketch.create" disabled><img alt=""/><span class="ribbon-command-label">Create Sketch</span></button>
+              <button id="surfacePatch" data-tooltip-command="surface.patch" data-tooltip="Patch" aria-label="Patch" disabled><img alt="" /><span class="ribbon-command-label">Patch</span></button>
+              <button id="surfaceExtrude" data-tooltip-command="surface.extrude" data-tooltip="Extrude" aria-label="Extrude" disabled><img alt="" /><span class="ribbon-command-label">Extrude</span></button>
+              <button id="surfaceSweep" data-tooltip-command="surface.sweep" data-tooltip="Sweep" aria-label="Sweep" disabled><img alt="" /><span class="ribbon-command-label">Sweep</span></button>
+              <button id="surfaceRevolve" data-tooltip-command="surface.revolve" data-tooltip="Revolve" aria-label="Revolve" disabled><img alt="" /><span class="ribbon-command-label">Revolve</span></button>
+              <button id="surfaceLoft" data-tooltip-command="surface.loft" data-tooltip="Loft" aria-label="Loft" disabled><img alt="" /><span class="ribbon-command-label">Loft</span></button>
+            </div>
+            <span>Create</span>
+          </div>
+          <div class="tool-group">
+            <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
+              <button id="surfaceTrim" data-tooltip-command="surface.trim" data-tooltip="Trim" aria-label="Trim" disabled><img alt="" /><span class="ribbon-command-label">Trim</span></button>
+              <button id="surfaceStitch" data-tooltip-command="surface.stitch" data-tooltip="Stitch" aria-label="Stitch" disabled><img alt="" /><span class="ribbon-command-label">Stitch</span></button>
+              <button id="surfaceUnstitch" data-tooltip-command="surface.unstitch" data-tooltip="Unstitch" aria-label="Unstitch" disabled><img alt="" /><span class="ribbon-command-label">Unstitch</span></button>
+              <button id="surfaceMoveFaces" data-tooltip-command="surface.moveFaces" data-tooltip="Move Faces" aria-label="Move Faces" disabled><img alt="" /><span class="ribbon-command-label">Move Faces</span></button>
+              <button id="surfaceDeleteFaces" data-tooltip-command="surface.deleteFaces" data-tooltip="Delete Faces" aria-label="Delete Faces" disabled><img alt="" /><span class="ribbon-command-label">Delete Faces</span></button>
+              <button id="surfaceReverseNormals" data-tooltip-command="surface.reverseNormals" data-tooltip="Reverse Normals" aria-label="Reverse Normals" disabled><img alt="" /><span class="ribbon-command-label">Reverse Normals</span></button>
+              <button id="surfaceExtend" data-tooltip-command="surface.extend" data-tooltip="Extend" aria-label="Extend" disabled><img alt="" /><span class="ribbon-command-label">Extend</span></button>
+              <button id="surfaceCutByPlane" data-tooltip-command="surface.cutByPlane" data-tooltip="Cut Surface by Plane" aria-label="Cut Surface by Plane" disabled><img alt="" /><span class="ribbon-command-label">Cut Surface by Plane</span></button>
+              <button id="surfaceEditControlPoints" data-tooltip-command="surface.editControlPoints" data-tooltip="Edit Control Points" aria-label="Edit Control Points" disabled><img alt="" /><span class="ribbon-command-label">Edit Control Points</span></button>
+            </div>
+            <span>Edit</span>
+          </div>
+        </div>
         <div id="solid-ribbon" class="workbench-tools">
           <div class="tool-group">
             <div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create">
@@ -341,7 +368,7 @@
 <div class="loft-actions"><button type="button" id="loft-pick-profile">Add profile</button><button type="button" id="loft-up" aria-label="Move profile earlier">↑</button><button type="button" id="loft-down" aria-label="Move profile later">↓</button><button type="button" id="loft-remove-profile">Remove</button></div></section>
 <section class="extrude-section"><h3>Connection points</h3>
 <p class="loft-hint">Drag a point along the selected profile. Shift-drag to move all free points together.</p>
-<div class="loft-actions"><button type="button" id="loft-auto">Auto</button></div></section>
+<div class="loft-actions"><button type="button" id="loft-auto">Auto</button><button type="button" id="loft-reverse" hidden aria-pressed="false">Reverse section</button></div></section>
 <section class="extrude-section"><h3>Guide rails</h3>
 <div id="loft-rails" class="loft-list" aria-label="Guide rails"></div>
 <div class="loft-actions"><button type="button" id="loft-add-rail">Add rail</button><button type="button" id="loft-remove-rail">Remove</button></div>
@@ -503,7 +530,9 @@
 <template id="revolve-fields">
 <h2 class="extrude-heading" tabindex="0">Revolve</h2>
 <div class="tool-fields extrude-fields">
-<section class="extrude-section"><h3>Profiles</h3><div class="extrude-pick-group"><button id="pick-profiles" class="extrude-pick" type="button" data-tooltip="Select profiles" aria-label="Select profiles"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select profiles…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-profiles" class="extrude-clear" type="button" data-tooltip="Clear profiles" aria-label="Clear profiles">×</button></div><p id="selection-hint" class="hint"></p></section>
+<section class="extrude-section"><h3>Profiles</h3><div class="extrude-pick-group"><button id="pick-profiles" class="extrude-pick" type="button" data-tooltip="Select profiles" aria-label="Select profiles"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select profiles…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-profiles" class="extrude-clear" type="button" data-tooltip="Clear profiles" aria-label="Clear profiles">×</button></div>
+<label class="extrude-row" hidden><span>Section order</span><select id="revolve-profile-order" aria-label="Section order"><option value="forward">Forward</option><option value="reverse">Reverse</option></select></label>
+<p id="selection-hint" class="hint"></p></section>
 <section class="extrude-section"><h3>Axis</h3>
 <div id="axis-selection"><div class="extrude-pick-group"><button id="pick-axis" class="extrude-pick" type="button" data-tooltip="Select axis" aria-label="Select axis"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select axis, line or edge…</span><span class="extrude-pick-change" hidden>Change</span></button><button id="clear-axis" class="extrude-clear" type="button" data-tooltip="Clear axis" aria-label="Clear axis">×</button></div></div></section>
 <section class="extrude-section"><h3>Extent</h3>
@@ -836,6 +865,17 @@
       </div>
     </template>
     <!-- export templates -->
+    <template id="surface-fields">
+      <h2 class="extrude-heading" tabindex="0">Surface</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section" id="surface-options"></section>
+        <section class="extrude-section" id="surface-selections"></section>
+        <section class="extrude-section" id="surface-parameters"></section>
+        <p id="surface-error" class="field-error" role="status"></p>
+        <p id="selection-hint"></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
+    </template>
     <template id="splitBody-fields">
       <h2 class="extrude-heading" tabindex="0">Split Body</h2>
       <div class="tool-fields extrude-fields">
@@ -948,6 +988,12 @@
             <button id="pick-profiles" class="extrude-pick" data-tooltip="Select profiles" aria-label="Select profiles" aria-describedby="selection-hint" type="button"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label">Select profiles…</span><span class="extrude-pick-change" hidden>Change</span></button>
             <button id="clear-profiles" class="extrude-clear" data-tooltip="Clear profiles" aria-label="Clear profiles" type="button">×</button>
           </div>
+          <label class="extrude-row" hidden><span>Direction</span><select id="surface-direction" aria-label="Direction" data-tooltip="Extrusion direction">
+            <option value="normal">Sketch normal</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
+          </select></label>
+          <label class="extrude-row" hidden><span>Section order</span><select id="surface-profileDirection" aria-label="Section order" data-tooltip="Orientation of open curves for taper">
+            <option>Forward</option><option>Reverse</option>
+          </select></label>
           <label id="extrude-start-field" class="extrude-row"><span>Start</span><select id="extrude-start" data-tooltip="Start">
             <option value="profilePlane">Profile plane</option><option value="offset">Offset</option><option value="object">From a face</option>
           </select></label>

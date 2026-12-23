@@ -15,10 +15,15 @@
 #include <GeomAPI_Interpolate.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <BRep_Tool.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 #include <algorithm>
+#include <array>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <cmath>
@@ -32,6 +37,295 @@ TopoDS_Face section(const PamatShape& s,size_t slot) {
 }
 gp_Pnt point(const double* p){return {p[0],p[1],p[2]};}
 gp_Vec vector(const double* p){return {p[0],p[1],p[2]};}
+
+// Each piece is one Bezier arc in the section direction. All pieces share
+// the same (possibly refined) V basis along the path.
+struct CoilArc { int first,last; };
+struct CoilSpan { int first,last; Bnd_Box box; };
+using CoilRow=std::vector<gp_XYZ>;
+
+// Prove a crossing of a section edge PQ with a ruled wall. Project along
+// the normal of PQ and the middle ruling. Throughout the span the projected
+// ruling must straddle PQ and lie between its ends in the oblique basis.
+// The projected intersection then moves continuously. Opposite signed
+// depths at the two ends of the span prove a real intersection inside it.
+bool crosses_wall(const gp_XYZ& p,const gp_XYZ& q,const CoilRow* rows,int degree,CoilArc wall,double gap) {
+    const auto& middle=rows[degree/2];
+    const auto edge=q-p,ruling=middle[wall.last]-middle[wall.first];
+    auto depth=edge.Crossed(ruling);
+    if(!(depth.Modulus()>gap*std::max(edge.Modulus(),ruling.Modulus())))return false;
+    depth.Normalize();
+    const auto x=ruling.Crossed(depth).Normalized(),y=depth.Crossed(edge).Normalized();
+    const double limit=x.Dot(edge)-gap;
+    double first=0.,last=0.;
+    for(int v=0;v<=degree;++v){
+        const auto a=rows[v][wall.first]-p,b=rows[v][wall.last]-p;
+        const double ya=y.Dot(a),yb=y.Dot(b);
+        if(!(ya < -gap && yb>gap && x.Dot(a)>gap && x.Dot(a)<limit && x.Dot(b)>gap && x.Dot(b)<limit))return false;
+        if(v==0)first=depth.Dot((a*yb-b*ya)/(yb-ya));
+        if(v==degree)last=depth.Dot((a*yb-b*ya)/(yb-ya));
+    }
+    return (first < -gap && last>gap) || (first>gap && last < -gap);
+}
+
+// Each span consists of degree+1 Bezier rows. Rotated sections can share
+// a world-axis box. Test the direction of travel and wall normals of both
+// spans, requiring a gap between the projections of their entire hulls.
+bool separated_rectangles(const CoilRow* a,const CoilRow* b,int degree,const std::vector<CoilArc>& arcs,
+                          double gap,int& splits_left,int depth=0) {
+    auto separated=[&](gp_XYZ axis){
+        if(!(axis.Modulus()>0.))return false;
+        axis.Normalize();
+        if(axis.Dot(b[0][0]-a[0][0])<0.)axis.Reverse();
+        double upper=axis.Dot(a[0][0]),lower=axis.Dot(b[0][0]);
+        for(int i=0;i<=degree;++i){
+            for(const auto& p:a[i])upper=std::max(upper,axis.Dot(p));
+            for(const auto& p:b[i])lower=std::min(lower,axis.Dot(p));
+            if(lower-upper<=gap)return false;
+        }
+        return lower-upper>gap;
+    };
+    for(const auto* span:{a,b}){
+        const auto& middle=span[degree/2];
+        if(separated(span[degree][0]-span[0][0]))return true;
+        for(const auto& edge:arcs){
+            const auto travel=span[degree][edge.first]-span[0][edge.first];
+            if(separated(travel.Crossed(middle[edge.last]-middle[edge.first])))return true;
+        }
+    }
+    for(const auto& edge:arcs)for(const auto& wall:arcs)for(int v:{0,degree}){
+        if(crosses_wall(a[v][edge.first],a[v][edge.last],b,degree,wall,gap) ||
+           crosses_wall(b[v][edge.first],b[v][edge.last],a,degree,wall,gap))
+            throw std::invalid_argument("Coil section overlaps adjacent turns");
+    }
+
+    // Alternate de Casteljau splits, up to 7 bisections per span. Bound
+    // total work across all pairs too, e.g. for long runs of near contact.
+    if(depth==14 || !splits_left)return false;
+    --splits_left;
+    std::vector<CoilRow> left(degree+1),right(a,a+degree+1);
+    for(int i=0;i<=degree;++i){
+        left[i]=right[0];
+        for(int j=0;j<degree-i;++j)for(size_t u=0;u<right[j].size();++u)
+            right[j][u]=(right[j][u]+right[j+1][u])*0.5;
+    }
+    const bool clear_left=separated_rectangles(b,left.data(),degree,arcs,gap,splits_left,depth+1);
+    const bool clear_right=separated_rectangles(b,right.data(),degree,arcs,gap,splits_left,depth+1);
+    return clear_left && clear_right;
+}
+
+// Two independently fitted walls can have different poles along their
+// common edge. Bound their difference curve over the entire Bezier span.
+// Subdivide only inconclusive hulls, never the solid itself.
+bool coincident_seam(std::array<gp_XYZ,12> delta,int degree,int depth=0) {
+    constexpr double limit=1e-7;
+    bool inside=true;
+    for(int i=0;i<=degree;++i)inside=inside && delta[i].Modulus()<=limit;
+    if(inside)return true;
+    if(depth==5 || delta[0].Modulus()>limit || delta[degree].Modulus()>limit)return false;
+    std::array<gp_XYZ,12> left{};
+    for(int i=0;i<=degree;++i){
+        left[i]=delta[0];
+        for(int j=0;j<degree-i;++j)delta[j]=(delta[j]+delta[j+1])*0.5;
+    }
+    return coincident_seam(left,degree,depth+1) && coincident_seam(delta,degree,depth+1);
+}
+
+// Certify a block of nearby sections of the actual spline. For any fixed
+// section parameter, motion along V lies strictly inside a 45 degree cone
+// about d. All chords within one section lie outside that cone. If two
+// sections met, following one point back to the earlier section would give
+// a nonzero vector in both cones. The same chord test excludes local folds.
+bool coil_block(const std::vector<CoilRow>& rows,const std::vector<CoilArc>& arcs,
+                int first,int last,const gp_Pln& start,const gp_Pln& end,double margin) {
+    gp_XYZ d(0,0,0);
+    for(size_t u=0;u<rows.front().size();++u)d+=rows[last][u]-rows[first][u];
+    if(!(d.Modulus()>margin))return false;
+    d.Normalize();
+    for(int v=first;v<last;++v)for(size_t u=0;u<rows[v].size();++u){
+        const auto delta=rows[v+1][u]-rows[v][u];
+        if(!(delta.Dot(d)>delta.Modulus()*0.71+margin))return false;
+    }
+
+    // Both caps must be planar and the adjacent side strips must immediately
+    // depart from their planes. Distant strips are excluded by the boxes.
+    for(int side=0;side<2;++side){
+        const int cap=side?int(rows.size())-1:0;
+        if(cap<first || cap>last)continue;
+        const auto& plane=side?end:start;
+        auto normal=plane.Axis().Direction().XYZ();
+        if((normal.Dot(d)>0)==bool(side))normal.Reverse();
+        for(int v=first;v<=last;++v)for(const auto& p:rows[v]){
+            const double height=(p-plane.Location().XYZ()).Dot(normal);
+            if(v==cap ? !(std::abs(height)<=1e-7) : !(height>margin))return false;
+        }
+    }
+
+    const auto& middle=rows[(first+last)/2];
+    for(size_t i=0;i<arcs.size();++i)for(size_t j=i;j<arcs.size();++j){
+        const auto a=arcs[i],b=arcs[j];
+        // A chord on one rational Bezier arc is a positive combination of
+        // ordered pole differences. Between arcs use all cross differences.
+        auto across=i==j ? middle[a.last]-middle[a.first] :
+            (middle[b.last]-middle[a.last])+(middle[b.first]-middle[a.first]);
+        across-=d*across.Dot(d);
+        if(!(across.Modulus()>margin))return false;
+        across.Normalize();
+        for(int u=a.first;u<=a.last;++u){
+            // Consecutive differences imply the same bound on their sums.
+            const int from=i==j?u+1:b.first;
+            const int to=i==j?std::min(u+1,b.last):b.last;
+            for(int w=from;w<=to;++w){
+                if(i!=j && (u==a.first || u==a.last) && (w==b.first || w==b.last)
+                   && (rows.front()[w]-rows.front()[u]).Modulus()<=1e-7)continue; // checked seam
+                for(int v=first;v<=last;++v){
+                    const auto chord=rows[v][w]-rows[v][u];
+                    if(!(chord.Dot(across)>std::abs(chord.Dot(d))+margin))return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+}
+
+// Only the untrimmed, single-band output of a built-in Coil can qualify.
+// Check the complete fitted surfaces, including fractional turns. Neither
+// endpoint sampling nor the clearance on the ideal spine is sufficient.
+bool pamat::separated_coil(const TopoDS_Shape& solid,const std::vector<TopTools_IndexedMapOfShape>& faces,
+                           bool check_rectangle) {
+    if(faces.size()!=3 && faces.size()!=5 && faces.size()!=6)return false;
+    if(check_rectangle && faces.size()!=6)return false;
+    TopTools_IndexedMapOfShape remaining;
+    TopExp::MapShapes(solid,TopAbs_FACE,remaining);
+    if(size_t(remaining.Extent())!=faces.size())return false;
+    for(const auto& group:faces)
+        if(group.Extent()!=1 || !remaining.RemoveKey(group(1)))return false;
+    for(TopExp_Explorer it(solid,TopAbs_EDGE);it.More();it.Next())
+        if(!(BRep_Tool::Tolerance(TopoDS::Edge(it.Current()))<=1e-5))return false;
+    const BRepAdaptor_Surface start(TopoDS::Face(faces[1](1))),end(TopoDS::Face(faces[0](1)));
+    if(start.GetType()!=GeomAbs_Plane || end.GetType()!=GeomAbs_Plane)return false;
+
+    std::vector<Handle(Geom_BSplineSurface)> walls;
+    std::map<double,int> knots;
+    const bool round=faces.size()==3;
+    for(size_t i=2;i<faces.size();++i){
+        const auto face=TopoDS::Face(faces[i](1));
+        auto s=Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face));
+        if(s.IsNull() || s->IsVPeriodic() || s->IsUPeriodic()!=round ||
+           s->NbUKnots()!=2 || s->UDegree()!=(round?6:1) || s->NbVPoles()>12000)return false;
+        double u0,u1,v0,v1;
+        BRepTools::UVBounds(face,u0,u1,v0,v1);
+        if(std::abs(u0-s->UKnot(1))>1e-10 || std::abs(u1-s->UKnot(2))>1e-10 ||
+           std::abs(v0-s->VKnot(1))>1e-10 || std::abs(v1-s->VKnot(s->NbVKnots()))>1e-10)return false;
+        if(!walls.empty() && (s->VDegree()!=walls[0]->VDegree() || s->VKnot(1)!=walls[0]->VKnot(1) ||
+           s->VKnot(s->NbVKnots())!=walls[0]->VKnot(walls[0]->NbVKnots())))return false;
+        s=Handle(Geom_BSplineSurface)::DownCast(s->Copy());
+        if(round){
+            s->SetUNotPeriodic();
+            for(int k=1;k<8;++k)s->InsertUKnot(u0+(u1-u0)*k/8.,s->UDegree(),0.);
+            if(s->NbUPoles()!=8*s->UDegree()+1)return false;
+        }
+        for(int k=1;k<=s->NbVKnots();++k){
+            auto& m=knots[s->VKnot(k)];
+            m=std::max(m,s->VMultiplicity(k));
+        }
+        walls.push_back(s);
+    }
+
+    // PipeShell fits each side independently. Knot insertion on copies
+    // changes only the basis, never the geometry or the published topology.
+    if(knots.size()>1200)return false;
+    NCollection_Array1<double> values(1,int(knots.size()));
+    NCollection_Array1<int> mult(1,int(knots.size()));
+    const int degree=walls.front()->VDegree();
+    if(degree>11)return false;
+    int k=0;
+    for(auto [value,m]:knots){
+        values(++k)=value;
+        mult(k)=round?m:std::max(m,degree);
+    }
+    if(mult(1)!=degree+1 || mult(k)!=degree+1)return false;
+    std::vector<CoilArc> arcs;
+    std::vector<CoilRow> rows;
+    double magnitude=1.;
+    for(const auto& s:walls){
+        if(!round){
+            if(s->IsURational() || s->IsVRational())return false;
+            s->InsertVKnots(values,mult,0.,false);
+        }
+        if(s->NbVKnots()!=k)return false;
+        for(int j=1;j<=k;++j)if(s->VKnot(j)!=values(j) || s->VMultiplicity(j)!=mult(j))return false;
+        if(rows.empty())rows.resize(s->NbVPoles());
+        const int base=int(rows.front().size());
+        for(int u=0;u<s->NbUPoles()-1;u+=s->UDegree())arcs.push_back({base+u,base+u+s->UDegree()});
+        for(int u=1;u<=s->NbUPoles();++u){
+            const double weight=s->Weight(u,1);
+            if(!(weight>0.))return false;
+            for(int v=1;v<=s->NbVPoles();++v){
+                // With separable weights the convex combinations along V
+                // are common to every U. Allow only rounding in this test.
+                if(!(std::abs(s->Weight(u,v)/weight-1.)<1e-11))return false;
+                const auto p=s->Pole(u,v).XYZ();
+                magnitude=std::max(magnitude,p.Modulus());
+                rows[v-1].push_back(p);
+            }
+        }
+    }
+    // Verify that each end of each arc joins exactly one other arc.
+    for(const auto& arc:arcs)for(int u:{arc.first,arc.last}){
+        int matches=0;
+        for(const auto& other:arcs)if(&arc!=&other)for(int w:{other.first,other.last}){
+            if((rows.front()[u]-rows.front()[w]).Modulus()>1e-7)continue;
+            ++matches;
+            if(w<=u)continue;
+            if(round){
+                for(const auto& row:rows)if(!((row[u]-row[w]).Modulus()<=1e-7))return false;
+            }else{
+                for(int v=0;v+degree<int(rows.size());v+=degree){
+                    std::array<gp_XYZ,12> delta{};
+                    for(int j=0;j<=degree;++j)delta[j]=rows[v+j][u]-rows[v+j][w];
+                    if(!coincident_seam(delta,degree))return false;
+                }
+            }
+        }
+        if(matches!=1)return false;
+    }
+    // Cover weight rounding and coordinate arithmetic in both cone tests.
+    const double margin=1e-7+1e-9*magnitude;
+    std::vector<CoilSpan> spans;
+    for(int j=1,first=0;j<k;first+=mult(++j)){
+        CoilSpan span{first,first+degree,{}};
+        for(int v=span.first;v<=span.last;++v)for(const auto& p:rows[v])span.box.Add(gp_Pnt(p));
+        span.box.Enlarge(1e-5+margin);
+        spans.push_back(span);
+    }
+    // A positive-weight spline stays inside its active control hull. Only
+    // overlapping hull boxes need the stronger local injectivity proof.
+    int covered=-1;
+    int splits_left=1024;
+    bool uncertain=false;
+    for(size_t i=0;i<spans.size();++i){
+        const auto& a=spans[i];
+        for(size_t j=spans.size();j-- > i;){
+            const auto& b=spans[j];
+            if(b.last<=covered)break;
+            if(a.box.IsOut(b.box))continue;
+            if(coil_block(rows,arcs,a.first,b.last,start.Plane(),end.Plane(),margin)){
+                covered=b.last;
+                break;
+            }
+            if(!check_rectangle || j<=i+1)return false;
+            const double gap=2.*(1e-5+margin);
+            // An inconclusive pair cannot establish clearance. Keep checking
+            // for a definite crossing before falling back to the full checker.
+            if(!separated_rectangles(&rows[a.first],&rows[b.first],degree,arcs,gap,splits_left)){
+                if(!splits_left)return false;
+                uncertain=true;
+            }
+        }
+    }
+    return !uncertain;
 }
 
 // Each station stores turn, pitch and integrated height. Pitch is linear in

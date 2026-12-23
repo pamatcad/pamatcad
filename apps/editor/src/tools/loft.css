@@ -1,5 +1,6 @@
 .loft-list { display: grid; gap: 3px; margin-bottom: 5px; }
 .loft-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.loft-profile-row > .extrude-pick-group { grid-column: 1 / -1; }
 .loft-profile-row select { max-width: 100%; font: inherit; }
 .loft-list button { text-align: left; }
 .loft-list button[aria-pressed="true"], #loft-pick-profile[aria-pressed="true"] { outline: 1px solid var(--accent-border); outline-offset: -1px; }
@@ -13,14 +14,16 @@
 #tool-panel .loft-actions button:disabled { color: var(--foreground-muted); opacity: .6; }
 .loft-guides { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .loft-halo { --guide-stroke: var(--background); --guide-extra: 2.25px; --guide-opacity: 0; opacity: .87; }
-#loft-profiles-outline polygon {
+#loft-profiles-outline :is(polygon,polyline) {
   fill: var(--sketch-annotation); fill-opacity: var(--guide-opacity, .05);
   stroke: var(--guide-stroke, var(--sketch-annotation)); stroke-width: calc(1.35px + var(--guide-extra, 0px)); stroke-dasharray: 5 4;
 }
-#loft-profiles-outline polygon.selected {
+#loft-profiles-outline :is(polygon,polyline).selected {
   fill: var(--success); fill-opacity: var(--guide-opacity, .14);
   stroke: var(--guide-stroke, var(--success)); stroke-width: calc(2.1px + var(--guide-extra, 0px)); stroke-dasharray: none;
 }
+#loft-profiles-outline polyline, #loft-profiles-outline polyline.selected { fill: none; }
+#loft-reverse[aria-pressed="true"] { outline: 1px solid var(--accent-border); }
 #loft-links {
   stroke: var(--guide-stroke, var(--sketch-annotation)); stroke-width: calc(1.2px + var(--guide-extra, 0px)); stroke-dasharray: 4 5;
 }

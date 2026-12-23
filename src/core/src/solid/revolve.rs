@@ -75,7 +75,21 @@ impl RevolveAxis {
                         "Revolve axis edge revision is unavailable; select the edge again",
                     ));
                 }
-                let (mut axis, supports) = body.shape.revolve_edge_axis(edge.edge_id, &slots)?;
+                // One supporting face leaves several possible free edges. Use the same
+                // persistent boundary address as a surface curve selection.
+                let mut index = edge.edge_id;
+                if let (Some(key), [slot]) = (&edge.boundary, slots.as_slice()) {
+                    let mut code = key.parse().map_err(|_| invalid("Invalid axis boundary"))?;
+                    body.shape.boundary(*slot, &mut index, &mut code)?;
+                    slots.clear();
+                }
+                let (mut axis, supports) = body.shape.revolve_edge_axis(index, &slots)?;
+                if faces.is_empty() && !body.shape.is_solid() && supports.len() == 1 {
+                    let mut code = 0;
+                    body.shape.boundary(supports[0], &mut index, &mut code)?;
+                    edge.boundary = Some(code.to_string());
+                }
+                edge.edge_id = index;
                 if let Some(previous) = direction {
                     if dot(*previous, axis.direction) < 0. {
                         axis.direction = axis.direction.map(|v| -v);
@@ -87,12 +101,118 @@ impl RevolveAxis {
                         .map(|face_id| scene.named_face(&body.reference.id,face_id))
                         .collect::<Result<_>>()?;
                 }
-                *direction = Some(axis.direction);
+                // Keep the definition's orientation hint stable when the edge moves.
+                // The evaluated direction belongs to resolvedAxis.
+                direction.get_or_insert(axis.direction);
                 Ok(axis)
             }
         }
     }
 }
+impl RevolveParameters {
+    pub(crate) fn resolve(
+        &mut self,
+        scene: &Scene,
+        axis: &mut AxisGeometry,
+        profiles: &[&Shape],
+    ) -> Result<(f64, f64, bool)> {
+        let (first, second, double) = match &mut self.extent {
+            RevolveExtent::FullCircle => (360., 0., false),
+            RevolveExtent::ToObject { object, direction } => {
+                if *direction == Some(ExtrudeDirection::Negative) {
+                    axis.direction = axis.direction.map(|v| -v);
+                }
+                let (body, slot) = match object {
+                    RevolveLimit::Body(b) => {
+                        if b.scene_id != scene.data.id {
+                            return Err(invalid("Limiting body belongs to another scene"));
+                        }
+                        (
+                            scene
+                                .bodies
+                                .get(&b.id)
+                                .ok_or_else(|| invalid("Limiting body is missing"))?,
+                            None,
+                        )
+                    }
+                    RevolveLimit::Face(f) => {
+                        if f.scene_id() != scene.data.id {
+                            return Err(invalid("Limiting face belongs to another scene"));
+                        }
+                        let (b, s) = scene.resolve_face(f)?;
+                        (b, Some(s))
+                    }
+                };
+                let mut angle = f64::INFINITY;
+                for profile in profiles {
+                    angle = angle.min(profile.revolve_contact(axis, &body.shape, slot)?);
+                }
+                if !angle.is_finite() {
+                    return Err(invalid(
+                        "The selected object cannot be touched within one revolution",
+                    ));
+                }
+                (angle, 0., false)
+            }
+            RevolveExtent::Partial {
+                sides,
+                angle1,
+                angle2,
+                symmetric_angle,
+                direction,
+            } => {
+                if *sides != ExtrudeType::TwoSides && angle2.is_some() {
+                    return Err(invalid("Angle 2 requires a two-sided revolution"));
+                }
+                if *sides != ExtrudeType::Symmetric && symmetric_angle.is_some() {
+                    return Err(invalid("Total/half angle requires a symmetric revolution"));
+                }
+                if *sides == ExtrudeType::Symmetric && direction.is_some() {
+                    return Err(invalid("Symmetric revolve does not use a direction"));
+                }
+                let a = angle1.resolve_in_scene(scene, scene.data.units.angle)?;
+                let b = angle2
+                    .as_mut()
+                    .map(|a| a.resolve_in_scene(scene, scene.data.units.angle))
+                    .transpose()?;
+                if a == 0. {
+                    return Err(invalid("Revolve angles must be nonzero"));
+                }
+                if (a < 0.) ^ (*direction == Some(ExtrudeDirection::Negative)) {
+                    axis.direction = axis.direction.map(|v| -v);
+                }
+                match sides {
+                    ExtrudeType::OneSide => (a.abs(), 0., false),
+                    ExtrudeType::TwoSides => {
+                        let b = b.ok_or_else(|| invalid("Enter an angle for side 2"))?;
+                        if b == 0. {
+                            return Err(invalid("Angle 2 must be nonzero"));
+                        }
+                        if a.is_sign_negative() != b.is_sign_negative() {
+                            return Err(invalid("Two-sided revolve angles must have the same sign; opposite signs produce overlapping sweeps"));
+                        }
+                        (a.abs(), b.abs(), true)
+                    }
+                    ExtrudeType::Symmetric => {
+                        let half = if *symmetric_angle == Some(SymmetricLength::Half) {
+                            a.abs()
+                        } else {
+                            a.abs() / 2.
+                        };
+                        (half, half, true)
+                    }
+                }
+            }
+        };
+        if first + second > 360. + 1e-10 || first + second <= 1e-9 {
+            return Err(invalid(
+                "Total revolve sweep must be greater than zero and at most 360 degrees",
+            ));
+        }
+        Ok((first, second, double))
+    }
+}
+
 impl ModelingCommand for Revolve {
     fn scene_id(&self) -> Result<&str> {
         self.profile
@@ -192,99 +312,7 @@ impl ModelingCommand for Revolve {
             // planar groups separate so the usual overlap check still applies.
             sides[usize::from(lo >= -1e-7)].push((index, *profile));
         }
-        let (first, second, double) = match &mut self.parameters.extent {
-            RevolveExtent::FullCircle => (360., 0., false),
-            RevolveExtent::ToObject { object, direction } => {
-                if *direction == Some(ExtrudeDirection::Negative) {
-                    axis.direction = axis.direction.map(|v| -v);
-                }
-                let (body, slot) = match object {
-                    RevolveLimit::Body(b) => {
-                        if b.scene_id != scene.data.id {
-                            return Err(invalid("Limiting body belongs to another scene"));
-                        }
-                        (
-                            scene
-                                .bodies
-                                .get(&b.id)
-                                .ok_or_else(|| invalid("Limiting body is missing"))?,
-                            None,
-                        )
-                    }
-                    RevolveLimit::Face(f) => {
-                        if f.scene_id() != scene.data.id {
-                            return Err(invalid("Limiting face belongs to another scene"));
-                        }
-                        let (b, s) = scene.resolve_face(f)?;
-                        (b, Some(s))
-                    }
-                };
-                let mut angle = f64::INFINITY;
-                for profile in &profiles {
-                    angle = angle.min(profile.revolve_contact(&axis, &body.shape, slot)?);
-                }
-                if !angle.is_finite() {
-                    return Err(invalid(
-                        "The selected object cannot be touched within one revolution",
-                    ));
-                }
-                (angle, 0., false)
-            }
-            RevolveExtent::Partial {
-                sides,
-                angle1,
-                angle2,
-                symmetric_angle,
-                direction,
-            } => {
-                if *sides != ExtrudeType::TwoSides && angle2.is_some() {
-                    return Err(invalid("Angle 2 requires a two-sided revolution"));
-                }
-                if *sides != ExtrudeType::Symmetric && symmetric_angle.is_some() {
-                    return Err(invalid("Total/half angle requires a symmetric revolution"));
-                }
-                if *sides == ExtrudeType::Symmetric && direction.is_some() {
-                    return Err(invalid("Symmetric revolve does not use a direction"));
-                }
-                let a = angle1.resolve_in_scene(scene, scene.data.units.angle)?;
-                let b = angle2
-                    .as_mut()
-                    .map(|a| a.resolve_in_scene(scene, scene.data.units.angle))
-                    .transpose()?;
-                if a == 0. {
-                    return Err(invalid("Revolve angles must be nonzero"));
-                }
-                if (a < 0.) ^ (*direction == Some(ExtrudeDirection::Negative)) {
-                    axis.direction = axis.direction.map(|v| -v);
-                }
-                match sides {
-                    ExtrudeType::OneSide => (a.abs(), 0., false),
-                    ExtrudeType::TwoSides => {
-                        let b = b.ok_or_else(|| invalid("Enter an angle for side 2"))?;
-                        if b == 0. {
-                            return Err(invalid("Angle 2 must be nonzero"));
-                        }
-                        if a.is_sign_negative() != b.is_sign_negative() {
-                            return Err(invalid("Two-sided revolve angles must have the same sign; opposite signs produce overlapping sweeps"));
-                        }
-                        (a.abs(), b.abs(), true)
-                    }
-                    ExtrudeType::Symmetric => {
-                        let half = if *symmetric_angle == Some(SymmetricLength::Half) {
-                            a.abs()
-                        } else {
-                            a.abs() / 2.
-                        };
-                        (half, half, true)
-                    }
-                }
-            }
-        };
-        if first + second > 360. + 1e-10 || first + second <= 1e-9 {
-            return Err(invalid(
-                "Total revolve sweep must be greater than zero and at most 360 degrees",
-            ));
-        }
+        let (first, second, double) = self.parameters.resolve(scene, &mut axis, &profiles)?;
         let mut shapes = Vec::new();
         for side in sides.iter().filter(|side| !side.is_empty()) {
             let profiles: Vec<_> = side.iter().map(|(_, profile)| *profile).collect();

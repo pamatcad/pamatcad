@@ -1,4 +1,5 @@
 pub(crate) use occt::{PinCut, PinMeshSplit};
+pub(crate) use occt::surface::*;
 mod occt;
 pub use occt::Shape;
 pub(crate) use occt::SupportSpan;

@@ -11,6 +11,11 @@ fn invalid(message: &str) -> CoreError {
 }
 
 impl ExtrudeParameters {
+    pub(crate) fn through_all(&self) -> bool {
+        matches!(self.extent1, Some(ExtrudeExtent::ThroughAll))
+            || matches!(self.extent2, Some(ExtrudeExtent::ThroughAll))
+    }
+
     pub(crate) fn extrusion_type(&self) -> ExtrudeType {
         self.r#type.unwrap_or_default()
     }

@@ -55,6 +55,147 @@ test("Helix and Coil retain a construction path across replay", async (t) => {
   await reopened.timeline.replay({ branch: (await reopened.timeline.status()).branch, after: null });
   near(await volume(await reopened.bodies.get(body.id)), v);
 });
+// References from full intersection checks on the entire solid. A normal
+// trapezoid rotates as it travels, so its volume is not a one-turn multiple.
+for (const [orientation, expected] of [["normal", 392.3111822561558], ["axial", 392.69908303021435]] as const)
+  test(`Coil: full five-turn ${orientation} trapezoid preserves caps and volume through replay`, async t => {
+    const {core,scene} = await startCore(t, "Coil clearance");
+    const definition: HelixDefinition = {
+      shape: {type:"circular", axis:{type:"global",axis:"z"}, diameter:20},
+      extent: {type:"pitchHeight", pitch:3, height:15},
+    };
+    const input = {
+      sceneId:scene.id, trajectory:{type:"inline", definition}, orientation,
+      section:{type:"trapezoid",width:1.5,topWidth:1,height:1},mode:"newBody",
+    } as const;
+    const preview = await core.solid.coil(input,{preview:true});
+    near(preview.newSolidProperties[0]!.volume.value,expected,1e-4);
+    const proxy = await scene.getProxyFor(preview.newSolids[0]!,{preview:true,revision:preview.revision});
+    assert.equal(proxy.faces.length,6);
+    assert.equal(proxy.edges.length,12);
+    assert.equal((await scene.bodies.all()).length,0);
+    const committed = await core.solid.coil(input);
+    const id = committed.newSolids[0]!.id;
+    near(await volume(await scene.bodies.get(id)),expected,1e-4);
+    await scene.timeline.replay({branch:(await scene.timeline.status()).branch, after:null});
+    near(await volume(await scene.bodies.get(id)),expected,1e-4);
+  });
+
+test("Coil rectangle checks all five turns and recovers after a width overlap", async t => {
+  const {core,scene} = await startCore(t, "Rectangle clearance");
+  const input = (width: number, orientation: "normal" | "axial" = "normal") => ({
+    sceneId:scene.id, orientation, section:{type:"rectangle",width,height:1},
+    trajectory:{type:"inline", definition:{
+      shape:{type:"circular",axis:{type:"global",axis:"z"},diameter:20},
+      extent:{type:"pitchHeight",pitch:3,height:15},
+    }},
+  } as const);
+  const length = Math.hypot(100*Math.PI,15);
+  for (const width of [2.68,2.70,2.85,2.864]) {
+    const preview = await core.solid.coil(input(width),{preview:true});
+    near(preview.newSolidProperties[0]!.volume.value,width*length,1e-3);
+    const proxy = await scene.getProxyFor(preview.newSolids[0]!,{preview:true,revision:preview.revision});
+    assert.equal(proxy.faces.length,6);
+    assert.equal(proxy.edges.length,12);
+  }
+  for (const width of [2.865,3.25]) {
+    await assert.rejects(core.solid.coil(input(width),{preview:true}),/overlaps adjacent turns/);
+  }
+  await assert.rejects(core.solid.coil(input(3.25)),/overlaps adjacent turns/);
+  assert.equal((await scene.bodies.all()).length,0);
+  const axial = await core.solid.coil(input(3.25,"axial"),{preview:true});
+  near(axial.newSolidProperties[0]!.volume.value,3.25*100*Math.PI,1e-3);
+  const recovered = await core.solid.coil(input(2.85),{preview:true});
+  near(recovered.newSolidProperties[0]!.volume.value,2.85*length,1e-3);
+  const result = await core.solid.coil(input(2.85));
+  const id = result.newSolids[0]!.id;
+  near(await volume(await scene.bodies.get(id)),2.85*length,1e-3);
+  await scene.timeline.replay({branch:(await scene.timeline.status()).branch,after:null});
+  near(await volume(await scene.bodies.get(id)),2.85*length,1e-3);
+});
+
+test("Coil preview promotes one level per edit, keeps repeat reads stable and resets on discard", async t => {
+  const {core,scene} = await startCore(t, "Coil preview detail");
+  const input = {
+    sceneId:scene.id, mode:"newBody", section:{type:"circle", diameter:1},
+    trajectory:{type:"inline", definition:{
+      shape:{type:"circular",axis:{type:"global",axis:"z"},diameter:20},
+      extent:{type:"pitchHeight",pitch:3,height:3},
+    }},
+  } as const;
+  const counts: number[] = [];
+  for (let i=0; i<4; i++) {
+    if (i===3) await scene.discardPreview();
+    const preview = await core.solid.coil(input,{preview:true});
+    const ref = preview.newSolids[0]!;
+    const query = {preview:true, revision:preview.revision};
+    const proxy = await scene.getProxyFor(ref,query);
+    if (!i) assert.deepEqual(await scene.getProxyFor(ref,query),proxy);
+    assert.equal(proxy.faces.length,3);
+    counts.push(proxy.triangles.length/3);
+  }
+  const [d,c,b,restarted] = counts;
+  assert.ok(d! > 0 && d! < c! && c! <= 12_500 && b! > 12_500 && b! <= 50_000, counts.join(", "));
+  assert.equal(restarted,d);
+  assert.equal((await scene.bodies.all()).length,0);
+});
+
+test("Coil preview caps a thin wire and Apply restores full display quality", async t => {
+  const {core,scene} = await startCore(t, "Coil triangle limit");
+  const input = {
+    sceneId:scene.id, mode:"newBody", section:{type:"circle", diameter:1},
+    trajectory:{type:"inline", definition:{
+      shape:{type:"circular",axis:{type:"global",axis:"z"},diameter:20},
+      extent:{type:"pitchHeight",pitch:3,height:15},
+    }},
+  } as const;
+  for (const diameter of [0.5, 1]) {
+    await scene.discardPreview();
+    const result = await core.solid.coil({...input,section:{type:"circle",diameter}}, {preview:true});
+    const proxy = await scene.getProxyFor(result.newSolids[0]!, {preview:true,revision:result.revision});
+    assert.ok(proxy.triangles.length>0 && proxy.triangles.length/3<=50_000);
+    assert.equal(proxy.faces.length,3);
+    assert.equal(proxy.edges.length,3);
+    assert.equal(proxy.faces.reduce((total,f)=>total+f.triangleCount,0),proxy.triangles.length/3);
+    if (diameter===1) {
+      const applied = await core.solid.coil(input);
+      const ref = applied.newSolids[0]!;
+      const full = await scene.getProxyFor(ref);
+      assert.ok(full.triangles.length/3 > 50_000);
+      assert.deepEqual(full.edgePoints,proxy.edgePoints);
+      assert.deepEqual(full.edges.map(e=>e.edge.edgeId),proxy.edges.map(e=>e.edge.edgeId));
+      near(await volume(await scene.bodies.get(ref.id)),result.newSolidProperties[0]!.volume.value);
+    }
+  }
+});
+
+test("Coil cut shares one preview limit across targets in either read order", async t => {
+  const {core,scene} = await startCore(t, "Coil cut preview");
+  const {profile} = await rectangle(scene,[-12,-12],[12,12]);
+  const targets = [];
+  for (const offset of [0.25,8]) {
+    const part = await core.solid.extrude(profile,{mode:"newBody",start:{type:"offset",offset},length1:6.5});
+    targets.push(part.newSolids[0]!);
+  }
+  const result = await core.solid.coil({
+    sceneId:scene.id, mode:"cut", targets, section:{type:"circle", diameter:0.5},
+    trajectory:{type:"inline", definition:{
+      shape:{type:"circular",axis:{type:"global",axis:"z"},diameter:20},
+      extent:{type:"pitchHeight",pitch:3,height:15},
+    }},
+  },{preview:true});
+  assert.equal(result.affectedSolids.length,2);
+  const counts = new Map<string,number>();
+  for (const ref of [...targets,...targets.reverse()]) {
+    const proxy = await scene.getProxyFor(ref,{preview:true,revision:result.revision});
+    const n = proxy.triangles.length/3;
+    assert.ok(n>0 && n<=25_000);
+    if (counts.has(ref.id)) assert.equal(n,counts.get(ref.id));
+    counts.set(ref.id,n);
+  }
+  assert.equal((await scene.bodies.all()).length,2);
+});
+
 for (const internal of [false, true])
   test("Thread with printing compensation " + (internal ? "in bore" : "on shaft"), async (t) => {
     const { core, scene } = await startCore(t, "Thread");

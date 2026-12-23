@@ -179,9 +179,18 @@ impl Scene {
             ConstructionCurve::Edge { edge, faces } => {
                 let (body, slots) =
                     self.construction_body(&edge.scene_id, &edge.body_id, &edge.revision, faces)?;
-                let (curve, _, supports) =
-                    body.shape
-                        .construction_subshape(false, edge.edge_id, &slots)?;
+                let mut index=edge.edge_id;
+                let bound=if let (Some(key),[slot])=(&edge.boundary,slots.as_slice()) {
+                    let mut code=key.parse().map_err(|_|invalid("Invalid boundary reference"))?;
+                    body.shape.boundary(*slot,&mut index,&mut code)?;
+                    true
+                } else {false};
+                let (curve, _, supports) = body.shape.construction_subshape(false,index,if bound {&[]}else{&slots})?;
+                if !body.shape.is_solid() && faces.is_empty() && supports.len()==1 {
+                    let mut code=0;
+                    body.shape.boundary(supports[0],&mut index,&mut code)?;
+                    edge.boundary=Some(code.to_string());
+                }
                 if faces.is_empty() {
                     *faces = supports
                         .into_iter()

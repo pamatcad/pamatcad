@@ -31,6 +31,7 @@
 #ifndef __EMSCRIPTEN__
 #include <OSD_ThreadPool.hxx>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
 
@@ -42,7 +43,15 @@ bool pamat::parallel_enabled() {
         const char* setting = std::getenv("PAMATCAD_THREADS");
         if (setting && setting[0] >= '1' && setting[0] <= '4' && !setting[1])
             limit = std::min(limit, static_cast<unsigned>(setting[0] - '0'));
+#ifdef PAMATCAD_SWEEP_BENCHMARK
+        if (std::getenv("PAMATCAD_SWEEP_PROFILE") && setting && setting[0]=='8' && !setting[1])
+            limit = std::min(8u, cpus > 1 ? cpus - 1 : 1u);
+#endif
         const auto& pool = OSD_ThreadPool::DefaultPool(static_cast<int>(limit));
+#ifdef PAMATCAD_SWEEP_BENCHMARK
+        if (std::getenv("PAMATCAD_SWEEP_PROFILE"))
+            std::fprintf(stderr, "PAMATCAD_SWEEP_POOL %d\n", pool->NbThreads());
+#endif
         return pool->HasThreads() && pool->NbThreads() <= static_cast<int>(limit);
     }();
     return enabled;

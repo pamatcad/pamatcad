@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#486679" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+  <title>Move Faces</title>
+  <path class="icon-solid-edge" d="M2 14l9-4 9 4v11l-9 4-9-4z" fill="#c59878"/>
+  <path class="icon-surface-fill icon-solid-edge" d="M2 14l9 4v11l-9-4z" fill="#b9d1da"/>
+  <path class="icon-solid-edge" d="M2 14l9-4 9 4-9 4z" fill="#dbeaf3"/>
+  <path class="icon-solid-edge" d="M11 18v11l9-4V14" stroke-dasharray="2 2"/>
+  <path class="icon-solid-edge" d="M21 11l9-4v11l-9 4z" fill="#efbb8c"/>
+  <path d="M10 8l10-5m-6-.6 6 .6-3 5" stroke="#487561" stroke-width="2.2"/>
+</svg>

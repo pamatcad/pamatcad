@@ -23,8 +23,8 @@ export async function testHelicalEditor(browser) {
     await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
     await page.evaluate(async () => {
       const { Viewport } = await import("/src/viewport.ts");
-      const original = Viewport.prototype.setSketches;
-      Viewport.prototype.setSketches = function (...args) {
+      const original = Viewport.prototype.setHandles;
+      Viewport.prototype.setHandles = function (...args) {
         window.helicalViewport = this;
         return original.apply(this, args);
       };
@@ -87,6 +87,30 @@ export async function testHelicalEditor(browser) {
       await page.locator("#apply").click();
       await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
     };
+    await open("coil");
+    await ready();
+    await page.locator("#h-section").selectOption("rectangle");
+    await ready();
+    const widthGrip = page.locator('[data-handle="width"]');
+    await widthGrip.hover();
+    await page.mouse.down();
+    const target = await page.evaluate(() => {
+      const {start,axis,scale,value} = window.helicalViewport.handles.drag;
+      const distance = (3.25-value)/scale;
+      return [start.x+axis.x*distance,start.y+axis.y*distance];
+    });
+    await page.mouse.move(...target,{steps:5});
+    await page.mouse.up();
+    assert.equal(parseFloat(await page.locator("#h-width").inputValue()),3.25);
+    await page.waitForFunction(() => document.querySelector("#h-error").textContent.includes("overlaps adjacent turns"));
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.locator("#coil-canvas-width").fill("2.85 mm");
+    await ready();
+    assert.equal(await page.locator("#h-error").textContent(),"");
+    assert.equal(parseFloat(await page.locator("#h-width").inputValue()),2.85);
+    await page.locator("#cancel").click();
+    await page.waitForFunction(() => document.querySelector("#tool-panel").hidden);
+
     await open("coil");
     await ready();
     await page.locator('[data-handle="height"]').waitFor();

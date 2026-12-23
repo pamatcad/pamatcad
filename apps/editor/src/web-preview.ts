@@ -36,7 +36,7 @@ export function encodePreview({bodies, ...scene}: Preview): Blob {
     const arrays = [proxy.positions, proxy.normals, proxy.triangles, proxy.edgePoints];
     for (const array of arrays) buffers.push(array as ArrayBufferView<ArrayBuffer>);
     return {
-      id: proxy.body.id, meshName: proxy.meshName, material, name,
+      id: proxy.body.id, kind: proxy.kind, meshName: proxy.meshName, material, name,
       lengths: arrays.map(a => a.length),
       edges: proxy.edges.map(e => [e.firstPoint, e.pointCount, e.closed]),
     };
@@ -48,7 +48,7 @@ export function encodePreview({bodies, ...scene}: Preview): Blob {
 }
 
 type RecordBody = Omit<Body, "proxy"> & {
-  id: string; meshName?: string | null; lengths: number[]; edges: [number, number, boolean][];
+  id: string; kind?: BodyProxy["kind"]; meshName?: string | null; lengths: number[]; edges: [number, number, boolean][];
 };
 
 export async function decodePreview(blob: Blob): Promise<Preview> {
@@ -59,14 +59,14 @@ export async function decodePreview(blob: Blob): Promise<Preview> {
     JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, start, end - start)));
   if (metadata.version !== 1) throw new Error("Unsupported viewer preview");
   let offset = 0;
-  const bodies = metadata.bodies.map(({id, meshName, material, name, lengths, edges}) => {
+  const bodies = metadata.bodies.map(({id, kind, meshName, material, name, lengths, edges}) => {
     const [positions, normals, triangles, edgePoints] = lengths;
     if (lengths.length !== 4 || !lengths.every(n => Number.isSafeInteger(n) && n >= 0 && n % 3 === 0)) {
       throw new Error("Invalid preview arrays");
     }
     const sceneId = "preview", revision = "preview";
     const proxy: BodyProxy = {
-      body: {sceneId, id}, revision, meshName: meshName ?? undefined, faces: [], vertices: [],
+      body: {sceneId, id}, revision, kind: kind ?? (meshName == null ? "solid" : "mesh"), meshName: meshName ?? undefined, faces: [], vertices: [],
       positions: new Float32Array(bytes, offset, positions),
       normals: new Float32Array(bytes, offset += positions * 4, normals),
       triangles: new Uint32Array(bytes, offset += normals * 4, triangles),

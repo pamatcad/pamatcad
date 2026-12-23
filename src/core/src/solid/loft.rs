@@ -11,6 +11,21 @@ fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
 }
 
+pub(crate) fn resolve_rails(scene: &Scene, paths: &mut [ConstructionPath]) -> Result<Vec<Vec<Shape>>> {
+    paths
+        .iter_mut()
+        .map(|path| {
+            if path.curves.is_empty() {
+                return Err(invalid("Select connected curves for each Loft rail"));
+            }
+            path.curves
+                .iter_mut()
+                .map(|c| scene.construction_curve(c))
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<Vec<_>>>()
+}
+
 impl ModelingCommand for Loft {
     const REUSE_PREVIEW: bool = true;
 
@@ -37,21 +52,9 @@ impl ModelingCommand for Loft {
         let profiles = input
             .sections
             .iter()
-            .map(|s| resolve_profile(scene, &s.profile))
+            .map(|s| resolve_profile(scene, &s.profile).map(|(shape, slot, _)| (shape, slot)))
             .collect::<Result<Vec<_>>>()?;
-        let rails = input
-            .rails
-            .iter_mut()
-            .map(|path| {
-                if path.curves.is_empty() {
-                    return Err(invalid("Select connected curves for each Loft rail"));
-                }
-                path.curves
-                    .iter_mut()
-                    .map(|c| scene.construction_curve(c))
-                    .collect::<Result<Vec<_>>>()
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let rails = resolve_rails(scene, &mut input.rails)?;
         let mut modes = [0; 2];
         let mut supports = [vec![], vec![]];
         for (i, end) in [&input.start, &input.end].into_iter().enumerate() {
@@ -76,13 +79,14 @@ impl ModelingCommand for Loft {
                     }
                     for face in faces {
                         let (body, slot) = scene.resolve_face(face)?;
-                        supports[i].push((&body.shape, slot));
+                        supports[i].push(Some((&body.shape, slot)));
                     }
                     if matches!(end, Some(LoftEnd::Curvature { .. })) { 3 } else { 2 }
                 }
             };
         }
-        let (mut shape, connections) = Shape::loft(&profiles, &input.sections, &rails,
+        let sections = input.sections.iter().map(|s| (s.offset, s.continuity, s.points.as_slice())).collect::<Vec<_>>();
+        let (mut shape, connections) = Shape::loft(&profiles, &sections, None, &rails,
             input.smooth.unwrap_or(false), modes, supports)?;
         let mode = input.mode.unwrap_or(ExtrudeMode::NewBody);
         if mode == ExtrudeMode::NewBody && input.targets.is_some() {

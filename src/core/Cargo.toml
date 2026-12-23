@@ -6,6 +6,7 @@ edition.workspace = true
 
 [features]
 api-schema = ["dep:schemars"]
+sweep-benchmark = []
 
 [dependencies]
 base64 = "0.22.1"

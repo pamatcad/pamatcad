@@ -12,6 +12,7 @@ export type TreeNode = {
   selected?: boolean;
   grounded?: boolean;
   mesh?: boolean;
+  surface?: boolean;
   /** Stable expansion key when a runtime ID changes after reopening a model. */
   stateKey?: string;
 };
@@ -30,9 +31,9 @@ type Callbacks = {
 };
 const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
 const icons = { helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
-const artwork = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+const artwork = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?raw", import: "default", eager: true });
-const sources = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,part-ground}.svg",
+const sources = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?url", import: "default", eager: true });
 
 export function initSceneBrowser(callbacks: Callbacks) {
@@ -299,7 +300,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
-      const name = node.mesh ? "mesh-body" : node.grounded ? "part-ground" : icons[node.kind];
+      const name = node.surface ? "surface-body" : node.mesh ? "mesh-body" : node.grounded ? "part-ground" : icons[node.kind];
       icon.dataset.icon = name;
       icon.srcset = themed.get(name)!;
       icon.src = sources[`./icons/${name}.svg`];

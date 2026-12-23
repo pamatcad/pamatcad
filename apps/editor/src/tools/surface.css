@@ -1,0 +1,73 @@
+#surface-selections h3 {
+  margin-top: 6px;
+}
+#surface-options > button {
+  margin: 6px 0;
+}
+#surface-parameters input {
+  min-width: 0;
+  width: 100%;
+}
+.surface-net-line {
+  stroke: var(--handle-edge);
+  fill: none;
+  stroke-dasharray: 6 4;
+  stroke-width: 1.4px;
+}
+.surface-pole {
+  position: absolute;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  border: 1.5px solid var(--handle-edge);
+  border-radius: 2px;
+  background: var(--field-background);
+  box-shadow: 0 0 0 1px var(--field-background);
+}
+.surface-pole:enabled:hover,
+.surface-pole[aria-pressed="true"] {
+  background: var(--handle);
+  outline: 2px solid var(--handle-edge);
+}
+.surface-pole:disabled {
+  border-style: double;
+  border-width: 3px;
+  cursor: default;
+  opacity: 0.8;
+}
+.surface-net {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+#tool-panel:has(#surface-options) {
+  z-index: 5;
+}
+.surface-preview-grid {
+  color: var(--handle-edge);
+  pointer-events: none;
+}
+.surface-normal {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 36px;
+  border-top: 2px solid var(--handle-edge);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.surface-normal::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -5px;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid var(--handle-edge);
+  border-width: 2px 2px 0 0;
+}

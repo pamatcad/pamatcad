@@ -55,6 +55,8 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 
 # Test cases
 
+- Compare serial and parallel solid intersection checks for Sweep and Coil, including work-limit exhaustion and subsequent recovery. Record phase, preview and proxy times separately in the opt-in native benchmark.
+
 - Rotate the profile from the viewport. Drag an intermediate section along the path, check its percentage and the fixed final section, then reverse traversal and cancel.
 
 - Verify the [curved Intersect Sketch regression](../../sketch/intersect/spec.md#test-cases) with the default Sweep settings. Check that collinear path segments leave no redundant face boundary and that a real miter remains selectable on both sides. Check the merged solid's volume after a scale edit and a concentric cut.

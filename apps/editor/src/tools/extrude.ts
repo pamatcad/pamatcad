@@ -1,3 +1,4 @@
+import type { SurfaceExtrudeProfile } from "./surface";
 import type { ToolInput } from "../tool-window";
 import { Body, type BodyProxy, type ExtrudeParameters, type FaceProperties, type PlaneFrame,
   type FaceRef, type Formula, type FormulaUnit, type LengthUnit, type AngleUnit, type Profiles, type Scene, type SketchProxy, type Transport, type Parameters } from "@pamatcad/sdk";
@@ -13,12 +14,12 @@ type Slot = "profiles" | "start" | "limit1" | "limit2" | "targets";
 type Callbacks = {
   changed(live?: boolean): void;
   discardPreview(): Promise<void>;
-  visibleTargets(): Request["targets"];
+  visibleTargets(): Parameters<"solid.extrude">["targets"];
   preview(bodies?: BodyProxy[], removed?: string[]): void;
   handles(items?: ToolHandle[]): void;
   status(text: string): void;
 };
-type Request = Parameters<"solid.extrude">;
+type Request = Parameters<"solid.extrude"> | Parameters<"surface.extrude">;
 function negate<U extends FormulaUnit>(formula: Formula<U>): Formula<U> {
   return typeof formula === "object" ? { ...formula, expression: `-(${formula.expression})` }
     : typeof formula === "number" ? -formula : `-(${formula})`;
@@ -53,7 +54,7 @@ export class ExtrudeTool {
   editFeature?: string;
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
-    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
+    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks, private surface?: SurfaceExtrudeProfile) {
     this.failure = panel.querySelector<HTMLElement>("#extrude-error")!;
     this.originMarker.className = "extrude-origin";
     this.originMarker.innerHTML = originMarker;
@@ -92,7 +93,8 @@ export class ExtrudeTool {
     for (const slot of ["profiles", "start", "limit1", "limit2", "targets"] as const) {
       this.selectors.set(slot, new GeometrySelector(panel, slot,
         () => { this.selectionVersion++; this.slot = slot; this.updateForm(); this.callbacks.changed(); },
-        () => { this.selectionVersion++; this.inputs[slot] = []; this.slot = slot; this.change(); }));
+        () => { this.selectionVersion++; this.inputs[slot] = []; this.slot = slot; this.change(); },
+        this.surface ? (item) => this.surface!.label(item) : undefined));
     }
     this.updateForm();
   }
@@ -103,7 +105,7 @@ export class ExtrudeTool {
   get profiles() { return this.inputs.profiles; }
   get pending() { return this.previewPending || this.selecting > 0; }
   get filter(): SelectionFilter {
-    if (this.slot === "profiles") return "profiles";
+    if (this.slot === "profiles") return this.surface ? "curves" : "profiles";
     if (this.slot === "start") return "faces";
     if (this.slot === "limit1" || this.slot === "limit2") return this.value("limit-kind" + this.slot.at(-1)) === "face" ? "faces" : "bodies";
     return "bodies";
@@ -116,9 +118,9 @@ export class ExtrudeTool {
   }
 
   async load(feature: ToolInput) {
-    if (feature.operation.type !== "extrude") throw new Error("Expected an extrusion feature");
+    const op = feature.operation;
     this.editFeature = feature.id;
-    const {inputs, parameters: p} = feature.operation;
+    let p: ExtrudeParameters;
     const face = async (ref: FaceRef): Promise<SelectionItem> => {
       const body = new Body(this.transport, {sceneId: this.scene.id, id: ref.bodyId});
       let canonical = "origin" in ref ? await body.faces.query({origin: ref.origin}).only() : ref;
@@ -127,17 +129,24 @@ export class ExtrudeTool {
       if ("faceKey" in ref) canonical = proxy.faces.find(f => f.faceKeys.includes(ref.faceKey))!.face;
       const item: SelectionItem = {kind: "face", ref: canonical, revision: proxy.revision};
       this.savedFaces.set(selectionKey(item), ref);
-      this.faces.set(selectionKey(item), await body.faces.properties(ref));
+      if (!this.surface) this.faces.set(selectionKey(item), await body.faces.properties(ref));
       return item;
     };
-    const profiles = Array.isArray(inputs.profile) ? inputs.profile : [inputs.profile];
-    this.inputs.profiles = await Promise.all(profiles.map(ref => "sketchId" in ref
-      ? {kind: "region" as const, ref} : face(ref)));
-    this.inputs.targets = (inputs.targets ?? []).map(ref => ({kind: "body", id: ref.id}));
-    const scope = this.panel.querySelector<HTMLSelectElement>("#target-scope")!;
-    // An empty saved list must stay empty even if the user has shown bodies since Apply.
-    if (inputs.targets?.length === 0) scope.add(new Option("No bodies", "none"));
-    scope.value = !inputs.targets ? "all" : inputs.targets.length ? "selected" : "none";
+    if (op.type === "surfaceExtrude" && this.surface) {
+      this.inputs.profiles = this.surface.load(op.inputs);
+      p = op.inputs.parameters ?? { length1: op.inputs.distance, taperAngle1: op.inputs.taper };
+    } else if (op.type === "extrude" && !this.surface) {
+      const { inputs } = op;
+      p = op.parameters;
+      const profiles = Array.isArray(inputs.profile) ? inputs.profile : [inputs.profile];
+      this.inputs.profiles = await Promise.all(profiles.map(ref => "sketchId" in ref
+        ? {kind: "region" as const, ref} : face(ref)));
+      this.inputs.targets = (inputs.targets ?? []).map(ref => ({kind: "body", id: ref.id}));
+      const scope = this.panel.querySelector<HTMLSelectElement>("#target-scope")!;
+      // An empty saved list must stay empty even if the user has shown bodies since Apply.
+      if (inputs.targets?.length === 0) scope.add(new Option("No bodies", "none"));
+      scope.value = !inputs.targets ? "all" : inputs.targets.length ? "selected" : "none";
+    } else throw Error("Expected an extrusion feature.");
     this.field("extrude-type").value = p.type ?? "oneSide";
     this.field("extrude-mode").value = p.mode ?? "newBody";
     this.field("symmetric-length").value = p.symmetricLength ?? "total";
@@ -162,7 +171,8 @@ export class ExtrudeTool {
   }
 
   async select(item: SelectionItem | undefined, additive: boolean, seeding = false) {
-    if (this.disposed || (item && !accepts(this.filter, item))) return;
+    const curveSelection = this.surface && this.slot === "profiles";
+    if (this.disposed || (item && !accepts(this.filter, item) && !(curveSelection && item.kind === "sketch"))) return;
     const slot = this.slot;
     const version = ++this.selectionVersion;
     this.interaction++;
@@ -172,16 +182,18 @@ export class ExtrudeTool {
     try {
       let items: SelectionItem[] = item ? [item] : [];
       if (slot === "profiles" && item?.kind === "sketch") {
-        items = (this.sketches.get(item.id)?.regions ?? []).map(({ region }) => ({ kind: "region", ref: region }));
+        const sketch = this.sketches.get(item.id);
+        items = this.surface ? (sketch?.curves ?? []).filter(c => !c.construction).map(c => ({kind:"sketchCurve", ref:c.entity}))
+          : (sketch?.regions ?? []).map(({ region }) => ({ kind: "region", ref: region }));
       }
-      if (item?.kind === "face") {
+      if (!this.surface && item?.kind === "face") {
         const key = selectionKey(item);
         if (!this.faces.has(key)) this.faces.set(key, await new Body(this.transport, { sceneId: this.scene.id, id: item.ref.bodyId }).faces.properties(item.ref));
         if (slot === "profiles" && !this.faces.get(key)?.frame) throw new Error("Select a planar face for the profile.");
       }
       if (version !== this.selectionVersion || this.disposed || slot !== this.slot) return;
       const next = additive ? this.inputs[slot] : [];
-      if (slot === "profiles") {
+      if (!this.surface && slot === "profiles") {
         const first = next[0];
         for (const candidate of items) {
           if (first && first.kind !== candidate.kind) throw new Error("Select sketch regions or planar faces together.");
@@ -196,7 +208,7 @@ export class ExtrudeTool {
         }
       }
       if ((slot === "limit1" || slot === "limit2") && item && !this.inputs[slot].some(previous => selectionKey(previous) === selectionKey(item))) this.orientToObject = true;
-      this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive, slot === "profiles" || slot === "targets", seeding);
+      this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive || !!(curveSelection && item), slot === "profiles" || slot === "targets", seeding);
       if (!seeding) this.change();
     } catch (error) {
       if (!seeding && !this.disposed && version === this.selectionVersion) {
@@ -256,7 +268,7 @@ export class ExtrudeTool {
       }
     }
     this.panel.querySelector<HTMLElement>("#selection-hint")!.textContent = {
-      profiles: "Select sketch regions or coplanar faces. Shift-click adds or removes.",
+      profiles: this.surface ? "Select curves or edges. Click a selected curve to remove it." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",
       start: "Select a starting face.", limit1: `Select the limiting ${this.value("limit-kind1")} for side 1.`,
       limit2: `Select the limiting ${this.value("limit-kind2")} for side 2.`, targets: "Select target bodies. Shift-click adds or removes.",
     }[this.slot];
@@ -282,11 +294,15 @@ export class ExtrudeTool {
   private async build(): Promise<Request> {
     const selected = this.inputs.profiles;
     if (!selected.length) throw new Error("Select an extrusion profile.");
-    let profile: Profiles;
+    let profile: Profiles | undefined;
+    let sheet: ReturnType<SurfaceExtrudeProfile["build"]> | undefined;
     const points: number[][] = [];
     // Reuse the same boundary while dragging. Only the start plane moves.
     const segments = this.outline?.profiles === selected ? undefined : [] as number[];
-    if (selected[0].kind === "region") {
+    if (this.surface) {
+      sheet = this.surface.build(selected, points, segments);
+      this.frame = sheet.frame;
+    } else if (selected[0].kind === "region") {
       const regions = selected.map((item) => (item as Extract<SelectionItem, { kind: "region" }>).ref);
       profile = regions;
       const proxy = this.sketches.get(regions[0].sketchId)!;
@@ -332,7 +348,8 @@ export class ExtrudeTool {
     this.center = this.center.map((n, i) => n - distance * this.frame!.normal[i]) as [number, number, number];
     this.radius = points.reduce((radius, p) => Math.max(radius, Math.hypot(...p.map((n, i) => n - this.center[i]))), 1);
     const type = this.value("extrude-type") as NonNullable<ExtrudeParameters["type"]>;
-    const parameters: ExtrudeParameters = { type, mode: this.value("extrude-mode") as NonNullable<ExtrudeParameters["mode"]> };
+    const parameters: ExtrudeParameters = { type };
+    if (!this.surface) parameters.mode = this.value("extrude-mode") as NonNullable<ExtrudeParameters["mode"]>;
     const reverse = type !== "symmetric" && this.field("extrude-reverse").checked &&
       (this.value("extent1") !== "length" || (type === "twoSides" && this.value("extent2") !== "length"));
     if (reverse) parameters.direction = "negative";
@@ -369,7 +386,12 @@ export class ExtrudeTool {
     const results = await Promise.allSettled(fields.map((id) => this.formulas.get(id)!.evaluate()));
     const invalid = results.find((r) => r.status === "rejected");
     if (invalid?.status === "rejected") throw invalid.reason;
-    let targets: Request["targets"];
+    if (sheet) return {
+      sceneId: this.scene.id, profile: sheet.profile, direction: sheet.direction, parameters,
+      ...(this.editFeature ? {editFeature: this.editFeature} : {})
+    };
+    if (!profile) throw Error("Select an extrusion profile.");
+    let targets: Parameters<"solid.extrude">["targets"];
     if (parameters.mode !== "newBody") {
       const scope = this.value("target-scope");
       if (scope === "visible") targets = this.callbacks.visibleTargets();
@@ -486,10 +508,12 @@ export class ExtrudeTool {
       const request = await this.build();
       if (version !== this.version || interaction !== this.interaction || !this.active || this.disposed) return;
       this.updateHandles();
-      const result = await this.transport.request("solid.extrude", { ...request, preview: true });
+      const result = "sceneId" in request
+        ? await this.transport.request("surface.extrude", { ...request, preview: true })
+        : await this.transport.request("solid.extrude", { ...request, preview: true });
       if (!("revision" in result)) throw new Error("Expected an extrusion preview.");
       if (interaction !== this.interaction || !this.active || this.disposed) return;
-      const meshes = await Promise.allSettled([...result.newSolids, ...result.affectedSolids].map((body) =>
+      const meshes = await Promise.allSettled([...result.newSolids, ...result.affectedSolids, ...(result.newSurfaces ?? [])].map((body) =>
         this.scene.getProxyFor(body, { preview: true, revision: result.revision })));
       if (interaction !== this.interaction || !this.active || this.disposed) return;
       const proxies = meshes.map((mesh) => {
@@ -498,7 +522,7 @@ export class ExtrudeTool {
       });
       this.request = request;
       this.validVersion = version;
-      if (version === this.version && request.parameters.mode === "auto") {
+      if (version === this.version && request.parameters?.mode === "auto") {
         const mode = result.operation.type === "extrude" ? result.operation.resolvedMode : undefined;
         const label = mode === "join" ? "Join" : mode === "cut" ? "Cut" : "New body";
         this.panel.querySelector<HTMLOptionElement>('#extrude-mode option[value="auto"]')!.textContent = "Auto — " + label;
@@ -522,10 +546,14 @@ export class ExtrudeTool {
     }
   }
 
-  get reviewInputs() { return this.request; }
+  get reviewInputs() { return this.request && !("sceneId" in this.request) ? this.request : undefined; }
   async apply() {
     if (!this.ready || !this.request) throw new Error("Wait for a valid preview before applying.");
-    try { return await this.transport.request("solid.extrude", this.request); }
+    try {
+      return "sceneId" in this.request
+        ? await this.transport.request("surface.extrude", this.request)
+        : await this.transport.request("solid.extrude", this.request);
+    }
     catch (error) { this.failure.textContent = error instanceof Error ? error.message : String(error); throw error; }
   }
 

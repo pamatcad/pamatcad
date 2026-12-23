@@ -16,7 +16,7 @@ fn profiles(input: &Profiles) -> Vec<ProfileRef> {
     match input { Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
         p => p.regions().iter().cloned().map(ProfileRef::Region).collect() }
 }
-pub(super) fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Shape, Option<usize>, Frame)> {
+pub(crate) fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Shape, Option<usize>, Frame)> {
     if profile.scene_id() != scene.data.id { return Err(invalid("Profile belongs to another scene")); }
     match profile {
         ProfileRef::Face(f) => { let (body,slot) = scene.resolve_face(f)?; Ok((body.shape.clone(), Some(slot), body.shape.face_frame(slot)?)) },
@@ -52,7 +52,8 @@ impl ModelingCommand for Sweep {
         let rotation = self.parameters.placement.rotation.resolve_in_scene(scene, scene.data.units.angle)?;
         let mut options = SweepOptions { orientation: 0, transition: match self.parameters.transition { SweepTransition::Transformed=>0, SweepTransition::Miter=>1, SweepTransition::Round=>2 },
             correction: (self.parameters.placement.alignment == SweepAlignment::NormalToPath) as i32, contact: 0, correspondence: 1,
-            reverse: self.path.reverse as i32, guide_reverse: 0, frame: [0.;12], rotation: rotation.to_radians(), end_scale: 1. };
+            reverse: self.path.reverse as i32, guide_reverse: 0, frame: [0.;12], rotation: rotation.to_radians(), end_scale: 1.,
+            separated_coil: 0 };
         if options.transition == 2 && options.correction == 0 { return Err(invalid("Round corners require perpendicular profile alignment")); }
         let mut frame = first;
         let mut guide = vec![];

@@ -124,11 +124,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  windows-x64:
+  windows-build:
     needs: [validate, web]
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows-x64'
     runs-on: windows-2025
-    env:
+    env: &windows-env
       TARGET: x86_64-pc-windows-msvc
       RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       INSTALLER: PamatCAD-${{ needs.validate.outputs.version }}-windows-x64-setup.exe
@@ -139,7 +139,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Stage the app-local x64 Visual C++ runtime
-        id: runtime
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -152,23 +151,126 @@ jobs:
           if (!$dlls.Count) { throw 'No redistributable x64 CRT DLLs found' }
           $stage = New-Item -ItemType Directory -Path 'apps/editor/src-tauri/target/msvc-runtime'
           $dlls | Copy-Item -Destination $stage.FullName -Verbose
-          "dumpbin=$((Get-Command dumpbin.exe).Source)" >> $env:GITHUB_OUTPUT
       - uses: ./.github/actions/build-desktop
         with:
           target: ${{ env.TARGET }}
           config: windows/release.json
           transport-probes: ${{ github.event_name == 'workflow_dispatch' && inputs.transport_probes }}
+          defer-windows-bundle: ${{ github.event_name == 'push' }}
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: windows-bundle-inputs
+          path: |
+            apps/editor/src-tauri/target/${{ env.TARGET }}/release/pamatcad-editor.exe
+            apps/editor/src-tauri/target/bin/pamatcad-${{ env.TARGET }}.exe
+            apps/editor/src-tauri/target/licenses/
+            apps/editor/src-tauri/target/msvc-runtime/*.dll
+            apps/editor/src-tauri/target/viewer-runtime.zip
+            apps/editor/src-tauri/target/fixture/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with: &windows-test-inputs
+          name: windows-install-test
+          path: |
+            apps/editor/src-tauri/target/${{ env.TARGET }}/release/bundle/nsis/*-setup.exe
+            apps/editor/src-tauri/target/msvc-runtime/*.dll
+            apps/editor/src-tauri/target/fixture/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  windows-sign:
+    needs: [validate, windows-build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    env: *windows-env
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-bundle-inputs
+          path: apps/editor/src-tauri/target
+      - name: Install Microsoft Artifact Signing client
+        run: |
+          $version = '1.0.151'
+          $zip = "$env:RUNNER_TEMP\signing.zip"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$version/microsoft.artifactsigning.client.$version.nupkg" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a') {
+            throw 'Unexpected Artifact Signing client checksum'
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP\signing"
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign editor and CLI while building the signed NSIS installer
+        working-directory: apps/editor
+        run: |
+          $env:TMP = $env:TEMP = (New-Item -ItemType Directory "$env:RUNNER_TEMP\nsis-temp").FullName
+          $script = (Resolve-Path src-tauri/windows/sign.ps1).Path
+          $sign = @{ cmd = 'pwsh'; args = @('-NoProfile', '-NonInteractive', '-File', $script, '%1') }
+          $config = @{ bundle = @{ windows = @{ signCommand = $sign } } } | ConvertTo-Json -Depth 6 -Compress
+          node ../../node_modules/@tauri-apps/cli/tauri.js bundle --ci --target $env:TARGET --bundles nsis `
+            --config src-tauri/windows/release.json --config $config
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: *windows-test-inputs
+
+  # Install and run the package on a fresh runner without signing access.
+  windows-x64:
+    needs: [validate, windows-build, windows-sign]
+    if: >-
+      !cancelled() && needs.windows-build.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.windows-sign.result == 'success')
+    runs-on: windows-2025
+    env: *windows-env
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-install-test
+          path: apps/editor/src-tauri/target
 
       - name: Verify installation, CLI on PATH and uninstall
         timeout-minutes: 10
-        env:
-          DUMPBIN_EXE: ${{ steps.runtime.outputs.dumpbin }}
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'Visual C++ dumpbin missing' }
           $bundle = "apps/editor/src-tauri/target/$env:TARGET/release/bundle/nsis"
           $installers = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer in $bundle" }
           $setup = Join-Path $PWD $env:INSTALLER
           Copy-Item $installers[0].FullName $setup
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+              throw "Invalid or missing timestamped signature on $setup"
+            }
+            $publisher = $signature.SignerCertificate.Subject
+            Write-Host "Verified Windows publisher $publisher"
+          }
 
           $before = [Environment]::GetEnvironmentVariable('Path', 'User')
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
@@ -177,8 +279,18 @@ jobs:
           if (!(Test-Path "$dir\pamatcad-editor.exe" -PathType Leaf)) { throw 'Editor missing' }
           if (!(Test-Path "$dir\viewer-runtime.zip" -PathType Leaf)) { throw 'Viewer runtime missing' }
           if (!(Test-Path "$dir\licenses\THIRD_PARTY_NOTICES.md")) { throw 'Licenses missing' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            foreach ($exe in 'pamatcad-editor.exe', 'pamatcad.exe', 'uninstall.exe') {
+              $signature = Get-AuthenticodeSignature -LiteralPath "$dir\$exe"
+              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                  $signature.SignerCertificate.Subject -cne $publisher) {
+                throw "Invalid signature, timestamp or publisher on $exe"
+              }
+            }
+          }
           # A system-wide runtime on the build runner can mask missing app-local DLLs.
           $runtime = @(Get-ChildItem 'apps/editor/src-tauri/target/msvc-runtime' -File -Filter '*.dll')
+          if (!$runtime.Count) { throw 'Missing reference runtime DLLs' }
           foreach ($dll in $runtime) {
             $installed = Join-Path $dir $dll.Name
             if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $dll.FullName).Hash) {
@@ -190,7 +302,7 @@ jobs:
             $bytes = [IO.File]::ReadAllBytes($path)
             $pe = [BitConverter]::ToInt32($bytes, 0x3c)
             if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Expected x64 $binary" }
-            $imports = & $env:DUMPBIN_EXE /NOLOGO /DEPENDENTS $path
+            $imports = & $dumpbin /NOLOGO /DEPENDENTS $path
             if ($LASTEXITCODE -ne 0) { throw "Could not read dependencies of $binary" }
             foreach ($line in $imports) {
               if ($line.Trim() -match '^(msvcp|vcruntime|concrt|vccorlib|vcomp)\d[\w.]*\.dll$' -and
@@ -471,7 +583,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           tag_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
           cat > notes.md <<EOF
-          Desktop packages include the CLI. The musl archive is CLI-only. Windows and Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized.
+          Desktop packages include the CLI. The musl archive is CLI-only. The Windows installer, editor, CLI and uninstaller are signed and timestamped. Linux packages are unsigned. macOS apps are ad hoc signed and unnotarized.
 
           To self-host the web editor, extract the web ZIP and serve its contents over HTTP(S). Native packages include the viewer runtime for offline webpage export.
 

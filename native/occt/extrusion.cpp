@@ -19,6 +19,9 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepOffsetAPI_MakeOffset.hxx>
+#include <TopoDS_Wire.hxx>
 #include <BRepOffsetAPI_MakeDraft.hxx>
 #include <BRepOffsetAPI_MakeEvolved.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
@@ -874,9 +877,7 @@ TopoDS_Shape boolean_result(Operation& operation) {
     return operation.Shape();
 }
 
-double object_length(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
-                     const gp_Pnt& start, const gp_Dir& dir, const PamatExtrudeSide& side) {
-    if (!side.target) return std::abs(side.length);
+TopoDS_Shape extrusion_limit(const PamatExtrudeSide& side) {
     const bool target_is_face = side.target_face != std::numeric_limits<size_t>::max();
     TopoDS_Shape body = side.target->value;
     if (target_is_face) {
@@ -884,6 +885,14 @@ double object_length(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& ed
         if (slot.Extent() != 1) throw std::invalid_argument("The limiting face is missing or ambiguous");
         body = slot.FindKey(1);
     }
+    return body;
+}
+
+double object_length(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& edges,
+                     const gp_Pnt& start, const gp_Dir& dir, const PamatExtrudeSide& side) {
+    if (!side.target) return std::abs(side.length);
+    const bool target_is_face = side.target_face != std::numeric_limits<size_t>::max();
+    const auto body = extrusion_limit(side);
     auto [lo, hi] = axial_bounds(body, start, dir);
     const double tol = Precision::Confusion();
     if (hi <= tol) throw std::invalid_argument("Limiting object is behind the extrusion");
@@ -1069,6 +1078,136 @@ void extrude_face(TopoDS_Face face, std::vector<TopoDS_Edge> edges,
     result->index_faces();
     *output = result.release();
 }
+}
+
+// Build the actual moving wire, including draft. Contact tests must use the
+// same section as the preview, even for an open chain with no planar cap.
+static TopoDS_Wire end_wire(const TopoDS_Wire& profile, const gp_Dir& normal,
+                            const gp_Dir& dir, double length, double taper) {
+    gp_Vec shift = gp_Vec(dir) * length;
+    TopoDS_Wire end = profile;
+    if (taper != 0.) {
+        const double delta = length * std::tan(taper);
+        BRepTools_WireExplorer it(profile);
+        auto edge = it.Current();
+        it.Next();
+        BRepAdaptor_Curve curve(edge);
+        if (!it.More() && curve.GetType() == GeomAbs_Line) {
+            // A single line does not define a plane for the general offset algorithm.
+            gp_Vec lateral = gp_Vec(curve.Line().Direction()).Crossed(gp_Vec(normal));
+            if (edge.Orientation() == TopAbs_REVERSED) lateral.Reverse();
+            if (lateral.Magnitude() <= Precision::Confusion())
+                throw std::invalid_argument("The extrusion direction is parallel to a selected line");
+            shift += lateral.Normalized() * delta;
+        } else {
+            BRepOffsetAPI_MakeOffset offset(profile, GeomAbs_Intersection, !BRep_Tool::IsClosed(profile));
+            offset.Perform(delta);
+            if (!offset.IsDone() || offset.Shape().ShapeType() != TopAbs_WIRE)
+                throw std::invalid_argument("Invalid tapered section");
+            end = TopoDS::Wire(offset.Shape());
+        }
+    }
+    gp_Trsf move;
+    move.SetTranslation(shift);
+    return TopoDS::Wire(end.Moved(TopLoc_Location(move)));
+}
+
+static TopoDS_Shape sheet_side(const TopoDS_Wire& profile, const gp_Dir& normal,
+                               const gp_Dir& dir, double length, double taper) {
+    if (taper == 0.)
+        return BRepPrimAPI_MakePrism(profile, gp_Vec(dir) * length, true).Shape();
+    BRepOffsetAPI_ThruSections builder(false, true, Precision::Confusion());
+    builder.SetMutableInput(false);
+    builder.AddWire(profile);
+    builder.AddWire(end_wire(profile, normal, dir, length, taper));
+    builder.Build();
+    if (!builder.IsDone()) throw std::invalid_argument("Could not construct tapered walls");
+    return builder.Shape();
+}
+
+static double wire_length(const TopoDS_Wire& profile, const gp_Pnt& start, const gp_Dir& normal,
+                          const gp_Dir& dir, const PamatExtrudeSide& side) {
+    if (!side.target) return std::abs(side.length);
+    const auto target = extrusion_limit(side);
+    const auto [lo, hi] = axial_bounds(target, start, dir);
+    const double tol = Precision::Confusion();
+    if (hi <= tol) throw std::invalid_argument("Limiting object is behind the extrusion");
+    if (side.extent == 1) return std::max(0., lo);
+    if (side.extent == 4) return hi;
+
+    // Include isolated tangent contacts, the ends of intersection curves and
+    // extrema of coincident patches. Full containment must cover every edge
+    // of this chain at one station, including on a bounded sheet with holes.
+    auto swept = sheet_side(profile, normal, dir, hi + 10 * tol, side.taper);
+    BRepAlgoAPI_Section section(swept, target, false);
+    auto contact = boolean_result(section);
+    NCollection_List<TopoDS_Shape> walls, limits;
+    walls.Append(swept);
+    limits.Append(target);
+    BRepAlgoAPI_Common common;
+    common.SetArguments(walls);
+    common.SetTools(limits);
+    auto overlap = boolean_result(common);
+    std::vector<double> stations;
+    for (const auto& portion : {contact, overlap}) {
+        for (TopExp_Explorer it(portion, TopAbs_EDGE); it.More(); it.Next()) {
+            const auto [first, last] = axial_bounds(it.Current(), start, dir);
+            stations.push_back(first);
+            stations.push_back(last);
+        }
+        for (TopExp_Explorer it(portion, TopAbs_VERTEX); it.More(); it.Next()) {
+            const auto p = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+            stations.push_back(gp_Vec(start, p).Dot(gp_Vec(dir)));
+        }
+    }
+    if (side.extent == 2) {
+        if (stations.empty()) throw std::invalid_argument("The curve does not touch the limiting object");
+        return std::max(0., *std::min_element(stations.begin(), stations.end()));
+    }
+    stations.push_back(std::max(0., lo));
+    stations.push_back(hi);
+    std::sort(stations.begin(), stations.end());
+    double previous = -1.;
+    for (double height : stations) {
+        if (height < -tol || height > hi + tol || height - previous <= tol) continue;
+        previous = height;
+        NCollection_List<TopoDS_Shape> curves;
+        curves.Append(height > tol ? end_wire(profile, normal, dir, height, side.taper) : profile);
+        BRepAlgoAPI_Cut remainder;
+        remainder.SetArguments(curves);
+        remainder.SetTools(limits);
+        auto uncovered = boolean_result(remainder);
+        if (!TopExp_Explorer(uncovered, TopAbs_EDGE).More()) return std::max(0., height);
+    }
+    throw std::invalid_argument("The entire curve cannot fit on or inside the limiting object");
+}
+
+std::vector<TopoDS_Shape> extrude_wire(const TopoDS_Wire& source, const PamatExtrusion& options) {
+    const gp_Dir normal(options.normal[0], options.normal[1], options.normal[2]);
+    gp_Pnt start(options.origin[0], options.origin[1], options.origin[2]);
+    gp_Trsf tr;
+    tr.SetTranslation(gp_Vec(normal) * options.offset);
+    start.Transform(tr);
+    auto profile = source;
+    if (options.offset != 0.) profile.Move(TopLoc_Location(tr));
+    const auto& a = options.sides[0];
+    const auto& b = options.sides[1];
+    const auto d1 = a.length < 0 ? normal.Reversed() : normal;
+    const auto d2 = b.length < 0 ? normal.Reversed() : normal;
+    const double first = wire_length(profile, start, normal, d1, a);
+    const double second = options.two_sides ? wire_length(profile, start, normal, d2, b) : 0.;
+    const double tol = Precision::Confusion();
+    if (!std::isfinite(first) || first <= tol || !std::isfinite(second) || (options.two_sides && second <= tol))
+        throw std::invalid_argument("Extrusion has no forward length");
+    if (!options.two_sides) return {sheet_side(profile, normal, d1, first, a.taper)};
+    if (d1.IsEqual(d2, Precision::Angular()) && a.taper == b.taper)
+        return {sheet_side(profile, normal, d1, std::max(first, second), a.taper)};
+    if (a.taper == 0. && b.taper == 0.) {
+        // One prism avoids an artificial seam at the start of a two-sided sheet.
+        const auto base = end_wire(profile, normal, d2, second, 0.);
+        return {sheet_side(base, normal, d1, first + second, 0.)};
+    }
+    return {sheet_side(profile, normal, d1, first, a.taper), sheet_side(profile, normal, d2, second, b.taper)};
 }
 
 extern "C" int pamat_axial_bounds(const PamatShape* body, size_t face_id, const double* origin,

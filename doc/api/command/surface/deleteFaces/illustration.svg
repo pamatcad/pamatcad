@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
+<title>Delete Faces</title><desc>Remove one side of a box to leave an opening.</desc>
+<g stroke="#486679" stroke-width="4">
+<path fill="#b9d1da" d="M20 78l92-46 92 46v98l-92 46-92-46z"/>
+<path fill="#dbeaf3" d="M20 78l92 46 92-46-92-46z"/>
+<path fill="#eab998" d="M112 124l92-46v98l-92 46z"/>
+<path d="M232 128h48l-15-15m15 15-15 15"/>
+<path fill="#cc9d7c" d="M308 78l92-46 92 46v98l-92 46-92-46z"/>
+<path d="M400 32v98l92 46"/>
+<path fill="#b9d1da" d="M308 78l92 46v98l-92-46z"/>
+<path fill="#dbeaf3" d="M308 78l92 46 92-46-92-46z"/>
+</g></svg>

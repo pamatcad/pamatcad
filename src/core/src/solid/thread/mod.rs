@@ -42,6 +42,7 @@ impl ModelingCommand for Thread {
     fn evaluate_preview(self, scene: &Scene, data: &mut PreviewData) -> Result<ProposedChanges> {
         let mut t = scene.bind_faces(self)?;
         let (body, slot) = scene.resolve_face(&t.face)?;
+        if !body.shape.is_solid() { return Err(invalid("Select a face of a solid")); }
         let wall = body.shape.thread_face(slot)?;
         let [mut radius, total, bore, mut slope, ..] = wall;
         let internal = bore != 0.;

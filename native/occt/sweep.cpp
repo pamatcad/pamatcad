@@ -56,6 +56,7 @@
 struct SweepOptions {
     int orientation,transition,correction,contact,correspondence,reverse,guide_reverse;
     double frame[12],rotation,end_scale;
+    int separated_coil; // 0 ordinary Sweep, 1 ideal clearance, 2 inconclusive rectangle
 };
 namespace {
 constexpr double tolerance=1e-7;
@@ -146,15 +147,35 @@ TopoDS_Wire path(const PamatShape* const* curves,size_t count,bool reverse,const
     }
     return wire;
 }
-bool validate(const TopoDS_Shape& shape,bool allow_intersection=false) {
+bool validate(const TopoDS_Shape& shape,bool allow_intersection=false,
+              const std::vector<TopTools_IndexedMapOfShape>* coil_faces=nullptr,bool check_rectangle=false) {
     {
         const SweepPhase phase("brep-validation");
         if(!BRepCheck_Analyzer(shape,true).IsValid())throw std::invalid_argument("Sweep would produce invalid geometry");
     }
+    if(coil_faces) {
+        const SweepPhase phase("coil-fit");
+        bool certified=false;
+        try {
+            certified=pamat::separated_coil(shape,*coil_faces,check_rectangle);
+        } catch(const Standard_Failure&) {
+            // A failed spline conversion must use the ordinary checker.
+        }
+        if(std::getenv("PAMATCAD_SWEEP_PROFILE"))
+            std::fprintf(stderr,"PAMATCAD_COIL_CHECK %s\n",certified?"certified":"fallback");
+#ifdef PAMATCAD_SWEEP_BENCHMARK
+        if(std::getenv("PAMATCAD_COIL_FULL_VALIDATION"))certified=false;
+#endif
+        if(certified)return true;
+    }
     const SweepPhase phase("self-intersection");
     pamat::SweepValidationBudget budget;
-    BOPAlgo_ArgumentAnalyzer check;check.SetShape1(shape);check.SetRunParallel(false);
-    check.SelfInterMode()=true;check.StopOnFirstFaulty()=true;check.Perform();
+    BOPAlgo_ArgumentAnalyzer check;check.SetShape1(shape);
+    check.SetRunParallel(shape.ShapeType()==TopAbs_SOLID && pamat::parallel_enabled());
+    check.SelfInterMode()=true;check.StopOnFirstFaulty()=true;
+    try { check.Perform(); }
+    catch(...) { budget.Verify(); throw; }
+    budget.Verify();
     for(const auto& fault:check.GetCheckResult())if(fault.GetCheckStatus()!=BOPAlgo_SelfIntersect)
         throw std::runtime_error("Sweep validation could not finish; change the profile or path");
     if(check.HasFaulty()&&!allow_intersection)throw std::invalid_argument("Sweep would intersect itself; change the profile, path or corner mode");
@@ -469,7 +490,8 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                     names.push_back(std::move(part));
                 }
             }
-            if(!validate(swept,true)){
+            const bool coil=o.separated_coil && profile_count==1 && loops[0].size()==1 && !closed;
+            if(!validate(swept,true,coil?&names:nullptr,o.separated_coil==2)){
                 trimmed=true;
                 const SweepPhase cleanup("overlap-cleanup");
                 pamat::SweepValidationBudget budget;
@@ -478,6 +500,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 {
                     const SweepPhase phase("overlap-partition");
                     volumes.Perform();
+                    budget.Verify();
                 }
                 if(volumes.HasErrors())throw std::invalid_argument("Sweep could not resolve overlapping faces");
                 const auto remap=[&](auto& operation){

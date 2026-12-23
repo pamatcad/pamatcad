@@ -172,6 +172,31 @@ fn rewrite_operation(
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    match operation {
+        Operation::SurfaceExtrude {inputs} => {
+            if let Some(p) = &mut inputs.parameters { rewrite_extrude(p, old, next); }
+            if let Some(d) = &mut inputs.distance { rewrite_formula(d,None,old,next); }
+            if let Some(angle)=&mut inputs.taper{rewrite_formula(angle,None,old,next);}
+        }
+        Operation::SurfaceExtend {inputs} => rewrite_formula(&mut inputs.distance,None,old,next),
+        Operation::SurfaceRevolve { inputs, .. } => {
+            if let Some(angle) = &mut inputs.angle { rewrite_formula(angle, None, old, next); }
+            if let Some(parameters) = &mut inputs.parameters { rewrite_revolve(parameters, old, next); }
+        }
+        Operation::SurfacePatch {inputs} => if let Some(grid)=&mut inputs.grid {
+            rewrite_formula(&mut grid.width,None,old,next);
+            rewrite_formula(&mut grid.height,None,old,next);
+            if let Some(value)=&mut grid.offset{rewrite_formula(value,None,old,next);}
+        },
+        Operation::SurfaceStitch {inputs} => if let Some(value)=&mut inputs.tolerance{rewrite_formula(value,None,old,next);},
+        Operation::SurfaceSweep {inputs} => if let Some(value)=&mut inputs.scale{rewrite_formula(value,None,old,next);},
+        Operation::SurfaceEditControlPoints {inputs} => for change in &mut inputs.changes {
+            for value in [&mut change.x,&mut change.y,&mut change.z].into_iter().flatten(){rewrite_formula(value,None,old,next);}
+            if let Some(value)=&mut change.weight{rewrite_formula(value,None,old,next);}
+        },
+        _=>{}
+    }
+    if matches!(operation, Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
     if matches!(operation, Operation::Remove { .. }) { return; }
     if let Operation::Part {inputs}=operation {
         if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
@@ -187,11 +212,13 @@ fn rewrite_operation(
     }
     if let Some((translation,rotation))=match operation {
         Operation::Move{inputs,..}=>Some((&mut inputs.translation,&mut inputs.rotation)),
+        Operation::SurfaceMoveFaces{inputs}=>Some((&mut inputs.translation,&mut inputs.rotation)),
         Operation::MeshMove{inputs,..}=>Some((&mut inputs.translation,&mut inputs.rotation)),
         _=>None,
     } {
         for f in translation { rewrite_formula(f, None, old, next); }
         for f in rotation { rewrite_formula(f, None, old, next); }
+        return;
     }
     if let Operation::Pattern { parameters, .. } = operation {
         match &mut parameters.layout {
@@ -331,13 +358,29 @@ fn rewrite_operation(
         return;
     }
     if let Operation::Revolve { parameters, .. } = operation {
-        if let RevolveExtent::Partial {angle1, angle2, ..} = &mut parameters.extent {
-            rewrite_formula(angle1,None,old,next);
-            if let Some(angle)=angle2 { rewrite_formula(angle,None,old,next); }
-        }
+        rewrite_revolve(parameters, old, next);
         return;
     }
     let Operation::Extrude { parameters, .. } = operation else { unreachable!() };
+    rewrite_extrude(parameters, old, next);
+}
+
+fn rewrite_revolve(
+    parameters: &mut RevolveParameters,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
+    if let RevolveExtent::Partial { angle1, angle2, .. } = &mut parameters.extent {
+        rewrite_formula(angle1, None, old, next);
+        if let Some(angle) = angle2 { rewrite_formula(angle, None, old, next); }
+    }
+}
+
+fn rewrite_extrude(
+    parameters: &mut ExtrudeParameters,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
     for f in [&mut parameters.length1, &mut parameters.length2]
         .into_iter()
         .flatten()

@@ -26,7 +26,7 @@ pub(super) fn targets<'a>(
     selection: Option<&[BodyRef]>,
 ) -> Result<Vec<&'a Body>> {
     let Some(selection) = selection else {
-        return Ok(scene.bodies.values().collect());
+        return Ok(scene.bodies.values().filter(|b|b.shape.is_solid()).collect());
     };
     let mut seen = std::collections::BTreeSet::new();
     selection
@@ -40,7 +40,7 @@ pub(super) fn targets<'a>(
             }
             scene
                 .bodies
-                .get(&target.id)
+                .get(&target.id).filter(|b|b.shape.is_solid())
                 .ok_or_else(|| CoreError::new(ErrorCode::NotFound, "Target does not exist"))
         })
         .collect()

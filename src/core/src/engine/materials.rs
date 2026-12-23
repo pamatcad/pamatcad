@@ -362,6 +362,7 @@ impl Engine {
 
     pub(super) fn physical_properties(&self, query: PhysicalQuery) -> Result<PhysicalProperties> {
         let body = self.body(&query.body)?;
+        if !body.shape.is_solid() { return Err(CoreError::new(ErrorCode::InvalidParameter, "Use surface properties for an open sheet")); }
         let scene = self.scene(&query.body.scene_id)?;
         let material = self
             .material_map(scene)

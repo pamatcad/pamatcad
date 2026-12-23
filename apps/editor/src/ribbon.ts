@@ -2,6 +2,7 @@ import formulaIcon from "./icons/formula.svg?raw";
 import parametersIcon from "./icons/parameters.svg?raw";
 import { bindRibbonPaints, editorTheme, ribbonImage } from "./theme";
 import { registerRibbonShortcuts } from "./shortcuts";
+import surfaceIcon from "./icons/surface-body.svg?url";
 import solidIcon from "./icons/scene.svg?url";
 import sketchIcon from "./icons/sketch.svg?url";
 import type { ConstraintKind } from "@pamatcad/sdk";
@@ -11,11 +12,11 @@ import { variants, type SketchToolName } from "./tools/sketch-geometry";
 import meshIcon from "./icons/mesh-body.svg?url";
 import camIcon from "./icons/cam.svg?url";
 import supportIcon from "./icons/support-3d.svg?url";
-const workbenches = { solid: solidIcon, sketch: sketchIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
+const workbenches = { solid: solidIcon, surface:surfaceIcon, sketch: sketchIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
 // Keep image-based commands isolated (pattern icons reuse local SVG IDs).
-const images = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+const images = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?raw", import: "default", eager: true });
-const urls = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,eye,sketch,scene}.svg",
+const urls = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?url", import: "default", eager: true });
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
@@ -502,6 +503,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       root.querySelector<HTMLElement>("#mesh-ribbon")!.hidden = workbench !== "mesh";
       root.querySelector<HTMLElement>("#support-ribbon")!.hidden = workbench !== "3d";
       for(const id of ["construction-ribbon","configuration-ribbon"]) root.querySelector<HTMLElement>("#"+id)!.hidden=workbench==="3d" || workbench==="mesh" || workbench==="cam";
+      root.querySelector<HTMLElement>("#surface-ribbon")!.hidden = workbench !== "surface";
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
       toolsRibbon.hidden = workbench !== "solid";

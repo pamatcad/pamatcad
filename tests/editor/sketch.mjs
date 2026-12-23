@@ -25,6 +25,8 @@ export async function testWorkbenchPicker(browser, url) {
     assert.ok(tiles.every(tile => tile.width === tile.height), "Workbench tiles are square");
     await page.screenshot({ path: "/private/tmp/pamatcad-workbench-picker.png" });
     await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(":focus").textContent(), "Surface");
+    await page.keyboard.press("ArrowRight");
     assert.equal(await page.locator(":focus").textContent(), "Sketch");
     await page.keyboard.press("Enter");
     assert.equal(await selector.getAttribute("value"), "sketch");

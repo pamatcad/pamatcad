@@ -13,7 +13,7 @@ export type SelectionItem =
   | { kind: "body"; id: string; booleanTool?: boolean; triangle?: number; region?: number }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string };
-export type SelectionFilter = "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "shellFaces" | "measure" | "none";
+export type SelectionFilter = "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "surfaceEdges" | "surfaceProfiles" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "moveFaces" | "shellFaces" | "measure" | "none";
 
 export function selectionKey(item: SelectionItem): string {
   if (item.kind === "body" && item.region !== undefined) return "meshRegion:" + item.id + ":" + item.region;
@@ -36,6 +36,8 @@ export function selectionOwner(item: SelectionItem): string {
 
 export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
   return filter === "all" ||
+    (filter === "surfaceEdges" && item.kind === "edge") ||
+    (filter === "surfaceProfiles" && (accepts("curves", item) || accepts("profiles", item))) ||
     ((filter === "slotSamples" || filter === "meshRegions") && item.kind === "body") ||
     (filter === "slotWalls" && item.kind === "face") ||
     (filter === "slotCutoff" && (item.kind === "plane" || item.kind === "face" || item.kind === "body" && item.triangle !== undefined)) ||
@@ -43,7 +45,7 @@ export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
     (filter === "planarSketches" && ["sketchCurve", "sketch"].includes(item.kind)) ||
     (filter === "measure" && ["point", "sketchPoint", "vertex", "edge", "face"].includes(item.kind)) ||
     (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge", "helix"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
-    ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "shellFaces" || filter === "offsetFace") && item.kind === "face") || ((filter === "bodies" || filter === "solidBodies") && item.kind === "body");
+    ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "shellFaces" || filter === "moveFaces" || filter === "offsetFace") && item.kind === "face") || ((filter === "bodies" || filter === "solidBodies") && item.kind === "body");
 }
 
 export function changeSelection(current: SelectionItem[], item: SelectionItem | undefined, additive: boolean): SelectionItem[] {

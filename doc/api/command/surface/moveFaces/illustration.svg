@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>Move Faces</title>
+  <desc>A side of a box moves to the right, leaving the other faces in place.</desc>
+  <g stroke="#486679" stroke-width="3.5">
+    <path d="M56 96l97-48 97 48v96l-97 48-97-48z" fill="#d0a489"/>
+    <path d="M153 48v96l97 48"/>
+    <path d="M56 96l97 48v96l-97-48z" fill="#b9d1da"/>
+    <path d="M56 96l97-48 97 48-97 48z" fill="#dbeaf3"/>
+    <path d="M153 144l97-48v96l-97 48z" fill="#fff" fill-opacity=".12" stroke-dasharray="6 7"/>
+    <path d="M250 96l201-78M153 240l201-78" stroke-width="2" stroke-dasharray="6 7"/>
+    <path d="M354 66l97-48v96l-97 48z" fill="#eab998"/>
+  </g>
+  <path d="M267 143l72-28m-25-10 25 10-12 24" stroke="#487561" stroke-width="7"/>
+</svg>

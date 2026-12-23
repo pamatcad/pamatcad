@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 32 32">
+<title>Edit Control Points</title>
+<path class="icon-surface-fill icon-solid-edge" d="M2 14Q13 2 26 7L30 19Q20 18 7 29Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/>
+<path class="icon-solid-edge" d="M5 21L16 14L28 13M13 8L16 14L19 22" stroke="#526d80" stroke-width="1.2"/>
+<path class="icon-handle-edge" d="M14 12H18V16H14ZM16 11V2L13 5M16 2L19 5" stroke="#a6602c" stroke-width="1.9"/>
+</svg>

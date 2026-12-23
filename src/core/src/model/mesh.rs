@@ -598,6 +598,8 @@ impl PlacedMesh {
     pub fn proxy(&self, body: BodyRef, revision: String) -> BodyProxy {
         let g = self.geometry();
         let mut proxy = BodyProxy {
+            surface_number: None,
+            kind: crate::protocol::BodyKind::Mesh,
             body,
             revision,
             mesh_name: Some(g.name.clone()),

@@ -1,26 +1,38 @@
 // Added by PamatCAD on 2026-12-05 to bound OCCT sweep validation work.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <stdexcept>
 
 namespace pamat {
-// Enabled only while Sweep validates a shape, on the calling thread. Count work
-// instead of wall time so native/WASM and repeated evaluations agree. A standard
-// C++ exception escapes OCCT's Standard_Failure recovery: incomplete validation
-// must never be treated as a successful intersection check.
+// The launcher joins its workers before the owning scope exits. Only jobs
+// dispatched by this validation inherit its counter, including nested jobs.
 class SweepValidationBudget {
     inline static thread_local SweepValidationBudget* active=nullptr;
     SweepValidationBudget* previous=active;
-    std::size_t remaining;
+    const std::size_t limit;
+    std::atomic<std::size_t> used{0};
 public:
-    explicit SweepValidationBudget(std::size_t work=200'000'000):remaining(work){active=this;}
+    explicit SweepValidationBudget(std::size_t work=200'000'000):limit(work){active=this;}
     ~SweepValidationBudget(){active=previous;}
     SweepValidationBudget(const SweepValidationBudget&)=delete;
     SweepValidationBudget& operator=(const SweepValidationBudget&)=delete;
+    static SweepValidationBudget* Current(){return active;}
+    class Worker {
+        SweepValidationBudget* saved=active;
+    public:
+        explicit Worker(SweepValidationBudget* owner){active=owner;}
+        ~Worker(){active=saved;}
+    };
+    // OCCT may translate worker exceptions into its own diagnostics. Check
+    // again after the join so an interrupted check can never validate a solid.
+    void Verify() const {
+        if(used.load(std::memory_order_relaxed)>limit)
+            throw std::runtime_error("Sweep validation could not finish within its work limit; simplify the profile or path");
+    }
     static void Check(){
-        if(!active)return;
-        if(!active->remaining)throw std::runtime_error("Sweep validation could not finish within its work limit; simplify the profile or path");
-        --active->remaining;
+        if(active && active->used.fetch_add(1,std::memory_order_relaxed)>=active->limit)
+            active->Verify();
     }
 };
 }

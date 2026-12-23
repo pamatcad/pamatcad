@@ -76,8 +76,9 @@ export function registerRibbonShortcuts(sections: { host: HTMLElement; caption: 
   // Retain the original commands even when the ribbon moves them into overflow.
   const ribbons: [string[], Workbench[], string][] = [
     [["solid-ribbon"], ["solid"], "Solid"],
+    [["surface-ribbon"], ["surface"], "Surface"],
     [["sketch-ribbon"], ["sketch"], "Sketch"],
-    [["construction-ribbon", "configuration-ribbon"], ["solid", "sketch"], "Solid & Sketch"],
+    [["construction-ribbon", "configuration-ribbon"], ["solid", "sketch","surface"], "Solid, Surface & Sketch"],
     [["mesh-ribbon"], ["mesh"], "Mesh"],
     [["support-ribbon"], ["3d"], "3D"],
     [["cam-ribbon"], ["cam"], "CAM"],

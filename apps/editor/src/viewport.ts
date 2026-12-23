@@ -186,6 +186,20 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
     });
     const highlighted = material.clone();
     super(geometry, [material, highlighted, material.clone()]);
+    if (proxy.kind==="surface") {
+      const rims=new Set<number>(), shared=new Set<number>();
+      for (const f of proxy.faces) for(const id of f.edgeIds) {
+        if(rims.has(id)) shared.add(id);
+        rims.add(id);
+      }
+      this.userData.freeEdges=new Set([...rims].filter(id=>!shared.has(id)));
+      const base=this.material[0];
+      base.customProgramCacheKey=()=>"surface-sides";
+      base.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",
+          "#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb *= vec3(1.16,0.72,0.51);");
+      };
+    }
     if (isMesh) {
       this.meshInk = new T.Color();
       const pixelRatio = new T.Uniform(1);
@@ -242,7 +256,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
 
   setTheme(theme: ThemeDefinition) {
     this.theme = theme;
-    const surface = this.meshInk ? theme.colors.meshSurface : this.finish?.appearance.color ?? theme.colors.surface;
+    const surface = this.proxy.kind==="surface" ? theme.colors.sketch : this.meshInk ? theme.colors.meshSurface : this.finish?.appearance.color ?? theme.colors.surface;
     this.meshInk?.set(this.preview ? theme.colors.previewEdge : theme.colors.meshEdge);
     this.material[0].color.set(this.material[0].vertexColors ? 0xffffff : this.preview ? theme.colors.preview : surface);
     const selectedEdge = this.userData.booleanTool ? theme.colors.onAccent :
@@ -268,7 +282,7 @@ class SolidDisplay extends T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]> {
       const hovered = this.hover?.kind === "body" || (this.hover?.kind === "edge" && this.hover.ref.edgeId === edge.userData.edge.edgeId);
       // Retain the thin line for raycasting while the wider stroke handles drawing.
       edge.visible = !this.replacedByPreview && !(selected && this.edgeHighlight?.visible) && !(hovered && this.edgeHover?.visible);
-      edge.material.color.set(selected ? selectedEdge : this.preview ? theme.colors.previewEdge : theme.colors.edge);
+      edge.material.color.set(selected ? selectedEdge : this.preview ? theme.colors.previewEdge : this.userData.freeEdges?.has(edge.userData.edge.edgeId) ? theme.colors.sketchEdge : theme.colors.edge);
       edge.material.opacity = opacity;
       if (edge.material.transparent !== (opacity < 1)) edge.material.needsUpdate = true;
       edge.material.transparent = opacity < 1;
@@ -560,11 +574,11 @@ export class Viewport {
   }
 
   private get picksOriginalEdges() {
-    return this.filter === "fillet" || this.filter === "chamfer";
+    return this.filter === "fillet" || this.filter === "chamfer" || this.filter === "surfaceEdges";
   }
 
   private highlightPreview(solid: SolidDisplay) {
-    const faces = this.filter === "chamfer" || this.filter === "offsetFace" || this.filter === "shellFaces" ? this.selection.filter(item => item.kind === "face") : [];
+    const faces = this.filter === "chamfer" || this.filter === "offsetFace" || this.filter === "moveFaces" || this.filter === "shellFaces" ? this.selection.filter(item => item.kind === "face") : [];
     solid.highlight(faces, this.picksOriginalEdges ? undefined : this.hover);
   }
 
@@ -894,7 +908,7 @@ export class Viewport {
       }
       return;
     }
-    const bodies = this.filter === "offsetFace"
+    const bodies = this.filter === "offsetFace" || this.filter === "moveFaces"
       ? [...this.bodies.children.filter(body => body.visible), ...this.preview.children.filter(body => body.visible)]
       : this.bodies.children.filter((body) => body.visible ||
       (!["all", "support", "measure", "slotCutoff"].includes(this.filter) && body instanceof SolidDisplay &&
@@ -912,7 +926,7 @@ export class Viewport {
       }
     }
     const hits = this.ray.intersectObjects(bodies.filter(body=>!body.userData.contextOnly &&
-      (this.filter !== "solidBodies" || body instanceof SolidDisplay && body.proxy.meshName === undefined)), ["all","axis","curves","circle","points","measure"].includes(this.filter));
+      (this.filter !== "solidBodies" || body instanceof SolidDisplay && body.proxy.kind === "solid")), ["all","axis","curves","surfaceProfiles","circle","points","measure"].includes(this.filter));
     if (this.picksOriginalEdges) {
       // Pick the original topology even while its replacement preview is displayed.
       // Screen-space distance keeps the target width stable in perspective and orthographic views.
@@ -925,6 +939,7 @@ export class Viewport {
       };
       const nearestFace = hits[0]?.distance ?? Infinity;
       for (const body of bodies) if (!body.userData.contextOnly && body instanceof SolidDisplay) for (const edge of body.proxy.edges) {
+        if (this.filter === "surfaceEdges" && body.proxy.kind !== "surface") continue;
         const points = body.proxy.edgePoints;
         for (let i = 0; i < edge.pointCount - (edge.closed ? 0 : 1); i++) {
           const a = new T.Vector3().fromArray(points, (edge.firstPoint + i) * 3);
@@ -970,7 +985,7 @@ export class Viewport {
           return {kind:"vertex",ref:vertex.vertex};
       }
     }
-    const sketch = ["all", "profiles", "regions"].includes(this.filter)
+    const sketch = ["all", "profiles", "regions", "surfaceProfiles"].includes(this.filter)
       ? this.ray.intersectObjects(this.sketches.children.filter((node) => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.sketch)), false)[0] : undefined;
     const nearest = hits[0];
     if (this.filter === "slotCutoff") {
@@ -982,7 +997,7 @@ export class Viewport {
         return {kind:"body", id:nearest.object.proxy.body.id, triangle:nearest.faceIndex};
     }
     const hit = hits.find((h) => h.object instanceof T.Line && h.distance <= nearest.distance + tolerance) ?? nearest;
-    if(this.filter==="curves"||this.filter==="all"){
+    if(this.filter==="curves"||this.filter==="surfaceProfiles"||this.filter==="all"){
       const curve=this.ray.intersectObjects(this.helices.children.filter(h=>h.visible&&!h.userData.preview&&!h.userData.contextOnly),false)[0];
       if(curve&&(!hit||curve.distance<=hit.distance+tolerance||this.filter==="curves"))return curve.object.userData.item;
     }
@@ -990,16 +1005,16 @@ export class Viewport {
       ? this.ray.intersectObjects(this.axes.children.filter(node => node.visible && !node.userData.contextOnly && !this.isTemporarilyRevealed(node.userData.axis.id)), false) : [];
     const axis = axisHits.find(hit => hit.object.userData.overlay) ?? axisHits[0];
     if (axis && this.filter === "axis") return {kind: "axis", ref: axis.object.userData.axis};
-    if (["all","axis","curves","circle","points","planarSketches"].includes(this.filter)) {
+    if (["all","axis","curves","surfaceProfiles","circle","points","planarSketches"].includes(this.filter)) {
       const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n => n.visible && (this.filter !== "planarSketches" || !n.userData.spatial) && !n.userData.contextOnly && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
       if (curve && (!hit || curve.distance < hit.distance - tolerance ||
-        ((["axis","curves","circle"].includes(this.filter) || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
+        ((["axis","curves","surfaceProfiles","circle"].includes(this.filter) || !(hit.object instanceof T.Line)) && curve.distance <= hit.distance + tolerance)) &&
         (!sketch || curve.distance <= sketch.distance + tolerance)) return {kind: "sketchCurve", ref: curve.object.userData.entity};
     }
     // A coplanar sketch fill must not steal a visible solid edge or face. The
     // profile field still prefers sketch regions when configuring an extrusion.
     if (sketch && (!hit || sketch.distance < hit.distance - tolerance ||
-      (["profiles", "regions"].includes(this.filter) && sketch.distance <= hit.distance + 1e-6))) {
+      (["profiles", "regions", "surfaceProfiles"].includes(this.filter) && sketch.distance <= hit.distance + 1e-6))) {
       return { kind: "region", ref: sketch.object.userData.region };
     }
     if (axis && (axis.object.userData.overlay || (!hit || axis.distance < hit.distance - tolerance)
@@ -1020,16 +1035,17 @@ export class Viewport {
       if (this.filter === "shellFaces" && this.selection.find(item => item.kind === "body")?.id !== hit.object.proxy.body.id) return;
       const triangle = hit.faceIndex;
       const range = hit.object.proxy.faces.find((f) => triangle >= f.firstTriangle && triangle < f.firstTriangle + f.triangleCount);
-      if (range && this.filter === "offsetFace" && hit.object.parent === this.preview) {
-        const id = hit.object.proxy.body.id;
-        const original = this.bodies.children.find(body => body instanceof SolidDisplay && body.proxy.body.id === id);
-        if (!(original instanceof SolidDisplay)) return;
-        const input = original.proxy.faces.find(face => "faceKey" in face.face && range.faceKeys.includes(face.face.faceKey));
-        if (input) return { kind:"face", ref:input.face, revision:original.proxy.revision };
+      if (range && (this.filter === "offsetFace" || this.filter === "moveFaces") && hit.object.parent === this.preview) {
+        for (const original of this.bodies.children) {
+          if (!(original instanceof SolidDisplay) || original.userData.contextOnly) continue;
+          if (this.filter === "offsetFace" && original.proxy.body.id !== hit.object.proxy.body.id) continue;
+          const input = original.proxy.faces.find(face => "faceKey" in face.face && range.faceKeys.includes(face.face.faceKey));
+          if (input) return { kind:"face", ref:input.face, revision:original.proxy.revision };
+        }
         return;
       }
       if (range) {
-        if (this.filter === "measure") this.surfaceHit = hit.point.toArray();
+        if (this.filter === "measure" || this.filter === "faces") this.surfaceHit = hit.point.toArray();
         return { kind: "face", ref: range.face, revision: hit.object.proxy.revision };
       }
     } else {

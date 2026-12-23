@@ -548,6 +548,26 @@ impl Engine {
             Request::SolidShell(input) => self.execute_modeling(session,input).map(Response::SolidShell),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
             Request::SolidBoolean(input) => self.execute_modeling(session,input).map(Response::SolidBoolean),
+            Request::SurfacePatch(input) => self.execute_modeling(session,input).map(Response::SurfacePatch),
+            Request::SurfaceExtrude(input) => self.execute_modeling(session,input).map(Response::SurfaceExtrude),
+            Request::SurfaceSweep(input) => self.execute_modeling(session,input).map(Response::SurfaceSweep),
+            Request::SurfaceRevolve(input) => self.execute_modeling(session,input).map(Response::SurfaceRevolve),
+            Request::SurfaceLoft(input) => self.execute_modeling(session,input).map(Response::SurfaceLoft),
+            Request::SurfaceTrim(input) => self.execute_modeling(session,input).map(Response::SurfaceTrim),
+            Request::SurfaceStitch(input) => self.execute_modeling(session,input).map(Response::SurfaceStitch),
+            Request::SurfaceUnstitch(input) => self.execute_modeling(session,input).map(Response::SurfaceUnstitch),
+            Request::SurfaceMoveFaces(input) => self.execute_modeling(session,input).map(Response::SurfaceMoveFaces),
+            Request::SurfaceDeleteFaces(input) => self.execute_modeling(session,input).map(Response::SurfaceDeleteFaces),
+            Request::SurfaceReverseNormals(input) => self.execute_modeling(session,input).map(Response::SurfaceReverseNormals),
+            Request::SurfaceExtend(input) => self.execute_modeling(session,input).map(Response::SurfaceExtend),
+            Request::SurfaceCutByPlane(input) => self.execute_modeling(session,input).map(Response::SurfaceCutByPlane),
+            Request::SurfaceEditControlPoints(input) => self.execute_modeling(session,input).map(Response::SurfaceEditControlPoints),
+            Request::SurfaceImport(input) => self.execute_modeling(session,input).map(Response::SurfaceImport),
+            Request::SurfaceNetQuery(q) => {
+                let (body,slot)=self.scene(q.face.scene_id())?.resolve_face(&q.face)?;
+                body.shape.control_net(slot).map(Response::SurfaceNetQuery)
+            }
+            Request::SurfaceProperties(q) => self.body(&q.body)?.shape.surface_properties().map(Response::SurfaceProperties),
             Request::SolidSplitBody(input) => self.execute_modeling(session,input).map(Response::SolidSplitBody),
             Request::SolidChamfer(input) => self.execute_modeling(session,input).map(Response::SolidChamfer),
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
@@ -694,10 +714,11 @@ impl Engine {
                 Ok(Response::BodyRevisions(scene.bodies
                     .values()
                     .map(|b| BodyRevision {
-                        material: Some(materials.get(&b.reference.id).copied().unwrap_or(default).clone()),
+                        kind:b.shape.kind(),
+                        material: b.shape.is_solid().then(|| materials.get(&b.reference.id).copied().unwrap_or(default).clone()),
                         body: b.reference.clone(),
                         revision: b.revision.to_string(),
-                    }).chain(self.scene(&query.scene_id)?.mesh_bodies().into_iter().map(|(id,m)|BodyRevision{material:None,body:BodyRef{id,scene_id:query.scene_id.clone()},revision:m.revision}))
+                    }).chain(self.scene(&query.scene_id)?.mesh_bodies().into_iter().map(|(id,m)|BodyRevision{kind:BodyKind::Mesh,material:None,body:BodyRef{id,scene_id:query.scene_id.clone()},revision:m.revision}))
                     .collect(),
                 ))
             }

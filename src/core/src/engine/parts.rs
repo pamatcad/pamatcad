@@ -104,7 +104,7 @@ impl Scene {
                                 parts.owners.insert(parallel_plane_id(entry.id(), plane.key), owner.clone());
                             }
                         }
-                        for body in feature.data.new_solids.iter().chain(&feature.data.new_meshes) {
+                        for body in feature.data.new_solids.iter().chain(&feature.data.new_surfaces).chain(&feature.data.new_meshes) {
                             parts.owners.insert(body.id.clone(), owner.clone());
                         }
                     }

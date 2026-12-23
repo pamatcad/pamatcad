@@ -4,7 +4,7 @@ use crate::{
     kernel::{PinMeshSplit, Shape},
     model::{Body, Scene},
     protocol::{
-        BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult,
+        AxisGeometry, BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult,
         HelicalGuide, ModelingRequest, Operation, ProxyQuery, Volume, VolumeUnit,
     },
 };
@@ -19,6 +19,33 @@ pub(super) struct PreviewOverlay {
     face_keys: BTreeMap<String, BTreeMap<usize, Vec<String>>>,
     reusable: Option<ReusablePreview>,
     pin_split: Option<PinMeshSplit>,
+    coil: Option<CoilPreview>,
+}
+
+// Lives only on the current session's preview. Store counts once per body,
+// so a second proxy read cannot promote the same revision or spend its budget twice.
+struct CoilPreview {
+    edit_feature: Option<String>,
+    level: i32,
+    body_count: usize,
+    measured: BTreeMap<String, (i32, usize)>,
+}
+
+impl CoilPreview {
+    const LIMIT: usize = 50_000;
+    const D: i32 = 3;
+
+    fn next_level(&self) -> i32 {
+        let level = self.measured.values().map(|&(level, _)| level).max().unwrap_or(self.level);
+        let total: usize = self.measured.values().map(|&(_, count)| count).sum();
+        let complete = self.measured.len() == self.body_count
+            && self.measured.values().all(|&(_, count)| count > 0);
+        if complete && total <= Self::LIMIT / 4 && level > 0 {
+            level - 1
+        } else {
+            level
+        }
+    }
 }
 
 struct ReusablePreview {
@@ -29,6 +56,7 @@ struct ReusablePreview {
 
 #[derive(Default)]
 pub(crate) struct PreviewData {
+    pub extend_handle: Option<AxisGeometry>,
     pub pin_split: Option<PinMeshSplit>,
     pub helical_guide: Option<HelicalGuide>,
 }
@@ -62,24 +90,32 @@ pub(crate) struct ProposedChanges {
 }
 
 impl ProposedChanges {
-    fn affected_solids(&self) -> Vec<BodyRef> {
+    fn affected(&self, solid:bool) -> Vec<BodyRef> {
         self.updated
             .iter()
-            .filter(|update| update.material_changed)
+            .filter(|update| update.material_changed && update.body.shape.is_solid()==solid)
             .map(|update| update.body.reference.clone())
             .collect()
     }
 
     fn preview(self, scene: &Scene, revision: String, data: PreviewData) -> Result<(FeaturePreview, PreviewOverlay)> {
-        let PreviewData { pin_split, helical_guide } = data;
+        let PreviewData { pin_split, helical_guide, extend_handle } = data;
         let mut pin_split = pin_split.filter(|_| matches!(self.operation, Operation::CutWithPins { .. }));
-        let affected_solids = self.affected_solids();
+        let affected_solids = self.affected(true);
+        let affected_surfaces = self.affected(false);
+        let (removed_solids,removed_surfaces): (Vec<_>,Vec<_>)=self.removed.into_iter().partition(|b|scene.bodies[&b.id].shape.is_solid());
+        let mut new_surfaces=Vec::new();
         let mut shapes = BTreeMap::new();
         let mut face_keys = BTreeMap::<String, BTreeMap<usize, Vec<String>>>::new();
         let mut new_solids = Vec::with_capacity(self.created.len());
         let mut new_solid_properties = Vec::with_capacity(self.created.len());
         for (index, shape) in self.created.into_iter().enumerate() {
             let id = format!("preview-{revision}-{index}");
+            if !shape.is_solid() {
+                new_surfaces.push(BodyRef{scene_id:scene.data.id.clone(),id:id.clone()});
+                shapes.insert(id,shape);
+                continue;
+            }
             new_solid_properties.push(BodyProperties {
                 volume: Volume {
                     value: shape.volume()?,
@@ -114,25 +150,39 @@ impl ProposedChanges {
                 }
             }
         }
-        if matches!(self.operation, Operation::OffsetFace { .. } | Operation::Shell { .. }) {
-            // Let the user pick the moved face or its re-trimmed neighbors in
-            // the visible preview. Selection still refers to the input body.
-            let descendants: BTreeMap<_,_> = shapes.values()
-                .flat_map(|shape| shape.inherited_faces.iter().map(|(source, output)| (source, output)))
+        if matches!(self.operation, Operation::OffsetFace { .. } | Operation::Shell { .. } | Operation::SurfaceMoveFaces { .. }) {
+            // A detached face can be in a different preview body from its source.
+            // Keep each input key on the piece that actually inherited the face.
+            let descendants: BTreeMap<_,_> = shapes.iter()
+                .flat_map(|(id, shape)| shape.inherited_faces.iter()
+                    .filter(|(_, output)| !output.is_empty())
+                    .map(move |(source, output)| (source, (id, output))))
                 .collect();
             for (key, locations) in &scene.face_topology.bindings {
                 if locations.len() != 1 { continue; }
                 let location = locations.iter().next().unwrap();
-                if let Some(output) = descendants.get(location) {
-                    let keys = face_keys.entry(location.0.clone()).or_default();
-                    for slot in *output { keys.entry(*slot).or_default().push(key.clone()); }
+                if let Some(&(body, output)) = descendants.get(location) {
+                    let keys = face_keys.entry(body.clone()).or_default();
+                    for slot in output { keys.entry(*slot).or_default().push(key.clone()); }
                 }
             }
         }
         let mesh_asset=self.operation.mesh_asset();
         let meshes=self.operation.placed_meshes(scene,&format!("preview-{revision}"),&revision);
         let (new_meshes,affected_meshes)=self.operation.mesh_refs(scene,&meshes);
+        let control_net = if let Operation::SurfaceEditControlPoints { inputs } = &self.operation {
+            let (body, slot) = scene.resolve_face(&inputs.face)?;
+            // This operation replaces one face and preserves its source slot.
+            let edited = shapes.get(&body.reference.id).ok_or_else(|| {
+                CoreError::new(ErrorCode::InvalidState, "Control point preview lost the selected body")
+            })?;
+            Some(edited.control_net(slot)?)
+        } else {
+            None
+        };
         let result = FeaturePreview {
+            control_net,
+            extend_handle,
             helical_guide,
             pin_seam: pin_split.as_ref().map(|split|split.seam.clone()),
             pin_guide: pin_split.as_mut().and_then(|split| split.guide.take()),
@@ -145,14 +195,14 @@ impl ProposedChanges {
             new_solids,
             new_solid_properties,
             affected_solids,
-            removed_solids: self.removed,
+            removed_solids, new_surfaces, affected_surfaces, removed_surfaces,
         };
-        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None }))
+        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None, coil: None }))
     }
 }
 
 impl Engine {
-    pub(super) fn proxy_for(&self, session: u64, query: ProxyQuery) -> Result<BodyProxy> {
+    pub(super) fn proxy_for(&mut self, session: u64, query: ProxyQuery) -> Result<BodyProxy> {
         let placed=if query.preview.unwrap_or(false) {
             self.previews.get(&(session,query.body.scene_id.clone())).and_then(|overlay|overlay.meshes.get(&query.body.id).cloned())
         } else if query.body.id.starts_with("mesh-") {
@@ -162,20 +212,24 @@ impl Engine {
             if query.revision.as_ref().is_some_and(|r|r!=&mesh.revision){return Err(CoreError::new(ErrorCode::InvalidState,"Mesh revision has changed"));}
             return Ok(mesh.proxy(query.body,mesh.revision.clone()));
         }
-        let (shape, revision, preview_keys) = if query.preview.unwrap_or(false) {
-            let overlay = self.previews.get(&(session, query.body.scene_id.clone()));
-            let (overlay, shape) = overlay
-                .and_then(|p| p.shapes.get(&query.body.id).map(|s| (p, s)))
+        let (shape, revision, preview_keys, coil) = if query.preview.unwrap_or(false) {
+            self.previews
+                .get_mut(&(session, query.body.scene_id.clone()))
+                .and_then(|overlay| Some((
+                    overlay.shapes.get(&query.body.id)?,
+                    overlay.revision.clone(),
+                    overlay.face_keys.get(&query.body.id),
+                    overlay.coil.as_mut(),
+                )))
                 .ok_or_else(|| {
                     CoreError::new(
                         ErrorCode::PreviewUnavailable,
                         "No cached preview B-rep for this body",
                     )
-                })?;
-            (shape, overlay.revision.clone(), overlay.face_keys.get(&query.body.id))
+                })?
         } else {
             let body = self.body(&query.body)?;
-            (&body.shape, body.revision.to_string(), None)
+            (&body.shape, body.revision.to_string(), None, None)
         };
         if query
             .revision
@@ -188,7 +242,16 @@ impl Engine {
             ));
         }
         if query.preview.unwrap_or(false) {
-            let mut proxy = self.artifacts.display_proxy(shape, query.body, revision)?;
+            let mut proxy = if let Some(coil) = coil {
+                // Equal shares are independent of request order, including unbatched API reads.
+                let limit = CoilPreview::LIMIT / coil.body_count;
+                let mut level = coil.measured.get(&query.body.id).map_or(coil.level, |&(level, _)| level);
+                let proxy = self.artifacts.display_proxy(shape, query.body, revision, Some((&mut level, limit)))?;
+                coil.measured.insert(proxy.body.id.clone(), (level, proxy.triangles.len() / 3));
+                proxy
+            } else {
+                self.artifacts.display_proxy(shape, query.body, revision, None)?
+            };
             if let Some(keys) = preview_keys {
                 for face in &mut proxy.faces {
                     if let FaceRef::Selected { face_id, .. } = &face.face {
@@ -201,6 +264,8 @@ impl Engine {
         else {
             let scene = self.scene(&query.body.scene_id)?;
             let mut proxy = self.artifacts.proxy(self.body(&query.body)?, query.body, revision)?;
+            proxy.surface_number = self.timelines.get(&proxy.body.scene_id)
+                .and_then(|doc| doc.surface_numbers.get(&proxy.body.id)).copied();
             for face in &mut proxy.faces {
                 if let crate::protocol::FaceRef::Selected{body_id,face_id,..} = &face.face {
                     face.face_keys = scene.face_topology.aliases(&(body_id.clone(),*face_id));
@@ -248,8 +313,12 @@ impl Engine {
         };
         let preview = request.preview.unwrap_or(false);
         let mut data = PreviewData::default();
+        let mut previous_coil = None;
         if preview {
-            data.pin_split = self.previews.remove(&(session, scene_id.clone())).and_then(|overlay| overlay.pin_split);
+            if let Some(overlay) = self.previews.remove(&(session, scene_id.clone())) {
+                data.pin_split = overlay.pin_split;
+                previous_coil = overlay.coil;
+            }
         }
         let reuse_key = if C::REUSE_PREVIEW {
             self.timelines.get(&scene_id).and_then(|doc| {
@@ -295,6 +364,14 @@ impl Engine {
             });
             let source = input.as_ref().unwrap_or(self.scene(&scene_id)?);
             let (result, mut overlay) = changes.preview(source, self.next_revision.to_string(), data)?;
+            if matches!(result.operation, Operation::Coil { .. }) && !overlay.shapes.is_empty() {
+                let level = previous_coil.filter(|c| c.edit_feature == request.edit_feature)
+                    .map_or(CoilPreview::D, |c| c.next_level());
+                overlay.coil = Some(CoilPreview {
+                    edit_feature: request.edit_feature, level,
+                    body_count: overlay.shapes.len(), measured: BTreeMap::new(),
+                });
+            }
             overlay.reusable = reusable;
             self.previews.insert(session_key, overlay);
             return Ok(FeatureResult::Preview(result));
@@ -350,7 +427,10 @@ impl Engine {
         previous: Option<&Feature>,
         owner: Option<String>,
     ) -> Result<Feature> {
-        let affected_solids = changes.affected_solids();
+        let affected_solids = changes.affected(true);
+        let affected_surfaces = changes.affected(false);
+        let (removed_solids,removed_surfaces): (Vec<_>,Vec<_>)=changes.removed.into_iter().partition(|b|self.scenes[&scene_id].bodies[&b.id].shape.is_solid());
+        let mut new_surfaces=Vec::new();
         let mut bodies = Vec::new();
         let mut new_solids = Vec::with_capacity(changes.created.len());
         for (index, shape) in changes.created.into_iter().enumerate() {
@@ -360,12 +440,12 @@ impl Engine {
                     .and_then(|f| {
                         if let (Some(old), Some(new)) = (f.operation.copy_keys(), changes.operation.copy_keys()) {
                             new.get(index).and_then(|key| old.iter().position(|old_key| old_key == key)).and_then(|i| f.new_solids.get(i))
-                        } else { f.new_solids.get(index) }
+                        } else if shape.is_solid() { f.new_solids.get(new_solids.len()) } else {f.new_surfaces.get(new_surfaces.len())}
                     })
                     .map(|b| b.id.clone())
                     .unwrap_or_else(|| self.id("body")),
             };
-            new_solids.push(reference.clone());
+            if shape.is_solid(){new_solids.push(reference.clone());}else{new_surfaces.push(reference.clone());}
             bodies.push(Body {
                 reference: reference.clone(),
                 shape,
@@ -389,12 +469,12 @@ impl Engine {
             operation: changes.operation,
             new_solids,
             affected_solids,
-            removed_solids: changes.removed,
+            removed_solids, new_surfaces, affected_surfaces, removed_surfaces,
         };
         let scene = self.scenes.get_mut(&scene_id).unwrap();
         bodies.extend(changes.updated.into_iter().map(|update| update.body));
         let mut remapped = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
-        for removed in &feature.removed_solids {
+        for removed in feature.removed_solids.iter().chain(&feature.removed_surfaces) {
             for slot in 0..scene.bodies[&removed.id].shape.slot_count() {
                 remapped.insert((removed.id.clone(), slot), Vec::new());
             }
@@ -430,7 +510,7 @@ impl Engine {
             descendants.dedup();
             scene.face_successors.entry(source).or_insert(descendants);
         }
-        for removed in &feature.removed_solids {
+        for removed in feature.removed_solids.iter().chain(&feature.removed_surfaces) {
             scene.bodies.remove(&removed.id);
         }
         let mut faces_by_body = std::collections::BTreeMap::new();

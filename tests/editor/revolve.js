@@ -54,5 +54,23 @@ async function testRevolveNative() {
   find("revolve-direction").click();await ready();find("apply").click();await idle();
   value=await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.resolvedAngle;');
   check(Math.abs(value-270)<1e-5,"Native flipped bounded-face limit");
-  return {revolve:"full, partial, validation, timeline edit and flipped face limit passed"};
+  find("workbench").click();
+  document.querySelector('#workbench-menu button[value="surface"]').click();
+  const angle=await run(`
+    const previous=await scene.features.get((await scene.timeline.list()).at(-1).id);
+    const object=previous.operation.parameters.extent.object;
+    const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+    const line=await sketch.primitives.add("line",{from:[3,1],to:[3,8]});
+    await sketch.complete();
+    const sheet=await core.surface.revolve({sceneId:scene.id,axis:{type:"global",axis:"y"},
+      profile:{curves:[{type:"sketch",curve:line.curves[0]}]},parameters:{extent:{type:"toObject",object}}});
+    return sheet.operation.resolvedAngle;`);
+  check(Math.abs(angle-90)<1e-5,"Surface stops at the bounded face");
+  await edit();
+  check(find("limit-kind").value==="face"&&!find("limit-selection").hidden,"Restore the surface face limit");
+  check(find("revolve-mode").closest("section").hidden,"Surface Revolve omits solid operations");
+  find("revolve-direction").click();await ready();find("apply").click();await idle();
+  const result=await run('const f=await scene.features.get((await scene.timeline.list()).at(-1).id);return [f.operation.type,f.operation.resolvedAngle,f.newSurfaces.length];');
+  check(result[0]==="surfaceRevolve"&&Math.abs(result[1]-270)<1e-5&&result[2]===1,"Flipped surface face limit");
+  return {revolve:"full, partial, validation, timeline edit and flipped face limits on solids and surfaces passed"};
 }

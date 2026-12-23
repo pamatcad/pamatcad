@@ -85,9 +85,11 @@ To rebuild, extract the two library archives and the matching PamatCAD source ar
 | Platform | Package | CLI |
 | --- | --- | --- |
 | Web | Extract `PamatCAD-<version>-web.zip` and serve the contents over HTTP(S) | Browser only |
-| Windows x64 | Unsigned NSIS installer | Adds the installation directory to the user PATH |
+| Windows x64 | NSIS installer, signed on release tags | Adds the installation directory to the user PATH |
 | macOS arm64 and x64 | Separate ad hoc signed, unnotarized DMGs | Copy the app to Applications and choose **PamatCAD → Install Command Line Tools…** to link `/usr/local/bin/pamatcad` |
 | Linux x64 | DEB, RPM, tar.gz | Packages install both binaries in `/usr/bin`. For the archive, keep both binaries together and add the extracted directory to PATH |
 | Linux x64 musl | Static CLI tar.gz | Run `pamatcad` directly. Use `mcp --headless` for MCP without an editor |
+
+Windows tag builds sign and timestamp the editor, CLI, installer and uninstaller with Azure Artifact Signing. The `windows-signing` GitHub environment must allow only `v*` tags and provide `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Its federated identity needs the Artifact Signing Certificate Profile Signer role for [the configured profile](../../apps/editor/src-tauri/windows/sign.ps1). A separate runner verifies signatures, timestamps and publisher consistency before release. Manual and local builds remain unsigned.
 
 API tests and Linux GNU releases [queue OCCT preparation](../../.github/workflows/linux-occt.yml) and recheck the cache before compiling. Tests and packaging can then run concurrently. Cache keys cover the target, toolchain, kernel configuration and patches. A default-branch cache can serve new tags. A tag-only cache cannot serve the default branch or another tag. To warm all targets before tagging, run the manual workflow on the default branch.

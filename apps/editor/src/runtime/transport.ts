@@ -12,6 +12,7 @@ const libraryKey = "pamatcad.materials.collections";
 const usesLibrary = (method: Method) => method === "materials.collections" || method === "materials.edit";
 
 const reads = new Set<Method>([
+  "surface.properties", "surface.controlNet",
   "scene.timeline.list", "scene.timeline.status", "scene.bodies.revisions", "scene.history.status",
   "scene.construction.list", "scene.parts.list", "scene.features.get", "scene.features.faces",
   "scene.features.related", "scene.dependencies", "scene.parameters.list", "scene.evaluateFormula",
@@ -25,6 +26,7 @@ export const regionMethods = new Set<Method>([
   "mesh.removeRegions",
 ]);
 const bodyPreviews = new Set<Method>([
+  "surface.patch", "surface.extrude", "surface.sweep", "surface.revolve", "surface.loft", "surface.trim", "surface.stitch", "surface.unstitch", "surface.moveFaces", "surface.deleteFaces", "surface.reverseNormals", "surface.extend", "surface.cutByPlane", "surface.editControlPoints", "surface.import",
   "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.boolean", "solid.splitBody",
   "solid.shell", "solid.offsetFace", "solid.fillet", "solid.chamfer", "solid.pattern", "solid.mirror",
   "solid.coil", "solid.thread", "scene.parts.apply", "mesh.import", "mesh.simplify", ...regionMethods, "mesh.tessellate",

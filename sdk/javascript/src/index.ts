@@ -16,6 +16,7 @@ export type { ImportSolid, ImportSolidFormat, ImportSolidInputs } from "./genera
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { Shell, ShellWall, ShellDirection, ShellCorners, ShellFeature, ShellPreview, ShellResult } from "./generated/protocol.js";
 export type { OffsetFace, OffsetFaceFeature, OffsetFacePreview, OffsetFaceResult } from "./generated/protocol.js";
+export type { FeaturePreview, BodyKind, SurfacePatch, SurfaceExtrude, SurfaceSweep, SurfaceRevolve, SurfaceLoft, SurfaceLoftSection, SurfaceTrim, SurfaceStitch, SurfaceUnstitch, SurfaceMoveFaces, SurfaceDeleteFaces, SurfaceReverseNormals, SurfaceExtendMode, SurfaceExtend, SurfaceCutByPlane, SurfaceEditControlPoints, SurfaceImport, SurfaceNet, SurfaceGrid, SurfacePoleChange, SurfaceNetInfo, SurfaceProperties } from "./generated/protocol.js";
 export type { BooleanMode, SolidBoolean, SplitBody, SplitBodyTool } from "./generated/protocol.js";
 export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";

@@ -6,10 +6,16 @@ const { values } = parseArgs({ options: {
   "test-name-pattern": { type: "string" },
   "solver-profile": { type: "boolean", default: false },
   "geometry-profile": { type: "boolean", default: false },
+  "sweep-benchmark": { type: "boolean", default: false },
 } });
 const runtime = values.runtime;
 if (runtime !== "native" && runtime !== "wasm") throw new Error("Performance runtime must be native or wasm");
 const env = { ...process.env, PAMATCAD_TEST_RUNTIME: runtime };
+if (values["sweep-benchmark"]) {
+  if (runtime !== "native") throw new Error("The Sweep benchmark requires the native thread pool");
+  env.PAMATCAD_SWEEP_BENCHMARK = "1";
+  env.PAMATCAD_SWEEP_PROFILE = "1";
+}
 if (values["solver-profile"] && runtime !== "native") throw new Error("Internal solver profiling currently requires the native runtime");
 if (values["solver-profile"]) env.PAMATCAD_SKETCH_PROFILE = "1";
 else delete env.PAMATCAD_SKETCH_PROFILE;
@@ -28,7 +34,10 @@ async function run(command, args) {
 
 const built = runtime === "wasm"
   ? await run(process.execPath, ["tools/editor/build-wasm.mjs"])
-  : await run("cargo", ["build", "--locked", "--release", "-p", "pamatcad-host"]);
+  : await run("cargo", ["build", "--locked", "--release", "-p", "pamatcad-host",
+    ...(values["sweep-benchmark"] ? ["--features", "pamatcad-core/sweep-benchmark"] : [])]);
 const tests = ["--test", "--test-concurrency=1"];
-if (values["test-name-pattern"]) tests.push("--test-name-pattern=" + values["test-name-pattern"]);
-process.exitCode = built || await run(process.execPath, [...tests, "tests/dist/performance/**/*.js"]);
+if (values["sweep-benchmark"]) tests.push("--test-name-pattern=native Sweep intersection");
+else if (values["test-name-pattern"]) tests.push("--test-name-pattern=" + values["test-name-pattern"]);
+const files = values["sweep-benchmark"] ? "tests/dist/performance/sweep.js" : "tests/dist/performance/**/*.js";
+process.exitCode = built || await run(process.execPath, [...tests, files]);

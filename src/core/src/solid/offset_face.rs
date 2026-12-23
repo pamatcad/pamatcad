@@ -33,6 +33,7 @@ impl ModelingCommand for OffsetFace {
         let mut updated = Vec::new();
         for (id, slots) in groups {
             let body = &scene.bodies[&id];
+            if !body.shape.is_solid() { return Err(CoreError::new(ErrorCode::InvalidParameter, "Select a solid body")); }
             let mut shape = body.shape.offset_face(&slots.into_iter().collect::<Vec<_>>(), distance)?;
             for slot in 0..body.shape.slot_count() {
                 shape.inherited_faces.push(((id.clone(), slot), shape.face_ids(Some(slot..slot+1))?));

@@ -30,7 +30,7 @@ pub(super) fn bind_sharp_edge(edge: &mut EdgeRef, faces: &mut Vec<FaceRef>, scen
             slots.push(slot);
         }
     }
-    let body = body.ok_or_else(|| CoreError::new(ErrorCode::NotFound, format!("{operation} body is missing")))?;
+    let body = body.filter(|b| b.shape.is_solid()).ok_or_else(|| CoreError::new(ErrorCode::NotFound, format!("{operation} body is missing")))?;
     if slots.is_empty() && !current_pick {
         return Err(invalid(&format!("{operation} edge revision has changed; select the edge again")));
     }

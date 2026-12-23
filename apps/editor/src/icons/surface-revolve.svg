@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 32 32">
+<title>Revolve</title>
+<path class="icon-surface-fill icon-solid-edge" d="M4 8Q16 16 28 8L24 25Q15 31 8 25Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/>
+<path class="icon-solid-edge" d="M4 8C5 1 27 1 28 8M16 1V31" stroke="#526d80" stroke-width="1.2"/>
+<path class="icon-handle-edge" d="M4 8L8 25M8 16Q17 22 28 15M23 15L28 15L26 20" stroke="#a6602c" stroke-width="1.9"/>
+</svg>

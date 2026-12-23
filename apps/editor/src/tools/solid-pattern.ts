@@ -1,3 +1,4 @@
+import { surfaceLabel } from "./surface";
 import type { ToolInput } from "../tool-window";
 import { fileBase64 } from "../files/browser-file";
 import type {MeshImport} from "@pamatcad/sdk";
@@ -23,6 +24,7 @@ import {
   type SketchState,
   type SolidPattern,
   type SolidMove,
+  type SurfaceMoveFaces,
   type SolidMirror,
   type SolidPatternLayout,
   type TimelineEntry,
@@ -31,9 +33,9 @@ import {
 import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import { accepts, type SelectionFilter, type SelectionItem } from "../selection";
 import { FormulaInput } from "../formula-input";
-export type PlacementToolKind = Exclude<SolidPatternLayout["type"],"transform"> | "move" | "mirror" | "meshImport" | "meshMove";
+export type PlacementToolKind = Exclude<SolidPatternLayout["type"],"transform"> | "move" | "mirror" | "meshImport" | "meshMove" | "surfaceMoveFaces";
 type Kind = PlacementToolKind;
-type Command = MeshImport | SolidPattern | SolidMove | SolidMirror | Place;
+type Command = MeshImport | SolidPattern | SolidMove | SurfaceMoveFaces | SolidMirror | Place;
 export type MoveDisplay = {
   matrix: NonNullable<Extract<Feature["operation"], {type: "move"}>["resolved"]>;
   copy: boolean;
@@ -49,13 +51,13 @@ type Callbacks = {
 export const patternSources: ReadonlySet<string> = new Set(
   Object.values(commandCapabilities).flatMap((c) => (c.supportsPatterns ? [c.operation] : [])),
 );
-const labels = { meshMove:"Move",meshImport:"Import Mesh", move:"Move", mirror:"Mirror", rectangular: "Rectangular Pattern", circular: "Circular Pattern", line: "Line Pattern" };
+const labels = { surfaceMoveFaces:"Move Faces",meshMove:"Move",meshImport:"Import Mesh", move:"Move", mirror:"Mirror", rectangular: "Rectangular Pattern", circular: "Circular Pattern", line: "Line Pattern" };
 export class SolidPatternTool {
   readonly eligible: Map<string, string>;
   private meshSource?: MeshImport;
   private centered=false;
   private fileVersion=0;
-  private get moving(){return this.kind==="move" || this.kind==="meshMove" || this.kind==="meshImport";}
+  private get moving(){return this.kind==="surfaceMoveFaces" || this.kind==="move" || this.kind==="meshMove" || this.kind==="meshImport";}
   private readonly fields = new Map<string, FormulaInput>();
   private readonly moveFields = new Map<string, HTMLLabelElement>();
   private readonly patternFields = new Map<string, ReturnType<typeof edgeField>>();
@@ -104,19 +106,20 @@ export class SolidPatternTool {
         .map((e) => [e.id, names[e.id]?.name ?? `${e.type} · ${e.id}`]),
     );
     const title=panel.querySelector("h2")!;
-    title.textContent=labels[kind];
+    if (kind!=="surfaceMoveFaces") title.textContent=labels[kind];
     const icon=document.querySelector<HTMLImageElement>("#pattern-"+kind+" img");
     if(icon) {const copy=icon.cloneNode() as HTMLImageElement;copy.width=24;copy.height=24;title.prepend(copy);}
     const mesh=kind==="meshImport" || kind==="meshMove";
     const spatial = this.moving || kind === "mirror";
-    const choices = [["bodies","Bodies"]];
+    const faces = kind==="surfaceMoveFaces";
+    const choices = faces ? [["faces","Faces"]] : [["bodies","Bodies"]];
     if (!this.moving) choices.push(["features","Timeline features"]);
     if (kind==="move") choices.push(["sketches","Sketches"]);
-    if (spatial && !mesh) choices.push(["instances","Parts"]);
+    if (spatial && !mesh && !faces) choices.push(["instances","Parts"]);
     this.choose("copy", spatial ? "Objects" : "Copy", choices);
-    if(mesh) this.input("copy").closest("label")!.hidden=true;
+    if(mesh || faces) this.input("copy").closest("label")!.hidden=true;
     if(kind==="meshImport") this.importFields();
-    else this.pick("source", kind==="meshMove"?"Mesh bodies":"Sources");
+    else this.pick("source", faces?"Faces":kind==="meshMove"?"Mesh bodies":"Sources");
     if (kind === "mirror") {
       this.pick("plane", "Mirror plane or planar face");
       this.update();
@@ -314,7 +317,8 @@ export class SolidPatternTool {
           this.slot = slot === "pivot" ? "source" : slot;
           this.change();
         },
-        item => item.kind === "axis" ? this.scene.construction.axes.find(a => a.reference.id === item.ref.id)?.name : undefined,
+        item => item.kind === "axis" ? this.scene.construction.axes.find(a => a.reference.id === item.ref.id)?.name :
+          this.kind==="surfaceMoveFaces" ? surfaceLabel(item,this.bodies) : undefined,
       ),
     );
   }
@@ -344,6 +348,7 @@ export class SolidPatternTool {
   }
   get filter(): SelectionFilter {
     if(this.kind==="meshImport")return "none";
+    if(this.kind==="surfaceMoveFaces" && this.slot==="source")return this.input("duplicate").checked ? "faces" : "moveFaces";
     if (this.slot === "source" && this.input("copy").value==="sketches") return "regions";
     if (this.slot === "source" && this.input("copy").value === "instances") return "parts";
     if (this.slot === "plane") return "splitCutters";
@@ -375,6 +380,11 @@ export class SolidPatternTool {
     this.change();
   }
   async seed(items: SelectionItem[]) {
+    if(this.kind==="surfaceMoveFaces"){
+      this.items.source=items.filter(item=>item.kind==="face");
+      this.change();
+      return;
+    }
     const sketches=this.kind==="move" && !!items.length && items.every(i=>i.kind==="sketch" || i.kind==="region");
     if(sketches) this.input("copy").value="sketches";
     this.items.source = sketches ? items.map(i=>i.kind==="region"?{kind:"sketch",id:i.ref.sketchId}:i) : items.filter((i) => i.kind === "body" && (this.bodies.get(i.id)?.meshName!==undefined)===(this.kind==="meshMove"));
@@ -412,7 +422,7 @@ export class SolidPatternTool {
     }
     for (const row of this.panel.querySelectorAll<HTMLElement>("[data-field]")) {
       const id = row.dataset.field!;
-      if(this.kind==="meshImport" || this.kind==="meshMove"){
+      if(this.kind==="meshImport" || this.kind==="meshMove" || this.kind==="surfaceMoveFaces"){
         row.hidden=id==="copy" || (id==="sourceUnit" && this.meshSource?.format==="3mf");
         if(this.kind==="meshImport") {
           this.panel.querySelector<HTMLButtonElement>("#mesh-center")!.disabled=!this.meshSource;
@@ -464,7 +474,7 @@ export class SolidPatternTool {
           ),
         };
     if (!parts && (this.features ? !this.featureIds.length : !this.items.source.length))
-      throw Error(this.features ? "Select timeline features." : "Select bodies.");
+      throw Error(this.kind==="surfaceMoveFaces" ? "Select faces to move." : this.features ? "Select timeline features." : "Select bodies.");
     if (this.moving) {
       const item = this.items.pivot[0];
       const pivot = item?.kind === "point" ? {type:"construction" as const,point:item.ref} :
@@ -478,6 +488,10 @@ export class SolidPatternTool {
       if(this.input("copy").value==="sketches") return {type:"moveSketches",sketches:this.items.source.flatMap(i=>i.kind==="sketch"?[i.id]:[]),transform,copy};
       if (source.kind !== "bodies") throw Error("Select bodies to move.");
       const { pivot: movePivot, translation, rotation } = transform;
+      if(this.kind==="surfaceMoveFaces"){
+        const faces=this.items.source.flatMap(item=>item.kind==="face"?[item.ref]:[]);
+        return {sceneId:this.scene.id,faces,pivot:movePivot,translation,rotation,copy};
+      }
       return { sceneId: this.scene.id, bodies: source.bodies, pivot: movePivot, translation, rotation, copy };
     }
     if (this.kind === "mirror") {
@@ -552,10 +566,15 @@ export class SolidPatternTool {
         this.items.source=action.sketches.map(id=>({kind:"sketch",id}));
       }
       layout={type:"transform",copy:action.copy,transform:action.transform};
-    } else if (feature.operation.type === "move" || feature.operation.type==="meshMove") {
-      const { bodies, copy, pivot, translation, rotation } = feature.operation.inputs;
-      this.input("copy").value = "bodies";
-      this.items.source = bodies.map(b => ({ kind: "body", id: b.id }));
+    } else if (feature.operation.type === "move" || feature.operation.type==="meshMove" || feature.operation.type==="surfaceMoveFaces") {
+      const input=feature.operation.inputs;
+      const { copy, pivot, translation, rotation } = input;
+      if ("faces" in input) {
+        this.items.source=input.faces.map(ref=>({kind:"face",ref,revision:this.bodies.get(ref.bodyId)?.revision??""}));
+      } else {
+        this.input("copy").value = "bodies";
+        this.items.source = input.bodies.map(b => ({ kind: "body", id: b.id }));
+      }
       layout = { type: "transform", copy: !!copy, transform: { type: "move", pivot, translation, rotation } };
     } else if (feature.operation.type === "mirror") {
       const { source, plane } = feature.operation.inputs;
@@ -652,6 +671,7 @@ export class SolidPatternTool {
     const options = { editFeature: this.editFeature, preview };
     if ("type" in command) return this.transport.request("scene.parts.apply", { sceneId: this.scene.id, action: command, ...options });
     if ("filename" in command) return this.transport.request("mesh.import",{...command,...options});
+    if ("faces" in command) return this.transport.request("surface.moveFaces", { ...command, ...options });
     if ("bodies" in command) return this.transport.request(this.kind==="meshMove"?"mesh.move":"solid.move", { ...command, ...options });
     if ("plane" in command) return this.transport.request("solid.mirror", { ...command, ...options });
     return this.transport.request("solid.pattern", { ...command, ...options });
@@ -713,7 +733,7 @@ export class SolidPatternTool {
       const sources = op.type === "move" || op.type==="meshMove" ? op.inputs.bodies.map(body => this.bodies.get(body.id)) : [];
       const reuse = move && sources.every(proxy => proxy !== undefined);
       const proxies = reuse ? sources.filter(proxy => proxy !== undefined) : await Promise.all(
-        [...result.newSolids, ...result.affectedSolids,...result.newMeshes??[],...result.affectedMeshes??[]].map(body =>
+        [...result.newSolids, ...result.affectedSolids,...result.newSurfaces??[],...result.affectedSurfaces??[],...result.newMeshes??[],...result.affectedMeshes??[]].map(body =>
           this.scene.getProxyFor(body, { preview: true, revision: result.revision }),
         ),
       );
@@ -728,7 +748,7 @@ export class SolidPatternTool {
         failure.textContent = "";
         this.callbacks.preview(
           proxies,
-          result.removedSolids.map((b) => b.id),
+          [...result.removedSolids,...result.removedSurfaces??[]].map((b) => b.id),
           reuse ? move : undefined,
         );
       }

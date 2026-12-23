@@ -1,4 +1,6 @@
 #include "bridge_internal.hxx"
+#include <BRepCheck_Analyzer.hxx>
+#include <TopExp_Explorer.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -37,7 +39,7 @@ extern "C" int pamat_read_solid(const unsigned char* data, size_t length, int st
         const bool binary = start != std::string::npos && bytes.compare(start, 21, "Open CASCADE Topology") == 0;
         std::istringstream input(std::move(bytes), std::ios::in | std::ios::binary);
         TopoDS_Shape source;
-        if (step) {
+        if (step & 1) {
             STEPControl_Reader reader;
             if (reader.ReadStream("import.step", input) != IFSelect_RetDone)
                 throw std::invalid_argument("Could not read the STEP file");
@@ -52,6 +54,19 @@ extern "C" int pamat_read_solid(const unsigned char* data, size_t length, int st
             BRepTools::Read(source, input, builder);
         }
         if (source.IsNull()) throw std::invalid_argument("Import did not contain readable geometry");
+        if(step>=2) {
+            TopTools_IndexedMapOfShape sheets;
+            for(TopExp_Explorer it(source,TopAbs_SHELL,TopAbs_SOLID);it.More();it.Next()) sheets.Add(it.Current());
+            for(TopExp_Explorer it(source,TopAbs_FACE,TopAbs_SHELL);it.More();it.Next()) sheets.Add(it.Current());
+            if(sheets.IsEmpty()) throw std::invalid_argument("No open surfaces in file");
+            for(const auto& sheet:sheets){
+                auto out=std::make_unique<PamatShape>();
+                out->value=classify_surface(sheet);
+                out->index_faces();
+                sink(context,out.release());
+            }
+            return;
+        }
         TopTools_IndexedMapOfShape solids;
         TopExp::MapShapes(source, TopAbs_SOLID, solids);
         if (solids.IsEmpty()) throw std::invalid_argument("Import did not contain any solids");
@@ -172,13 +187,14 @@ static bool parallel_mesh(size_t faces) {
     return faces >= 16 && pamat::parallel_enabled();
 }
 
-double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces) {
+double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces, int coil_level) {
     Bnd_Box bounds;
     BRepBndLib::Add(copy, bounds, false);
     const double deflection = std::max(1e-7, bounds.CornerMin().Distance(bounds.CornerMax()) * 0.0005);
-    BRepMesh_IncrementalMesh mesher(copy, deflection, false, 0.12, parallel_mesh(unseeded_faces));
+    const auto quality = coil_level < 0 ? CoilMeshQuality{1., 0.12} : coil_mesh_levels[coil_level];
+    BRepMesh_IncrementalMesh mesher(copy, deflection * quality.scale, false, quality.angle, parallel_mesh(unseeded_faces));
     if (!mesher.IsDone()) throw std::runtime_error("Could not tessellate body");
-    return deflection;
+    return deflection; // Keep displayed edge curves at normal precision.
 }
 
 // One record per face, before its triangles. The type codes are private to
@@ -358,7 +374,10 @@ extern "C" int pamat_shape_load(const unsigned char* data, size_t length, PamatS
                 shape->named_faces[slot].Add(face);
             }
         shape->index_faces();
-        validated_volume(shape->value);
+        if (shape->value.ShapeType()==TopAbs_SOLID) validated_volume(shape->value);
+        else if ((shape->value.ShapeType()!=TopAbs_SHELL && shape->value.ShapeType()!=TopAbs_FACE)
+              || shape->faces.IsEmpty() || !BRepCheck_Analyzer(shape->value,true).IsValid())
+            throw std::runtime_error("Invalid cached sheet");
         *output = shape.release();
     }, error, error_size);
 }

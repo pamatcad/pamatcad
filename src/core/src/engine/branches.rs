@@ -21,10 +21,22 @@ pub(super) struct DocumentTimeline {
     pub default_material: SolidMaterial,
     pub materials: BTreeMap<String, SolidMaterial>,
     pub metadata: BTreeMap<String, FeatureMetadata>,
+    // Keep numbers even after a sheet is removed or stitched into a solid.
+    pub surface_numbers: BTreeMap<String, usize>,
     pub log: VecDeque<LogEntry>,
     pub sequence: u32,
 }
 impl DocumentTimeline {
+    pub(super) fn number_surfaces<'a>(&mut self, bodies: impl Iterator<Item = &'a BodyRef>) {
+        let mut new: Vec<_> = bodies.filter(|b| !self.surface_numbers.contains_key(&b.id)).collect();
+        // Body IDs are allocated monotonically, including for multi-output features.
+        new.sort_by_key(|b| b.id.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()));
+        for body in new {
+            let number = self.surface_numbers.len() + 1;
+            self.surface_numbers.entry(body.id.clone()).or_insert(number);
+        }
+    }
+
     pub fn new(scene: Scene) -> Self {
         let branch = Branch {
             info: BranchInfo {
@@ -52,6 +64,7 @@ impl DocumentTimeline {
             default_material: SolidMaterial::default(),
             materials: BTreeMap::new(),
             metadata: BTreeMap::new(),
+            surface_numbers: BTreeMap::new(),
             log: VecDeque::new(),
             sequence: 0,
         }
@@ -71,6 +84,7 @@ impl Engine {
             return;
         };
         let scene = &self.scenes[id];
+        doc.number_surfaces(scene.features.values().flat_map(|f| f.data.new_surfaces.iter()));
         let branch = doc.branches.get_mut(&doc.active).unwrap();
         branch.scene = scene.clone();
         branch.history = self.histories.get(id).cloned().unwrap_or_default();
@@ -153,7 +167,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                     | TimelineEntry::MeshGenerateRegions {id}
                     | TimelineEntry::MeshRegenerateRegions {id}
                     | TimelineEntry::MeshCombineRegions {id}
@@ -528,6 +542,7 @@ impl Engine {
         }
         history.rekey(&canonical);
         let doc = self.timelines.get_mut(id).unwrap();
+        doc.number_surfaces(evaluated.features.values().flat_map(|f| f.data.new_surfaces.iter()));
         let data = doc.branches.get_mut(branch).unwrap();
         data.scene = scene.clone();
         data.history = history.clone();

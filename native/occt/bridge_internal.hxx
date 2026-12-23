@@ -42,10 +42,19 @@ constexpr bool parallel_enabled() { return false; }
 #else
 bool parallel_enabled();
 #endif
+bool separated_coil(const TopoDS_Shape& solid, const std::vector<TopTools_IndexedMapOfShape>& faces,
+                    bool check_rectangle);
 }
-double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces);
+// Linear multiplier and angle in radians. A through D, then overflow retries.
+struct CoilMeshQuality { double scale, angle; };
+inline constexpr CoilMeshQuality coil_mesh_levels[] = {
+    {1., 0.12}, {1., 0.24}, {2., 0.24}, {3., 0.30},
+    {5., 0.45}, {8., 0.65}, {13., 0.90}, {21., 1.20},
+};
+double mesh_for_display(const TopoDS_Shape& copy, size_t unseeded_faces, int coil_level = -1);
 TopoDS_Shape single_solid(const TopoDS_Shape& shape, const char* operation);
 void check_offset_radius(const TopoDS_Face& face, double distance, const char* operation);
+TopoDS_Shape classify_surface(const TopoDS_Shape& part);
 double validated_volume(const TopoDS_Shape& solid);
 double positive_volume(const TopoDS_Shape& shape);
 
@@ -71,6 +80,9 @@ static int checked(Operation operation, char* error, size_t error_size) noexcept
 }
 
 
+class TopoDS_Wire;
+std::vector<TopoDS_Shape> extrude_wire(const TopoDS_Wire& profile, const PamatExtrusion& options);
+std::vector<std::vector<TopoDS_Edge>> connected_paths(const std::vector<TopoDS_Edge>& edges);
 std::vector<std::pair<size_t,bool>> order_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool* closed,double* length);
 void sample_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool tangent,bool strict,
     const double* distances,size_t samples,double* poses,double* length,bool* closed);

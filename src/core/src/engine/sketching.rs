@@ -320,12 +320,18 @@ impl Engine {
         self.validate_dimension_dependencies(&sketch)?;
         for operation in self.timelines[&input.sketch.scene_id].operations.values() {
             match operation {
+                Operation::SurfaceLoft { inputs, .. } => for section in &inputs.sections {
+                    if let SurfaceLoftSection::Profile(LoftSection { profile: ProfileRef::Region(r), .. }) = section {
+                        sketch.retain_profile(r);
+                    }
+                },
                 Operation::Loft { inputs, .. } => for section in &inputs.sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } },
                 Operation::Sweep { inputs, parameters, .. } => {
                     for region in inputs.profile.regions() { sketch.retain_profile(region); }
                     if let SweepSection::Sections { sections } = &parameters.section { for section in sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } } }
                 },
                 Operation::Extrude { inputs, .. } => for region in inputs.profile.regions() { sketch.retain_profile(region); },
+                Operation::SurfaceRevolve { inputs, .. } => for region in &inputs.regions { sketch.retain_profile(region); },
                 Operation::Revolve { inputs, .. } => match &inputs.profile {
                     RevolveProfiles::Region(region) => sketch.retain_profile(region),
                     RevolveProfiles::Regions(regions) => for region in regions { sketch.retain_profile(region); },
@@ -1013,7 +1019,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -1114,6 +1120,21 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Shell { inputs } => inputs.scene_id(),
             Operation::OffsetFace { inputs } => inputs.scene_id(),
+            Operation::SurfacePatch { inputs } => inputs.scene_id(),
+            Operation::SurfaceExtrude { inputs } => inputs.scene_id(),
+            Operation::SurfaceSweep { inputs } => inputs.scene_id(),
+            Operation::SurfaceRevolve { inputs, .. } => inputs.scene_id(),
+            Operation::SurfaceLoft { inputs, .. } => inputs.scene_id(),
+            Operation::SurfaceTrim { inputs } => inputs.scene_id(),
+            Operation::SurfaceStitch { inputs } => inputs.scene_id(),
+            Operation::SurfaceUnstitch { inputs } => inputs.scene_id(),
+            Operation::SurfaceMoveFaces { inputs } => inputs.scene_id(),
+            Operation::SurfaceDeleteFaces { inputs } => inputs.scene_id(),
+            Operation::SurfaceReverseNormals { inputs } => inputs.scene_id(),
+            Operation::SurfaceExtend { inputs } => inputs.scene_id(),
+            Operation::SurfaceCutByPlane { inputs } => inputs.scene_id(),
+            Operation::SurfaceEditControlPoints { inputs } => inputs.scene_id(),
+            Operation::SurfaceImport { inputs } => inputs.scene_id(),
             Operation::SplitBody { inputs } => inputs.scene_id(),
             Operation::Boolean { inputs } => inputs.scene_id(),
             Operation::Chamfer { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing chamfer edges")),
@@ -1172,6 +1193,21 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Shell { inputs } => inputs.evaluate(scene),
             Operation::OffsetFace { inputs } => inputs.evaluate(scene),
+            Operation::SurfacePatch { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceExtrude { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceSweep { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceRevolve { inputs, .. } => inputs.evaluate(scene),
+            Operation::SurfaceLoft { inputs, .. } => inputs.evaluate(scene),
+            Operation::SurfaceTrim { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceStitch { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceUnstitch { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceMoveFaces { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceDeleteFaces { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceReverseNormals { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceExtend { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceCutByPlane { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceEditControlPoints { inputs } => inputs.evaluate(scene),
+            Operation::SurfaceImport { inputs } => inputs.evaluate(scene),
             Operation::SplitBody { inputs } => inputs.evaluate(scene),
             Operation::Boolean { inputs } => inputs.evaluate(scene),
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),

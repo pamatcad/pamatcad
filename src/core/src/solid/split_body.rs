@@ -23,7 +23,7 @@ impl ModelingCommand for SplitBody {
             return Err(CoreError::new(ErrorCode::InvalidParameter, "Select at least one cutting tool"));
         }
         let input = self.bind_references(scene)?;
-        let target = scene.bodies.get(&input.target.id).ok_or_else(||
+        let target = scene.bodies.get(&input.target.id).filter(|b| b.shape.is_solid()).ok_or_else(||
             CoreError::new(ErrorCode::NotFound, "Split target does not exist"))?;
         let mut planes = BTreeSet::new();
         let mut faces = BTreeSet::new();

@@ -56,7 +56,24 @@ import meshRemoveRegions from "./icons/mesh-remove-regions.svg?raw";
 import meshSimplifyIcon from "./icons/mesh-simplify.svg?raw";
 import meshImportIcon from "./icons/mesh-import.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
-export const featureIcons = { cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
+import surfacePatch from "./icons/surface-patch.svg?raw";
+import surfaceExtrude from "./icons/surface-extrude.svg?raw";
+import surfaceSweep from "./icons/surface-sweep.svg?raw";
+import surfaceRevolve from "./icons/surface-revolve.svg?raw";
+import surfaceLoft from "./icons/surface-loft.svg?raw";
+import surfaceTrim from "./icons/surface-trim.svg?raw";
+import surfaceStitch from "./icons/surface-stitch.svg?raw";
+import surfaceUnstitch from "./icons/surface-unstitch.svg?raw";
+import surfaceMoveFaces from "./icons/surface-move-faces.svg?raw";
+import surfaceDeleteFaces from "./icons/surface-delete-faces.svg?raw";
+import surfaceReverseNormals from "./icons/surface-reverse-normals.svg?raw";
+import surfaceExtend from "./icons/surface-extend.svg?raw";
+import surfaceCutByPlane from "./icons/surface-cut-surface-by-plane.svg?raw";
+import surfaceEditControlPoints from "./icons/surface-edit-control-points.svg?raw";
+import surfaceImport from "./icons/surface-import.svg?raw";
+export const featureIcons = {
+    surfacePatch, surfaceExtrude, surfaceSweep, surfaceRevolve, surfaceLoft, surfaceTrim, surfaceStitch, surfaceUnstitch, surfaceMoveFaces, surfaceDeleteFaces, surfaceReverseNormals, surfaceExtend, surfaceCutByPlane, surfaceEditControlPoints, surfaceImport,
+     cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
     meshGenerateRegions:meshRegionsIcon, meshRegenerateRegions, meshCombineRegions, meshSplitRegion, meshCreateRegion, meshReassignTriangles, meshAssignSurface, meshRefitRegions, meshRemoveRegions,
     meshSimplify:meshSimplifyIcon, meshTessellate:meshTessellateIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, intersectSketch: intersectSketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
@@ -183,7 +200,9 @@ export function initTimeline(actions: Actions) {
             outgoing.get(from)!.add(to); incoming.set(to, (incoming.get(to) ?? 0) + 1);
         };
         for (const [lane, branch] of ordered.entries()) {
-            const counts = {cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0,meshParallelPlanes:0,meshRegions:0,
+            const counts = {
+                surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
+                cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0,meshParallelPlanes:0,meshRegions:0,
                 meshGenerateRegions:0, meshRegenerateRegions:0, meshCombineRegions:0, meshSplitRegion:0, meshCreateRegion:0, meshReassignTriangles:0, meshAssignSurface:0, meshRefitRegions:0, meshRemoveRegions:0,
                meshSimplify:0,meshTessellate:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
@@ -430,7 +449,7 @@ export function initTimeline(actions: Actions) {
         const active = id === undefined || activeIndices.has(id);
         if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
         if (id) {
-            if (node?.entry.type !== "importSolid" && node?.entry.type !== "remove") menuItem("Edit", () => actions.edit(id), !active);
+            if (node?.entry.type !== "surfaceImport" && node?.entry.type !== "importSolid" && node?.entry.type !== "remove") menuItem("Edit", () => actions.edit(id), !active);
             menuItem("View after feature", () => seek(activeIndices.get(id)! + 1), !active);
         }
         menuItem("Go to end", () => seek(status?.head ?? 0), status?.cursor === status?.head);
@@ -489,7 +508,7 @@ export function initTimeline(actions: Actions) {
             entry.type === "meshRefitRegions" ? "Refit Regions" :
             entry.type === "meshRemoveRegions" ? "Remove Regions" :
             entry.type==="meshSimplify" ? "Simplify Mesh" : entry.type==="meshTessellate" ? "Tessellate" : entry.type === "importSolid" ? "Import Solid"
-            : entry.type === "intersectSketch" ? "Intersect Sketch" : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
+            : entry.type.startsWith("surface") ? entry.type.replace(/([A-Z])/g," $1").replace(/^surface/,"Surface") : entry.type === "intersectSketch" ? "Intersect Sketch" : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
         const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
         const issues = diagnostics.get(entry.id) ?? [];

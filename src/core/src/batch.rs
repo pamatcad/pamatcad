@@ -34,6 +34,21 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
     use Response::*;
     let result = match response {
         SolidExtrude(r) | SolidRevolve(r) | SolidSweep(r) | SolidLoft(r) | SolidBoolean(r)
+        | SurfacePatch(r)
+        | SurfaceExtrude(r)
+        | SurfaceSweep(r)
+        | SurfaceRevolve(r)
+        | SurfaceLoft(r)
+        | SurfaceTrim(r)
+        | SurfaceStitch(r)
+        | SurfaceUnstitch(r)
+        | SurfaceMoveFaces(r)
+        | SurfaceDeleteFaces(r)
+        | SurfaceReverseNormals(r)
+        | SurfaceExtend(r)
+        | SurfaceCutByPlane(r)
+        | SurfaceEditControlPoints(r)
+        | SurfaceImport(r)
         | SolidSplitBody(r) | SolidShell(r) | SolidOffsetFace(r) | SolidFillet(r)
         | SolidChamfer(r) | SolidPattern(r) | SolidMirror(r) | SolidCoil(r) | SolidThread(r)
         | PartApply(r) | MeshImport(r) | MeshRegions(r)
@@ -115,7 +130,7 @@ impl Batch {
                     let queries: Vec<_> = p
                         .new_solids
                         .iter()
-                        .chain(&p.affected_solids)
+                        .chain(&p.affected_solids).chain(&p.new_surfaces).chain(&p.affected_surfaces)
                         .chain(&p.new_meshes)
                         .chain(&p.affected_meshes)
                         .take(16)

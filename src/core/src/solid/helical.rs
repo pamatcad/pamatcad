@@ -259,6 +259,20 @@ impl ModelingCommand for Helix {
     }
 }
 
+// A sufficient separation test for the ideal circular path only. Native
+// validation must independently check the full fitted boundary.
+fn separated_turns(radius: f64, pitch: f64, section_radius: f64) -> bool {
+    let bound = section_radius + 1e-5;
+    if !(bound < radius) {
+        return false;
+    }
+    // At a fixed point, the normal-plane equation is strictly monotone
+    // within each angular window (also for radial, axial sections).
+    // Between windows the angle grows by at least 2π - 2 asin(bound/R).
+    let half_window = (bound / radius).asin();
+    2. * bound < pitch * (1. - half_window / std::f64::consts::PI)
+}
+
 impl ModelingCommand for Coil {
     const REUSE_PREVIEW: bool = true;
     fn scene_id(&self) -> Result<&str> {
@@ -336,6 +350,25 @@ impl ModelingCommand for Coil {
         if end_scale <= 0. {
             return Err(invalid("Coil end scale must be positive"));
         }
+        #[cfg(all(feature = "sweep-benchmark", not(target_arch = "wasm32")))]
+        let started = std::time::Instant::now();
+        let clearance = match spacing {
+            Some((radius, pitch)) if custom.is_none() && cfg[11] == 0. && end_scale == 1. => {
+                // Include every rotated corner, including a wider trapezoid top.
+                Some(separated_turns(radius, pitch, w.max(top).hypot(h) / 2.))
+            }
+            _ => None,
+        };
+        #[cfg(all(feature = "sweep-benchmark", not(target_arch = "wasm32")))]
+        if std::env::var_os("PAMATCAD_SWEEP_PROFILE").is_some() {
+            let decision = match clearance {
+                Some(true) => "separated",
+                Some(false) => "uncertain",
+                None => "unsupported",
+            };
+            let nanos = started.elapsed().as_nanos();
+            eprintln!("PAMATCAD_COIL_BOUND {decision} {nanos}");
+        }
         // Sweep can unite overlapping volumes. A coil must retain a gap
         // between adjacent turns even when that union would be valid.
         if let Some((radius, pitch)) = spacing {
@@ -366,6 +399,13 @@ impl ModelingCommand for Coil {
             frame: [0.; 12],
             rotation: 0.,
             end_scale,
+            // A rectangle's diagonal can exceed the gap even when its fitted
+            // walls clear each other. Let the full-length check decide.
+            separated_coil: match clearance {
+                Some(true) => 1,
+                Some(false) if matches!(input.section, CoilSection::Rectangle { .. }) => 2,
+                _ => 0,
+            },
         };
         options.frame[9..].copy_from_slice(&frame.normal);
         let mut shape = Shape::sweep(

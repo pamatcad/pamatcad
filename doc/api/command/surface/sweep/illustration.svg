@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
+<title>Sweep</title><desc>Carry a section along a path to form a sheet.</desc>
+<g transform="translate(12 22) scale(6.6)"><path class="icon-handle-edge" d="M7 25C8 12 14 8 25 7M21 5L25 7L22 11" stroke="#a6602c" stroke-width="1.9"/></g>
+<path stroke="#607886" stroke-width="5" d="M232 128h48l-15-15m15 15-15 15"/>
+<g transform="translate(287 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M3 26C3 11 12 3 27 3L27 12Q12 12 12 27Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M27 3Q22 7 27 12M3 26Q8 21 12 27" stroke="#526d80" stroke-width="1.2"/><path class="icon-handle-edge" d="M7 25C8 12 14 8 25 7M21 5L25 7L22 11" stroke="#a6602c" stroke-width="1.9"/></g>
+</svg>

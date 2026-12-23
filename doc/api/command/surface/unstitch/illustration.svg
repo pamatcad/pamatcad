@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
+<title>Unstitch</title><desc>Detach faces from a sheet or solid.</desc>
+<g transform="translate(12 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M1 11L11 5L14 23L4 29ZM18 5L27 3L31 21L21 23Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M11 5L14 23M18 5L21 23" stroke="#526d80" stroke-width="1.2"/></g>
+<path stroke="#607886" stroke-width="5" d="M232 128h48l-15-15m15 15-15 15"/>
+<g transform="translate(287 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M1 11L11 5L14 23L4 29ZM18 5L27 3L31 21L21 23Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M11 5L14 23M18 5L21 23" stroke="#526d80" stroke-width="1.2"/><path class="icon-handle-edge" d="M11 15H3L6 12M3 15L6 18M21 13H29L26 10M29 13L26 16" stroke="#a6602c" stroke-width="1.9"/></g>
+</svg>

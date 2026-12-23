@@ -351,12 +351,12 @@ fn update_file_menu(app: tauri::AppHandle, busy: bool, has_document: bool, saved
             .set_enabled(enabled).map_err(|error| error.to_string())?;
     }
     for (group, actions) in [
-        ("import", [("importSolid", !busy && has_document), ("importMesh", can_import_mesh)]),
-        ("export", [("exportSolid", !busy && can_export_solid), ("exportMesh", !busy && can_export)]),
+        ("import", [("importSolid", !busy && has_document), ("importSurface", !busy && has_document), ("importMesh", can_import_mesh)].as_slice()),
+        ("export", [("exportSolid", !busy && can_export_solid), ("exportMesh", !busy && can_export)].as_slice()),
     ] {
         let item = edit.get(group).ok_or("Edit submenu is unavailable")?;
         let submenu = item.as_submenu().ok_or("Expected an Edit submenu")?;
-        for (id, enabled) in actions {
+        for &(id, enabled) in actions {
             let action = submenu.get(id).ok_or("Geometry action is unavailable")?;
             action.as_menuitem().ok_or("Geometry action is not a menu item")?
                 .set_enabled(enabled).map_err(|error| error.to_string())?;
@@ -441,6 +441,7 @@ fn main() {
                 let (name, script, run) = match std::env::var("PAMATCAD_EDITOR_TEST").as_deref() {
                     Ok("diagnostics") => ("Diagnostics", include_str!("../../../../tests/performance/diagnostics.js"), "testDiagnostics()"),
                     Ok("revolve") => ("Revolve", include_str!("../../../../tests/editor/revolve.js"), "testRevolveNative()"),
+                    Ok("surface") => ("Surface", include_str!("../../../../tests/editor/surface.js"), "testSurfaceNative()"),
                     Ok("fillet") => ("Fillet", include_str!("../../../../tests/editor/fillet.js"), "testFilletNative()"),
                     Ok("chamfer") => ("Chamfer", include_str!("../../../../tests/editor/chamfer.js"), "testChamferNative()"),
                     Ok("helical") => ("Helix, Coil and Thread", include_str!("../../../../tests/editor/helical.js"), "testHelicalNative()"),
@@ -608,6 +609,7 @@ fn main() {
             let redo = tauri::menu::MenuItem::with_id(app, "redo", "Redo", false, None::<&str>)?;
             let import = SubmenuBuilder::with_id(app, "import", "Import")
                 .text("importSolid", "Solid…")
+                .text("importSurface", "Surface…")
                 .text("importMesh", "Mesh…")
                 .build()?;
             let export = SubmenuBuilder::with_id(app, "export", "Export")
@@ -632,7 +634,7 @@ fn main() {
                 let _ = app.emit_to("main", "install-cli", ());
                 return;
             }
-            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "diagnostics" | "reset-ui" | "about" | "app-about" |
+            if matches!(id, "undo" | "redo" | "new" | "open" | "importSolid" | "importSurface" | "importMesh" | "exportSolid" | "exportMesh" | "exportWeb" | "save" | "saveAs" | "rename" | "delete" | "close" | "settings" | "diagnostics" | "reset-ui" | "about" | "app-about" |
                 "screenshot-app" | "screenshot-viewport-ui" | "screenshot-viewport" | "dependency-graph" | "cache-breakdown") {
                 let _ = app.emit("editor-menu", if id == "app-about" { "about" } else { id });
             }

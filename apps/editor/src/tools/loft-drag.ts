@@ -9,12 +9,13 @@ function wrap(value: number) {
 }
 
 export function profileTrack(row: LoftConnection[]) {
+  const open = row.at(-1)?.parameter === 1;
   const samples = row.flatMap((point, i) => {
     const next = row[(i+1)%row.length];
     const width = wrap(next.parameter-point.parameter) || 1;
     const points = [point.position, ...(point.samples ?? [])];
     return points.map((position, j) => ({
-      parameter:wrap(point.parameter+width*j/points.length), position,
+      parameter:open ? point.parameter+width*j/points.length : wrap(point.parameter+width*j/points.length), position,
       stop:j===0,
     }));
   }).sort((a,b)=>a.parameter-b.parameter);
@@ -23,6 +24,7 @@ export function profileTrack(row: LoftConnection[]) {
     nearest(screen: ReturnType<ProjectLoftPoint>[], x: number, y: number) {
       let best = Infinity, at = 0, snapDistance = 5, snap: number | undefined;
       for (const [i,a] of samples.entries()) {
+        if(open && i===samples.length-1)break;
         const b=samples[(i+1)%samples.length];
         const [ax,ay,aw]=screen[i], [bx,by,bw]=screen[(i+1)%samples.length];
         const dx=bx-ax, dy=by-ay;
@@ -34,11 +36,12 @@ export function profileTrack(row: LoftConnection[]) {
         best=distance;
         // Interpolate the boundary parameter in world space under a perspective camera.
         const fraction=t*aw/((1-t)*bw+t*aw);
-        at=wrap(a.parameter+fraction*(wrap(b.parameter-a.parameter) || 1));
+        at=open ? a.parameter+fraction*(b.parameter-a.parameter) : wrap(a.parameter+fraction*(wrap(b.parameter-a.parameter) || 1));
       }
       return snap ?? at;
     },
     position(parameter: number): XYZ {
+      if(open && parameter>=1)return samples.at(-1)!.position;
       let low=0, high=samples.length;
       while(low<high){
         const mid=(low+high)>>>1;
@@ -53,6 +56,12 @@ export function profileTrack(row: LoftConnection[]) {
 
 export function draggedPairing(points: LoftConnection[], active: LoftConnection, parameter: number, group: boolean) {
   const shift=parameter-active.parameter;
+  if (points.at(-1)?.parameter===1) {
+    const pairs=points.map((p,i):[number,number]=>[p.source,
+      i>0 && i<points.length-1 && !p.guided && (group || p===active) ? p.parameter+shift : p.parameter]);
+    if (pairs.some((p,i)=>i>0 && p[1]-pairs[i-1][1]<1e-7))return;
+    return pairs;
+  }
   const pairs=points.map((p):[number,number]=>[p.source,
     !p.guided && (group || p===active) ? wrap(p.parameter+shift) : p.parameter]);
   // One trip around the target boundary must still visit the points in source order.

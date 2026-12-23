@@ -389,28 +389,65 @@ extern "C" int pamat_sketch_curve_proxy(const double* frame,const PamatSketchCur
 
 // The curve encoding already supplies exact conics and rational/fit splines.
 // Work in sketch coordinates so the returned poses are independent of support plane.
+static void index_path(const std::vector<TopoDS_Edge>& edges, std::vector<std::pair<size_t,size_t>>& ends,
+                       std::vector<std::vector<size_t>>& incident, std::vector<double>& lengths) {
+    constexpr double tolerance=1e-7;
+    std::vector<gp_Pnt> vertices;
+    const auto vertex=[&](const gp_Pnt& p) {
+        for(size_t i=0;i<vertices.size();++i)if(vertices[i].Distance(p)<=tolerance)return i;
+        vertices.push_back(p);return vertices.size()-1;
+    };
+    for(const auto& edge:edges) {
+        BRepAdaptor_Curve c(edge);
+        auto a=c.Value(c.FirstParameter()),b=c.Value(c.LastParameter());
+        if(edge.Orientation()==TopAbs_REVERSED)std::swap(a,b);
+        ends.emplace_back(vertex(a),vertex(b));
+        const double size=GCPnts_AbscissaPoint::Length(c,tolerance);
+        if(!std::isfinite(size)||size<=tolerance)throw std::invalid_argument("Path curves must have positive length");
+        lengths.push_back(size);
+    }
+    incident.resize(vertices.size());
+    for(size_t i=0;i<ends.size();++i){incident[ends[i].first].push_back(i);incident[ends[i].second].push_back(i);}
+}
+
+// Partition by the same endpoint tolerance as order_path. Output and orientation
+// follow the first selected edge of each chain, even for interleaved selections.
+std::vector<std::vector<TopoDS_Edge>> connected_paths(const std::vector<TopoDS_Edge>& edges) {
+    std::vector<std::pair<size_t,size_t>> ends;
+    std::vector<std::vector<size_t>> incident;
+    std::vector<double> lengths;
+    index_path(edges, ends, incident, lengths);
+    std::vector<std::vector<TopoDS_Edge>> groups;
+    std::vector<bool> seen(edges.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (seen[i]) continue;
+        seen[i] = true;
+        std::vector<size_t> pending{i};
+        for (size_t k = 0; k < pending.size(); ++k) {
+            const auto [a,b] = ends[pending[k]];
+            for (size_t vertex : {a,b}) {
+                if (incident[vertex].size() > 2) throw std::invalid_argument("Path branches are not supported");
+                for (auto next : incident[vertex]) {
+                    if (seen[next]) continue;
+                    seen[next] = true;
+                    pending.push_back(next);
+                }
+            }
+        }
+        std::sort(pending.begin(), pending.end());
+        auto& group = groups.emplace_back();
+        for (auto id : pending) group.push_back(edges[id]);
+    }
+    return groups;
+}
+
 std::vector<std::pair<size_t,bool>> order_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool* closed,double* length) {
         const size_t count=edges.size();
         if(edges.empty())throw std::invalid_argument("Select a connected path");
-        constexpr double tolerance=1e-7;
-        std::vector<gp_Pnt> vertices;
         std::vector<std::pair<size_t,size_t>> ends;
+        std::vector<std::vector<size_t>> incident;
         std::vector<double> lengths;
-        const auto vertex=[&](const gp_Pnt& p) {
-            for(size_t i=0;i<vertices.size();++i)if(vertices[i].Distance(p)<=tolerance)return i;
-            vertices.push_back(p);return vertices.size()-1;
-        };
-        for(const auto& edge:edges) {
-            BRepAdaptor_Curve c(edge);
-            auto a=c.Value(c.FirstParameter()),b=c.Value(c.LastParameter());
-            if(edge.Orientation()==TopAbs_REVERSED)std::swap(a,b);
-            ends.emplace_back(vertex(a),vertex(b));
-            const double size=GCPnts_AbscissaPoint::Length(c,tolerance);
-            if(!std::isfinite(size)||size<=tolerance)throw std::invalid_argument("Path curves must have positive length");
-            lengths.push_back(size);
-        }
-        std::vector<std::vector<size_t>> incident(vertices.size());
-        for(size_t i=0;i<ends.size();++i){incident[ends[i].first].push_back(i);incident[ends[i].second].push_back(i);}
+        index_path(edges, ends, incident, lengths);
         std::vector<size_t> terminals;
         for(size_t i=0;i<incident.size();++i) {
             if(incident[i].size()>2)throw std::invalid_argument("Path branches are not supported");

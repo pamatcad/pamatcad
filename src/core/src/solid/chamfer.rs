@@ -88,6 +88,7 @@ impl ModelingCommand for Chamfer {
         let mut updated = vec![];
         for (id, edges) in groups {
             let body = &scene.bodies[&id];
+            if !body.shape.is_solid() { return Err(CoreError::new(ErrorCode::InvalidParameter, "Select a solid body")); }
             let keys = body.shape.face_ids(None)?.into_iter().map(|slot| {
                 let FaceRef::Named { face_key, .. } = scene.named_face(&id, slot)? else { unreachable!() };
                 Ok((slot, face_key))

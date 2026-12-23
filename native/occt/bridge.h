@@ -96,7 +96,8 @@ typedef void (*PamatProxyEdge)(void*, size_t edge_id, size_t points, const float
 void* pamat_proxy_cache_new(void);
 void pamat_proxy_cache_free(void* cache);
 size_t pamat_proxy_cache_bytes(const void* cache);
-int pamat_proxy(const PamatShape* shape, void* cache, size_t cache_budget, PamatProxyFace face_sink, PamatProxyEdge edge_sink,
+int pamat_proxy(const PamatShape* shape, void* cache, size_t cache_budget, int* coil_level, size_t triangle_limit,
+                PamatProxyFace face_sink, PamatProxyEdge edge_sink,
                 void* context, char* error, size_t error_size);
 int pamat_vertices(const PamatShape* shape, void (*sink)(void*, size_t, const double*), void* context, char* error, size_t error_size);
 void pamat_shape_free(PamatShape* shape);

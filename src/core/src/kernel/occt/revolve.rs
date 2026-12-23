@@ -18,6 +18,14 @@ extern "C" {
         error: *mut c_char,
         size: usize,
     ) -> i32;
+    fn pamat_revolve_boundary(
+        body: *const c_void,
+        slot: usize,
+        sink: extern "C" fn(*mut c_void, *mut c_void),
+        context: *mut c_void,
+        error: *mut c_char,
+        size: usize,
+    ) -> i32;
     fn pamat_revolve_contact(
         profile: *const c_void,
         origin: *const f64,
@@ -94,6 +102,28 @@ impl Shape {
         NonNull::new(output)
             .map(Self::from_raw)
             .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Revolve returned no shape"))
+    }
+    pub(crate) fn revolve_boundary(&self, slot: Option<usize>) -> Result<Vec<Shape>> {
+        extern "C" fn receive(ctx: *mut c_void, raw: *mut c_void) {
+            unsafe { (*ctx.cast::<Vec<Shape>>()).push(Shape::from_raw(NonNull::new(raw).unwrap())) }
+        }
+        let mut edges = Vec::new();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_revolve_boundary(
+                self.raw.as_ptr(),
+                slot.unwrap_or(usize::MAX),
+                receive,
+                (&mut edges as *mut Vec<Shape>).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        if edges.is_empty() {
+            return Err(CoreError::new(ErrorCode::InvalidParameter, "The selected face has no boundary curves"));
+        }
+        Ok(edges)
     }
     pub(crate) fn revolve_contact(
         &self,

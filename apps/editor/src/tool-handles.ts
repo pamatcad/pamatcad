@@ -749,7 +749,8 @@ export class ToolHandles {
         continue;
       }
       if (supplied.style === "move") { grips.push(this.updateMove(supplied, ring ? grips[0].p : undefined)); continue; }
-      const previewDriven = supplied.edge || supplied.revolve?.evenSpacing || supplied.revolve?.from !== undefined;
+      const previewDriven = supplied.edge || supplied.revolve?.evenSpacing || supplied.revolve?.from !== undefined ||
+        supplied.id === "surface-extend-distance";
       const item = this.drag?.handle.id === supplied.id && !this.drag.reposition && !previewDriven ? this.drag.handle : supplied;
       if (item.revolve) { grips.push(this.updateMove(item)); continue; }
       const origin = new T.Vector3(...item.origin), direction = new T.Vector3(...item.direction).normalize();

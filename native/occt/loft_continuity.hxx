@@ -4,13 +4,35 @@ using Surface = Handle(Geom_Surface);
 using RingSet = std::vector<std::vector<Span>>;
 using Poles = std::array<gp_XYZ,6>;
 
-std::vector<Surface> supportSurfaces(const Section& section,const std::vector<Span>& ring,
-    const PamatShape* const* shapes,const size_t* slots,size_t count) {
+std::vector<Surface> supportSurfaces(const Section& section,std::vector<Span>& ring,
+    const PamatShape* const* shapes,const size_t* slots,size_t count,const PamatShape* const* edges) {
     std::vector<TopoDS_Face> faces;
+    std::vector<int> senses(count,0);
     for(size_t k=0;k<count;++k){
+        if(edges && !shapes[k]) {
+            faces.emplace_back(); // Sketch segment of a mixed path.
+            continue;
+        }
         const auto& names=shapes[k]->named_faces.at(slots[k]);
         require(names.Extent()==1,"Loft support face is missing or ambiguous");
         const auto face=TopoDS::Face(names.FindKey(1));
+        if(edges) {
+            // Path sections already identify the exact topological edge. A
+            // coincident edge on a different face is not an adjoining wall.
+            TopTools_IndexedMapOfShape boundary;
+            // Use the trim orientation relative to the underlying surface normal.
+            // Neither reversing a section nor flipping a face changes its outside.
+            TopExp::MapShapes(face.Oriented(TopAbs_FORWARD),TopAbs_EDGE,boundary);
+            const auto edge=TopoDS::Edge(edges[k]->value);
+            const int index=boundary.FindIndex(edge);
+            require(index && !BRep_Tool::IsClosed(edge,face),
+                "Pick an adjoining face of the selected Loft edge");
+            const auto orientation=boundary.FindKey(index).Orientation();
+            if(orientation==TopAbs_FORWARD)senses[k]=1;
+            if(orientation==TopAbs_REVERSED)senses[k]=-1;
+            faces.push_back(face);
+            continue;
+        }
         BRepAdaptor_Surface surface(face);
         require(surface.GetType()!=GeomAbs_Plane || (!surface.Plane().Axis().Direction().IsParallel(section.plane.Axis().Direction(),knotTol) || surface.Plane().Distance(section.plane.Location())>tol),
             "Select the adjacent wall as Loft support, not the profile cap");
@@ -18,7 +40,14 @@ std::vector<Surface> supportSurfaces(const Section& section,const std::vector<Sp
     }
     std::vector<bool> used(count,false);
     std::vector<Surface> result;
-    for(const Span& edge:ring){
+    for(Span& edge:ring){
+        if(edges) {
+            const auto& face=faces.at(edge.source);
+            edge.wallSense=senses[edge.source];
+            result.push_back(face.IsNull()?Surface{}:BRep_Tool::Surface(face));
+            used[edge.source]=true;
+            continue;
+        }
         Surface match;
         for(size_t k=0;k<count;++k){
             const auto surface=BRep_Tool::Surface(faces[k]);
@@ -126,7 +155,12 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
     const std::vector<Span>& seams,const std::vector<bool>& guided) {
     const size_t count=rings.size(),n=seams.size(),next=(panel+1)%n;
     const std::array<size_t,2> corners{panel,next};
-    const std::array<int,2> mode{band==1?modes[0]:0,band+1==count?modes[1]:0};
+    std::array<int,2> mode{band==1?modes[0]:0,band+1==count?modes[1]:0};
+    for(size_t end=0;end<2;++end) {
+        if(!mode[end] || walls[end].empty() || walls[end][panel].IsNull())continue;
+        if(mode[end]==1)mode[end]=2;
+        if(mode[end]==4)mode[end]=3;
+    }
     auto position=[&](size_t s,double u){return rings[s][panel].point(u).XYZ();};
     auto raw=[&](size_t s,double u){
         if(s>0 && s+1<count && joints[s])return position(s+1,u)-position(s-1,u);
@@ -138,17 +172,34 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
         const auto point=gp_Pnt(position(band-1+end,u));
         result.emplace_back(walls[end][panel],point);
         if(corner){
+            const auto& row=walls[end];
+            // Open rows have one more seam than panel and no wraparound.
+            if(row.size()<n && (u==0 ? panel==0 : panel+1==row.size()))return result;
             const size_t neighbor=u==0?(panel+n-1)%n:next;
-            if(walls[end][neighbor]!=walls[end][panel])result.emplace_back(walls[end][neighbor],point);
+            // At a mixed joint both panels must use the sketch extension.
+            // The fitted edge is still checked against its wall below.
+            if(row[neighbor].IsNull())result.clear();
+            else if(row[neighbor]!=row[panel])result.emplace_back(row[neighbor],point);
         }
         return result;
     };
-    auto direction=[&](size_t end,gp_XYZ d,const std::vector<WallFrame>& frame){
-        if(mode[end]==1 || mode[end]==4){
+    auto direction=[&](size_t end,double u,gp_XYZ d,const std::vector<WallFrame>& frame,bool onRail){
+        if(mode[end] && frame.empty()){
             const auto normal=sections[band-1+end].plane.Axis().Direction().XYZ();
             gp_Vec travel(sections[band-1].center,sections[band].center);
             d=normal*(travel.XYZ().Dot(normal)>=0?1.:-1.);
-        }else d=constrain(d,frame);
+        }else{
+            d=constrain(d,frame);
+            const auto& edge=rings[band-1+end][panel];
+            if(!onRail && frame.size()==1 && edge.wallSense){
+                // Across opposite walls the chord projects to zero or along
+                // the profile. Leave the first trim and arrive at the second.
+                const auto tangent=edge.curve->DN(edge.a+(edge.b-edge.a)*u,1).XYZ();
+                const auto outward=tangent.Crossed(frame.front().normal)*edge.wallSense;
+                if(outward.Modulus()>1e-12 && std::abs(d.Dot(outward))<=tol*outward.Modulus())
+                    d=outward.Normalized()*(end?-1.:1.);
+            }
+        }
         require(d.Modulus()>tol,"Loft has no transverse tangent at a connection");
         return d.Normalized();
     };
@@ -184,7 +235,7 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
                 const double range=segment->LastParameter()-segment->FirstParameter();
                 d=v.XYZ()*range;speed=d.Modulus();acc=a.XYZ()*range*range;
             }
-            jet.d=direction(end,d,frame)*speed;
+            jet.d=direction(end,k,d,frame,guided[corner])*speed;
             if(guided[corner])require((jet.d-d).Modulus()<tol*(1+speed),"Loft rail conflicts with the end tangent");
             jet.a=acc;
         }
@@ -201,7 +252,8 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
                         "Loft rail conflicts with the straight extension curvature");
                 }
             }else if(mode[end]==3){
-                const auto a=constrain(jet.a,frames(end,k,true),&jet.d);
+                const auto frame=frames(end,k,true);
+                const auto a=frame.empty() && !guided[corner] ? gp_XYZ(0,0,0) : constrain(jet.a,frame,&jet.d);
                 if(guided[corner])require((a-jet.a).Modulus()<tol*(1+jet.d.SquareModulus()),"Loft rail conflicts with the end curvature");
                 jet.a=a;
             }
@@ -225,7 +277,7 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
                 d+=(v.Normalized()-raw(s,k).Normalized())*w;
                 speed+=w*(v.Modulus()-(position(band,k)-position(band-1,k)).Modulus());
             }
-            jets[end].d=direction(end,d,frame[end])*speed;
+            jets[end].d=direction(end,u,d,frame[end],false)*speed;
         }
         for(size_t end=0;end<2;++end){
             if(sharedCurvature(end)){

@@ -59,6 +59,7 @@ export class Core {
   readonly body;
   readonly support;
   readonly mesh;
+  readonly surface;
   readonly solid;
 
   constructor(private readonly transport: Transport) {
@@ -225,6 +226,25 @@ export class Core {
       return transport.request("solid.thread",{...input,...execution});
     }
     const threadCatalog=()=>transport.request("solid.thread.catalog",{});
+    this.surface = {
+      patch: (command: import("./generated/protocol.js").SurfacePatch, execution?: Execution) => transport.request("surface.patch", {...command,...execution}),
+      extrude: (command: import("./generated/protocol.js").SurfaceExtrude, execution?: Execution) => transport.request("surface.extrude", {...command,...execution}),
+      sweep: (command: import("./generated/protocol.js").SurfaceSweep, execution?: Execution) => transport.request("surface.sweep", {...command,...execution}),
+      revolve: (command: import("./generated/protocol.js").SurfaceRevolve, execution?: Execution) => transport.request("surface.revolve", {...command,...execution}),
+      loft: (command: import("./generated/protocol.js").SurfaceLoft, execution?: Execution) => transport.request("surface.loft", {...command,...execution}),
+      trim: (command: import("./generated/protocol.js").SurfaceTrim, execution?: Execution) => transport.request("surface.trim", {...command,...execution}),
+      stitch: (command: import("./generated/protocol.js").SurfaceStitch, execution?: Execution) => transport.request("surface.stitch", {...command,...execution}),
+      unstitch: (command: import("./generated/protocol.js").SurfaceUnstitch, execution?: Execution) => transport.request("surface.unstitch", {...command,...execution}),
+      moveFaces: (command: import("./generated/protocol.js").SurfaceMoveFaces, execution?: Execution) => transport.request("surface.moveFaces", {...command,...execution}),
+      deleteFaces: (command: import("./generated/protocol.js").SurfaceDeleteFaces, execution?: Execution) => transport.request("surface.deleteFaces", {...command,...execution}),
+      reverseNormals: (command: import("./generated/protocol.js").SurfaceReverseNormals, execution?: Execution) => transport.request("surface.reverseNormals", {...command,...execution}),
+      extend: (command: import("./generated/protocol.js").SurfaceExtend, execution?: Execution) => transport.request("surface.extend", {...command,...execution}),
+      cutByPlane: (command: import("./generated/protocol.js").SurfaceCutByPlane, execution?: Execution) => transport.request("surface.cutByPlane", {...command,...execution}),
+      editControlPoints: (command: import("./generated/protocol.js").SurfaceEditControlPoints, execution?: Execution) => transport.request("surface.editControlPoints", {...command,...execution}),
+      import: (command: import("./generated/protocol.js").SurfaceImport, execution?: Execution) => transport.request("surface.import", {...command,...execution}),
+      controlNet: (face: import("./generated/protocol.js").FaceRef) => transport.request("surface.controlNet", {face}),
+      properties: (body: import("./generated/protocol.js").BodyRef) => transport.request("surface.properties", {body}),
+    };
     this.solid = { coil, thread, threadCatalog, import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
   }
 

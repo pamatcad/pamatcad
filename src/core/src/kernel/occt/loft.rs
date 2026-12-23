@@ -1,17 +1,16 @@
 use super::*;
-use crate::{
-    protocol::{LoftConnection, LoftContinuity, LoftSection},
-    sketch::Frame,
-};
+use crate::protocol::{LoftConnection, LoftContinuity};
 
 impl Shape {
     pub(crate) fn loft(
-        profiles: &[(Shape, Option<usize>, Frame)],
-        sections: &[LoftSection],
+        profiles: &[(Shape, Option<usize>)],
+        sections: &[(Option<i32>, Option<LoftContinuity>, &[[f64; 2]])],
+        // None caps a solid. Surface rows use zero for a face or a signed curve count.
+        paths: Option<&[i32]>,
         rails: &[Vec<Shape>],
         smooth: bool,
         modes: [i32; 2],
-        supports: [Vec<(&Shape, usize)>; 2],
+        supports: [Vec<Option<(&Shape, usize)>>; 2],
     ) -> Result<(Self, Vec<Vec<LoftConnection>>)> {
         type Points = Vec<Vec<LoftConnection>>;
         extern "C" fn add_point(
@@ -47,6 +46,7 @@ impl Shape {
             fn pamat_loft(
                 profiles: *const *const c_void,
                 slots: *const usize,
+                paths: *const i32,
                 offsets: *const i64,
                 pins: *const [f64; 2],
                 pin_counts: *const usize,
@@ -80,47 +80,51 @@ impl Shape {
         }
         let faces: Vec<_> = profiles
             .iter()
-            .map(|(s, _, _)| s.raw.as_ptr().cast_const())
+            .map(|(s, _)| s.raw.as_ptr().cast_const())
             .collect();
         let slots: Vec<_> = profiles
             .iter()
-            .map(|(_, i, _)| i.unwrap_or(usize::MAX))
+            .map(|(_, i)| i.unwrap_or(usize::MAX))
             .collect();
         let offsets: Vec<_> = sections
             .iter()
-            .map(|s| s.offset.map(i64::from).unwrap_or(i64::MIN))
+            .map(|s| s.0.map(i64::from).unwrap_or(i64::MIN))
             .collect();
         let pins: Vec<_> = sections
             .iter()
-            .flat_map(|s| s.points.iter().copied())
+            .flat_map(|s| s.2.iter().copied())
             .collect();
-        let pin_counts: Vec<_> = sections.iter().map(|s| s.points.len()).collect();
+        let pin_counts: Vec<_> = sections.iter().map(|s| s.2.len()).collect();
         let curves: Vec<_> = rails
             .iter()
             .flatten()
             .map(|s| s.raw.as_ptr().cast_const())
             .collect();
         let lengths: Vec<_> = rails.iter().map(Vec::len).collect();
-        let joints: Vec<i32> = sections.iter().map(|section| match section.continuity {
+        let joints: Vec<i32> = sections.iter().map(|section| match section.1 {
             Some(LoftContinuity::G0) => 0,
             Some(LoftContinuity::G1) => 1,
             Some(LoftContinuity::G2) => 2,
             None => i32::from(smooth),
         }).collect();
-        let support_shapes: Vec<_> = supports.iter().flatten().map(|(s, _)| s.raw.as_ptr().cast_const()).collect();
-        let support_slots: Vec<_> = supports.iter().flatten().map(|(_, i)| *i).collect();
+        // Preserve the position of sketch spans in a mixed path.
+        let support_shapes: Vec<_> = supports.iter().flatten()
+            .map(|wall| wall.map_or(std::ptr::null(), |(s, _)| s.raw.as_ptr().cast_const())).collect();
+        let support_slots: Vec<_> = supports.iter().flatten()
+            .map(|wall| wall.map_or(usize::MAX, |(_, i)| i)).collect();
         let support_counts = supports.each_ref().map(Vec::len);
-        let mut points: Points = vec![vec![]; profiles.len()];
+        let mut points: Points = vec![vec![]; sections.len()];
         let mut output = std::ptr::null_mut();
         let mut error = [0; 1024];
         let status = unsafe {
             pamat_loft(
                 faces.as_ptr(),
                 slots.as_ptr(),
+                paths.map_or(std::ptr::null(), |rows| rows.as_ptr()),
                 offsets.as_ptr(),
                 pins.as_ptr(),
                 pin_counts.as_ptr(),
-                faces.len(),
+                sections.len(),
                 curves.as_ptr(),
                 lengths.as_ptr(),
                 lengths.len(),
@@ -137,7 +141,7 @@ impl Shape {
         }
         let shape = NonNull::new(output)
             .map(Self::from_raw)
-            .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Loft returned no solid"))?;
+            .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Loft returned no geometry"))?;
         Ok((shape, points))
     }
 }

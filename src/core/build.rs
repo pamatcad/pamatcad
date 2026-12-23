@@ -47,6 +47,10 @@ fn main() {
     };
     let mut config = cmake::Config::new(source);
     let wasm = target == "wasm32-unknown-emscripten";
+    let sweep_benchmark = !wasm && cfg!(feature = "sweep-benchmark");
+    // An ordinary editor build can run concurrently in the shared native directory.
+    let native_output = if sweep_benchmark { native_output.join("sweep-benchmark") } else { native_output };
+    config.define("PAMATCAD_SWEEP_BENCHMARK", if sweep_benchmark { "ON" } else { "OFF" });
     let occt_dir = if wasm { "PAMATCAD_WASM_OCCT_DIR" } else { "PAMATCAD_OCCT_DIR" };
     println!("cargo:rerun-if-env-changed={occt_dir}");
     let occt = env::var_os(occt_dir)

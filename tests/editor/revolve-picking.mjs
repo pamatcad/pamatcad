@@ -61,7 +61,7 @@ export async function testRevolvePicking(browser,url) {
     await page.locator('[data-revolve-extent="partial"]').click();await ready();
     // Observe the shared grip and project a real pointer path through a full turn.
     await page.locator("#angle1").fill("10deg");await ready();
-    const track=await page.evaluate(()=>{
+    const angleTrack=()=>page.evaluate(()=>{
       const v=window.revolveViewport,g=v.handles.group.children.find(g=>g.userData.handle.id==="revolve-angle-1");
       const r=document.querySelector("#model-canvas").getBoundingClientRect();
       const turn=g.userData.turn, radius=turn.sweep.geometry.attributes.instanceStart.getX(0);
@@ -71,6 +71,7 @@ export async function testRevolvePicking(browser,url) {
       };
       return {shared:!!turn.ray&&!!turn.outline&&!!turn.sweep,points:Array.from({length:36},(_,i)=>point((10+i*10)*Math.PI/180)),negative:Array.from({length:10},(_,i)=>point(-i*10*Math.PI/180))};
     });
+    const track=await angleTrack();
     assert.ok(track.shared,"Revolve uses the shared graduated ring and sweep");
     const grip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
     await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
@@ -293,6 +294,63 @@ export async function testRevolvePicking(browser,url) {
     },"/@fs"+resolve("sdk/javascript/dist/index.js"));
     assert.deepEqual(parity.results[0],parity.results[1]);
     assert.deepEqual(parity.results[0],{multi:"2 bodies selected",toggled:[parity.second],cleared:0,replaced:[parity.second],label:"Body 2",rejected:[parity.second],empty:0});
+    // Pick both a loose sketch line and a tapered face. The straight lateral
+    // edge is a degree-one Bezier in the kernel, with only one supporting face.
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await run(`
+      const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      const base=await s.primitives.add("line",{from:[0,0],to:[30,0]});
+      await s.primitives.add("line",{from:[-14,-6],to:[-6,-6]});
+      await s.complete();
+      await core.surface.extrude({sceneId:scene.id,profile:{curves:[{type:"sketch",curve:base.curves[0]}]},parameters:{length1:20,taperAngle1:8}});
+      return true;
+    `);
+    await page.locator("#toggle-output").click();
+    await page.locator("#workbench").click();
+    await page.locator('#workbench-menu button[value="surface"]').click();
+    await page.evaluate(()=>window.revolveViewport.restoreView({mode:"orthographic",position:[11,-70,59],target:[11,0,9],span:88,zoom:1,up:[0,0,1]}));
+    await page.locator("#surfaceRevolve").click();await idle();
+    assert.ok(await page.locator("#revolve-mode").isHidden());
+    await pick([-10,-6,0]);await idle();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Line/i);
+    const mid=-10*Math.tan(8*Math.PI/180);
+    await pick([15,mid,10]);await idle();
+    assert.match(await page.locator("#pick-profiles").textContent(),/2 items selected/);
+    await page.locator('[data-revolve-extent="partial"]').click();
+    await page.locator('[data-revolve-sides="twoSides"]').click();
+    await page.locator("#angle1").fill("45deg");await page.locator("#angle2").fill("15deg");
+    await page.locator("#pick-axis").click();await pick([30,mid,10]);await ready();
+    assert.match(await page.locator("#pick-axis").textContent(),/Surface 1, edge/);
+    assert.equal(await page.locator(".move-ring-grip").count(),2);
+    assert.equal(await page.evaluate(()=>window.revolveViewport.preview.children.length),2);
+    const surfaceTrack=await angleTrack(),surfaceGrip=await page.locator('[data-handle="revolve-angle-1"]').boundingBox();
+    await page.mouse.move(surfaceGrip.x+surfaceGrip.width/2,surfaceGrip.y+surfaceGrip.height/2);await page.mouse.down();
+    for(const p of surfaceTrack.points.slice(4,7))await page.mouse.move(p.x,p.y);
+    await page.mouse.up();await ready();
+    assert.equal(parseFloat(await page.locator("#angle1").inputValue()),70);
+    assert.equal(parseFloat(await page.locator("#angle2").inputValue()),15);
+    await page.locator("#angle1").fill("45deg");await ready();
+    if(process.env.PAMATCAD_SURFACE_SCREENSHOTS){
+      await page.locator("#angle1").blur();await page.mouse.move(360,250);await ready();
+      await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+"/revolve.png"});
+    }
+    await page.locator("#apply").click();await idle();
+    await page.locator("#toggle-output").click();
+    const turn=await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation;');
+    assert.equal(turn.type,"surfaceRevolve");
+    assert.equal(turn.inputs.profile.curves.length,1);assert.equal(turn.inputs.faces.length,1);
+    assert.equal(turn.resolvedAngle,60);assert.ok(turn.inputs.axis.edge.boundary);
+    await page.locator(".timeline-feature").last().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/2 items selected/);
+    assert.match(await page.locator("#pick-axis").textContent(),/Surface 1, edge/);
+    assert.equal(parseFloat(await page.locator("#angle2").inputValue()),15);
+    await page.locator('[data-revolve-sides="symmetric"]').click();await ready();
+    await page.locator("#symmetric-angle").selectOption("half");await ready();
+    assert.equal(await page.locator(".move-ring-grip").count(),1);
+    await page.locator("#apply").click();await idle();
+    assert.equal(await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.resolvedAngle;'),90);
+    console.log("Surface Revolve picks mixed curves and faces, uses a tapered edge and reopens both angles for editing");
     console.log("Revolve viewport: visible/hidden/editing curves, real axis/face picks, shared angles through 360°, construction-axis selection/visibility/history, single symmetric handle, and Extrude selector parity passed");
   }catch(error){await page.screenshot({path:"/private/tmp/pamat-revolve-picking-failure.png"});throw error;}finally{await page.evaluate(()=>window.restoreRevolvePicking?.()).catch(()=>{});await context.close();await server?.close();}
 }

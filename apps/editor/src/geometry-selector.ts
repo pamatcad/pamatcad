@@ -42,7 +42,8 @@ export class GeometrySelector {
     if (!labels.length && savedLabel) labels.push(savedLabel);
     const count = labels.length, first = items[0];
     let label = empty;
-    if (first?.kind === "region") label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
+    const oneSketch = first?.kind === "region" && items.every(i => i.kind === "region" && i.ref.sketchId === first.ref.sketchId);
+    if (oneSketch) label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
     else if (count === 1) label = labels[0];
     else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "items selected"}`;
     this.show(labels, active, label);
