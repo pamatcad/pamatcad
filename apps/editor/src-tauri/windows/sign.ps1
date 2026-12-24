@@ -32,6 +32,11 @@ $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
 $tool = Get-ChildItem "$sdk\10.*\x64\signtool.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$tool) { throw 'Windows SDK x64 SignTool missing' }
-& $tool.FullName sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
-    /dlib "$client\bin\x64\Azure.CodeSigning.Dlib.dll" /dmdf $metadata $file.FullName
-if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $file with exit code $LASTEXITCODE" }
+$output = & $tool.FullName sign /v /debug /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
+    /dlib "$client\bin\x64\Azure.CodeSigning.Dlib.dll" /dmdf $metadata $file.FullName 2>&1
+if ($LASTEXITCODE -ne 0) {
+    # Tauri reports only stderr on failure. SignTool also writes diagnostics to stdout.
+    [Console]::Error.WriteLine(($output -join [Environment]::NewLine))
+    throw "SignTool failed for $file with exit code $LASTEXITCODE"
+}
+$output | ForEach-Object { $_.ToString() }

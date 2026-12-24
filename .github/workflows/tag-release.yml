@@ -10,6 +10,10 @@ on:
         type: choice
         default: all
         options: [all, sources, web, windows-x64, macos-arm64, macos-x64, linux-x64, linux-x64-musl]
+      sign_windows:
+        description: Sign Windows binaries (main branch, windows-x64 or all)
+        type: boolean
+        default: false
       transport_probes:
         description: Include experimental transport diagnostics in the Windows installer
         type: boolean
@@ -24,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       macs: ${{ steps.release.outputs.macs }}
+      sign_windows: ${{ steps.release.outputs.sign_windows }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,13 +41,21 @@ jobs:
         id: release
         env:
           PLATFORM: ${{ inputs.platform }}
+          SIGN_WINDOWS: ${{ github.event_name == 'push' || inputs.sign_windows }}
         run: |
           version=$(cat VERSION)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "Expected tag v$version for this checkout, got $GITHUB_REF_NAME" >&2
             exit 1
           fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SIGN_WINDOWS" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main || ( "$PLATFORM" != windows-x64 && "$PLATFORM" != all ) ]]; then
+              echo "Manual signing requires the main branch and platform windows-x64 or all" >&2
+              exit 1
+            fi
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sign_windows=$SIGN_WINDOWS" >> "$GITHUB_OUTPUT"
           case "$PLATFORM" in
             macos-arm64) echo 'macs=["arm64"]' ;;
             macos-x64) echo 'macs=["x64"]' ;;
@@ -156,9 +169,9 @@ jobs:
           target: ${{ env.TARGET }}
           config: windows/release.json
           transport-probes: ${{ github.event_name == 'workflow_dispatch' && inputs.transport_probes }}
-          defer-windows-bundle: ${{ github.event_name == 'push' }}
+          defer-windows-bundle: ${{ needs.validate.outputs.sign_windows }}
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
+        if: needs.validate.outputs.sign_windows == 'true'
         with:
           name: windows-bundle-inputs
           path: |
@@ -171,7 +184,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.validate.outputs.sign_windows == 'false'
         with: &windows-test-inputs
           name: windows-install-test
           path: |
@@ -184,7 +197,7 @@ jobs:
 
   windows-sign:
     needs: [validate, windows-build]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: needs.validate.outputs.sign_windows == 'true'
     runs-on: windows-2025
     environment: windows-signing
     permissions:
@@ -225,7 +238,7 @@ jobs:
           $script = (Resolve-Path src-tauri/windows/sign.ps1).Path
           $sign = @{ cmd = 'pwsh'; args = @('-NoProfile', '-NonInteractive', '-File', $script, '%1') }
           $config = @{ bundle = @{ windows = @{ signCommand = $sign } } } | ConvertTo-Json -Depth 6 -Compress
-          node ../../node_modules/@tauri-apps/cli/tauri.js bundle --ci --target $env:TARGET --bundles nsis `
+          node ../../node_modules/@tauri-apps/cli/tauri.js bundle --verbose --ci --target $env:TARGET --bundles nsis `
             --config src-tauri/windows/release.json --config $config
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: *windows-test-inputs
@@ -235,7 +248,7 @@ jobs:
     needs: [validate, windows-build, windows-sign]
     if: >-
       !cancelled() && needs.windows-build.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || needs.windows-sign.result == 'success')
+      (needs.validate.outputs.sign_windows == 'false' || needs.windows-sign.result == 'success')
     runs-on: windows-2025
     env: *windows-env
     steps:
@@ -253,6 +266,8 @@ jobs:
 
       - name: Verify installation, CLI on PATH and uninstall
         timeout-minutes: 10
+        env:
+          SIGN_WINDOWS: ${{ needs.validate.outputs.sign_windows }}
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
@@ -263,7 +278,7 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer in $bundle" }
           $setup = Join-Path $PWD $env:INSTALLER
           Copy-Item $installers[0].FullName $setup
-          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+          if ($env:SIGN_WINDOWS -eq 'true') {
             $signature = Get-AuthenticodeSignature -LiteralPath $setup
             if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
               throw "Invalid or missing timestamped signature on $setup"
@@ -279,7 +294,7 @@ jobs:
           if (!(Test-Path "$dir\pamatcad-editor.exe" -PathType Leaf)) { throw 'Editor missing' }
           if (!(Test-Path "$dir\viewer-runtime.zip" -PathType Leaf)) { throw 'Viewer runtime missing' }
           if (!(Test-Path "$dir\licenses\THIRD_PARTY_NOTICES.md")) { throw 'Licenses missing' }
-          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+          if ($env:SIGN_WINDOWS -eq 'true') {
             foreach ($exe in 'pamatcad-editor.exe', 'pamatcad.exe', 'uninstall.exe') {
               $signature = Get-AuthenticodeSignature -LiteralPath "$dir\$exe"
               if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
