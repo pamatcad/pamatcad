@@ -20,7 +20,7 @@ $metadata = "$client\metadata.json"
 @{
     Endpoint = 'https://neu.codesigning.azure.net/'
     CodeSigningAccountName = 'PamatCAD'
-    CertificateProfileName = 'pamatcad-europe'
+    CertificateProfileName = 'pamatcad-release'
     ExcludeCredentials = @(
         'EnvironmentCredential', 'ManagedIdentityCredential', 'WorkloadIdentityCredential',
         'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
