@@ -1487,9 +1487,9 @@ TopoDS_Face fit_interior(const TopoDS_Wire& loop, const double* p, const std::ve
         // distances to opposite sides instead of collapsing picks to u/v=0.
         const auto across = [&](double t, const gp_Pnt& a, const gp_Pnt& b) {
             const double da = q.Distance(a), db = q.Distance(b);
-            const double near = std::min(da,db);
-            if (near <= tol) return t;
-            const double blend = std::clamp(2.*distance/near - 1., 0., 1.);
+            const double nearestDistance = std::min(da,db);
+            if (nearestDistance <= tol) return t;
+            const double blend = std::clamp(2.*distance/nearestDistance - 1., 0., 1.);
             return t + blend*(da/(da+db)-t);
         };
         const double newU = across(u, net->Value(0,v), net->Value(1,v));
@@ -5382,9 +5382,9 @@ TopoDS_Shape limit_extension(const ExtensionStrip& strip, const gp_Pnt& root, co
     split.SetRunParallel(pamat::parallel_enabled());
     split.Build();
     require(split.IsDone(), "Could not intersect the extension with the target");
-    TopTools_IndexedMapOfShape far;
-    far.Add(end);
-    for (const auto& e : split.Modified(end)) far.Add(e);
+    TopTools_IndexedMapOfShape farEdges;
+    farEdges.Add(end);
+    for (const auto& e : split.Modified(end)) farEdges.Add(e);
     const auto& roots = split.Modified(start);
     require(roots.Extent() <= 1, "The target crosses the original edge");
     if (!roots.IsEmpty()) start = roots.First();
@@ -5393,7 +5393,7 @@ TopoDS_Shape limit_extension(const ExtensionStrip& strip, const gp_Pnt& root, co
         TopExp::MapShapes(it.Current(), TopAbs_EDGE, edges);
         if (!edges.Contains(start)) continue;
         for (const auto& e : edges)
-            require(!far.Contains(e), "Target does not span the entire extension");
+            require(!farEdges.Contains(e), "Target does not span the entire extension");
         require(it.Current().NbChildren() == strip.shape.NbChildren(), "Target leaves a hole in the extension");
         return it.Current();
     }

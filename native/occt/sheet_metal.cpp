@@ -445,12 +445,12 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
             const auto first=data->trim_start ? gp_Vec(0,0,0) : -axis;
             const auto last=data->trim_end ? span : axis;
             const auto strip=block(p.Translated(first-up*reach),last-first,out*allowance,up*(2*reach));
-            const auto far=p.Translated(out*allowance);
+            const auto bendEnd=p.Translated(out*allowance);
             const bool shoulders=data->trim_start || data->trim_end;
             const bool partial=data->partial[0] || data->partial[1];
-            auto tab=block(far.Translated(first-up*reach),last-first,out*reach,up*(2*reach));
+            auto tab=block(bendEnd.Translated(first-up*reach),last-first,out*reach,up*(2*reach));
             const TopoDS_Shape cutters[] = {
-                partial ? tab : half(shoulders ? far : p,out),partial ? tab : half(far,-out),strip
+                partial ? tab : half(shoulders ? bendEnd : p,out),partial ? tab : half(bendEnd,-out),strip
             };
             TopoDS_Shape panels[3];
             pamat::parallel_ranges(3,1,[&](size_t begin,size_t end) {
