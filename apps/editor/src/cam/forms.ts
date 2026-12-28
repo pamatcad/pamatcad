@@ -8,11 +8,12 @@ import type {
   CamTool,
   Scene,
 } from "@pamatcad/sdk";
+import { bodyLabel } from "../geometry-selector";
 import { pickZero } from "./display";
 import type { Viewport } from "../viewport";
 import { Vector3 } from "three";
 import { selectionOwner, type SelectionItem } from "../selection";
-import { node, button, input, field, select, choices, strip, tabs, Panel } from "./panel";
+import { node, button, diameterLabel, input, field, select, choices, strip, tabs, Panel } from "./panel";
 import { library, uid } from "./library";
 
 export type DocumentView = { scene: Scene; proxies: Map<string, BodyProxy>; selection: SelectionItem[] };
@@ -111,7 +112,7 @@ export function setupForm(
   function drawBodies() {
     models.replaceChildren();
     for (const id of bodies)
-      input(models, id, setup.models.includes(id), (v) => {
+      input(models, bodyLabel(id, doc.proxies), setup.models.includes(id), (v) => {
         setup.models = setup.models.filter((k) => k !== id);
         if (v === "true") setup.models.push(id);
         preview(setup);
@@ -123,17 +124,16 @@ export function setupForm(
     drawBodies();
   });
   const pad = node("section", stock);
-  field(pad, "Sides (mm)", setup, "side");
-  field(pad, "Top (mm)", setup, "top");
-  field(pad, "Bottom (mm)", setup, "bottom");
-  const stockField = select(stock, "Stock", setup.stock ?? "", [["", "Relative box"], ...bodies], (v) => {
+  panel.formula(pad, "Sides", setup, "side", "mm", () => preview(setup));
+  panel.formula(pad, "Top", setup, "top", "mm", () => preview(setup));
+  panel.formula(pad, "Bottom", setup, "bottom", "mm", () => preview(setup));
+  const stockField = select(stock, "Stock", setup.stock ?? "", [["", "Relative box"], ...bodies.map(id => [id, bodyLabel(id, doc.proxies)] as [string, string])], (v) => {
     setup.stock = v || undefined;
     pad.hidden = !!v;
     preview(setup);
   });
   stock.prepend(stockField.parentElement!);
   pad.hidden = !!setup.stock;
-  pad.oninput = () => preview(setup);
   const axes = node("div", orientation);
   function drawAxes() {
     axes.replaceChildren();
@@ -201,16 +201,15 @@ export function setupForm(
     });
     for (const fix of setup.fixtures) {
       const bar = strip(fixtures);
-      node("strong", bar, fix.body);
+      node("strong", bar, bodyLabel(fix.body, doc.proxies));
       button(bar, "Remove", () => {
         setup.fixtures = setup.fixtures.filter((f) => f !== fix);
         drawFixtures();
         preview(setup);
       });
-      field(fixtures, "Radial (mm)", fix, "radial");
-      field(fixtures, "Axial (mm)", fix, "axial");
+      panel.formula(fixtures, "Radial", fix, "radial", "mm", () => preview(setup));
+      panel.formula(fixtures, "Axial", fix, "axial", "mm", () => preview(setup));
     }
-    fixtures.oninput = () => preview(setup);
   }
   for (const tool of [...lib.tools, ...setup.tools.filter((t) => !lib.tools.some((u) => u.id === t.id))]) {
     input(
@@ -275,7 +274,8 @@ export function operationForm(
   save: (op: CamOperation) => Promise<void>,
 ) {
   const height = (offset: number): CamHeight => ({ reference: "stockTop", offset: String(offset) });
-  const available = s.tools.map((t) => library().tools.find((u) => u.id === t.id) ?? t);
+  const sharedTools = library().tools;
+  const available = s.tools.map(t => sharedTools.find(u => u.id === t.id && u.revision !== t.revision) ?? t);
   const first = old?.tool ?? available[0];
   if (!first) throw Error("Add a tool to this setup first");
   const pocket = kind === "pocket";
@@ -307,6 +307,7 @@ export function operationForm(
       tabs: [],
     },
   );
+  const cutter = () => op.tool;
   const [tool, geo, heights, passes, link] = tabs(panel.body, [
     "Tool",
     "Geometry",
@@ -322,6 +323,7 @@ export function operationForm(
       op.preset = op.tool.presets[0].id;
       op.overrides = {};
       drawTool();
+      void panel.evaluateFormulas(true).catch(() => {});
     });
     const msg = warning(op.tool);
     if (msg) {
@@ -332,12 +334,13 @@ export function operationForm(
           op.tool = structuredClone(shared);
           if (!shared.presets.some((p) => p.id === op.preset)) op.preset = shared.presets[0].id;
           drawTool();
+          void panel.evaluateFormulas(true).catch(() => {});
         });
     }
     node(
       "small",
       tool,
-      "Ø " + op.tool.diameter + (op.tool.inches ? " in" : " mm") + " · " + op.tool.flutes + " flutes",
+      diameterLabel(op.tool) + ", " + op.tool.flutes + " flutes",
     );
     select(tool, "Preset", op.preset, choices(op.tool.presets), (v) => {
       op.preset = v;
@@ -422,12 +425,12 @@ export function operationForm(
       ],
       (v) => (h.reference = v as CamHeight["reference"]),
     );
-    field(heights, "Offset (mm)", h, "offset");
+    panel.formula(heights, "Offset", h, "offset", "mm", undefined, cutter);
   }
-  field(passes, "Max stepdown", op, "stepdown");
-  if (pocket) field(passes, "Stepover", op, "stepover");
-  field(passes, "Radial stock (mm)", op, "radial");
-  field(passes, "Axial stock (mm)", op, "axial");
+  panel.formula(passes, "Max stepdown", op, "stepdown", "mm", undefined, cutter);
+  if (pocket) panel.formula(passes, "Stepover", op, "stepover", "mm", undefined, cutter);
+  panel.formula(passes, "Radial stock", op, "radial", "mm", undefined, cutter);
+  panel.formula(passes, "Axial stock", op, "axial", "mm", undefined, cutter);
   if (!pocket) {
     const list = node("section", passes);
     const draw = () => {
@@ -436,8 +439,8 @@ export function operationForm(
         const f = input(list, "Position (%)", t.position * 100, (v) => (t.position = +v / 100));
         f.min = "0";
         f.max = "100";
-        field(list, "Width (mm)", t, "width");
-        field(list, "Height (mm)", t, "height");
+        panel.formula(list, "Width", t, "width", "mm", undefined, cutter);
+        panel.formula(list, "Height", t, "height", "mm", undefined, cutter);
         button(list, "Remove tab", () => {
           op.tabs = op.tabs.filter((a) => a !== t);
           draw();
@@ -451,10 +454,10 @@ export function operationForm(
     draw();
   }
   select(link, "Entry", op.entry, ["plunge", "ramp", "helix"], (v) => (op.entry = v as CamOperation["entry"]));
-  field(link, "Ramp angle (°)", op, "rampAngle");
+  panel.formula(link, "Ramp angle", op, "rampAngle", "deg");
   if (!pocket) {
-    field(link, "Lead-in (mm)", op, "leadIn");
-    field(link, "Lead-out (mm)", op, "leadOut");
+    panel.formula(link, "Lead-in", op, "leadIn", "mm", undefined, cutter);
+    panel.formula(link, "Lead-out", op, "leadOut", "mm", undefined, cutter);
   }
   panel.save("Save and generate", () => save(op));
 }

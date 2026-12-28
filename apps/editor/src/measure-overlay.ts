@@ -5,6 +5,7 @@ export type MeasureAnnotation = {
   kind: "shortest" | "longest" | "angle";
   path: WorldPoint[];
   label: string;
+  field?: HTMLTextAreaElement;
 };
 
 const svg = "http://www.w3.org/2000/svg";
@@ -41,6 +42,9 @@ export class MeasureOverlay {
   }
 
   set(annotations: MeasureAnnotation[]) {
+    for (const {annotation} of this.marks) {
+      if (annotation.field && !annotations.some(a=>a.field===annotation.field)) annotation.field.remove();
+    }
     this.root.replaceChildren();
     this.root.style.display = annotations.length ? "" : "none";
     this.marks = annotations.map(annotation => {
@@ -49,6 +53,7 @@ export class MeasureOverlay {
       const line = document.createElementNS(svg, "polyline");
       const text = document.createElementNS(svg, "text");
       text.textContent = annotation.label;
+      if (annotation.field && !annotation.field.isConnected) this.host.append(annotation.field);
       group.append(line, text);
       this.root.append(group);
       return { annotation, line, text };
@@ -62,10 +67,15 @@ export class MeasureOverlay {
       const points = annotation.path.map(project);
       const visible = points.every(([x, y, depth]) => depth > 0 && Number.isFinite(x) && Number.isFinite(y));
       line.style.display = text.style.display = visible ? "" : "none";
+      if (annotation.field) annotation.field.hidden = !visible;
       if (!visible) continue;
       line.setAttribute("points", points.map(([x, y]) => `${x - left},${y - top}`).join(" "));
       const a = points[Math.floor((points.length - 1) / 2)]!;
       const b = points[Math.ceil((points.length - 1) / 2)]!;
+      if (annotation.field) {
+        annotation.field.style.left = (a[0] + b[0])/2 - left + "px";
+        annotation.field.style.top = (a[1] + b[1])/2 - top - 15 + "px";
+      }
       text.setAttribute("x", String((a[0] + b[0]) / 2 - left));
       const offset = annotation.kind === "longest" ? 16 : -8;
       text.setAttribute("y", String((a[1] + b[1]) / 2 - top + offset));

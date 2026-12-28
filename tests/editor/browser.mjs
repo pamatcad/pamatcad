@@ -33,12 +33,13 @@ import { testShortcuts } from "./shortcuts.mjs";
 import { testMeasure } from "./measure.mjs";
 import { testIntersectSketch } from "./intersect-sketch.mjs";
 import { testBoolean } from "./boolean.mjs";
-import { testSurface } from "./surface.mjs";
+import { testSurface, testTrim, testPatchGaps, testExtend, testControlPoints, testUnstitch, testReverseNormals } from "./surface.mjs";
 import { testSplitBody } from "./split-body.mjs";
 import { testCam } from "./cam.mjs";
 import { testCutWithPins } from "./cut-with-pins.mjs";
 import { testSlotSupport } from "./slot-support.mjs";
 import { testMesh } from "./mesh.mjs";
+import { testCrossSections } from "./cross-sections.mjs";
 import { testImportSolid } from "./import-solid.mjs";
 import { testWebExport } from "./web-export.mjs";
 import { testGeometryExport } from "./export.mjs";
@@ -80,6 +81,7 @@ try {
   } else if(process.env.PAMATCAD_EDITOR_TEST==="cam"){await testCam(browser);}
   else if(process.env.PAMATCAD_EDITOR_TEST==="cut-with-pins") await testCutWithPins(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
+  else if(process.env.PAMATCAD_EDITOR_TEST==="sections") await testCrossSections(browser,"http://127.0.0.1:"+server.address().port);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
@@ -111,7 +113,25 @@ try {
     await testIntersectSketch(browser);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "boolean") {
     await testBoolean(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "reverse-normals") {
+    await testReverseNormals(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "unstitch") {
+    await testUnstitch(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "control-points") {
+    await testControlPoints(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "extend") {
+    await testExtend(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "patch-gaps") {
+    await testPatchGaps(browser, "http://127.0.0.1:" + server.address().port);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "trim") {
+    await testTrim(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "surface") {
+    await testTrim(browser, "http://127.0.0.1:" + server.address().port);
+    await testPatchGaps(browser, "http://127.0.0.1:" + server.address().port);
+    await testExtend(browser, "http://127.0.0.1:" + server.address().port);
+    await testControlPoints(browser, "http://127.0.0.1:" + server.address().port);
+    await testUnstitch(browser, "http://127.0.0.1:" + server.address().port);
+    await testReverseNormals(browser, "http://127.0.0.1:" + server.address().port);
     await testSurface(browser, "http://127.0.0.1:" + server.address().port);
   } else if (process.env.PAMATCAD_EDITOR_TEST === "split-body") {
     await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
@@ -332,6 +352,12 @@ try {
   await testRevolvePicking(browser);
   await testFilletEditor(browser);
   await testChamferEditor(browser);
+  await testTrim(browser, "http://127.0.0.1:" + server.address().port);
+  await testPatchGaps(browser, "http://127.0.0.1:" + server.address().port);
+  await testExtend(browser, "http://127.0.0.1:" + server.address().port);
+  await testControlPoints(browser, "http://127.0.0.1:" + server.address().port);
+  await testUnstitch(browser, "http://127.0.0.1:" + server.address().port);
+  await testReverseNormals(browser, "http://127.0.0.1:" + server.address().port);
   await testSurface(browser, "http://127.0.0.1:" + server.address().port);
   await testSplitBody(browser, "http://127.0.0.1:" + server.address().port);
   await testIntersectSketch(browser);
@@ -356,6 +382,7 @@ try {
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCam(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testCutWithPins(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testSlotSupport(browser);
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testCrossSections(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMesh(browser,"http://127.0.0.1:"+server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testImportSolid(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testWebExport(browser, "http://127.0.0.1:" + server.address().port);

@@ -115,9 +115,9 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator("#sketches-tab").click();
     await row("Region 1").click(); await ready();
     await row("Region 2").click({ modifiers: ["Shift"] }); await ready();
-    assert.match(await page.locator("#pick-profiles .extrude-pick-label").textContent(), /^2 regions · Sketch 1$/);
+    assert.match(await page.locator("#pick-profiles .extrude-pick-label").textContent(), /^2 regions, Sketch 1$/);
     await row("Region 2").click({ modifiers: ["Shift"] }); await ready();
-    assert.match(await page.locator("#pick-profiles .extrude-pick-label").textContent(), /^1 region · Sketch 1$/);
+    assert.match(await page.locator("#pick-profiles .extrude-pick-label").textContent(), /^1 region, Sketch 1$/);
     assert.deepEqual(await page.locator(".extrude-section > h3").allTextContents(), ["Profiles", "Extent", "Result"]);
     assert.equal((await page.locator("#tool-panel").boundingBox()).width, 320);
     assert.ok(await page.locator("#tool-panel .extrude-heading svg").isVisible());
@@ -127,7 +127,7 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator("#tool-panel").screenshot({ path: "/private/tmp/pamatcad-extrude-refresh.png" });
     await page.locator("#toggle-output").click();
     await page.locator("#pick-profiles").hover();
-    await page.waitForFunction(() => !document.querySelector("#ui-tooltip").hidden && document.querySelector("#ui-tooltip").textContent.includes("Region 1 · Sketch 1"));
+    await page.waitForFunction(() => !document.querySelector("#ui-tooltip").hidden && document.querySelector("#ui-tooltip").textContent.includes("Region 1, Sketch 1"));
     await page.locator("#clear-profiles").click();
     assert.ok(await page.locator("#apply").isDisabled());
     assert.equal(await page.locator(".extrude-origin, .extrude-grip").count(), 0);
@@ -147,7 +147,9 @@ export async function testExtrudeEditor(browser, url) {
     await page.locator("#extrude-profiles-heading").hover();
     await page.locator("#length").hover();
     await page.waitForFunction(() => !document.querySelector("#ui-tooltip").hidden && document.querySelector("#ui-tooltip .ui-tooltip-name").textContent === "Side 1: length");
-    assert.ok((await page.locator("#length").getAttribute("aria-describedby")).includes("length-error"));
+    assert.ok((await page.locator("#length").getAttribute("aria-describedby")).includes("extrude-error"));
+    assert.equal(await page.locator("#tool-panel .field-error:visible").count(), 1);
+    assert.notEqual(await page.locator("#extrude-error").textContent(), await page.locator("#status").textContent());
     await page.locator("#length").fill("8 / 2"); await ready();
     await page.locator("#length").evaluate((input) => input.setSelectionRange(1, 1));
     await page.keyboard.type("0"); await ready();

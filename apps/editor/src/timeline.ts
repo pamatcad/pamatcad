@@ -43,6 +43,9 @@ import membraneSide from "./icons/support-membrane-side.svg?raw";
 import branchedSide from "./icons/support-branched-side.svg?raw";
 import meshTessellateIcon from "./icons/mesh-tessellate.svg?raw";
 import meshPointsToPlaneIcon from "./icons/mesh-points-to-plane.svg?raw";
+import meshPointsToPerpendicularPlaneIcon from "./icons/mesh-points-to-perpendicular-plane.svg?raw";
+import meshPointsToParallelPlaneIcon from "./icons/mesh-points-to-parallel-plane.svg?raw";
+import meshCrossSectionsIcon from "./icons/mesh-cross-sections.svg?raw";
 import meshParallelPlanesIcon from "./icons/mesh-parallel-planes.svg?raw";
 import meshRegionsIcon from "./icons/mesh-regions.svg?raw";
 import meshRegenerateRegions from "./icons/mesh-regenerate-regions.svg?raw";
@@ -54,6 +57,11 @@ import meshAssignSurface from "./icons/mesh-assign-surface.svg?raw";
 import meshRefitRegions from "./icons/mesh-refit-regions.svg?raw";
 import meshRemoveRegions from "./icons/mesh-remove-regions.svg?raw";
 import meshSimplifyIcon from "./icons/mesh-simplify.svg?raw";
+import meshOrientIcon from "./icons/mesh-orient.svg?raw";
+import meshCalibrateIcon from "./icons/mesh-calibrate.svg?raw";
+import meshFitFlatSurfaceIcon from "./icons/mesh-fit-flat-surface.svg?raw";
+import meshFitCurvedSurfaceIcon from "./icons/mesh-fit-curved-surface.svg?raw";
+import meshScaleIcon from "./icons/mesh-scale.svg?raw";
 import meshImportIcon from "./icons/mesh-import.svg?raw";
 import importSolidIcon from "./icons/import-solid.svg?raw";
 import surfacePatch from "./icons/surface-patch.svg?raw";
@@ -71,11 +79,16 @@ import surfaceExtend from "./icons/surface-extend.svg?raw";
 import surfaceCutByPlane from "./icons/surface-cut-surface-by-plane.svg?raw";
 import surfaceEditControlPoints from "./icons/surface-edit-control-points.svg?raw";
 import surfaceImport from "./icons/surface-import.svg?raw";
+import baseFlange from "./icons/sheet-baseFlange.svg?raw";
+import edgeFlange from "./icons/sheet-edgeFlange.svg?raw";
+import bend from "./icons/sheet-bend.svg?raw";
+import cutout from "./icons/sheet-cutout.svg?raw";
 export const featureIcons = {
+    convertToSolid:extrudeIcon, baseFlange, edgeFlange, bend, cutout,
     surfacePatch, surfaceExtrude, surfaceSweep, surfaceRevolve, surfaceLoft, surfaceTrim, surfaceStitch, surfaceUnstitch, surfaceMoveFaces, surfaceDeleteFaces, surfaceReverseNormals, surfaceExtend, surfaceCutByPlane, surfaceEditControlPoints, surfaceImport,
-     cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
+     cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshPointsToPerpendicularPlane:meshPointsToPerpendicularPlaneIcon, meshPointsToParallelPlane:meshPointsToParallelPlaneIcon, meshCrossSections:meshCrossSectionsIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
     meshGenerateRegions:meshRegionsIcon, meshRegenerateRegions, meshCombineRegions, meshSplitRegion, meshCreateRegion, meshReassignTriangles, meshAssignSurface, meshRefitRegions, meshRemoveRegions,
-    meshSimplify:meshSimplifyIcon, meshTessellate:meshTessellateIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, intersectSketch: intersectSketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
+    meshFitFlatSurface:meshFitFlatSurfaceIcon, meshFitCurvedSurface:meshFitCurvedSurfaceIcon, meshScale:meshScaleIcon, meshCalibrate:meshCalibrateIcon, meshOrient:meshOrientIcon, meshSimplify:meshSimplifyIcon, meshTessellate:meshTessellateIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, mirror:mirrorIcon, sketch: sketchIcon, intersectSketch: intersectSketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -93,6 +106,22 @@ type Actions = {
     related(id?: string): void;
     clearRelated(): void;
 };
+export function timelineCommandName(type: TimelineEntry["type"], patternKind?: string) {
+    return patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : type==="cutWithPins" ? "Cut with Pins" : type==="membraneSlot" ? "Membrane Slot Support" : type==="branchedSlot" ? "Branched Slot Support" : type==="membraneBottom" ? "Membrane Bottom Support" : type==="branchedBottom" ? "Branched Bottom Support" : type==="membraneSide" ? "Membrane Side Support" : type==="branchedSide" ? "Branched Side Support" :  type==="meshImport" ? "Import Mesh" : type==="meshMove" ? "Mesh Move" : type==="meshCrossSections" ? "Cross Sections" : type==="meshParallelPlanes" ? "Parallel Planes" : type==="meshPointsToPlane" ? "Points to Plane" : type==="meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : type==="meshPointsToParallelPlane" ? "Points to Parallel Plane" : type==="meshRegions" ? "Regions" :
+        type === "meshGenerateRegions" ? "Generate Regions" :
+        type === "meshRegenerateRegions" ? "Regenerate Selected" :
+        type === "meshCombineRegions" ? "Combine Regions" :
+        type === "meshSplitRegion" ? "Split Region" :
+        type === "meshCreateRegion" ? "Create Region" :
+        type === "meshReassignTriangles" ? "Reassign Triangles" :
+        type === "meshAssignSurface" ? "Assign Surface" :
+        type === "meshRefitRegions" ? "Refit Regions" :
+        type === "meshRemoveRegions" ? "Remove Regions" :
+        type==="meshFitFlatSurface" ? "Fit Flat Surface" : type==="meshFitCurvedSurface" ? "Fit Curved Surface" :
+        type==="meshScale" ? "Scale" : type==="meshCalibrate" ? "Calibrate" : type==="meshOrient" ? "Orient" : type==="meshSimplify" ? "Simplify Mesh" : type==="meshTessellate" ? "Tessellate" : type === "importSolid" ? "Import Solid"
+        : type==="convertToSolid" ? "Convert to Solid" : type==="baseFlange" ? "Base Flange" : type==="edgeFlange" ? "Edge Flange" : type.startsWith("surface") ? type.replace(/([A-Z])/g," $1").replace(/^surface/,"Surface") : type === "intersectSketch" ? "Intersect Sketch" : type === "offsetFace" ? "Offset Face" : type === "splitBody" ? "Split Body" : type[0].toUpperCase() + type.slice(1);
+}
+
 export function initTimeline(actions: Actions) {
     const root = document.querySelector<HTMLElement>(".timeline")!;
     const list = document.querySelector<HTMLOListElement>("#features")!;
@@ -201,10 +230,10 @@ export function initTimeline(actions: Actions) {
         };
         for (const [lane, branch] of ordered.entries()) {
             const counts = {
-                surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
-                cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0,meshParallelPlanes:0,meshRegions:0,
+                convertToSolid:0, baseFlange:0, edgeFlange:0, bend:0, cutout:0, surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
+                cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0, meshPointsToPerpendicularPlane:0, meshPointsToParallelPlane:0,meshCrossSections:0,meshParallelPlanes:0,meshRegions:0,
                 meshGenerateRegions:0, meshRegenerateRegions:0, meshCombineRegions:0, meshSplitRegion:0, meshCreateRegion:0, meshReassignTriangles:0, meshAssignSurface:0, meshRefitRegions:0, meshRemoveRegions:0,
-               meshSimplify:0,meshTessellate:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
+               meshFitFlatSurface:0, meshFitCurvedSurface:0, meshScale:0, meshCalibrate:0, meshOrient:0, meshSimplify:0,meshTessellate:0, part:0, importSolid: 0, pattern:0, move:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -497,18 +526,7 @@ export function initTimeline(actions: Actions) {
             button.querySelector("svg")?.removeAttribute("aria-labelledby");
             button.querySelector("svg")?.setAttribute("aria-hidden", "true"); button.dataset.icon = iconKey;
         }
-        const typeLabel = patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : entry.type==="cutWithPins" ? "Cut with Pins" : entry.type==="membraneSlot" ? "Membrane Slot Support" : entry.type==="branchedSlot" ? "Branched Slot Support" : entry.type==="membraneBottom" ? "Membrane Bottom Support" : entry.type==="branchedBottom" ? "Branched Bottom Support" : entry.type==="membraneSide" ? "Membrane Side Support" : entry.type==="branchedSide" ? "Branched Side Support" :  entry.type==="meshImport" ? "Import Mesh" : entry.type==="meshMove" ? "Mesh Move" : entry.type==="meshParallelPlanes" ? "Parallel Planes" : entry.type==="meshPointsToPlane" ? "Points to Plane" : entry.type==="meshRegions" ? "Regions" :
-            entry.type === "meshGenerateRegions" ? "Generate Regions" :
-            entry.type === "meshRegenerateRegions" ? "Regenerate Selected" :
-            entry.type === "meshCombineRegions" ? "Combine Regions" :
-            entry.type === "meshSplitRegion" ? "Split Region" :
-            entry.type === "meshCreateRegion" ? "Create Region" :
-            entry.type === "meshReassignTriangles" ? "Reassign Triangles" :
-            entry.type === "meshAssignSurface" ? "Assign Surface" :
-            entry.type === "meshRefitRegions" ? "Refit Regions" :
-            entry.type === "meshRemoveRegions" ? "Remove Regions" :
-            entry.type==="meshSimplify" ? "Simplify Mesh" : entry.type==="meshTessellate" ? "Tessellate" : entry.type === "importSolid" ? "Import Solid"
-            : entry.type.startsWith("surface") ? entry.type.replace(/([A-Z])/g," $1").replace(/^surface/,"Surface") : entry.type === "intersectSketch" ? "Intersect Sketch" : entry.type === "offsetFace" ? "Offset Face" : entry.type === "splitBody" ? "Split Body" : entry.type[0].toUpperCase() + entry.type.slice(1);
+        const typeLabel = timelineCommandName(entry.type, patternKind);
         const base = entry.type === "branch" ? ordered.find(branch => branch.id === entry.id)?.name ?? "Branch" : `${typeLabel} ${number}`;
         const name = status?.metadata[entry.id]?.name ?? base;
         const issues = diagnostics.get(entry.id) ?? [];

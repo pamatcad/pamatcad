@@ -103,10 +103,7 @@ impl ModelingCommand for CutWithPins {
             let guide = tessellate_body(
                 &target.shape,
                 String::new(),
-                Some(&ExportMeshQuality {
-                    surface_deviation_mm: span * 0.0002,
-                    angular_deviation_degrees: 4.,
-                }),
+                Some((span * 0.0002, 4.)),
                 false,
             )?;
             let mesh = PlacedMesh {
@@ -151,8 +148,7 @@ impl ModelingCommand for CutWithPins {
                 .mesh_bodies()
                 .remove(&self.body.id)
                 .ok_or_else(|| invalid("Select a solid or mesh"))?;
-            let asset = cut.split_mesh(&mesh, &samples, cache)?;
-            self.mesh_asset = Some(Arc::new(asset));
+            self.mesh_asset = Some(cut.split_mesh(&mesh, &samples, cache)?);
             changes(self.operation())?
         };
         if let Operation::CutWithPins { depth, .. } = &mut result.operation {

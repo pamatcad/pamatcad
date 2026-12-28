@@ -6,7 +6,7 @@ use super::*;
 pub struct CamMachine {
     pub id: String,
     pub name: String,
-    pub travel: [f64; 3],
+    pub travel: [Formula<LengthUnit>; 3],
     pub velocity: [f64; 3],
     pub acceleration: [f64; 3],
     pub capacity: u32,
@@ -40,12 +40,12 @@ pub struct CamTool {
     pub id: String,
     pub name: String,
     pub revision: String,
-    pub diameter: f64,
+    pub diameter: Formula<LengthUnit>,
     pub inches: bool,
     pub flutes: u32,
-    pub cutting_length: f64,
-    pub stickout: f64,
-    pub shank: f64,
+    pub cutting_length: Formula<LengthUnit>,
+    pub stickout: Formula<LengthUnit>,
+    pub shank: Formula<LengthUnit>,
     pub centre_cutting: bool,
     pub presets: Vec<CamPreset>,
 }
@@ -55,8 +55,8 @@ pub struct CamTool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CamFixture {
     pub body: String,
-    pub radial: f64,
-    pub axial: f64,
+    pub radial: Formula<LengthUnit>,
+    pub axial: Formula<LengthUnit>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -71,9 +71,9 @@ pub struct CamSetup {
     pub fixtures: Vec<CamFixture>,
     #[ts(optional)]
     pub stock: Option<String>,
-    pub side: f64,
-    pub top: f64,
-    pub bottom: f64,
+    pub side: Formula<LengthUnit>,
+    pub top: Formula<LengthUnit>,
+    pub bottom: Formula<LengthUnit>,
     pub x: [f64; 3],
     pub z: [f64; 3],
     pub anchor: [f64; 3],
@@ -85,7 +85,7 @@ pub struct CamSetup {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CamHeight {
     pub reference: CamReference,
-    pub offset: String,
+    pub offset: Formula<LengthUnit>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -93,8 +93,8 @@ pub struct CamHeight {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CamTab {
     pub position: f64,
-    pub width: f64,
-    pub height: f64,
+    pub width: Formula<LengthUnit>,
+    pub height: Formula<LengthUnit>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -111,19 +111,19 @@ pub struct CamOperation {
     pub reverse: bool,
     pub climb: bool,
     pub remaining: bool,
-    pub radial: f64,
-    pub axial: f64,
+    pub radial: Formula<LengthUnit>,
+    pub axial: Formula<LengthUnit>,
     pub clearance: CamHeight,
     pub retract: CamHeight,
     pub feed_height: CamHeight,
     pub top: CamHeight,
     pub bottom: CamHeight,
-    pub stepdown: String,
-    pub stepover: String,
+    pub stepdown: Formula<LengthUnit>,
+    pub stepover: Formula<LengthUnit>,
     pub entry: CamEntry,
-    pub ramp_angle: f64,
-    pub lead_in: f64,
-    pub lead_out: f64,
+    pub ramp_angle: Formula<AngleUnit>,
+    pub lead_in: Formula<LengthUnit>,
+    pub lead_out: Formula<LengthUnit>,
     pub tabs: Vec<CamTab>,
 }
 

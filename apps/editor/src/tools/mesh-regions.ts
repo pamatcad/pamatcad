@@ -1,5 +1,5 @@
 import type { BodyProxy, RegionSurface, MeshRegions, MeshGenerateRegions, MeshRegionData, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
-import { unitScale } from "../formula-input";
+import { FormulaInput, unitScale } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
 import type { ToolInput } from "../tool-window";
@@ -35,6 +35,9 @@ export class MeshRegionsTool {
   private selector: GeometrySelector;
   private source: GeometrySelector;
   private body?: BodyProxy;
+  private angle: FormulaInput;
+  private smoothness: FormulaInput;
+  private tolerance: FormulaInput;
   private command?: RegionInput;
   private legacyAction?: MeshRegions["action"];
   private active = true;
@@ -71,18 +74,18 @@ export class MeshRegionsTool {
       () => this.choose(), () => this.body?.meshName);
     this.source = new GeometrySelector(panel, "regions", () => { this.picking = "regions"; this.display(); },
       () => { this.regions.clear(); this.triangles.clear(); this.picking = "regions"; this.change(); });
-    this.field("angle-label").textContent = "Angle (" + scene.units.angle + ")";
-    this.field("smoothness-label").textContent = "Smoothness angle (" + scene.units.angle + ")";
-    this.input("smoothness").max = String(90 / unitScale[scene.units.angle]);
-    this.input("smoothness").placeholder = "Auto (" + Number((20 / unitScale[scene.units.angle]).toPrecision(5)) + ")";
-    this.field("tolerance-label").textContent = "Tolerance (" + scene.units.length + ")";
-    this.input("angle").value = String(30 / unitScale[scene.units.angle]);
-    this.input("tolerance").value = String(0.01 / unitScale[scene.units.length]);
+    const update = () => this.change(true);
+    this.angle = new FormulaInput(panel.querySelector("#region-angle")!, "angle", scene, update);
+    this.smoothness = new FormulaInput(panel.querySelector("#region-smoothness")!, "angle", scene, update, { optional: true });
+    this.smoothness.input.placeholder = "Auto (" + Number((20 / unitScale[scene.units.angle]).toPrecision(5)) + " " + scene.units.angle + ")";
+    this.tolerance = new FormulaInput(panel.querySelector("#region-tolerance")!, "length", scene, update);
+    this.angle.load(30);
+    this.tolerance.load(0.01);
     this.field("reset").onclick = () => { this.triangles.clear(); this.change(); };
     this.field("brush").onclick = () => { this.picking = "paint"; this.display(); };
     this.inspect.onchange = () => { this.inspected = Number(this.inspect.value); this.stats(); this.callbacks.changed(); };
     panel.querySelector(".simplify-fields")!.addEventListener("input", e => {
-      if (e.target === this.inspect || e.target === this.input("erase")) return;
+      if (e.target instanceof HTMLTextAreaElement || e.target === this.inspect || e.target === this.input("erase")) return;
       if (e.target === this.choice("view")) return this.callbacks.changed();
       this.change(e.target instanceof HTMLInputElement && e.target.type === "number");
     });
@@ -133,17 +136,16 @@ export class MeshRegionsTool {
     this.choice("recognition").value = input.recognition ?? "conservative";
     this.input("curved").checked = input.detectCurvedSurfaces ?? false;
     this.panel.querySelector<HTMLDetailsElement>("#region-curves")!.open = this.input("curved").checked;
-    this.input("smoothness").value = input.smoothnessAngleDegrees === undefined ? "" :
-      String(input.smoothnessAngleDegrees / unitScale[this.scene.units.angle]);
+    this.smoothness.load(input.smoothnessAngleDegrees ?? "");
     this.input("curvature").value = String(input.curvatureTolerancePercent ?? "");
     this.input("merge").value = String(input.mergeSensitivity ?? "");
     this.choice("surface").value = input.surface ?? "plane";
     this.input("min").value = String(input.minTriangles ?? 2);
-    this.input("angle").value = String((input.angleDegrees ?? 30) / unitScale[this.scene.units.angle]);
+    this.angle.load(input.angleDegrees ?? 30);
     this.panel.querySelector<HTMLDetailsElement>("#region-advanced")!.open =
       input.toleranceMm !== undefined || (input.minTriangles ?? 2) !== 2;
     this.input("auto").checked = input.toleranceMm === undefined;
-    if (input.toleranceMm) this.input("tolerance").value = String(input.toleranceMm / unitScale[this.scene.units.length]);
+    this.tolerance.load(input.toleranceMm ?? 0.01);
     this.change();
   }
 
@@ -201,8 +203,8 @@ export class MeshRegionsTool {
     this.choice("view").parentElement!.hidden = action === "remove";
     this.field("summary").parentElement!.hidden = action === "remove";
     this.field("curve-fields").hidden = !this.input("curved").checked;
-    this.input("angle").parentElement!.hidden = !generate || !angular;
-    this.input("tolerance").parentElement!.hidden = this.input("auto").checked;
+    this.angle.input.parentElement!.hidden = !generate || !angular;
+    this.tolerance.input.parentElement!.hidden = this.input("auto").checked;
     const count = this.body?.regions?.items.length ?? 0;
     this.panel.querySelector("#selection-hint")!.textContent = !this.body ? "Select a mesh body." :
       action === "remove" ? (count ? `${count.toLocaleString()} ${count === 1 ? "region" : "regions"} will be removed. Mesh geometry stays unchanged.` : "This mesh has no regions.") :
@@ -290,32 +292,34 @@ export class MeshRegionsTool {
         input.minTriangles = this.input("min").valueAsNumber;
         if (!Number.isInteger(input.minTriangles) || input.minTriangles < 1) throw Error("Enter a positive whole number of triangles.");
         if (input.method === "angular") {
-          input.angleDegrees = this.input("angle").valueAsNumber*unitScale[this.scene.units.angle];
-          if (!(input.angleDegrees >= 0 && input.angleDegrees <= 180)) {
+          const angle = await this.angle.evaluate();
+          input.angleDegrees = this.angle.expression as RegionInput["angleDegrees"];
+          if (!(angle >= 0 && angle <= 180)) {
             throw Error(this.scene.units.angle === "rad" ? "Enter an angle from 0 to π radians." : "Enter an angle from 0 to 180 degrees.");
           }
         } else {
           input.recognition = this.choice("recognition").value === "aggressive" ? "aggressive" : "conservative";
           if (this.input("curved").checked) {
             input.detectCurvedSurfaces = true;
-            const angle = this.input("smoothness");
+            const angle = this.smoothness.input.value.trim() ? await this.smoothness.evaluate() : undefined;
             const curvature = this.input("curvature");
             const merge = this.input("merge");
-            if (!angle.validity.valid) {
+            if (angle !== undefined && !(angle >= 0 && angle <= 90)) {
               throw Error(this.scene.units.angle === "rad" ? "Use a smoothness angle from 0 to π/2 radians." : "Use a smoothness angle from 0 to 90 degrees.");
             }
             if (!curvature.validity.valid) throw Error("Use a curvature tolerance from 0 to 100%.");
             if (!merge.validity.valid) throw Error("Use a merge sensitivity from 0 to 100.");
-            if (angle.value !== "") input.smoothnessAngleDegrees = angle.valueAsNumber * unitScale[this.scene.units.angle];
+            if (angle !== undefined) input.smoothnessAngleDegrees = this.smoothness.expression as RegionInput["smoothnessAngleDegrees"];
             if (curvature.value !== "") input.curvatureTolerancePercent = curvature.valueAsNumber;
             if (merge.value !== "") input.mergeSensitivity = merge.valueAsNumber;
           }
         }
       }
       if (action !== "remove" && !this.input("auto").checked) {
-        input.toleranceMm = this.input("tolerance").valueAsNumber*unitScale[this.scene.units.length];
-        if (!(input.toleranceMm > 0)) throw Error("Enter a positive tolerance.");
+        if (!(await this.tolerance.evaluate() > 0)) throw Error("Enter a positive tolerance.");
+        input.toleranceMm = this.tolerance.expression as RegionInput["toleranceMm"];
       }
+      if (!current()) return;
       const preview = await this.transport.request(regionTools[this.kind].method,{...input, preview:true, editFeature:this.editFeature});
       if (!current()) return;
       if (!("revision" in preview)) throw Error("Missing region preview");

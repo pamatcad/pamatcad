@@ -389,7 +389,7 @@ extern "C" int pamat_sketch_curve_proxy(const double* frame,const PamatSketchCur
 
 // The curve encoding already supplies exact conics and rational/fit splines.
 // Work in sketch coordinates so the returned poses are independent of support plane.
-static void index_path(const std::vector<TopoDS_Edge>& edges, std::vector<std::pair<size_t,size_t>>& ends,
+std::vector<gp_Pnt> index_path(const std::vector<TopoDS_Edge>& edges, std::vector<std::pair<size_t,size_t>>& ends,
                        std::vector<std::vector<size_t>>& incident, std::vector<double>& lengths) {
     constexpr double tolerance=1e-7;
     std::vector<gp_Pnt> vertices;
@@ -408,6 +408,7 @@ static void index_path(const std::vector<TopoDS_Edge>& edges, std::vector<std::p
     }
     incident.resize(vertices.size());
     for(size_t i=0;i<ends.size();++i){incident[ends[i].first].push_back(i);incident[ends[i].second].push_back(i);}
+    return vertices;
 }
 
 // Partition by the same endpoint tolerance as order_path. Output and orientation

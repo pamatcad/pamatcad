@@ -10,7 +10,7 @@ mod diagnostics;
 use pamatcad_core::{
     batch::{Batch, Item},
     error::{CoreError, ErrorCode},
-    protocol::{ExportScene, Request, Response, ShapeFormat},
+    protocol::{ExportScene, Request, Response, ShapeFormat, SheetExport},
 };
 use pamatcad_host::{mcp::Editor, Host};
 use tauri::{
@@ -121,8 +121,17 @@ async fn execute_batch(host: State<'_, Host>, batch: Batch) -> Result<Vec<Item>,
 }
 
 #[tauri::command]
-async fn execute(host: State<'_, Host>, request: Request, legacy_materials: Option<String>) -> Result<Response, CoreError> {
-    host.execute_with_legacy_materials(request, legacy_materials)
+async fn execute(
+    host: State<'_, Host>, request: Request, legacy_materials: Option<String>,
+    webview: tauri::Webview, on_progress: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<Response, CoreError> {
+    let progress = on_progress.map(|id| -> pamatcad_core::OpenProgress {
+        let channel = id.channel_on(webview);
+        Box::new(move |command, current, total| {
+            let _ = channel.send((command.map(str::to_owned), current, total));
+        })
+    });
+    host.dispatch(0, request, legacy_materials, progress)
         .await
         .map_err(|message| CoreError::new(ErrorCode::InvalidState, message))?
 }
@@ -195,6 +204,15 @@ async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, st
         ShapeFormat::Obj => ("OBJ", "obj"),
         ShapeFormat::ThreeMf => ("3MF", "3mf"),
     };
+    save_exchange_file(window,host,stem,label,extension,Request::SceneExport(request)).await
+}
+
+#[tauri::command]
+async fn export_sheet_dxf(window: tauri::WebviewWindow, host: State<'_, Host>, stem: String, request: SheetExport) -> Result<bool, String> {
+    save_exchange_file(window,host,stem,"DXF","dxf",Request::SheetExportDxf(request)).await
+}
+
+async fn save_exchange_file(window: tauri::WebviewWindow, host: State<'_, Host>, stem: String, label:&'static str, extension:&'static str, request:Request) -> Result<bool, String> {
     let stem = stem.replace(|c: char| c.is_control() || "<>:\"/\\|?*".contains(c), "_");
     let path = tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
@@ -204,8 +222,9 @@ async fn export_geometry(window: tauri::WebviewWindow, host: State<'_, Host>, st
     }).await.map_err(|error| error.to_string())?;
     let Some(path) = path else { return Ok(false); };
     let path = path.into_path().map_err(|error| error.to_string())?;
-    let Response::SceneExport(file) = execute(host, Request::SceneExport(request), None).await.map_err(|error| error.to_string())? else {
-        return Err("Unexpected export response".into());
+    let file=match host.execute(request).await?.map_err(|error| error.to_string())? {
+        Response::SceneExport(file) | Response::SheetExportDxf(file) => file,
+        _ => return Err("Unexpected export response".into()),
     };
     tauri::async_runtime::spawn_blocking(move || {
         use base64::{engine::general_purpose::STANDARD, Engine};
@@ -431,7 +450,7 @@ fn main() {
             diagnostics::benchmark_ping, diagnostics::benchmark_core,
             #[cfg(feature = "transport-probes")] diagnostics::benchmark_socket,
             #[cfg(all(feature = "transport-probes", windows))] diagnostics::benchmark_messages,
-            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, execute_batch, save_cam_file, export_geometry, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, execute_batch, save_cam_file, export_geometry, export_sheet_dxf, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -488,6 +507,7 @@ fn main() {
         execute_batch,
         save_cam_file,
         export_geometry,
+        export_sheet_dxf,
         export_web,
         start_editor_mcp,
         editor_mcp_reply,

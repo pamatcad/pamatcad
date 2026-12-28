@@ -81,6 +81,9 @@ static int checked(Operation operation, char* error, size_t error_size) noexcept
 
 
 class TopoDS_Wire;
+class gp_Pnt;
+std::vector<gp_Pnt> index_path(const std::vector<TopoDS_Edge>& edges, std::vector<std::pair<size_t,size_t>>& ends,
+                               std::vector<std::vector<size_t>>& incident, std::vector<double>& lengths);
 std::vector<TopoDS_Shape> extrude_wire(const TopoDS_Wire& profile, const PamatExtrusion& options);
 std::vector<std::vector<TopoDS_Edge>> connected_paths(const std::vector<TopoDS_Edge>& edges);
 std::vector<std::pair<size_t,bool>> order_path(const std::vector<TopoDS_Edge>& edges,bool reverse,bool* closed,double* length);

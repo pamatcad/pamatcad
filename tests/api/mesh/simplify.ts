@@ -57,18 +57,30 @@ test("Simplify Mesh preserves identity, placement and the import through preview
   await scene.timeline.seek(2);
   assert.deepEqual((await scene.getProxyFor(body)).triangles, original.triangles);
   await scene.timeline.seek(3);
+  await core.mesh.simplify({ ...input, targetPolygons: 210 });
+  const second = await scene.getProxyFor(body);
+  assert.ok(second.triangles.length < result.triangles.length);
   const archive = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
   assert.equal(Object.keys(archive).filter(k => k.startsWith("imports/")).length, 1);
-  for (const cached of [true, false]) {
-    if (!cached) delete archive["scene.json"];
-    const { scene: opened } = await core.scene.open(Buffer.from(zipSync(archive)).toString("base64"));
+  const meshes = Object.keys(archive).filter(path => path.startsWith("meshes/"));
+  assert.equal(meshes.length, 2, "Each Simplify result is stored once across checkpoints");
+  await scene.close();
+  for (const state of ["cached", "missing mesh", "full replay"]) {
+    if (state === "missing mesh") delete archive[meshes[0]!];
+    if (state === "full replay") delete archive["scene.json"];
+    const { scene: opened, rebuilt } = await core.scene.open(Buffer.from(zipSync(archive)).toString("base64"));
     try {
-      const proxy = await opened.getProxyFor({ ...body, sceneId: opened.id });
-      assert.deepEqual(proxy.triangles, result.triangles);
-      assert.deepEqual(proxy.positions, result.positions);
+      assert.equal(rebuilt, state !== "cached", state);
+      const reopenedBody = { ...body, sceneId: opened.id };
+      for (const [after, expected] of [[4, second], [3, result], [2, original], [3, result], [4, second]] as const) {
+        await opened.timeline.seek(after);
+        const proxy = await opened.getProxyFor(reopenedBody);
+        assert.deepEqual(proxy.triangles, expected.triangles);
+        assert.deepEqual(proxy.positions, expected.positions);
+      }
       const op: Feature["operation"] = (await opened.features.get(feature.id)).operation;
       assert.ok(op.type === "meshSimplify");
-      assert.deepEqual(op.inputs, { ...edited, body: { ...body, sceneId: opened.id } });
+      assert.deepEqual(op.inputs, { ...edited, body: reopenedBody });
     } finally { await opened.close(); }
   }
 });
@@ -101,4 +113,31 @@ test("Simplify Mesh enforces both minimums on output and accepts non-manifold in
     const n = proxy.triangles.length / 3;
     assert.ok(n >= min && n <= min + 4, `expected a result near the floor of ${min} triangles, got ${n}`);
   }
+});
+
+test("Simplify and region formulas keep references across parameter edits and archive replay", async t => {
+  const {core, scene} = await startCore(t, "Mesh parameters");
+  const limit = await scene.parameters.add({name:"deviation", unit:"mm", formula:1});
+  const angle = await scene.parameters.add({name:"crease", unit:"deg", formula:45});
+  const body = (await core.mesh.import({sceneId:scene.id, ...grid(24)})).newMeshes![0]!;
+  const simplified = await core.mesh.simplify({body, targetPolygons:421, mode:"uniform", preserveBoundaries:true,
+    preserveSharpEdges:true, featureAngle:"crease", toleranceMm:"deviation", optimizePositions:true, removeFragments:true});
+  const original = await scene.getProxyFor(body);
+  const regions = await core.mesh.generateRegions({body, method:"angular", angleDegrees:"crease / 2", toleranceMm:"deviation / 10"});
+  const {scene: opened} = await core.scene.open((await scene.save()).file.base64);
+  await opened.parameters.update(angle.id, {name:"sharp", formula:60});
+  await opened.parameters.update(limit.id, {name:"limit", formula:0.1});
+  const ref = {...body, sceneId:opened.id};
+  const updated = await opened.getProxyFor(ref);
+  assert.ok(updated.triangles.length > original.triangles.length);
+  assert.ok("id" in simplified && "id" in regions);
+  const a = (await opened.features.get(simplified.id)).operation;
+  const b = (await opened.features.get(regions.id)).operation;
+  assert.ok(a.type === "meshSimplify" && b.type === "meshGenerateRegions");
+  assert.ok(typeof a.inputs.toleranceMm === "object" && typeof b.inputs.angleDegrees === "object");
+  assert.equal(a.inputs.toleranceMm.expression, "limit");
+  assert.equal(b.inputs.angleDegrees.expression, "sharp / 2");
+  assert.equal(b.inputs.angleDegrees.computed.value, 30);
+  assert.ok((await opened.timeline.replay({branch:"main", after:null})).success);
+  assert.deepEqual((await opened.getProxyFor(ref)).triangles, updated.triangles);
 });

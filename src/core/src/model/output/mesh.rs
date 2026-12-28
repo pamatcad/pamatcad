@@ -220,13 +220,17 @@ fn three_mf(meshes: &[(String, IndexedMesh)]) -> Result<Vec<u8>> {
         .into_inner())
 }
 
-fn deviations(quality: Option<&ExportMeshQuality>) -> Result<(f64, f64)> {
-    let (linear, angular) = quality.map_or((0.1, 12.), |quality| {
-        (
-            quality.surface_deviation_mm,
-            quality.angular_deviation_degrees,
-        )
-    });
+impl ExportMeshQuality {
+    pub(crate) fn resolve(&mut self, scene: &crate::model::Scene) -> Result<(f64, f64)> {
+        Ok((
+            self.surface_deviation_mm.resolve_in_scene(scene, scene.data.units.length)?,
+            self.angular_deviation_degrees.resolve_in_scene(scene, scene.data.units.angle)?,
+        ))
+    }
+}
+
+fn deviations(quality: Option<(f64, f64)>) -> Result<(f64, f64)> {
+    let (linear, angular) = quality.unwrap_or((0.1, 12.));
     if !linear.is_finite()
         || linear <= 0.
         || !angular.is_finite()
@@ -273,7 +277,7 @@ fn triangles_for(shape: &Shape, name: &str, quality: (f64, f64),
 pub(crate) fn tessellate_body(
     shape: &Shape,
     name: String,
-    quality: Option<&ExportMeshQuality>,
+    quality: Option<(f64, f64)>,
     inherit: bool,
 ) -> Result<IndexedBody> {
     let mut surfaces = Vec::new();
@@ -309,11 +313,12 @@ pub(crate) fn tessellate_body(
 }
 
 pub(super) fn export(
+    scene: &crate::model::Scene,
     request: &ExportScene,
     bodies: &[ExportBody<'_>],
     imported: &[crate::model::mesh::PlacedMesh],
 ) -> Result<(Vec<u8>, &'static str)> {
-    let quality = deviations(request.mesh.as_ref())?;
+    let quality = deviations(request.mesh.clone().map(|mut q| q.resolve(scene)).transpose()?)?;
     let mut meshes = Vec::with_capacity(bodies.len());
     for body in bodies {
         meshes.push(triangles_for(&body.shape, &body.name, quality, None)?);

@@ -105,5 +105,4 @@ dialog:is(.solid-properties,.material-manager,.material-action) {
 .material-detail input[type=range] { height:18px; padding:0; margin:0; }
 .material-detail input[type=range]:enabled { cursor:pointer; }
 .material-manager .material-detail canvas[hidden],.material-manager [hidden] { display:none; }
-.solid-properties::backdrop { background:color-mix(in srgb, var(--shadow) 8%, transparent); }
 .solid-properties section > h3 { border:0; margin:0 0 7px; padding:0; }

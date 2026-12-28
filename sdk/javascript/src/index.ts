@@ -1,3 +1,5 @@
+export type { ThreadSettings, ThreadStatus } from "./generated/protocol.js";
+export type { FlangePlacement, FlangeReference, SheetRule, ConvertToSolid, RuleOverrides, BaseFlange, EdgeFlange, SheetEdge, Bend, Cutout, FlatPattern, FlatBend, SheetExport, SheetDirection, SheetRelief } from "./generated/protocol.js";
 export type { HelixRef, HelicalGuide, ConstructionHelix, PitchStation, HelixShape, HelixExtent, Handedness, HelixDefinition, Helix, CoilPath, CoilSection, CoilOrientation, CoilPlacement, Coil, ThreadFit, ThreadEnd, ThreadSize, ThreadFamily, Thread, ThreadSection, ThreadAnnotation } from "./generated/protocol.js";
 export type { CamMachine, CamPreset, CamTool, CamFixture, CamSetup, CamHeight, CamTab, CamOperation, CamOverrides, CamStep, CamGroup, CamState, CamSaveSetup, CamSaveStep, CamEdit, CamQuery, CamExport, CamFrame, CamMotion, CamPath, CamSpindle, CamProgram, CamFile, CamAction, CamReference, CamEntry, CamSide, CamKind, CamPurpose, CamGeometry } from "./generated/protocol.js";
 export type { Currency, SolidMaterial, MaterialAppearance, MaterialCollection, MaterialSection, MaterialLibrary, MaterialChange, MaterialEdits, PhysicalProperties, PhysicalQuery } from "./generated/protocol.js";
@@ -5,18 +7,19 @@ export type { MeasurePick, MeasureGeometry, Measurement } from "./generated/prot
 export type { SpatialTransform, SolidMove, SolidMirror } from "./generated/protocol.js";
 export type { RemoveTarget, PartAction, Parts, PartInstance } from "./generated/protocol.js";
 export { commandCapabilities } from "./generated/protocol.js";
+export type { MeshCrossSections, SectionMode, FitMode, FitSelection, FitGeometry, FitGeometryResult } from "./generated/protocol.js";
 export { Core } from "./client.js";
 export type {
   MeshGenerateRegions, MeshRegenerateRegions, MeshCombineRegions, MeshSplitRegion,
   MeshCreateRegion, MeshReassignTriangles, MeshAssignSurface, MeshRefitRegions, MeshRemoveRegions,
 } from "./generated/protocol.js";
 export type { MeshRegions, RegionAction, RegionMethod, MeshRecognition, RegionSurface, MeshRegionData, MeshRegion, RegionCircle, MeshSurfaceKind, RegionOrigin } from "./generated/protocol.js";
-export type { CutSurface, PinStyle, CutWithPins, SupportOutput, SupportSeparation, SupportSurfaces, SupportCutoffPlane, MembraneSlot, BranchedSlot, BranchDirection, MembraneBottom, BranchedBottom, MembraneSide, BranchedSide, MeshImport, MeshMove, MeshPointsToPlane, MeshParallelPlanes, MeshPlaneSamples, FittedPlane, MeshTessellate, MeshSimplify, MeshSimplifyMode, MeshDiagnostics, MeshFormat } from "./generated/protocol.js";
+export type { CutSurface, PinStyle, CutWithPins, SupportOutput, SupportSeparation, SupportSurfaces, SupportCutoffPlane, MembraneSlot, BranchedSlot, BranchDirection, MembraneBottom, BranchedBottom, MembraneSide, BranchedSide, MeshImport, MeshMove, MeshPointsToPlane, MeshPointsToPerpendicularPlane, MeshPointsToParallelPlane, MeshParallelPlanes, MeshPlaneSamples, FittedPlane, MeshTessellate, MeshScaleMultiplier, MeshScaleCoordinates, MeshScaleGuide, MeshScale, MeshCalibrate, MeshDistance, MeshOrient, MeshSimplify, MeshSimplifyMode, MeshDiagnostics, MeshFormat } from "./generated/protocol.js";
 export type { ImportSolid, ImportSolidFormat, ImportSolidInputs } from "./generated/protocol.js";
 export type { FilletEdge, FilletParameters, FilletRadiusType, FilletChaining, FilletConnection, FilletControlPoint, FilletChain, FilletChainEdge, FilletFeature, FilletPreview, FilletResult } from "./generated/protocol.js";
 export type { Shell, ShellWall, ShellDirection, ShellCorners, ShellFeature, ShellPreview, ShellResult } from "./generated/protocol.js";
 export type { OffsetFace, OffsetFaceFeature, OffsetFacePreview, OffsetFaceResult } from "./generated/protocol.js";
-export type { FeaturePreview, BodyKind, SurfacePatch, SurfaceExtrude, SurfaceSweep, SurfaceRevolve, SurfaceLoft, SurfaceLoftSection, SurfaceTrim, SurfaceStitch, SurfaceUnstitch, SurfaceMoveFaces, SurfaceDeleteFaces, SurfaceReverseNormals, SurfaceExtendMode, SurfaceExtend, SurfaceCutByPlane, SurfaceEditControlPoints, SurfaceImport, SurfaceNet, SurfaceGrid, SurfacePoleChange, SurfaceNetInfo, SurfaceProperties } from "./generated/protocol.js";
+export type { FeaturePreview, FitDiagnostics, GuideDraft, GuidePanel, GuideSpan, GuideDraftRequest, BodyKind, MeshBoundaryEdge, MeshBoundaryPoint, MeshSurfaceGuide, MeshFitFlatSurface, MeshFitCurvedSurface, MeshGuideNode, MeshFitMethod, MeshFitOffsetMode, CurvedSurfaceInputs, LegacyCurvedSurface, PatchIssue, PatchCondition, SurfacePatch, SurfaceExtrude, SurfaceSweep, SurfaceSweepProfile, SurfaceSweepSection, SurfaceSweepStation, SurfaceSweepParameters, SurfaceRevolve, SurfaceLoft, SurfaceLoftSection, SurfaceTrimCutter, SurfaceTrimMode, SurfaceTrim, SurfaceStitch, SurfaceUnstitch, SurfaceMoveFaces, SurfaceDeleteFaces, SurfaceNormalsMode, SurfaceReverseNormals, SurfaceExtendMode, SurfaceExtendTarget, SurfaceExtend, SurfaceCutByPlane, SurfaceEditControlPoints, SurfaceImport, SurfaceNet, SurfaceGrid, SurfaceFalloff, SurfaceSoftSelection, SurfaceSmoothing, SurfacePoleChange, SurfaceNetInfo, SurfaceProperties } from "./generated/protocol.js";
 export type { BooleanMode, SolidBoolean, SplitBody, SplitBodyTool } from "./generated/protocol.js";
 export type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview, ChamferResult } from "./generated/protocol.js";
 export type { ExtrudeFeature } from "./client.js";

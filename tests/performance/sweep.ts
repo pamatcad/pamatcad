@@ -68,7 +68,7 @@ test("native Sweep intersection and Coil separation", {
   for (const c of cases) {
     let reference: {volume: number; faces: number; edges: number} | undefined;
     for (const threads of [1, 2, 4, 8]) {
-      if (threads > Math.max(1, cpus().length - 1)) continue;
+      if (threads > Math.max(1, cpus().length - 2)) continue;
       await t.test(`${c.name}, ${threads} ${threads === 1 ? "thread" : "threads"}`, async sub => {
         process.env.PAMATCAD_THREADS = String(threads);
         const diagnostics: string[] = [];

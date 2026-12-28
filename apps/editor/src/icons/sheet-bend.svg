@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#65727b"
+     stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>Bend</title>
+  <path fill="#e4e8ea" d="M2 23H14Q17 23 17 20V11H20V20Q20 26 14 26H2Z"/>
+  <path stroke="#aebec3" stroke-dasharray="2 2" d="M21 24.5H30"/>
+  <path stroke="#487561" d="M30 20Q30 12 23 10M26 7L23 10 25 14"/>
+</svg>

@@ -36,6 +36,15 @@ export async function testSolidPatterns(browser, url) {
           !image.hidden && image.complete && image.naturalWidth === 512;
       }, description);
     }
+    await page.locator("#pattern-move").click();
+    await page.locator("#pattern-copy").selectOption("sketches");
+    const selection = page.locator("#pick-source .extrude-pick-label");
+    assert.equal(await selection.textContent(), "Select sketches…");
+    await page.locator("#sketches-tab").click();
+    await page.locator("#object-list").getByRole("button", {name:"Sketch 1", exact:true}).click();
+    assert.equal(await selection.textContent(), "Sketch 1");
+    await page.locator("#cancel").click();
+    await page.locator("#bodies-tab").click();
     for (const kind of ["line", "circular"]) {
       await page.locator("#pattern-" + kind).click();
       assert.equal(await page.locator("#pattern-copy").inputValue(), "bodies");
@@ -99,7 +108,7 @@ export async function testSolidPatterns(browser, url) {
     await page.locator("#object-list").getByRole("button",{name:"Body 1",exact:true}).click();
     await page.locator("#pick-axis").click(); await page.locator("#construction-tab").click();
     await page.locator("#object-list").getByRole("button",{name:"Z axis",exact:true}).click(); await ready();
-    assert.ok(await page.locator(".revolve-origin .revolve-axis").isVisible());
+    await page.locator(".revolve-origin .revolve-axis").waitFor({state:"visible"});
     await grip("pattern-count").press("ArrowUp"); await ready();
     assert.equal(await page.locator("#pattern-count").inputValue(),"4");
     await drag("pattern-count",60,20);

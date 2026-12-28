@@ -460,13 +460,12 @@ extern "C" int pamat_shell(const PamatShape* body, const size_t* openings, size_
         const double volume = validated_volume(result->value);
         BRepAlgoAPI_Check validation;
         validation.SetData(check,false,true);
-#ifndef __EMSCRIPTEN__
-        if (joined) validation.SetRunParallel(true);
-#endif
+        validation.SetRunParallel(pamat::parallel_enabled());
         validation.Perform();
-        if (!validation.IsValid() ||
-            (!distances[1] && volume>=positive_volume(source)))
+        if (!validation.IsValid())
             throw std::invalid_argument("Shell would collapse or intersect the body");
+        if (!distances[1] && volume>=positive_volume(source))
+            throw std::invalid_argument("Shell could not form an inner cavity. Check wall joins and thickness");
         if (!count) {
             TopTools_IndexedMapOfShape shells;
             TopExp::MapShapes(result->value,TopAbs_SHELL,shells);

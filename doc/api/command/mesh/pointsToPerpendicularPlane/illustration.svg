@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Points to Perpendicular Plane</title>
+  <desc id="desc">Three mesh points locate the gold plane at right angles to the blue reference plane.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#92bbcf" d="M56 172 306 76 456 140 206 236Z"/>
+    <path fill="#ffdb83" fill-opacity=".92" stroke="#a56d24" d="M132 205V102L382 6V109Z"/>
+    <path d="M259 156V124L290 137V169Z" fill="#fff" fill-opacity=".6"/>
+    <g fill="#e4572e" stroke="white" stroke-width="3"><circle cx="177" cy="126" r="8"/><circle cx="326" cy="69" r="8"/><circle cx="226" cy="149" r="8"/></g>
+  </g>
+</svg>

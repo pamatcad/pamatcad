@@ -104,7 +104,11 @@ When space is limited, cap the visible icon columns across sections, retaining l
 
 Workbench and overflow menus keep a 6px gap below the card. Shift them left when needed to preserve view-cube clearance; only place them below the protected area if there is not enough horizontal space.
 
-Use [Command search](top_menu/settings.md#keyboard-shortcuts) (default Double Shift) to search the current ribbon. The pointer starts 10 px inside the popup’s top-left corner, adjusted to fit the window. Type a case-insensitive prefix to list enabled commands in order, including overflow. Each sketch variant has its own row. Click a match or use ↑/↓ and Enter. Escape or moving the pointer outside the popup dismisses search without changing the active tool.
+Use [Command search](top_menu/settings.md#keyboard-shortcuts) (default Double Shift) to search enabled ribbon commands, including overflow. Solid, Surface, Mesh and 3D share results, with the current ribbon first. Region Display stays in Mesh. Sketch and CAM each search only their own ribbon. Regular shortcuts keep their existing scopes.
+
+The pointer starts 10 px inside the popup’s top-left corner, adjusted to fit the window. Type a case-insensitive prefix to see commands with icons. Each sketch variant has its own row. Click a match or use ↑/↓ and Enter. Escape or moving the pointer outside the popup dismisses search without changing the active tool.
+
+Verify Mesh can run Solid Extrude and Surface Extrude without switching workbenches. Check workspace labels and order for commands with the same name, a single result for Import Mesh and New sketch, icons for commands and variants, Mesh-only Region Display, and separate Sketch and CAM searches.
 
 Verify Sketch `re` lists three rectangles followed by Remove, `circle` five circles and `ar` two arcs. Check placement at window edges, a stationary popup during hover, click and keyboard activation, dismissal, empty results, disabled and overflow commands, and workbench changes. Holding Shift, using it with other keys or mouse gestures, editing text and recording shortcuts must not open search.
 
@@ -130,6 +134,7 @@ Currently the sections, starting from ribbon configurations, are:
     - [Import Mesh](../api/command/mesh/import/spec.md)
 - Sketch - see [Sketches and sketch workbench](sketches.md)
   - Geometry
+    - New sketch
     - Point
     - Line
     - Rectangle

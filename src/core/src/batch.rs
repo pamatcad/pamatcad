@@ -34,6 +34,13 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
     use Response::*;
     let result = match response {
         SolidExtrude(r) | SolidRevolve(r) | SolidSweep(r) | SolidLoft(r) | SolidBoolean(r)
+        | MeshFitFlatSurface(r)
+        | MeshFitCurvedSurface(r)
+        | BaseFlange(r)
+        | EdgeFlange(r)
+        | Bend(r)
+        | ConvertToSolid(r)
+        | Cutout(r)
         | SurfacePatch(r)
         | SurfaceExtrude(r)
         | SurfaceSweep(r)
@@ -54,7 +61,7 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
         | PartApply(r) | MeshImport(r) | MeshRegions(r)
         | MeshGenerateRegions(r) | MeshRegenerateRegions(r) | MeshCombineRegions(r) | MeshSplitRegion(r)
         | MeshCreateRegion(r) | MeshReassignTriangles(r) | MeshAssignSurface(r) | MeshRefitRegions(r) | MeshRemoveRegions(r)
-        | MeshSimplify(r) | MeshTessellate(r) | CutWithPins(r)
+        | MeshScale(r) | MeshCalibrate(r) | MeshOrient(r) | MeshSimplify(r) | MeshTessellate(r) | CutWithPins(r)
         | MembraneSlot(r) | BranchedSlot(r) | MembraneBottom(r) | BranchedBottom(r)
         | MembraneSide(r) | BranchedSide(r) => r,
         _ => return None,

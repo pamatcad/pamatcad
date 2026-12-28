@@ -10,7 +10,7 @@ export const variants = {
   spline: ["Fit points", "Control points"], text: ["Text"],
   gridPattern: ["Grid Pattern"], circularPattern: ["Circular Pattern"], alongLinePattern: ["Along Line Pattern"],
   dimension: ["Dimension"],
-  project: ["Project"], offset: ["One sided", "Symmetric", "Independent"], rounding: ["Fillet"],
+  project: ["Project"], fitGeometry: ["Fit Geometry"], offset: ["One sided", "Symmetric", "Independent"], rounding: ["Fillet"],
   scale: ["Scale"], move: ["Move and rotate"], split: ["Split"], remove: ["Remove"],
 } as const;
 export type SketchToolName = keyof typeof variants;

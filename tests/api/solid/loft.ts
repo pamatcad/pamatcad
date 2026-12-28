@@ -96,7 +96,8 @@ test("loft moves a corner onto an edge, holds its neighbors, and shifts the enti
   const reopened=(await core.scene.open((await scene.save()).file.base64)).scene;
   await reopened.timeline.replay({branch:(await reopened.timeline.status()).branch,after:null});
   const restored=await reopened.features.get(feature.id);
-  assert.ok(restored.operation.type==="loft");assert.deepEqual(restored.operation.inputs.sections[2]!.points,points);
+  assert.ok(restored.operation.type==="loft" && "profile" in restored.operation.inputs.sections[2]!);
+  assert.deepEqual(restored.operation.inputs.sections[2].points,points);
   const shifted=corners.map((u):[number,number]=>[u,(u+0.25)%1]);
   await core.solid.loft({sections:[{profile:a},{profile:b},{profile:c,points:shifted}]},{editFeature:feature.id});
   checkSquare(await scene.getProxyFor(feature.newSolids[0]!),Math.sqrt(200));
@@ -199,6 +200,9 @@ test("G1 and G2 continue a selected cylinder wall at either end and persist thro
     const reverse=await core.solid.loft({sections:[...sections].reverse(),end:start});
     near(await volume(await scene.bodies.get(reverse.newSolids[0]!.id)),v,0.005);
     volumes.push(v);
+    const weighted=await core.solid.loft({sections:[{profile:cap,strength:75},{profile:top}],start},{preview:true});
+    assert.equal(weighted.operation.connections[0]![0]!.tangents!.length,1);
+    assert.ok(Math.abs(weighted.newSolidProperties[0]!.volume.value-v)>0.1);
     // Compress the archive for the loopback transport's message-size limit.
     const archive=unzipSync(Buffer.from((await scene.save()).file.base64,"base64"));
     const opened=(await core.scene.open(Buffer.from(zipSync(archive)).toString("base64"))).scene;
@@ -338,8 +342,89 @@ test("four profile G2 loft bends before the upper square and replays its profile
   await restored.timeline.replay({branch:(await restored.timeline.status()).branch,after:null});
   const copy=await restored.features.get(feature.id);
   assert.ok(copy.operation.type==="loft");
-  assert.deepEqual(copy.operation.inputs.sections.map(s=>s.continuity),["g2","g2","g2","g2"]);
+  assert.deepEqual(copy.operation.inputs.sections.map(s=>"profile" in s && s.continuity),["g2","g2","g2","g2"]);
   near(await volume(await restored.bodies.get(ref.id)),v,0.005);
   await core.solid.loft({sections:sections.map((s,i)=>i===2?{...s,continuity:"g0"}:s)},{editFeature:feature.id});
   assert.ok(Math.abs(await volume(await scene.bodies.get(ref.id))-v)>1);
+});
+
+test("Solid Loft caps only regular ends and preserves tip references across edits and replay",async t=>{
+  const {core,scene}=await startCore(t,"Sharp Solid Loft");
+  const {profile}=await circle(scene,10);
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const tips=[];
+  for(const z of [-20,20]){
+    const point=(await sketch.primitives.add("point",{position:[0,z]})).points[0]!;
+    tips.push({point:{type:"sketch" as const,point}});
+  }
+  const guide=await sketch.primitives.add("line",{from:[10,0],to:[0,20]});
+  await sketch.complete();
+  const top=tips[1]!,bottom=tips[0]!;
+  const rails:ConstructionPath[]=[{curves:[{type:"sketch",curve:guide.curves[0]!}]}];
+  for(const sections of [[{profile},top],[top,{profile}]]){
+    const cone=await core.solid.loft({sections,rails});
+    near(await volume(await scene.bodies.get(cone.newSolids[0]!.id)),Math.PI*2000/3,0.01);
+    const mesh=await scene.getProxyFor(cone.newSolids[0]!);
+    assert.ok(mesh.faces.every(face=>face.faceKeys.length>0));
+  }
+  const two=await core.solid.loft({sections:[bottom,{profile},top]});
+  const body=two.newSolids[0]!;
+  const measure=async()=>volume(await scene.bodies.get(body.id));
+  near(await measure(),Math.PI*4000/3,0.02);
+  const keys=async()=> (await scene.getProxyFor(body)).faces.flatMap(face=>face.faceKeys).sort();
+  const names=await keys();
+  assert.equal(new Set(names).size,8);
+  const param=await scene.parameters.add({name:"pull",unit:"scalar",formula:"50"});
+  const driven=await core.solid.loft({sections:[bottom,{profile,continuity:"g2",strength:"pull"},top]},{editFeature:two.id});
+  assert.equal(driven.operation.connections[1]![0]!.tangents!.length,2);
+  const small=await measure();
+  await scene.parameters.update(param.id,{name:"reach",formula:"150"});
+  const large=await measure();
+  assert.ok(Math.abs(large-small)>1);
+  assert.deepEqual(await keys(),names);
+  const before=await scene.timeline.list();
+  await assert.rejects(core.solid.loft({sections:[top,bottom]}),/profile/);
+  await assert.rejects(core.solid.loft({sections:[{profile},top,{profile}]}),/start or end/);
+  await assert.rejects(core.solid.loft({sections:[{profile},top],end:{type:"normal"}}),/sharp/);
+  await assert.rejects(core.solid.loft({sections:[{profile},bottom],rails}),/rail/);
+  await assert.rejects(core.solid.loft({sections:[{profile,continuity:"g1",strength:0},top]}),/positive/);
+  await assert.rejects(core.solid.loft({sections:[top,{profile},top]}));
+  assert.deepEqual(await scene.timeline.list(),before);
+  const opened=(await core.scene.open((await scene.save()).file.base64)).scene;
+  try{
+    const report=await opened.timeline.replay({branch:"main",after:null});
+    assert.ok(report.success,JSON.stringify(report));
+    near(await volume(await opened.bodies.get(body.id)),large,0.01);
+    assert.deepEqual((await opened.getProxyFor({...body,sceneId:opened.id})).faces.flatMap(f=>f.faceKeys).sort(),names);
+  }finally{await opened.close();}
+});
+
+test("Solid Loft influence controls the end blend and a pointed pyramid joins its target",async t=>{
+  const {core,scene}=await startCore(t,"Loft tip and Join");
+  const profile=await square(scene,1);
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const point=(await sketch.primitives.add("point",{position:[0,21]})).points[0]!;
+  await sketch.complete();
+  const tip={point:{type:"sketch" as const,point}};
+  const pyramid=await core.solid.loft({sections:[{profile},tip]});
+  const ref=pyramid.newSolids[0]!;
+  near(await volume(await scene.bodies.get(ref.id)),8000/3,0.01);
+  const base=await (await scene.bodies.get(ref.id)).faces.query({normal:[0,0,-1]}).only();
+  const downstream=await core.solid.extrude(base,{length1:2,mode:"newBody"});
+  for(const continuity of ["g1","g2"] as const){
+    const values=[];
+    for(const strength of [50,100,150]){
+      const feature=await core.solid.loft({sections:[{profile,continuity,strength},tip]},{editFeature:pyramid.id});
+      const [handle]=feature.operation.connections[0]![0]!.tangents!;
+      near(Math.hypot(...handle![1]),Math.hypot(10,20)*strength/300,1e-5);
+      values.push(await volume(await scene.bodies.get(ref.id)));
+      near(await volume(await scene.bodies.get(downstream.newSolids[0]!.id)),800,0.01);
+    }
+    assert.ok(Math.abs(values[0]!-values[2]!)>1);
+  }
+  const stock=await core.solid.extrude(profile,{length1:5});
+  const cap=await stock.faces.endCap1({profile}).only();
+  const joined=await core.solid.loft({sections:[{profile:cap},tip],mode:"join",targets:stock.newSolids});
+  assert.deepEqual(joined.affectedSolids,stock.newSolids);
+  near(await volume(await scene.bodies.get(stock.newSolids[0]!.id)),4000,0.01);
 });

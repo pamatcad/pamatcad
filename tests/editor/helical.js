@@ -20,6 +20,11 @@ async function testHelicalNative() {
   await apply();
   find("coil").click();
   await wait(() => find("h-height"));
+  if (matchMedia("(forced-colors: none)").matches) {
+    const path = find("h-trajectory");
+    if (path.offsetHeight !== find("h-wire").offsetHeight || getComputedStyle(path).backgroundImage === "none")
+      throw Error("Coil dropdowns should match the input height and show a chevron");
+  }
   find("h-height").value = "4 mm";
   find("h-height").dispatchEvent(new Event("input", { bubbles: true }));
   await apply();

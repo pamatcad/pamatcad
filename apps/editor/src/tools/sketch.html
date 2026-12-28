@@ -66,6 +66,27 @@
         <output id="pattern-result" aria-live="polite"></output>
 
       </div>
+      <div id="sketch-fit" data-tools="fitGeometry" hidden>
+        <label class="extrude-row"><span>Section</span><select id="fit-source"></select></label>
+        <label class="extrude-row"><span>Selection</span><select id="fit-scope">
+          <option value="all">All contours</option><option value="contour">One contour</option><option value="interval">Interval</option>
+        </select></label>
+        <label class="extrude-row" hidden><span>Contour</span><select id="fit-contour"></select></label>
+        <div id="fit-endpoints" hidden>
+          <label class="extrude-row"><span>Start vertex</span><input type="number" id="fit-from" min="1" step="1"></label>
+          <label class="extrude-row"><span>End vertex</span><input type="number" id="fit-to" min="1" step="1"></label>
+          <button id="fit-reverse" type="button">Swap endpoints</button>
+        </div>
+        <label class="extrude-row"><span>Geometry</span><select id="fit-mode">
+          <option value="auto">Automatic</option><option value="line">Line</option><option value="arc">Arc</option>
+          <option value="circle">Circle</option><option value="ellipse">Ellipse</option><option value="spline">Spline</option>
+        </select></label>
+        <label class="extrude-row"><span>Tolerance (mm)</span><input type="number" id="fit-tolerance" min="0" step="any" value="0.05"></label>
+        <label class="check"><input id="fit-hv" type="checkbox" checked> Horizontal and vertical</label>
+        <label class="check"><input id="fit-tangent" type="checkbox" checked> Tangency</label>
+        <label class="check"><input id="fit-dimensions" type="checkbox"> Reference dimensions</label>
+        <label class="check"><input id="fit-fixed" type="checkbox"> Fix geometry</label>
+      </div>
       <div id="sketch-action-home"><button id="sketch-action" data-tooltip="Apply" type="button" hidden>Apply</button></div>
     </section>
     <div class="sketch-view-options">
@@ -95,6 +116,10 @@
 </div>
 <div class="actions">
   <button id="cancel" data-tooltip="Cancel">Cancel</button><button id="apply" data-tooltip="Finish sketch" disabled>Finish sketch</button>
+  <div id="sketch-fit-actions" hidden>
+    <output id="fit-result" aria-live="polite"></output>
+    <button id="sketch-fit-cancel" type="button">Cancel fit</button>
+  </div>
   <div id="sketch-pattern-actions" hidden><button id="sketch-pattern-cancel" type="button">Cancel pattern</button></div>
   <div id="sketch-text-edit-actions" hidden><button id="sketch-text-cancel" data-tooltip="Cancel text" type="button">Cancel text</button><button id="sketch-text-done" data-tooltip="Done" type="button">Done</button></div>
 </div>

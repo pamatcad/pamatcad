@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
@@ -14,11 +15,17 @@ async function native(t: TestContext) {
   t.after(() => { child.stdin.end(); child.kill(); });
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
   let id = 0;
+  const transfer = {proxyJsonBytes:0, proxyParseMs:0};
   async function rpc(method:string, params:unknown) {
     child.stdin.write(JSON.stringify({jsonrpc:"2.0",method,params,id:++id})+"\n");
     const line = await lines.next();
     assert.ok(!line.done);
+    const start = performance.now();
     const response = JSON.parse(line.value);
+    if ((params as {name?:string}).name==="scene.getProxyFor") {
+      transfer.proxyParseMs+=performance.now()-start;
+      transfer.proxyJsonBytes+=Buffer.byteLength(line.value);
+    }
     assert.ok(!response.error,JSON.stringify(response.error));
     assert.ok(!response.result.isError,response.result.content?.[0]?.text);
     return response.result.structuredContent;
@@ -31,7 +38,7 @@ async function native(t: TestContext) {
     },
     close() { child.stdin.end(); }
   });
-  return {core,scene:await core.scene.create("Pin performance")};
+  return {core,scene:await core.scene.create("Pin performance"),transfer};
 }
 
 function sculpt() {
@@ -65,49 +72,74 @@ function sculpt() {
 }
 
 test("Cut with Pins on 1.2 million triangles",async t=>{
-  const runtime=process.env.PAMATCAD_TEST_RUNTIME;
-  const {core,scene}=runtime==="wasm"?await startCore(t,"Pins","release"):await native(t);
-  const mesh=await core.mesh.import({sceneId:scene.id,format:"stl",filename:"sculpt.stl",base64:sculpt()});
-  const body=mesh.newMeshes![0]!;
-  const input:CutWithPins={body,points:[[30,0,40.1],[0,30,40.1],[-30,0,40.1],[0,-30,40.1]]};
-  const samples=[];
-  let previous;
-  for (let i=0;i<24;i++) {
-    const depth=12+i%4;
+  const runtime=process.env.PAMATCAD_TEST_RUNTIME ?? "native";
+  const results=[];
+  let reference: string | undefined;
+  for (const multithreading of runtime==="wasm"?[false]:[false,true]) {
+    const session=runtime==="wasm"?await startCore(t,"Pins","release"):await native(t);
+    const {core,scene}=session;
+    const policy=await core.performance({multithreading,spareThreads:2});
+    assert.equal(policy.threads,multithreading?Math.max(1,Math.min(policy.ceiling,policy.logicalCpus-2)):1);
+    const hash=createHash("sha256");
+    const mesh=await core.mesh.import({sceneId:scene.id,format:"stl",filename:"sculpt.stl",base64:sculpt()});
+    const body=mesh.newMeshes![0]!;
+    const input:CutWithPins={body,points:[[30,0,40.1],[0,30,40.1],[-30,0,40.1],[0,-30,40.1]]};
+    const samples=[];
+    let previous;
+    for (let i=0;i<24;i++) {
+      const depth=12+i%4;
+      const start=performance.now();
+      const preview=await core.body.cutWithPins({...input,depth},{preview:true});
+      const ms=performance.now()-start;
+      assert.ok("revision" in preview && preview.pinMesh?.length===2);
+      const preserved=preview.pinMesh.reduce((n,p)=>n+p.runs.reduce((m,x,i)=>m+(i%2?x:-x),0),0);
+      assert.equal(preserved,1198000);
+      if(depth===12 && previous) assert.deepEqual(preview.pinMesh,previous.pinMesh);
+      previous??=preview;
+      hash.update(JSON.stringify([preview.pinMesh,preview.pinSeam,preview.pinGuide]));
+      samples.push({depth,ms,preserved,bytes:JSON.stringify(preview.pinMesh).length});
+    }
+    const freshSamples=[];
+    for (let i=0;i<3;i++) {
+      await scene.discardPreview();
+      const freshStart=performance.now();
+      const fresh=await core.body.cutWithPins({...input,depth:12},{preview:true});
+      freshSamples.push(performance.now()-freshStart);
+      assert.ok("revision" in fresh && previous);
+      assert.deepEqual(fresh.pinMesh,previous.pinMesh);
+    }
+    const freshMs=[...freshSamples].sort((a,b)=>a-b)[1]!;
     const start=performance.now();
-    const preview=await core.body.cutWithPins({...input,depth},{preview:true});
-    const ms=performance.now()-start;
-    assert.ok("revision" in preview && preview.pinMesh?.length===2);
-    const preserved=preview.pinMesh.reduce((n,p)=>n+p.runs.reduce((m,x,i)=>m+(i%2?x:-x),0),0);
-    assert.equal(preserved,1198000);
-    if(depth===12 && previous) assert.deepEqual(preview.pinMesh,previous.pinMesh);
-    previous??=preview;
-    samples.push({depth,ms,preserved,bytes:JSON.stringify(preview.pinMesh).length});
+    const cut=await core.body.cutWithPins({...input,depth:12});
+    const applyMs=performance.now()-start;
+    assert.equal(cut.newMeshes?.length,1);
+    let proxyMs=0,triangles=0;
+    for (const ref of [body,cut.newMeshes[0]!]) {
+      const proxyStart=performance.now();
+      const proxy=await scene.getProxyFor(ref);
+      proxyMs+=performance.now()-proxyStart;
+      hash.update(new Float32Array(proxy.positions));
+      hash.update(new Float32Array(proxy.normals));
+      hash.update(new Uint32Array(proxy.triangles));
+      triangles+=proxy.triangles.length/3;
+    }
+    const signature=hash.digest("hex");
+    reference??=signature;
+    assert.equal(signature,reference,"Serial and parallel mesh cut geometry differs");
+    assert.ok(triangles>1200000);
+    const times=samples.slice(4).map(s=>s.ms).sort((a,b)=>a-b);
+    const summary={firstMs:samples[0]!.ms,medianMs:(times[9]!+times[10]!)/2,p95Ms:times[18]!,freshMs,applyMs,proxyMs,triangles};
+    const transfer="transfer" in session ? session.transfer : undefined;
+    results.push({policy,samples,freshSamples,summary,signature,transfer});
+    t.diagnostic(JSON.stringify({threads:policy.threads,...summary,signature,transfer}));
+    if (runtime!=="wasm") {
+      await scene.close();
+      core.close();
+    }
   }
-  await scene.discardPreview();
-  const freshStart=performance.now();
-  const fresh=await core.body.cutWithPins({...input,depth:12},{preview:true});
-  const freshMs=performance.now()-freshStart;
-  assert.ok("revision" in fresh && previous);
-  assert.deepEqual(fresh.pinMesh,previous.pinMesh);
-  const start=performance.now();
-  const cut=await core.body.cutWithPins({...input,depth:12});
-  const applyMs=performance.now()-start;
-  assert.equal(cut.newMeshes?.length,1);
-  const proxyStart=performance.now();
-  let triangles=0;
-  for (const ref of [body,cut.newMeshes[0]!]) {
-    const proxy=await scene.getProxyFor(ref);
-    triangles+=proxy.triangles.length/3;
-  }
-  const proxyMs=performance.now()-proxyStart;
-  assert.ok(triangles>1200000);
-  const times=samples.slice(4).map(s=>s.ms).sort((a,b)=>a-b);
-  const summary={firstMs:samples[0]!.ms,medianMs:(times[9]!+times[10]!)/2,p95Ms:times[18]!,freshMs,applyMs,proxyMs,triangles};
   const report={runtime,build:"release",cpu:cpus()[0]?.model,platform:process.platform,node:process.version,
     dirty:!!execFileSync("git",["status","--porcelain"],{encoding:"utf8"}).trim(),revision:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),
-    warmups:4,measured:20,samples,summary};
-  t.diagnostic(JSON.stringify(summary));
+    warmups:4,measured:20,results};
   await mkdir("reports/performance",{recursive:true});
   const path="reports/performance/"+new Date().toISOString().replace(/[:.]/g,"-")+"-"+runtime+"-pins.json";
   await writeFile(path,JSON.stringify(report,null,2)+"\n");

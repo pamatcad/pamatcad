@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import type {ConstructionPath, Scene, SurfaceLoftSection} from "@pamatcad/sdk";
 import {startCore} from "../../support/core.js";
-import {near, block} from "../../support/extrude.js";
+import {near, block, volume} from "../../support/extrude.js";
 
 async function plane(scene: Scene, z: number) {
   const xy = scene.construction.builtin.planes.xy;
@@ -95,7 +95,8 @@ test("Surface Loft preserves open endpoints and multiple rails, manual matching,
     assert.ok(report.success, JSON.stringify(report));
     const op = (await copy.features.get(f.id)).operation;
     assert.ok(op.type === "surfaceLoft");
-    assert.deepEqual(op.inputs.sections[1]!.points, points);
+    assert.ok("curves" in op.inputs.sections[1]!);
+    assert.deepEqual(op.inputs.sections[1].points, points);
   } finally {
     await copy.close();
   }
@@ -400,4 +401,95 @@ test("Surface Loft requires a choice for a shared edge and keeps the selected wa
     ],
   });
   assert.equal((await core.surface.properties(mixed.newSurfaces![0]!)).freeEdges, 6);
+});
+
+test("Surface Loft scales tangent reach and preserves fixed rail intersections", async t => {
+  const {core,scene}=await startCore(t,"Loft influence");
+  const sceneId=scene.id;
+  const rows: ConstructionPath[]=[];
+  for(const [z,y] of [[0,0],[10,6],[20,0]] as const){
+    const sketch=await scene.sketches.create(await plane(scene,z));
+    const line=await sketch.primitives.add("line",{from:[-8,y],to:[8,y]});
+    await sketch.complete();
+    rows.push({curves:[{type:"sketch",curve:line.curves[0]!}]});
+  }
+  for(const continuity of ["g1","g2"] as const){
+    const areas=[];
+    for(const strength of [50,100,150]){
+      const feature=await core.surface.loft({sceneId,sections:rows.map(row=>({...row,continuity,strength}))});
+      assert.ok(feature.operation.type==="surfaceLoft");
+      const links=feature.operation.connections!;
+      assert.deepEqual(links.map(row=>row[0]!.tangents!.length),[1,2,1]);
+      for(const row of links)for(const [,v] of row[0]!.tangents!)near(Math.hypot(...v),Math.hypot(10,6)*strength/300,1e-5);
+      areas.push((await core.surface.properties(feature.newSurfaces![0]!)).areaMm2);
+    }
+    assert.ok(Math.abs(areas[2]!-areas[0]!)>0.1);
+    const base=await core.surface.loft({sceneId,sections:rows.map(row=>({...row,continuity}))});
+    near((await core.surface.properties(base.newSurfaces![0]!)).areaMm2,areas[1]!,1e-5);
+  }
+  const influence=await scene.parameters.add({name:"pull",formula:"50",unit:"scalar"});
+  const driven=await core.surface.loft({sceneId,sections:[rows[0]!,{...rows[1]!,continuity:"g2",strength:"pull"},rows[2]!]});
+  const sheet=driven.newSurfaces![0]!;
+  const area=async()=> (await core.surface.properties(sheet)).areaMm2;
+  const initial=await area();
+  await scene.parameters.update(influence.id,{name:"reach",formula:"150"});
+  const edited=await area();
+  assert.ok(Math.abs(edited-initial)>0.1);
+  await scene.history.undo();
+  near(await area(),initial,1e-5);
+  await scene.history.redo();
+  near(await area(),edited,1e-5);
+  for(const strength of [-5,0])await assert.rejects(core.surface.loft({sceneId,sections:[{...rows[0]!,continuity:"g1",strength},rows[1]!]}),/positive/);
+  await assert.rejects(core.surface.loft({sceneId,sections:[{...rows[0]!,strength:50},rows[1]!]}),/G1 or G2/);
+  const sk=await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const rail=await sk.primitives.add("line",{from:[-8,0],to:[-8,20]});
+  await sk.complete();
+  const result=await core.surface.loft({sceneId,sections:[{...rows[0]!,continuity:"g1",strength:"75 * 2"},rows[2]!],
+    rails:[{curves:[{type:"sketch",curve:rail.curves[0]!}]}]});
+  assert.ok(result.operation.type==="surfaceLoft");
+  for(const row of result.operation.connections!)near(row.find(p=>p.guided)!.position[0],-8);
+  near((await core.surface.properties(result.newSurfaces![0]!)).areaMm2,320,1e-4);
+});
+
+test("Surface Loft accepts sharp referenced ends, checks guides and closes two tips",async t=>{
+  const {core,scene}=await startCore(t,"Loft tips");
+  const sceneId=scene.id;
+  const section=await scene.sketches.create(await plane(scene,0));
+  await section.primitives.add("circle",{center:[0,0],diameter:10});
+  await section.complete();
+  const profile={profile:await section.regions.only()};
+  const sk=await scene.sketches.create(scene.construction.builtin.planes.xz);
+  const point=(await sk.primitives.add("point",{position:[0,10]})).points[0]!;
+  const line=await sk.primitives.add("line",{from:[-5,-10],to:[5,-10]});
+  const rail=await sk.primitives.add("line",{from:[5,0],to:[0,10]});
+  await sk.complete();
+  const mid=await scene.construction.create({type:"midpoint",line:{type:"sketch",curve:line.curves[0]!}});
+  assert.ok("id" in mid);
+  const start:SurfaceLoftSection={point:{type:"construction",point:{sceneId,id:mid.id}}};
+  const tip:SurfaceLoftSection={point:{type:"sketch",point}};
+  const open:ConstructionPath={curves:[{type:"sketch",curve:line.curves[0]!}]};
+  const triangle=await core.surface.loft({sceneId,sections:[open,tip]});
+  near((await core.surface.properties(triangle.newSurfaces![0]!)).areaMm2,100,1e-4);
+  const vertex=(await (await scene.bodies.get(triangle.newSurfaces![0]!.id)).vertices.all()).find(v=>v.position[2]>9)!;
+  const cone=await core.surface.loft({sceneId,sections:[{point:{type:"vertex",vertex:vertex.vertex}},profile],
+    rails:[{curves:[{type:"sketch",curve:rail.curves[0]!}]}]});
+  near((await core.surface.properties(cone.newSurfaces![0]!)).areaMm2,Math.PI*5*Math.hypot(5,10),0.002);
+  const double=await core.surface.loft({sceneId,sections:[start,profile,tip]});
+  near(await volume(await scene.bodies.get(double.newSolids[0]!.id)),Math.PI*500/3,0.01);
+  assert.ok("id" in double);
+  const changed=await core.surface.loft({sceneId,sections:[start,{...profile,continuity:"g2",strength:"50 + 25"},tip]},{editFeature:double.id});
+  assert.ok(changed.operation.type==="surfaceLoft");
+  assert.equal(changed.operation.connections![1]![0]!.tangents!.length,2);
+  const before=await scene.timeline.list();
+  await assert.rejects(core.surface.loft({sceneId,sections:[profile,tip,profile]}),/start or end/);
+  await assert.rejects(core.surface.loft({sceneId,sections:[start,tip]}),/curve or profile/);
+  await assert.rejects(core.surface.loft({sceneId,sections:[profile,tip],rails:[open]}),/rail/i);
+  assert.deepEqual(await scene.timeline.list(),before);
+  const {scene:copy}=await core.scene.open((await scene.save()).file.base64);
+  try{
+    const report=await copy.timeline.replay({branch:"main",after:null});
+    assert.ok(report.success,JSON.stringify(report));
+    const id=changed.newSolids[0]!.id;
+    near(await volume(await copy.bodies.get(id)),await volume(await scene.bodies.get(id)),1e-4);
+  }finally{await copy.close();}
 });

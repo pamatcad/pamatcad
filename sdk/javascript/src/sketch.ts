@@ -104,6 +104,9 @@ export class Sketch<P extends SketchSupport = SketchSupport> {
   state(options: { preview?: boolean } = {}) { return this.transport.request("sketch.state", { sketch: this.reference, ...options }); }
   settings(options: Omit<SketchSettings, "sketch">) { return this.transport.request("sketch.settings", { sketch: this.reference, ...options }); }
   recompute() { return this.transport.request("sketch.recompute", { sketch: this.reference }); }
+  fitGeometry(input: Omit<import("./generated/protocol.js").FitGeometry, "sketch">) {
+    return this.transport.request("sketch.fitGeometry", { ...input, sketch: this.reference });
+  }
   modifyCurves(curves: SketchEntityRef[], operation: SketchCurveEdit, options: {preview?: boolean} = {}) { return this.transport.request("sketch.curves.modify", { sketch: this.reference, curves, operation, ...options }); }
   transform(options: Omit<TransformSketchGeometry, "sketch">) { return this.transport.request("sketch.transform", { sketch: this.reference, ...options }); }
   construction(entities: SketchEntityRef[], construction: boolean) { return this.transport.request("sketch.construction", { sketch: this.reference, entities, construction }); }

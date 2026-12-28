@@ -154,10 +154,10 @@ export class Scene {
     return this.transport.request("scene.measure", { sceneId: this.id, items });
   }
 
-  evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length"; sketch?: SketchRef }): Promise<EvaluatedFormula<LengthUnit>>;
-  evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle"; sketch?: SketchRef }): Promise<EvaluatedFormula<AngleUnit>>;
-  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; sketch?: SketchRef }): Promise<EvaluatedFormula<FormulaUnit>>;
-  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; sketch?: SketchRef }) {
+  evaluateFormula(expression: Formula<LengthUnit>, options: { expectedDimension: "length"; unit?: LengthUnit; sketch?: SketchRef }): Promise<EvaluatedFormula<LengthUnit>>;
+  evaluateFormula(expression: Formula<AngleUnit>, options: { expectedDimension: "angle"; unit?: AngleUnit; sketch?: SketchRef }): Promise<EvaluatedFormula<AngleUnit>>;
+  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; unit?: FormulaUnit; sketch?: SketchRef }): Promise<EvaluatedFormula<FormulaUnit>>;
+  evaluateFormula(expression: Formula<FormulaUnit>, options: { expectedDimension: FormulaDimension; unit?: FormulaUnit; sketch?: SketchRef }) {
     return this.transport.request("scene.evaluateFormula", {
       sceneId: this.id, expression, ...options,
       ...(options.sketch ? { sketch: { sceneId: options.sketch.sceneId, id: options.sketch.id } } : {}),

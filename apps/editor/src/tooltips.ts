@@ -70,7 +70,7 @@ export function initTooltips(roots: HTMLElement[]) {
     const help = pattern || (Object.hasOwn(commandHelp, command) ? commandHelp[command] : undefined);
     const summary = active!.dataset.tooltipDescription ?? help?.shortDescription;
     const image = active!.id === "meshRegionDisplay" ? regionDisplayIllustration :
-      pattern?.image || (help && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
+      pattern?.image || (command && illustrations[`../../../doc/api/command/${command.replaceAll(".", "/")}/illustration.svg`]);
     name.textContent = active!.dataset.tooltipName || help?.name || active!.dataset.tooltip!;
     // Measure both stages with the full ribbon card, including viewport clamping.
     const caption = !expanded && !!(summary || image);
@@ -100,6 +100,12 @@ export function initTooltips(roots: HTMLElement[]) {
     if (menu && menu.left >= size.width + 6 + leftInset) {
       x = menu.left - size.width - 6;
       y = rect.top;
+    }
+    // Keep the navigator toggle clickable when a tool switch moves it under the card.
+    const toggle = active!.closest(".ribbon") && document.getElementById("toggle-browser")?.getBoundingClientRect();
+    if (toggle && !menu && y < toggle.bottom && y + size.height > toggle.top &&
+        x < toggle.right && x + size.width > toggle.left && toggle.right + size.width + 14 < width) {
+      x = toggle.right + 6;
     }
     tooltip.style.left = x + "px";
     tooltip.style.top = Math.max(8, Math.min(y, height - size.height - 8)) + "px";

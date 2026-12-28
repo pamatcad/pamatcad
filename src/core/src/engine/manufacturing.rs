@@ -1,10 +1,92 @@
 use super::*;
 use crate::cam::{invalid, Job};
 
+impl CamTool {
+    pub(super) fn lengths_mut(&mut self) -> impl Iterator<Item = &mut Formula<LengthUnit>> {
+        [&mut self.diameter, &mut self.cutting_length, &mut self.stickout, &mut self.shank].into_iter()
+    }
+
+    fn resolve(&mut self, scene: &Scene) -> Result<()> {
+        let unit = if self.inches { LengthUnit::In } else { LengthUnit::Mm };
+        for f in [&mut self.cutting_length, &mut self.stickout, &mut self.shank] {
+            f.resolve_in_scene(scene, LengthUnit::Mm)?;
+        }
+        self.diameter.resolve_in_scene(scene, unit)?;
+        Ok(())
+    }
+}
+
+impl CamSetup {
+    pub(super) fn lengths_mut(&mut self) -> impl Iterator<Item = &mut Formula<LengthUnit>> {
+        self.machine.travel.iter_mut()
+            .chain([&mut self.side, &mut self.top, &mut self.bottom])
+            .chain(self.fixtures.iter_mut().flat_map(|f| [&mut f.radial, &mut f.axial]))
+    }
+
+    fn resolve(&mut self, scene: &Scene) -> Result<()> {
+        for f in self.lengths_mut() {
+            f.resolve_in_scene(scene, LengthUnit::Mm)?;
+        }
+        for tool in &mut self.tools {
+            tool.resolve(scene)?;
+        }
+        Ok(())
+    }
+}
+
+impl CamOperation {
+    pub(super) fn lengths_mut(&mut self) -> impl Iterator<Item = &mut Formula<LengthUnit>> {
+        [&mut self.radial, &mut self.axial, &mut self.lead_in, &mut self.lead_out,
+         &mut self.clearance.offset, &mut self.retract.offset, &mut self.feed_height.offset,
+         &mut self.top.offset, &mut self.bottom.offset, &mut self.stepdown, &mut self.stepover]
+            .into_iter().chain(self.tabs.iter_mut().flat_map(|t| [&mut t.width, &mut t.height]))
+    }
+
+    fn resolve(&mut self, scene: &Scene) -> Result<()> {
+        self.tool.resolve(scene)?;
+        let diameter = self.tool.diameter_mm()?;
+        self.ramp_angle.resolve_in_scene(scene, AngleUnit::Deg)?;
+        if matches!(&self.stepover, Formula::Expression(s) if s.is_empty()) {
+            self.stepover = Formula::Expression("0.6 * tool.diameter".into());
+        }
+        for f in self.lengths_mut() {
+            // Bind the cutter only for evaluation. Keep the original symbol when the tool changes.
+            let source = match f {
+                Formula::Expression(s) => Some(s),
+                Formula::Evaluated(e) => Some(&mut e.expression),
+                Formula::Number(_) => None,
+            };
+            let original = source.filter(|s| s.contains("tool.diameter")).map(|s| {
+                let expanded = s.replace("tool.diameter", &format!("({diameter} mm)"));
+                std::mem::replace(s, expanded)
+            });
+            f.resolve_in_scene(scene, LengthUnit::Mm)?;
+            if let (Some(source), Formula::Evaluated(e)) = (original, f) {
+                e.expression = source;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl CamState {
+    pub(super) fn resolve(&mut self, scene: &Scene) -> Result<()> {
+        for group in &mut self.groups {
+            group.setup.resolve(scene)?;
+            for step in &mut group.steps {
+                step.operation.resolve(scene)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Engine {
     pub(super) fn cam_state(&self, id: &str) -> Result<CamState> {
-        self.scene(id)?;
-        Ok((*self.timelines[id].cam).clone())
+        let scene = self.scene(id)?;
+        let mut state = (*self.timelines[id].cam).clone();
+        state.resolve(scene)?;
+        Ok(state)
     }
     fn cam_commit(&mut self, id: &str, state: CamState) -> Result<CamState> {
         self.timelines
@@ -27,8 +109,9 @@ impl Engine {
         }
         Job::new(scene, setup)
     }
-    pub(super) fn cam_setup(&mut self, i: CamSaveSetup) -> Result<CamState> {
+    pub(super) fn cam_setup(&mut self, mut i: CamSaveSetup) -> Result<CamState> {
         let mut state = self.cam_state(&i.scene_id)?;
+        i.setup.resolve(self.scene(&i.scene_id)?)?;
         self.cam_job(&i.scene_id, &i.setup)?;
         if let Some(g) = state.groups.iter_mut().find(|g| g.setup.id == i.setup.id) {
             g.setup = i.setup;
@@ -47,7 +130,8 @@ impl Engine {
             .iter_mut()
             .find(|g| g.setup.id == i.setup)
             .ok_or_else(|| invalid("Unknown setup"))?;
-        let op = i.operation;
+        let mut op = i.operation;
+        op.resolve(self.scene(&i.scene_id)?)?;
         if op.id.is_empty()
             || op.name.trim().is_empty()
             || op.geometry.is_empty()

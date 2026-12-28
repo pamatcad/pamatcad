@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#65727b"
+     stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>Export DXF</title>
+  <path fill="#e4e8ea" d="M5 2H19L26 9V30H5Z"/>
+  <path d="M19 2V9H26"/>
+  <path fill="#fff" stroke="#487561" d="M11 13H29V25H11Z"/>
+  <path stroke="#487561" stroke-dasharray="2 2" d="M15.5 13V25M24.5 13V25"/>
+</svg>

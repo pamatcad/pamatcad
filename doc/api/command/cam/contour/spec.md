@@ -22,6 +22,8 @@ Use a committed scene. Select connected model edges, a face boundary, sketch cur
 
 ## Parameters
 
+Allowances, offsets, stepdown, leads and tab sizes retain length formulas. Ramp angle accepts angle formulas in degrees. Operation lengths can reference `tool.diameter`.
+
 Use `scene.cam.contour({ setup, operation })`. Specify positive maximum stepdown, nonnegative radial and axial allowances, and height offsets as length formulas. Use plunge on centre-cutting tools, a ramp from 0.1° to 45°, or a helix fitting a closed boundary. Tabs use fractional chain positions, width and height in mm. Keep tabs away from entry and use plunge.
 
 ## Preview, results and effects

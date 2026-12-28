@@ -77,11 +77,7 @@ fn output(
         _ => unreachable!(),
     };
     if kind == SupportOutput::Mesh {
-        let quality = ExportMeshQuality {
-            surface_deviation_mm: 0.005,
-            angular_deviation_degrees: 5.,
-        };
-        let bodies = shapes.iter().map(|shape| tessellate_body(shape, name.into(), Some(&quality), false))
+        let bodies = shapes.iter().map(|shape| tessellate_body(shape, name.into(), Some((0.005, 5.)), false))
             .collect::<Result<Vec<_>>>()?;
         *asset = Some(Arc::new(MeshAsset { bodies }));
         changes(operation)
@@ -209,7 +205,7 @@ fn section(
         if z.abs() > EPS * 2. {
             return Err(invalid("Pick a plane through the body"));
         }
-        for (cut, selected) in solid.shape.support_section(frame, z, &slots)? {
+        for (_, cut, selected) in solid.shape.support_section(frame, &[z], &slots)? {
             let a = at_height(cut.a, cut.slope, -z);
             let b = at_height(cut.b, cut.slope, -z);
             if dist(a, b) < 1e-8 {
@@ -228,6 +224,7 @@ fn section(
             if lo.abs().max(hi.abs()) / pitch > 10000. {
                 return Err(invalid("Increase branch spacing to reduce contact count"));
             }
+            let mut levels = Vec::new();
             for level in (lo / pitch).ceil() as i32..=(hi / pitch).floor() as i32 {
                 if level == 0 {
                     continue;
@@ -237,14 +234,15 @@ fn section(
                     if z < lo || z > hi {
                         continue;
                     }
-                    for (cut, selected) in solid.shape.support_section(frame, z, &slots)? {
-                        if selected {
-                            walls
-                                .cuts
-                                .entry((level, side))
-                                .or_default()
-                                .push(vec![cut.a, cut.b]);
-                        }
+                    levels.push(((level, side), z));
+                }
+            }
+            // Bound temporary section geometry even for very closely spaced tips.
+            for batch in levels.chunks(32) {
+                let heights: Vec<_> = batch.iter().map(|&(_, z)| z).collect();
+                for (index, cut, selected) in solid.shape.support_section(frame, &heights, &slots)? {
+                    if selected {
+                        walls.cuts.entry(batch[index].0).or_default().push(vec![cut.a, cut.b]);
                     }
                 }
             }

@@ -30,6 +30,7 @@ See [sketch errors](../edit/spec.md#errors).
 
 # Test cases
 - In Solid's Create section, New sketch retains its accessible name and opens sketch creation. Its expanded tooltip shows the description and plane-to-profile illustration.
+- New sketch also leads Mesh’s Create and Sketch’s Geometry sections. Verify the same icon, help and availability, no nested creation, and return to the starting workbench after Finish or Cancel.
 - Retain the [sketch creation and editing cases](../edit/spec.md#test-cases).
 
 # History

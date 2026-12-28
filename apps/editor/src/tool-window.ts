@@ -99,6 +99,7 @@ export function initToolWindow(panel: HTMLElement, changed: (state: ToolWindowSt
   observer.observe(panel);
   observer.observe(viewport);
   return {
+    dispose() { stop(); observer.disconnect(); },
     restore(next?: ToolWindowState) {
       stop();
       state = { ...next, position: next?.position && { ...next.position }, size: next?.size && { ...next.size } };
@@ -110,7 +111,8 @@ export function initToolWindow(panel: HTMLElement, changed: (state: ToolWindowSt
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "tool-window-toggle";
-        toggle.setAttribute("aria-controls", "tool-window-fields tool-window-actions");
+        const prefix = panel.id === "tool-panel" ? "tool-window" : panel.id;
+        toggle.setAttribute("aria-controls", prefix + "-fields " + prefix + "-actions");
         const image = heading.querySelector("img");
         if (image?.matches(".measure-icon, .new-part-icon")) {
           image.insertAdjacentHTML("beforebegin", image.matches(".measure-icon") ? measureIcon : partIcon);
@@ -121,8 +123,8 @@ export function initToolWindow(panel: HTMLElement, changed: (state: ToolWindowSt
         bindRibbonPaints(heading);
         heading.before(header);
         header.append(heading, toggle);
-        panel.querySelector<HTMLElement>(":scope > .tool-fields")!.id = "tool-window-fields";
-        panel.querySelector<HTMLElement>(":scope > .actions")!.id = "tool-window-actions";
+        panel.querySelector<HTMLElement>(":scope > .tool-fields")!.id = prefix + "-fields";
+        panel.querySelector<HTMLElement>(":scope > .actions")!.id = prefix + "-actions";
         for (const edge of ["n", "e", "s", "w", "ne", "se", "sw", "nw"]) {
           const handle = document.createElement("div");
           handle.className = "tool-window-resize";

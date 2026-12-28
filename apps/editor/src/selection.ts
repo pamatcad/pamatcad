@@ -13,7 +13,7 @@ export type SelectionItem =
   | { kind: "body"; id: string; booleanTool?: boolean; triangle?: number; region?: number }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string };
-export type SelectionFilter = "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "surfaceEdges" | "surfaceProfiles" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "moveFaces" | "shellFaces" | "measure" | "none";
+export type SelectionFilter = "trimRegions" | "calibration" | "planes" | "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "sharedEdges" | "surfaceEdges" | "surfaceProfiles" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "moveFaces" | "shellFaces" | "measure" | "none";
 
 export function selectionKey(item: SelectionItem): string {
   if (item.kind === "body" && item.region !== undefined) return "meshRegion:" + item.id + ":" + item.region;
@@ -35,10 +35,10 @@ export function selectionOwner(item: SelectionItem): string {
 }
 
 export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
-  return filter === "all" ||
-    (filter === "surfaceEdges" && item.kind === "edge") ||
+  return filter === "all" || (filter === "planes" && item.kind === "plane") ||
+    ((filter === "surfaceEdges" || filter === "sharedEdges") && item.kind === "edge") ||
     (filter === "surfaceProfiles" && (accepts("curves", item) || accepts("profiles", item))) ||
-    ((filter === "slotSamples" || filter === "meshRegions") && item.kind === "body") ||
+    ((filter === "trimRegions" || filter === "slotSamples" || filter === "meshRegions") && item.kind === "body") ||
     (filter === "slotWalls" && item.kind === "face") ||
     (filter === "slotCutoff" && (item.kind === "plane" || item.kind === "face" || item.kind === "body" && item.triangle !== undefined)) ||
     ((filter === "slotSamples" || filter === "meshSamples") && item.kind === "point" && item.ref.sceneId === "preview") ||

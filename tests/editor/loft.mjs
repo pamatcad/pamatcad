@@ -398,6 +398,67 @@ export async function testLoftEditor(browser) {
     for(const n of [1,2])assert.equal(await continuity(n).inputValue(),"g2");
     await page.locator("#cancel").click();
     console.log("Surface Loft free-edge continuity and shared-edge support selection passed");
+    for(const solid of [false,true]){
+      await freshSurface(`
+        const xy=scene.construction.builtin.planes.xy;
+        const profile=await scene.sketches.create({sceneId:scene.id,id:(await scene.construction.create({type:"offsetPlane",support:xy,offset:12})).id});
+        await profile.primitives.add("circle",{center:[0,0],diameter:19});
+        await profile.complete();
+        const tips=await scene.sketches.create(scene.construction.builtin.planes.xz);
+        for(const position of [[-4,-4],[4,28]])await tips.primitives.add("point",{position});
+        await tips.complete();`);
+      await page.locator("#construction-tab").click();
+      const eye=page.locator('.tree-visibility[aria-controls="object-list"]');
+      if(await eye.getAttribute("aria-pressed")==="true")await eye.click();
+      await page.locator("#bodies-tab").click();
+      await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[40,-85,42],target:[0,0,12],span:48,zoom:1,up:[0,0,1]}));
+      if(solid){
+        await page.locator("#workbench").click();
+        await page.locator('#workbench-menu button[value="solid"]').click();
+      }
+      await page.locator(solid?"#loft":"#surfaceLoft").click();await idle();
+      assert.equal(await page.locator("#loft-mode").isVisible(),solid);
+      const prefix=solid?"/solid-loft-":"/loft-";
+      const pointButton=page.locator("#loft-pick-point"), influence=page.locator("#loft-strength");
+      await pointButton.click();await clickAt([-4,0,-4]);
+      await clickAt([1,1,12]);await ready();
+      assert.equal(await page.locator("#loft-profiles select").count(),1);
+      assert.ok(await influence.isHidden());
+      await pointButton.click();await clickAt([4,0,28]);await ready();
+      await continuity(2).selectOption("g2");await ready();
+      await influence.fill("50 + 50");await ready();
+      const arrows=()=>page.evaluate(()=>window.loftViewport.handles.items.filter(h=>h.id.startsWith("loft-influence")).map(h=>({
+        origin:h.origin,tip:h.origin.map((x,i)=>x+h.direction[i]*h.value*h.factor),value:h.value
+      })));
+      const handles=await arrows();
+      assert.equal(handles.length,2);
+      const [ox,oy]=await screenPoint(handles[0].origin),[tx,ty]=await screenPoint(handles[0].tip);
+      const len=Math.hypot(tx-ox,ty-oy),dx=(tx-ox)/len,dy=(ty-oy)/len;
+      await page.mouse.move(tx+34*dx,ty+34*dy);await page.mouse.down();
+      await page.mouse.move(tx+54*dx,ty+54*dy,{steps:5});await page.mouse.up();await ready();
+      const changed=Number(await influence.inputValue());
+      assert.ok(changed>100);
+      assert.deepEqual((await arrows()).map(h=>h.value),[changed,changed]);
+      await influence.fill("75 * 2");await ready();
+      await page.locator("#loft-profiles button").nth(1).click();await ready();
+      assert.deepEqual((await arrows()).map(h=>h.value),[150,150]);
+      if(process.env.PAMATCAD_SURFACE_SCREENSHOTS)await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+prefix+"influence.png"});
+      await page.locator("#apply").click();await idle();
+      await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+      if(process.env.PAMATCAD_SURFACE_SCREENSHOTS){
+        await page.screenshot({path:process.env.PAMATCAD_SURFACE_SCREENSHOTS+prefix+"tips.png"});
+        await page.locator('#web-menu summary[aria-controls="file-menu-items"]').click();
+        const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#menu-download").click()]);
+        await download.saveAs(process.env.PAMATCAD_SURFACE_SCREENSHOTS+prefix+"tips.pamatcad");
+      }
+      await editLast();
+      assert.equal(await page.locator("#loft-profiles").getByText("Sharp tip").count(),2);
+      await page.locator("#loft-profiles button").nth(1).click();
+      await influence.focus();
+      assert.equal(await influence.inputValue(),"75 * 2");
+      await page.locator("#cancel").click();await idle();
+      console.log((solid?"Solid":"Surface")+" Loft sharp tips and linked tangent arrows survive Apply and edit");
+    }
     assert.deepEqual(errors,[]);
     console.log("Loft viewport picking, connection handles, validation, apply and timeline editing passed");
   } catch (error) {

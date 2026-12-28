@@ -40,10 +40,13 @@ For uniform inward shells at tangent fillets, planar openings can extend from th
 
 # Errors
 
+Report a missing cavity separately when an inward offset returns a valid solid without removing volume.
+
 InvalidParameter for inconsistent selections, nonpositive dimensions, collapsed offsets, or a requested fillet with no eligible edges. Missing references and kernel failures report a feature error without publishing partial output. Replay continues past failed features.
 
 # Test cases
 
+- Build a G1 loft from a 151 × 71 mm rounded rectangle (R21, Z 5) to a Ø63 mm circle (X 42, Z 78). Open both ends 3 mm inward. Check preview isolation, one solid, both rim areas, volume and replay.
 - Check the rim thickness grip, wall overrides, and both opposing arrows on a sealed body. Verify linked viewport values, restored editing and cleanup on Cancel.
 
 - On a 10 mm cube measure open, through and sealed volumes, inside, outside and two-sided offsets, independent bottom thicknesses and rounded transitions. Verify stable face selection and merged rims.

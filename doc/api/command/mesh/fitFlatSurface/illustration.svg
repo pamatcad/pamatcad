@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Fit Flat Surface</title>
+  <desc id="desc">Four sharp mesh samples define a planar sheet.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <g fill="#e1e9ee" stroke="#95acba" stroke-width="1.6">
+      <path d="M20 148 111 65 212 115 131 203Z"/>
+      <path d="M20 148 109 131 111 65 161 90 109 131 212 115 162 163 109 131 131 203 71 173 109 131 62 110 20 148 M62 110 161 90 M71 173 162 163" fill="none"/>
+    </g>
+    <path d="M48 143 113 86 184 121 126 181Z" fill="none" stroke="#207eb7" stroke-width="3"/>
+    <g fill="#ffb24c"><rect x="43" y="138" width="10" height="10"/><rect x="108" y="81" width="10" height="10"/><rect x="179" y="116" width="10" height="10"/><rect x="121" y="176" width="10" height="10"/></g>
+    <path d="M232 129h40m-12-11 12 11-12 11" stroke-width="4" fill="none"/>
+    <path d="M295 149 382 69 487 119 400 199Z" fill="#c5e8fb"/>
+    <path d="M317 129 422 179 M339 109 444 159 M360 89 465 139 M321 161 408 81 M348 174 435 94 M374 187 461 107" fill="none" stroke="#71acca"/>
+    <path d="M295 149 382 69 487 119 400 199Z" fill="none" stroke="#207eb7" stroke-width="3"/>
+    <g fill="#ffb24c"><rect x="290" y="144" width="10" height="10"/><rect x="377" y="64" width="10" height="10"/><rect x="482" y="114" width="10" height="10"/><rect x="395" y="194" width="10" height="10"/></g>
+  </g>
+</svg>

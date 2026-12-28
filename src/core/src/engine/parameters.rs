@@ -167,36 +167,136 @@ fn rewrite_sketch(
         rewrite_sketch(saved, old, next);
     }
 }
+fn rewrite_cam<U: Clone>(
+    f: &mut Formula<U>,
+    name: &str,
+    usage: &mut BTreeMap<String, BTreeSet<String>>,
+    old: &BTreeMap<String, DocumentParameter>,
+    next: &BTreeMap<String, DocumentParameter>,
+) {
+    if let Formula::Evaluated(e) = f {
+        for r in &e.references {
+            if let FormulaReference::Parameter { parameter, .. } = r {
+                usage.entry(parameter.parameter_id.clone()).or_default().insert(name.to_string());
+            }
+        }
+    }
+    rewrite_formula(f, None, old, next);
+}
+
 fn rewrite_operation(
     operation: &mut Operation,
     old: &BTreeMap<String, DocumentParameter>,
     next: &BTreeMap<String, DocumentParameter>,
 ) {
+    macro_rules! rewrite_regions {
+        ($i:ident $(, $angle:ident)*) => {{
+            if let Some(f) = &mut $i.tolerance_mm { rewrite_formula(f, None, old, next); }
+            $(if let Some(f) = &mut $i.$angle { rewrite_formula(f, None, old, next); })*
+            return;
+        }};
+    }
     match operation {
+        Operation::MeshTessellate { inputs } => {
+            if let Some(q) = &mut inputs.mesh {
+                rewrite_formula(&mut q.surface_deviation_mm, None, old, next);
+                rewrite_formula(&mut q.angular_deviation_degrees, None, old, next);
+            }
+            return;
+        }
+        Operation::MeshSimplify { inputs, .. } => {
+            rewrite_formula(&mut inputs.feature_angle, None, old, next);
+            if let Some(f) = &mut inputs.tolerance_mm { rewrite_formula(f, None, old, next); }
+            return;
+        }
+        Operation::MeshRegions { inputs } => rewrite_regions!(inputs, angle_degrees, smoothness_angle_degrees),
+        Operation::MeshGenerateRegions { inputs } => rewrite_regions!(inputs, angle_degrees, smoothness_angle_degrees),
+        Operation::MeshRegenerateRegions { inputs } => rewrite_regions!(inputs, angle_degrees, smoothness_angle_degrees),
+        Operation::MeshCombineRegions { inputs } => rewrite_regions!(inputs),
+        Operation::MeshSplitRegion { inputs } => rewrite_regions!(inputs),
+        Operation::MeshCreateRegion { inputs } => rewrite_regions!(inputs),
+        Operation::MeshReassignTriangles { inputs } => rewrite_regions!(inputs),
+        Operation::MeshAssignSurface { inputs } => rewrite_regions!(inputs),
+        Operation::MeshRefitRegions { inputs } => rewrite_regions!(inputs),
         Operation::SurfaceExtrude {inputs} => {
             if let Some(p) = &mut inputs.parameters { rewrite_extrude(p, old, next); }
             if let Some(d) = &mut inputs.distance { rewrite_formula(d,None,old,next); }
             if let Some(angle)=&mut inputs.taper{rewrite_formula(angle,None,old,next);}
         }
-        Operation::SurfaceExtend {inputs} => rewrite_formula(&mut inputs.distance,None,old,next),
+        Operation::SurfaceExtend {inputs} => {
+            if let Some(d) = &mut inputs.distance { rewrite_formula(d,None,old,next); }
+        }
         Operation::SurfaceRevolve { inputs, .. } => {
             if let Some(angle) = &mut inputs.angle { rewrite_formula(angle, None, old, next); }
             if let Some(parameters) = &mut inputs.parameters { rewrite_revolve(parameters, old, next); }
         }
+        Operation::MeshFitFlatSurface {inputs} => {
+            if let Some(value) = &mut inputs.offset { rewrite_formula(value, None, old, next); }
+        }
+        Operation::MeshFitCurvedSurface {inputs} => {
+            let offset = match inputs.as_mut() {
+                CurvedSurfaceInputs::Guides(fit) => &mut fit.offset,
+                CurvedSurfaceInputs::Legacy(fit) => {
+                    if let Some(value) = &mut fit.tolerance { rewrite_formula(value, None, old, next); }
+                    &mut fit.offset
+                }
+            };
+            if let Some(value) = offset { rewrite_formula(value, None, old, next); }
+        }
+        Operation::BaseFlange { inputs } => if let Some(rule) = &mut inputs.overrides {
+            for f in [&mut rule.thickness, &mut rule.radius, &mut rule.gap, &mut rule.relief_width, &mut rule.relief_depth].into_iter().flatten() {
+                rewrite_formula(f,None,old,next);
+            }
+            if let Some(k) = &mut rule.k_factor { rewrite_formula(k,None,old,next); }
+        },
+        Operation::EdgeFlange { inputs } => {
+            rewrite_formula(&mut inputs.length,None,old,next);
+            rewrite_formula(&mut inputs.angle,None,old,next);
+            for f in [&mut inputs.radius,&mut inputs.gap,&mut inputs.start_offset,&mut inputs.end_offset].into_iter().flatten() {
+                rewrite_formula(f,None,old,next);
+            }
+        },
+        Operation::Bend { inputs } => {
+            rewrite_formula(&mut inputs.angle,None,old,next);
+            if let Some(r) = &mut inputs.radius { rewrite_formula(r,None,old,next); }
+        },
         Operation::SurfacePatch {inputs} => if let Some(grid)=&mut inputs.grid {
             rewrite_formula(&mut grid.width,None,old,next);
             rewrite_formula(&mut grid.height,None,old,next);
             if let Some(value)=&mut grid.offset{rewrite_formula(value,None,old,next);}
         },
         Operation::SurfaceStitch {inputs} => if let Some(value)=&mut inputs.tolerance{rewrite_formula(value,None,old,next);},
-        Operation::SurfaceSweep {inputs} => if let Some(value)=&mut inputs.scale{rewrite_formula(value,None,old,next);},
+        Operation::Loft { inputs, .. } => for section in &mut inputs.sections {
+            if let LoftSection::Profile { strength: Some(value), .. } = section {
+                rewrite_formula(value, None, old, next);
+            }
+        },
+        Operation::SurfaceLoft { inputs, .. } => for section in &mut inputs.sections {
+            if let SurfaceLoftSection::Curves { strength: Some(value), .. }
+                | SurfaceLoftSection::Profile { strength: Some(value), .. } = section {
+                rewrite_formula(value, None, old, next);
+            }
+        },
+        Operation::SurfaceSweep {inputs} => {
+            if let Some(value)=&mut inputs.scale { rewrite_formula(value,None,old,next); }
+            if let Some(p) = &mut inputs.parameters {
+                rewrite_formula(&mut p.placement.rotation, None, old, next);
+                match &mut p.section {
+                    Some(SurfaceSweepSection::Scale { end_percent }) => rewrite_formula(end_percent, None, old, next),
+                    Some(SurfaceSweepSection::Sections { sections }) => for station in sections {
+                        rewrite_formula(&mut station.percentage, None, old, next);
+                    },
+                    _ => {}
+                }
+            }
+        },
         Operation::SurfaceEditControlPoints {inputs} => for change in &mut inputs.changes {
-            for value in [&mut change.x,&mut change.y,&mut change.z].into_iter().flatten(){rewrite_formula(value,None,old,next);}
+            for value in [&mut change.x,&mut change.y,&mut change.z,&mut change.normal].into_iter().flatten(){rewrite_formula(value,None,old,next);}
             if let Some(value)=&mut change.weight{rewrite_formula(value,None,old,next);}
         },
         _=>{}
     }
-    if matches!(operation, Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
+    if matches!(operation, Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
     if matches!(operation, Operation::Remove { .. }) { return; }
     if let Operation::Part {inputs}=operation {
         if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
@@ -205,6 +305,30 @@ fn rewrite_operation(
                 for f in rotation {rewrite_formula(f,None,old,next);}
             }
         }
+    }
+    if let Operation::MeshCrossSections { inputs, .. } = operation {
+        for value in [&mut inputs.spacing, &mut inputs.offset].into_iter().flatten() {
+            rewrite_formula(value, None, old, next);
+        }
+        for value in [&mut inputs.angle, &mut inputs.start_angle].into_iter().flatten() {
+            rewrite_formula(value, None, old, next);
+        }
+        return;
+    }
+    if let Operation::MeshCalibrate { inputs, .. } = operation {
+        for distance in &mut inputs.distances { rewrite_formula(&mut distance.length, None, old, next); }
+        return;
+    }
+    if let Operation::MeshScale { inputs, .. } = operation {
+        match &mut inputs.multiplier {
+            MeshScaleMultiplier::Proportional(value) => rewrite_formula(value, None, old, next),
+            MeshScaleMultiplier::Independent { x, y, z } => {
+                for value in [x, y, z] {
+                    rewrite_formula(value, None, old, next);
+                }
+            }
+        }
+        return;
     }
     if let Operation::MeshImport{inputs,..}=operation {
         for f in inputs.translation.iter_mut().flatten(){rewrite_formula(f,None,old,next);}
@@ -361,8 +485,10 @@ fn rewrite_operation(
         rewrite_revolve(parameters, old, next);
         return;
     }
-    let Operation::Extrude { parameters, .. } = operation else { unreachable!() };
-    rewrite_extrude(parameters, old, next);
+    // Parameter edits visit the entire timeline, including formula-free mesh operations.
+    if let Operation::Extrude { parameters, .. } = operation {
+        rewrite_extrude(parameters, old, next);
+    }
 }
 
 fn rewrite_revolve(
@@ -591,6 +717,29 @@ impl Engine {
             .values()
             .find(|s| !s.data.completed)
             .cloned();
+        let mut cam = self.cam_state(id)?;
+        let mut cam_usage = BTreeMap::new();
+        for group in &mut cam.groups {
+            let setup = &mut group.setup;
+            let name = setup.name.clone();
+            for f in setup.lengths_mut() {
+                rewrite_cam(f, &name, &mut cam_usage, &old, &next);
+            }
+            for f in setup.tools.iter_mut().flat_map(CamTool::lengths_mut) {
+                rewrite_cam(f, &name, &mut cam_usage, &old, &next);
+            }
+            for step in &mut group.steps {
+                let op = &mut step.operation;
+                let label = format!("{name} / {}", op.name);
+                for f in op.tool.lengths_mut() {
+                    rewrite_cam(f, &label, &mut cam_usage, &old, &next);
+                }
+                for f in op.lengths_mut() {
+                    rewrite_cam(f, &label, &mut cam_usage, &old, &next);
+                }
+                rewrite_cam(&mut op.ramp_angle, &label, &mut cam_usage, &old, &next);
+            }
+        }
         let mut removals = vec![];
         for key in &input.remove {
             let parameter = &old[key];
@@ -644,10 +793,11 @@ impl Engine {
                 parameters,
                 branches,
                 working_sketch,
+                cam: cam_usage.remove(key).unwrap_or_default().into_iter().collect(),
             });
         }
         let used = removals.iter().any(|r| {
-            !r.parameters.is_empty() || !r.branches.is_empty() || r.working_sketch.is_some()
+            !r.parameters.is_empty() || !r.branches.is_empty() || r.working_sketch.is_some() || !r.cam.is_empty()
         });
         if input.preview {
             return Ok(ParameterTable {
@@ -790,6 +940,8 @@ impl Engine {
             affected.insert(branch.clone(), features);
         }
         let doc = self.timelines.get_mut(id).unwrap();
+        cam.resolve(&rebuilt.scenes[id])?;
+        doc.cam = std::rc::Rc::new(cam);
         doc.parameters = next;
         doc.sketches = candidate.sketches;
         doc.operations = candidate.operations;

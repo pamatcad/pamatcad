@@ -28,6 +28,7 @@ Scoped STEP and BREP exports skip meshes and require at least one solid. STL, OB
 
 ## Parameters
 
+- `mesh.surfaceDeviationMm` and `mesh.angularDeviationDegrees` accept length and angle formulas evaluated at export time.
 - STEP accepts AP242 or AP214. Scoped exports default to AP242.
 - BREP accepts text or binary encoding and defaults to text.
 - STL accepts text or binary encoding and defaults to binary.
@@ -49,6 +50,7 @@ Return an error for an empty scope, missing target, incompatible format options,
 
 ## Test cases
 
+- Match the triangle count from Tessellate with the same parameterized precision and reject a length supplied in degrees.
 - Round-trip both STEP schemas and both BREP encodings with multiple solids, checking volume and placement.
 - Export a nested, repeated assembly using overlapping selected targets, exact occurrence targets, and hidden occurrences. Check exported placement, body count, and STEP assembly names.
 - Read binary and text STL, indexed OBJ, and a 3MF package. Check body separation, millimeter coordinates, 3MF topology, repeatability, and greater refinement on curved geometry with tighter deviations.

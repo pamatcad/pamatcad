@@ -54,6 +54,9 @@ export async function testEditorTheme(browser) {
         },
         opacity: { ...lightTheme.opacity, preview: 0.5, disabled: 0.6, occluded: 0.15 },
       } : lightTheme);
+      // The WebGL repaint and handle layout run on the next animation frame.
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
     }, alternate);
     await setTheme(true);
     for (const selector of ["#home", "#camera-mode", "#scene-browser", ".ribbon"]) {
@@ -82,6 +85,7 @@ export async function testEditorTheme(browser) {
     assert.ok((await page.locator("#model-canvas").screenshot()).equals(sketchView), "Keep sketch selection after a theme round trip");
     await page.getByRole("button", { name: "Extrude", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+    await page.locator('[data-handle="length"]').waitFor({state:"visible"});
     const preview = await page.screenshot({ clip: modelClip });
     const previewCommands = await page.locator("#log summary").count();
     await setTheme(true);

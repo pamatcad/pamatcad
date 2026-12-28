@@ -247,3 +247,27 @@ test("CAM islands, sequence edits and rest machining with a smaller tool", async
   await cam.edit({ setup: "s", action: "suppress", step: "cleanup", value: "true" });
   assert.equal((await cam.generate(query)).paths.length, 1);
 });
+
+test("CAM setup and cutter formulas survive reopening, renaming and replacing a parameter", async t => {
+  const {core, scene, setup, op, query} = await job(t);
+  const size = await scene.parameters.add({name:"allowance", unit:"mm", formula:2});
+  const cutter = {...op.tool, diameter:"allowance", inches:true, shank:"allowance + 1 mm"};
+  await scene.cam.setup({setup:{...setup, side:"allowance", tools:[cutter]}});
+  await scene.cam.pocket({setup:setup.id, operation:{...op, tool:cutter, stepdown:"allowance",
+    stepover:"0.6 * tool.diameter", rampAngle:"10 deg / 2"}});
+  const initial = await scene.cam.generate(query);
+  near(initial.paths[0]!.diameter, 2);
+  const {scene: opened} = await core.scene.open((await scene.save()).file.base64);
+  await opened.parameters.update(size.id,{name:"stock_margin", formula:1});
+  const program = await opened.cam.generate(query);
+  near(program.paths[0]!.diameter, 1);
+  assert.deepEqual(program.frame.origin, [-1,-1,10]);
+  const operation = (await opened.cam.state()).groups[0]!.steps[0]!.operation;
+  assert.ok(typeof operation.stepdown === "object" && typeof operation.stepover === "object");
+  assert.equal(operation.stepdown.expression, "stock_margin");
+  assert.equal(operation.stepover.expression, "0.6 * tool.diameter");
+  near(operation.stepover.computed.value, 0.6);
+  await assert.rejects(opened.parameters.remove(size.id), /used/);
+  await opened.parameters.remove(size.id, {replaceUsed:true});
+  assert.deepEqual((await opened.cam.generate(query)).paths[0]!.moves, program.paths[0]!.moves);
+});

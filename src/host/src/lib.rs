@@ -9,7 +9,7 @@ use pamatcad_core::{
     batch::{Batch, Item},
     error::{CoreError, ErrorCode, Result},
     protocol::{Request, Response, SceneData},
-    Engine,
+    Engine, OpenProgress,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
@@ -28,6 +28,7 @@ enum Job {
         session: u64,
         request: Request,
         legacy: Option<String>,
+        progress: Option<OpenProgress>,
         reply: oneshot::Sender<Result<Response>>,
     },
     Batch {
@@ -62,6 +63,7 @@ impl Host {
                         session,
                         request,
                         legacy,
+                        progress,
                         reply,
                     } => {
                         let result = match path.as_deref() {
@@ -73,7 +75,7 @@ impl Host {
                             {
                                 stored_materials(&mut engine, file, request, legacy.as_deref())
                             }
-                            _ => engine.execute_for(session, request),
+                            _ => engine.execute_with_progress(session, request, progress),
                         };
                         let _ = reply.send(result);
                     }
@@ -129,7 +131,7 @@ impl Host {
         session: u64,
         request: Request,
     ) -> std::result::Result<Result<Response>, &'static str> {
-        self.dispatch(session, request, None).await
+        self.dispatch(session, request, None, None).await
     }
 
     pub async fn execute_with_legacy_materials(
@@ -137,20 +139,22 @@ impl Host {
         request: Request,
         legacy: Option<String>,
     ) -> std::result::Result<Result<Response>, &'static str> {
-        self.dispatch(0, request, legacy).await
+        self.dispatch(0, request, legacy, None).await
     }
 
-    async fn dispatch(
+    pub async fn dispatch(
         &self,
         session: u64,
         request: Request,
         legacy: Option<String>,
+        progress: Option<OpenProgress>,
     ) -> std::result::Result<Result<Response>, &'static str> {
         let (reply, receiver) = oneshot::channel();
         self.sender
             .send(Job::Execute {
                 session,
                 legacy,
+                progress,
                 request,
                 reply,
             })

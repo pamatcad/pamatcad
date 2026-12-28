@@ -78,6 +78,16 @@ export async function testPersistence(browser,url) {
     await run(`await scene.parameters.update(${JSON.stringify(result.parameter)},{formula:"15"});return "Storage recovered";`);
     await flush();assert.notDeepEqual(await stored(),before,"Later writes recover after storage failure");
 
+    // Make the fit the last edit before reload. A later tracked command could
+    // otherwise hide a missing recovery write by saving the whole scene.
+    await run(`return (await core.mesh.fitCurvedSurface({sceneId:scene.id,method:"curveNetwork",
+      boundary:[[0,0,0],[40,0,0],[40,20,0],[0,20,0]].map(position=>({position,sharp:true})),
+      nodes:[{type:"boundary",segment:3,parameter:.25},{type:"boundary",segment:1,parameter:.75}],
+      lines:[[0,1]],offsetMode:"normal",offset:0})).id;`);
+    const fit=page.locator('.timeline-feature[data-icon="meshFitCurvedSurface"]');
+    await fit.waitFor();
+    await flush();
+
     const upload=async(archive=file)=>{
       const chooser=page.waitForEvent("filechooser");
       await page.evaluate(()=>document.getElementById("menu-upload").click());
@@ -385,6 +395,52 @@ export async function testPersistence(browser,url) {
       assert.equal(await discardInDialog.count(), 0);
       assert.equal(await legacy.locator('#document-tabs [role="tab"]').count(), tabsBeforeDiscard);
     } finally {await legacy.close();}
+    await page.getByRole("button",{name:"Home",exact:true}).click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Autosave$/}).click();
+    await card.locator(".recent-open").click();
+    await fit.waitFor();
+    await saveDialog("Offset check");
+    await page.locator('.store-dialog .store-save button[type="submit"]').click();
+    await page.waitForFunction(()=>document.getElementById("status").textContent==="Document saved"&&!document.getElementById("menu-new").disabled);
+    await fit.click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await page.locator("#guide-settings summary").click();
+    await page.locator("#fit-offset").fill("1 mm");
+    await page.waitForFunction(()=>!document.getElementById("apply").disabled);
+    assert.ok(!(await page.title()).endsWith("*"),"A validated preview leaves the saved document clean");
+    await page.locator("#apply").click();
+    await page.locator("#tool-panel").waitFor({state:"hidden"});
+    await page.waitForFunction(()=>!document.getElementById("menu-new").disabled);
+    assert.ok((await page.title()).endsWith("*"),"Apply marks an edited fit as unsaved");
+    const closeTab=page.locator('#document-tabs [aria-selected="true"] + .close-document');
+    await closeTab.click();
+    await page.locator('.confirmation[open] [value="cancel"]').click();
+    await action("menu-save");
+    await page.waitForFunction(()=>document.getElementById("status").textContent==="Document saved"&&!document.getElementById("menu-new").disabled);
+    assert.ok(!(await page.title()).endsWith("*"));
+    await closeTab.click();
+    await fit.waitFor({state:"detached"});
+    await page.getByRole("button",{name:"Home",exact:true}).click();
+    await page.locator('#document-home-panel [role="tab"]').filter({hasText:/^Recents$/}).click();
+    await page.locator(".recent-document").filter({hasText:"Offset check"}).locator(".recent-open").click();
+    await fit.click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+    await page.locator("#guide-settings summary").click();
+    assert.equal(await page.locator("#fit-offset").inputValue(),"1 mm");
+    await page.locator("#cancel").click();
+    await page.locator("#tool-panel").waitFor({state:"hidden"});
+    if(!await page.locator("#js").isVisible()) await page.locator("#toggle-output").click();
+    await run(`const after=(await scene.timeline.list()).at(-1).id;
+      return (await scene.timeline.branches.create({after,name:"Alternative fit"})).id;`);
+    await page.locator(".timeline-current-branch").filter({hasText:"Alternative fit"}).waitFor();
+    await action("menu-save");
+    await page.waitForFunction(()=>document.getElementById("status").textContent==="Document saved"&&!document.getElementById("menu-new").disabled);
+    await run('return (await scene.timeline.branches.activate((await scene.timeline.status()).branch)).branch;');
+    assert.ok(!(await page.title()).endsWith("*"),"Reselecting the current branch is a no-op");
+    await run('return (await scene.timeline.branches.activate("main")).branch;');
+    assert.ok((await page.title()).endsWith("*"),"Switching the saved branch requires Save");
+    await closeTab.click();
+    await page.locator('.confirmation[open] [value="cancel"]').click();
     console.log("Persistence: archive editing, folders, migration, save/copy/move, rename/delete, upload/download, bulk autosave discard, colors, cancellation and write failures passed");
   }catch(error){
     console.error(await page.evaluate(()=>({status:document.getElementById('status')?.textContent,errors:[...document.querySelectorAll('.home-error')].filter(e=>!e.hidden).map(e=>e.textContent),output:document.getElementById('console-output')?.textContent.slice(-1200)})));

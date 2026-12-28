@@ -42,6 +42,8 @@ Invalid or ambiguous inputs and invalid geometry leave committed bodies and hist
 
 Stitch five then six box faces. Check partial closure, disconnected components, near and excessive gaps, duplicate sheets, triple edges and reversed normals. Run the applicable [connected workflows](../../../surface.md#acceptance).
 
+Stitch a short sheet with an S-shaped free edge to a larger sheet. Check that both bends remain visible and pickable, the edge stays free and its measured length is unchanged after Stitch and replay.
+
 # History
 
 Initial Surface command.

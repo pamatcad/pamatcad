@@ -78,9 +78,10 @@ export function registerRibbonShortcuts(sections: { host: HTMLElement; caption: 
     [["solid-ribbon"], ["solid"], "Solid"],
     [["surface-ribbon"], ["surface"], "Surface"],
     [["sketch-ribbon"], ["sketch"], "Sketch"],
-    [["construction-ribbon", "configuration-ribbon"], ["solid", "sketch","surface"], "Solid, Surface & Sketch"],
+    [["construction-ribbon", "configuration-ribbon"], ["solid", "sketch","surface","sheetMetal"], "Solid, Surface, Sketch & Sheet Metal"],
     [["mesh-ribbon"], ["mesh"], "Mesh"],
     [["support-ribbon"], ["3d"], "3D"],
+    [["sheetMetal-ribbon"], ["sheetMetal"], "Sheet Metal"],
     [["cam-ribbon"], ["cam"], "CAM"],
   ];
   for (const [hosts, scopes, title] of ribbons) {

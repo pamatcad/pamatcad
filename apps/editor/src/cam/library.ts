@@ -1,5 +1,5 @@
 import type { CamMachine, CamPreset, CamTool } from "@pamatcad/sdk";
-import { node, button, field, select, choices, strip, Panel, download, report } from "./panel";
+import { node, button, mm, field, select, choices, strip, Panel, download, report } from "./panel";
 import illustration from "../icons/cam-machine.svg?url";
 import machineSvg from "../icons/cam-machine.svg?raw";
 import { ribbonImage } from "../theme";
@@ -53,7 +53,8 @@ function portable(post: Post) {
 export type Library = { machines: CamMachine[]; tools: CamTool[]; posts: Post[] };
 export function library(): Library {
   const raw = localStorage.getItem(key);
-  const data: Library = raw ? JSON.parse(raw) : structuredClone({ machines: [], tools: [mill], posts: [] });
+  // Global presets rebind symbols by name when a different document uses them.
+  const data: Library = raw ? JSON.parse(raw, (key, value) => key === "references" ? undefined : value) : structuredClone({ machines: [], tools: [mill], posts: [] });
   // System presets always follow the bundled version.
   data.machines = [machine, ...data.machines.filter(m=>m.id!=="xyz")];
   data.posts = [{id:"grbl",name:"Generic GRBL 1.1",source:grbl,split:true},...data.posts.filter(p=>p.id!=="grbl")];
@@ -109,18 +110,18 @@ export function manager(
       img.alt = "Flat-bed XYZ router";
       const note = node("small", form);
       const dimensions = () =>
-        (note.textContent = "2.5D XYZ · " + m.travel.join(" × ") + " mm · One mounted tool");
+        (note.textContent = "2.5D XYZ, " + m.travel.map(v => mm(v)).join(" × ") + " mm, one mounted tool");
       dimensions();
+      node("h3", form, "Travel");
+      m.travel.forEach((_, i) => panel.formula(form, "XYZ"[i], m.travel, i, "mm", dimensions));
       for (const [title, values] of [
-        ["Travel (mm)", m.travel],
         ["Velocity (mm/min)", m.velocity],
         ["Acceleration (mm/s²)", m.acceleration],
       ] as const) {
         node("h3", form, title);
-        values.forEach((v, i) => {
+        values.forEach((_, i) => {
           const f = field(form, "XYZ"[i], values, i);
           f.min = "0.001";
-          f.addEventListener("input", dimensions);
         });
       }
       node("h3", form, "Spindle");
@@ -135,19 +136,19 @@ export function manager(
       });
     } else if ("presets" in item) {
       const tool = item;
-      const d = field(form, "Diameter", tool, "diameter");
-      d.min = "0.001";
+      panel.formula(form, "Diameter", tool, "diameter", tool.inches ? "in" : "mm",
+        () => form.dispatchEvent(new Event("input")));
       select(form, "Diameter unit", tool.inches ? "in" : "mm", ["mm", "in"], (s) => {
-        tool.diameter *= s === "in" ? 1 / 25.4 : 25.4;
+        if (typeof tool.diameter === "number") tool.diameter *= s === "in" ? 1 / 25.4 : 25.4;
         tool.inches = s === "in";
         render();
       });
       const n = field(form, "Flutes", tool, "flutes");
       n.step = "1";
       n.min = "1";
-      field(form, "Cutting length (mm)", tool, "cuttingLength");
-      field(form, "Stickout (mm)", tool, "stickout");
-      field(form, "Shank Ø (mm)", tool, "shank");
+      panel.formula(form, "Cutting length", tool, "cuttingLength");
+      panel.formula(form, "Stickout", tool, "stickout");
+      panel.formula(form, "Shank Ø", tool, "shank");
       field(form, "Centre cutting", tool, "centreCutting");
       node("h3", form, "Feeds and speeds");
       const speed = tool.presets[presetIndex];
@@ -181,7 +182,7 @@ export function manager(
       field(form, "Ramp (mm/min)", speed, "ramp");
       const note = node("small", form);
       form.oninput = () => {
-        const diameter = tool.diameter * (tool.inches ? 25.4 : 1);
+        const diameter = mm(tool.diameter, tool.inches);
         const rpm = speed.surface ? (speed.rpm * 1000) / (Math.PI * diameter) : speed.rpm;
         const feed = speed.feed * (speed.perTooth ? rpm * tool.flutes : 1);
         note.textContent =
@@ -236,13 +237,15 @@ export function manager(
     }
     save.disabled = protectedItem;
   }
-  const save = button(panel.footer, "Save", () => {
-    if (!panel.root.reportValidity() || !item.name.trim()) return;
+  const save = panel.save("Save", () => {
+    if (!item.name.trim()) return;
+    if ("travel" in item && item.travel.some(v => !(mm(v) >= 0.001))) throw Error("Check machine travel");
     if ("revision" in item) {
       if (
-        item.cuttingLength <= 0 ||
-        item.stickout < item.cuttingLength ||
-        item.shank <= 0 ||
+        !(mm(item.diameter, item.inches) >= 0.001 * (item.inches ? 25.4 : 1)) ||
+        !(mm(item.cuttingLength) > 0) ||
+        !(mm(item.stickout) >= mm(item.cuttingLength)) ||
+        !(mm(item.shank) > 0) ||
         item.presets.some((p) => [p.rpm, p.feed, p.plunge, p.ramp].some((v) => v <= 0))
       )
         throw Error("Check tool lengths and positive cutting speeds");
@@ -257,6 +260,5 @@ export function manager(
     }));
     done();
   });
-  save.className = "cam-primary";
   render();
 }

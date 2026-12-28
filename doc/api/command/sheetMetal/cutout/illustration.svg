@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
+     fill="none" stroke="#405c65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title desc">
+  <title id="title">Cutout</title>
+  <desc id="desc">Select closed sketch regions to cut through the base panel. Keep cuts clear of bends.</desc>
+  <g transform="translate(4 24) scale(6.5)" stroke-width=".48">
+    <path fill="#a5b8c2" d="M2 16L16 23 30 16V18.4L16 25.4 2 18.4Z"/>
+    <path fill="#e1e9ed" d="M2 16L16 9 30 16 16 23Z"/>
+    <path d="M16 23v2.4"/>
+    <ellipse cx="16" cy="16" rx="6" ry="3" stroke="#487561" fill="#b9dac6"/>
+  </g>
+  <path stroke="#70858c" stroke-width="4" d="M233 128H279M268 117L279 128 268 139"/>
+  <g transform="translate(300 24) scale(6.5)" stroke-width=".48">
+    <path fill="#a5b8c2" d="M2 16L16 23 30 16V18.4L16 25.4 2 18.4Z"/>
+    <path fill="#e1e9ed" d="M2 16L16 9 30 16 16 23Z"/>
+    <path d="M16 23v2.4"/>
+    <ellipse cx="16" cy="16" rx="6" ry="3" fill="#405c65"/>
+    <path fill="#fff" d="M10.35 17Q16 13 21.65 17A6 3 0 0 1 10.35 17Z" stroke="none"/>
+  </g>
+</svg>

@@ -326,11 +326,37 @@ impl Engine {
                         edge(&mut graph, &source.sketch.id, id, "sketch", name, &source.sketch.id);
                     }
                 }
-                TimelineEntry::Construction{id,..} | TimelineEntry::MeshPointsToPlane{id} | TimelineEntry::MeshParallelPlanes{id} | TimelineEntry::Helix{id} => {
+                TimelineEntry::Construction{id,..} | TimelineEntry::MeshPointsToPlane{id} | TimelineEntry::MeshPointsToPerpendicularPlane{id} | TimelineEntry::MeshPointsToParallelPlane{id} | TimelineEntry::MeshCrossSections{id} | TimelineEntry::MeshParallelPlanes{id} | TimelineEntry::Helix{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let operation = &stored.data.operation;
                     graph.nodes.push(DependencyNode{id:id.clone(),kind:"construction".into(),label:id.clone(),feature:Some(id.clone()),
                         definition_version:fingerprint(&serde_json::to_value(operation).unwrap()),outputs:vec![],diagnostics:vec![]});
+                    if let Operation::MeshPointsToParallelPlane { inputs, .. } = operation {
+                        edge(&mut graph, &inputs.reference.id, id, "construction", "inputs.reference", &inputs.reference.id);
+                    }
+                    if let Operation::MeshPointsToPerpendicularPlane { inputs, .. } = operation {
+                        for (i, plane) in inputs.references.iter().enumerate() {
+                            edge(&mut graph, &plane.id, id, "construction", &format!("inputs.references.{i}"), &plane.id);
+                        }
+                    }
+                    if let Operation::MeshCrossSections { inputs, resolved } = operation {
+                        body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                        construction_inputs(&mut graph,&serde_json::to_value(&inputs.plane).unwrap(),id,"inputs.plane",&writers,&scene.face_topology,input_faces);
+                        if let Some(axis) = &inputs.axis { edge(&mut graph,&axis.id,id,"construction","inputs.axis",&axis.id); }
+                        if let Some(f) = &inputs.offset { formula_inputs(&mut graph,f,id,"inputs.offset"); }
+                        if let Some(f) = &inputs.spacing { formula_inputs(&mut graph,f,id,"inputs.spacing"); }
+                        if let Some(f) = &inputs.angle { formula_inputs(&mut graph,f,id,"inputs.angle"); }
+                        for plane in resolved {
+                            let output = parallel_plane_id(id, plane.key);
+                            graph.nodes.push(DependencyNode {
+                                id: output.clone(), kind: "plane".into(), feature: Some(id.clone()),
+                                label: format!("Cross Section {}", plane.key),
+                                definition_version: fingerprint(&serde_json::to_value(plane).unwrap()),
+                                outputs: vec![], diagnostics: vec![],
+                            });
+                            edge(&mut graph, id, &output, "feature", "planes", id);
+                        }
+                    }
                     if let Operation::MeshParallelPlanes { inputs, .. } = operation {
                         for plane in &inputs.planes {
                             let output = parallel_plane_id(id, plane.key);
@@ -399,7 +425,7 @@ impl Engine {
                     | TimelineEntry::MeshReassignTriangles {id}
                     | TimelineEntry::MeshAssignSurface {id}
                     | TimelineEntry::MeshRefitRegions {id}
-                    | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate{id} => {
+                    | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale{id} | TimelineEntry::MeshCalibrate{id} | TimelineEntry::MeshOrient{id} | TimelineEntry::MeshSimplify{id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate{id} => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let outputs:Vec<_>=feature.new_solids.iter().chain(&feature.affected_solids).chain(&feature.new_meshes).chain(&feature.affected_meshes).cloned().collect();
@@ -417,6 +443,24 @@ impl Engine {
                             }
                             construction_inputs(&mut graph, &fields, id, "inputs", &writers, &scene.face_topology, input_faces);
                             $name
+                        }};
+                    }
+                    macro_rules! region_inputs {
+                        ($i:ident, $kind:literal, generation) => {{
+                            if let Some(angle) = &$i.angle_degrees {
+                                formula_inputs(&mut graph, angle, id, "inputs.angleDegrees");
+                            }
+                            if let Some(angle) = &$i.smoothness_angle_degrees {
+                                formula_inputs(&mut graph, angle, id, "inputs.smoothnessAngleDegrees");
+                            }
+                            region_inputs!($i, $kind)
+                        }};
+                        ($i:ident, $kind:literal) => {{
+                            body_input(&mut graph, &$i.body.id, id, "body", "inputs.body", &mesh_writers);
+                            if let Some(tolerance) = &$i.tolerance_mm {
+                                formula_inputs(&mut graph, tolerance, id, "inputs.toleranceMm");
+                            }
+                            $kind
                         }};
                     }
                     let kind=match &feature.operation {
@@ -455,6 +499,10 @@ impl Engine {
                             "branchedSlot"
                         }
                         Operation::MeshTessellate { inputs } => {
+                            if let Some(q) = &inputs.mesh {
+                                formula_inputs(&mut graph, &q.surface_deviation_mm, id, "inputs.mesh.surfaceDeviationMm");
+                                formula_inputs(&mut graph, &q.angular_deviation_degrees, id, "inputs.mesh.angularDeviationDegrees");
+                            }
                             for (i, body) in inputs.bodies.iter().enumerate() {
                                 body_input(&mut graph, &body.id, id, "body", &format!("inputs.bodies[{i}]"), &writers);
                             }
@@ -463,47 +511,51 @@ impl Engine {
                             }
                             "meshTessellate"
                         }
-                        Operation::MeshRegions { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshRegions"
-                        }
-                        Operation::MeshGenerateRegions { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshGenerateRegions"
-                        }
-                        Operation::MeshRegenerateRegions { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshRegenerateRegions"
-                        }
-                        Operation::MeshCombineRegions { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshCombineRegions"
-                        }
-                        Operation::MeshSplitRegion { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshSplitRegion"
-                        }
-                        Operation::MeshCreateRegion { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshCreateRegion"
-                        }
-                        Operation::MeshReassignTriangles { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshReassignTriangles"
-                        }
-                        Operation::MeshAssignSurface { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshAssignSurface"
-                        }
-                        Operation::MeshRefitRegions { inputs } => {
-                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
-                            "meshRefitRegions"
-                        }
+                        Operation::MeshRegions { inputs } => region_inputs!(inputs, "meshRegions", generation),
+                        Operation::MeshGenerateRegions { inputs } => region_inputs!(inputs, "meshGenerateRegions", generation),
+                        Operation::MeshRegenerateRegions { inputs } => region_inputs!(inputs, "meshRegenerateRegions", generation),
+                        Operation::MeshCombineRegions { inputs } => region_inputs!(inputs, "meshCombineRegions"),
+                        Operation::MeshSplitRegion { inputs } => region_inputs!(inputs, "meshSplitRegion"),
+                        Operation::MeshCreateRegion { inputs } => region_inputs!(inputs, "meshCreateRegion"),
+                        Operation::MeshReassignTriangles { inputs } => region_inputs!(inputs, "meshReassignTriangles"),
+                        Operation::MeshAssignSurface { inputs } => region_inputs!(inputs, "meshAssignSurface"),
+                        Operation::MeshRefitRegions { inputs } => region_inputs!(inputs, "meshRefitRegions"),
                         Operation::MeshRemoveRegions { inputs } => {
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
                             "meshRemoveRegions"
                         }
+                        Operation::MeshScale { inputs, .. } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            construction_inputs(&mut graph, &serde_json::to_value(&inputs.multiplier).unwrap(), id, "inputs.multiplier", &writers, &scene.face_topology, input_faces);
+                            "meshScale"
+                        }
+                        Operation::MeshCalibrate { inputs, .. } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            construction_inputs(&mut graph, &serde_json::to_value(&inputs.distances).unwrap(), id, "inputs.distances", &writers, &scene.face_topology, input_faces);
+                            "meshCalibrate"
+                        }
+                        Operation::MeshOrient { inputs, .. } => {
+                            body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
+                            for (i, (name, plane)) in [("xy",&inputs.xy),("xz",&inputs.xz),("yz",&inputs.yz)].into_iter().enumerate() {
+                                edge(&mut graph, &plane.id, id, "construction", &format!("inputs.{name}"), &plane.id);
+                                if inputs.copy_construction {
+                                    let output = parallel_plane_id(id, i as u32 + 1);
+                                    graph.nodes.push(DependencyNode {
+                                        id: output.clone(), kind: "plane".into(), feature: Some(id.clone()),
+                                        label: format!("Oriented {}", name.to_uppercase()),
+                                        definition_version: fingerprint(&serde_json::to_value(inputs).unwrap()),
+                                        outputs: vec![], diagnostics: vec![],
+                                    });
+                                    edge(&mut graph, id, &output, "feature", "planes", id);
+                                }
+                            }
+                            "meshOrient"
+                        }
                         Operation::MeshSimplify { inputs, .. } => {
+                            formula_inputs(&mut graph, &inputs.feature_angle, id, "inputs.featureAngle");
+                            if let Some(tolerance) = &inputs.tolerance_mm {
+                                formula_inputs(&mut graph, tolerance, id, "inputs.toleranceMm");
+                            }
                             body_input(&mut graph, &inputs.body.id, id, "body", "inputs.body", &mesh_writers);
                             "meshSimplify"
                         }
@@ -544,7 +596,7 @@ impl Engine {
                     for body in &feature.removed_solids { writers.remove(&body.id); }
                     for body in outputs { writers.insert(body.id, id.clone()); }
                 }
-                TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} => {
+                TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} => {
                     let Some(stored)=scene.features.get(id) else { continue };
                     let feature=&stored.data;
                     let value=serde_json::to_value(&feature.operation).unwrap();
@@ -744,12 +796,25 @@ impl Engine {
                             | Operation::MeshReassignTriangles {..}
                             | Operation::MeshAssignSurface {..}
                             | Operation::MeshRefitRegions {..}
-                            | Operation::MeshRemoveRegions {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                            | Operation::MeshRemoveRegions {..} | Operation::MeshScale {..} | Operation::MeshCalibrate {..} | Operation::MeshOrient {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshPointsToPerpendicularPlane{..} | Operation::MeshPointsToParallelPlane{..} | Operation::MeshCrossSections{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
                                 let path = format!("inputs.sections.{i}.profile");
-                                match &section.profile {
+                                let profile = match section {
+                                    LoftSection::Point { point, .. } => {
+                                        construction_inputs(&mut graph, &serde_json::to_value(point).unwrap(), id,
+                                            &format!("inputs.sections.{i}.point"), &writers, &scene.face_topology, input_faces);
+                                        continue;
+                                    }
+                                    LoftSection::Profile { profile, strength, .. } => {
+                                        if let Some(value) = strength {
+                                            formula_inputs(&mut graph, value, id, &format!("inputs.sections.{i}.strength"));
+                                        }
+                                        profile
+                                    }
+                                };
+                                match profile {
                                     ProfileRef::Region(r) => edge(&mut graph, &r.sketch_id, id, "profile", &path, &r.id),
                                     ProfileRef::Face(f) => face_input(&mut graph, f, id, "profile", &path, &writers, &scene.face_topology, input_faces),
                                 }
@@ -1052,7 +1117,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
             | TimelineEntry::MeshGenerateRegions {id}
             | TimelineEntry::MeshRegenerateRegions {id}
             | TimelineEntry::MeshCombineRegions {id}
@@ -1061,7 +1126,7 @@ pub(super) fn evaluation_key(
             | TimelineEntry::MeshReassignTriangles {id}
             | TimelineEntry::MeshAssignSurface {id}
             | TimelineEntry::MeshRefitRegions {id}
-            | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
+            | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale {id} | TimelineEntry::MeshCalibrate {id} | TimelineEntry::MeshOrient {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshPointsToPerpendicularPlane {id} | TimelineEntry::MeshPointsToParallelPlane {id} | TimelineEntry::MeshCrossSections {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
             scene.features.get(id).map_or(Value::Null, |feature| serde_json::to_value(&feature.data.operation).unwrap())
         }
         TimelineEntry::Branch { .. } => Value::String("branch".into()),

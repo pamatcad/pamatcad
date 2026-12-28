@@ -1,4 +1,4 @@
-#include "bridge_internal.hxx"
+#include "parallel.hxx"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -296,6 +296,7 @@ TopTools_IndexedMapOfShape supportPieces(const TopoDS_Shape& shape,const gp_Pnt&
     common.SetArguments(arguments);
     common.SetTools(tools);
     common.SetNonDestructive(true);
+    common.SetRunParallel(pamat::parallel_enabled());
     common.Build();
     if (!common.IsDone() || common.HasErrors())
         throw std::invalid_argument("Could not trim the support with the cutoff plane");
@@ -340,55 +341,64 @@ extern "C" int pamat_clip_support(const PamatShape* source, const double* origin
 // Intersect the actual BRep, independently of display tessellation. Keep
 // exact cylinders for surfaces of revolution and sample other curved spans
 // for the 2D clipping stage at a fixed modelling tolerance.
-extern "C" int pamat_support_section(const PamatShape* source,const Frame* frame,double z,
+extern "C" int pamat_support_section(const PamatShape* source,const Frame* frame,const double* heights,size_t levels,
         const size_t* slots,size_t count,
-        void (*emit)(void*,const double*,int),void* context,char* error,size_t size){
+        void (*emit)(void*,size_t,const double*,int),void* context,char* error,size_t size){
     return checked([&]{
         TopTools_IndexedMapOfShape selected;
         for(size_t i=0;i<count;i++){
             for(const auto& face:source->named_faces.at(slots[i]))selected.Add(face);
         }
-        const gp_Pnt origin=frame->point({0,0},z);
-        const gp_Dir axis=frame->axis();
-        BRepAlgoAPI_Section section(source->value,gp_Pln(origin,axis),false);
-        section.SetNonDestructive(true);
-        section.Build();
-        if(!section.IsDone())throw std::invalid_argument("Cannot section the selected body");
-        TopTools_IndexedMapOfShape edges;
-        TopExp::MapShapes(section.Shape(),TopAbs_EDGE,edges);
-        for(const auto& e:edges){
-            TopoDS_Shape parent;
-            const bool known=section.HasAncestorFaceOn1(e,parent);
-            const bool contact=count==0 || (known && selected.Contains(parent));
-            const BRepAdaptor_Curve curve(TopoDS::Edge(e));
-            GCPnts_QuasiUniformDeflection samples(curve,0.005);
-            if(!samples.IsDone())throw std::invalid_argument("Cannot sample a wall section");
-            XY slope{},center{};
-            double radius=0;
-            if(known){
-                BRepAdaptor_Surface surface(TopoDS::Face(parent));
-                if(surface.GetType()==GeomAbs_Plane){
-                    gp_Vec n(surface.Plane().Axis().Direction());
-                    const double h=n.Dot(axis);
-                    if(1-h*h>1e-14)slope=frame->project(n*(-h/(1-h*h)));
-                }else if(surface.GetType()==GeomAbs_Cylinder){
-                    const auto cylinder=surface.Cylinder();
-                    const gp_Vec d(cylinder.Axis().Direction());
-                    if(std::abs(d.Dot(axis))>1.e-8)slope=frame->project(d/d.Dot(axis));
-                    if(curve.GetType()==GeomAbs_Circle){
-                        const auto circle=curve.Circle();
-                        center=frame->project(gp_Vec(origin,circle.Location()));
-                        radius=circle.Radius();
+        using Cut=std::pair<std::array<double,9>,bool>;
+        std::vector<std::vector<Cut>> cuts(levels);
+        const auto slice=[&](size_t index){
+            const gp_Pnt origin=frame->point({0,0},heights[index]);
+            const gp_Dir axis=frame->axis();
+            BRepAlgoAPI_Section section(source->value,gp_Pln(origin,axis),false);
+            section.SetNonDestructive(true);
+            section.SetRunParallel(levels==1 && source->faces.Extent()>=32 && pamat::parallel_enabled());
+            section.Build();
+            if(!section.IsDone())throw std::invalid_argument("Cannot section the selected body");
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(section.Shape(),TopAbs_EDGE,edges);
+            for(const auto& e:edges){
+                TopoDS_Shape parent;
+                const bool known=section.HasAncestorFaceOn1(e,parent);
+                const bool contact=count==0 || (known && selected.Contains(parent));
+                const BRepAdaptor_Curve curve(TopoDS::Edge(e));
+                GCPnts_QuasiUniformDeflection samples(curve,0.005);
+                if(!samples.IsDone())throw std::invalid_argument("Cannot sample a wall section");
+                XY slope{},center{};
+                double radius=0;
+                if(known){
+                    BRepAdaptor_Surface surface(TopoDS::Face(parent));
+                    if(surface.GetType()==GeomAbs_Plane){
+                        gp_Vec n(surface.Plane().Axis().Direction());
+                        const double h=n.Dot(axis);
+                        if(1-h*h>1e-14)slope=frame->project(n*(-h/(1-h*h)));
+                    }else if(surface.GetType()==GeomAbs_Cylinder){
+                        const auto cylinder=surface.Cylinder();
+                        const gp_Vec d(cylinder.Axis().Direction());
+                        if(std::abs(d.Dot(axis))>1.e-8)slope=frame->project(d/d.Dot(axis));
+                        if(curve.GetType()==GeomAbs_Circle){
+                            const auto circle=curve.Circle();
+                            center=frame->project(gp_Vec(origin,circle.Location()));
+                            radius=circle.Radius();
+                        }
                     }
                 }
+                for(int j=2;j<=samples.NbPoints();j++){
+                    const auto a=frame->project(gp_Vec(origin,samples.Value(j-1)));
+                    const auto b=frame->project(gp_Vec(origin,samples.Value(j)));
+                    cuts[index].push_back({{a[0],a[1],b[0],b[1],slope[0],slope[1],center[0],center[1],radius},contact});
+                }
             }
-            for(int j=2;j<=samples.NbPoints();j++){
-                const auto a=frame->project(gp_Vec(origin,samples.Value(j-1)));
-                const auto b=frame->project(gp_Vec(origin,samples.Value(j)));
-                const double data[]={a[0],a[1],b[0],b[1],slope[0],slope[1],center[0],center[1],radius};
-                emit(context,data,contact);
-            }
-        }
+        };
+        pamat::parallel_ranges(levels,1,[&](size_t begin,size_t end){
+            for(size_t i=begin;i<end;++i)slice(i);
+        });
+        for(size_t i=0;i<levels;++i)
+            for(const auto& [data,contact]:cuts[i])emit(context,i,data.data(),contact);
     },error,size);
 }
 
@@ -461,11 +471,12 @@ struct Hit {
 };
 struct Contacts {
     IntCurvesFace_ShapeIntersector faces;
+    const PamatShape* source;
     const Triangle* mesh;
     const size_t* selected;
     size_t count;
     Contacts(const PamatShape* source,const Triangle* triangles,const size_t* slots,size_t n)
-        :mesh(source?nullptr:triangles),selected(slots),count(n){
+        :source(source),mesh(source?nullptr:triangles),selected(slots),count(n){
         if(!source)return;
         BRep_Builder builder;
         TopoDS_Compound compound;
@@ -611,14 +622,14 @@ struct PathSupport {
         if(side() && top<=tol)throw std::invalid_argument("No wall above the base plane");
     }
 
-    Station at(double s){
+    Station at(double s,Contacts& query)const{
         const size_t i=std::clamp<size_t>(std::upper_bound(lengths.begin(),lengths.end(),s)-lengths.begin(),1,guide.size()-1);
         const double t=(s-lengths[i-1])/(lengths[i]-lengths[i-1]);
         auto p=guide[i-1].Translated(gp_Vec(guide[i-1],guide[i])*t);
         gp_Vec out=-up,across;
         if(side()){
-            auto h=contacts.nearest(p,gp_Vec(base.u[0],base.u[1],base.u[2]));
-            auto k=contacts.nearest(p,gp_Vec(base.v[0],base.v[1],base.v[2]));
+            auto h=query.nearest(p,gp_Vec(base.u[0],base.u[1],base.u[2]));
+            auto k=query.nearest(p,gp_Vec(base.v[0],base.v[1],base.v[2]));
             if(std::abs(k.distance)<std::abs(h.distance))h=k;
             out=h.normal-up*h.normal.Dot(up);
             if(out.Magnitude()<tol)throw std::invalid_argument("Select the wall along the contact path");
@@ -630,9 +641,9 @@ struct PathSupport {
             if(across.Magnitude()<tol)throw std::invalid_argument("Contact path doubles back");
             across.Normalize();
         }
-        auto h=contacts.nearest(p,out);
+        auto h=query.nearest(p,out);
         if(std::abs(h.distance)>reach*.5)throw std::invalid_argument("Pick points along the selected contact surfaces");
-        if(!contacts.mesh && h.normal.Dot(out)<=tol)
+        if(!query.mesh && h.normal.Dot(out)<=tol)
             throw std::invalid_argument("Support intersects the source solid. Check direction and base plane");
         p.Translate(out*h.distance);
 
@@ -745,12 +756,17 @@ struct PathSupport {
         if(samples>10000)throw std::invalid_argument("Reduce the contact length or increase thickness");
         const int steps=std::max(2,int(samples));
         const auto p=a.section(0,0,offset)[0],q=b.section(0,0,offset)[0];
-        for(int i=1;i<steps;i++){
-            const double t=double(i)/steps;
-            const auto dir=a.out*(1-t)+b.out*t;
-            if(dir.Magnitude()<tol || std::abs(contacts.nearest(p.Translated(gp_Vec(p,q)*t),dir.Normalized()).distance)>reach*.9)
-                throw std::invalid_argument("Select continuous contact surfaces along each tip");
-        }
+        // Mesh ray tests only read the selected triangles. A solid query
+        // reuses a mutable face intersector and stays on the caller here.
+        const size_t grain=contacts.mesh && contacts.count>=512 ? 2 : steps;
+        pamat::parallel_ranges(steps-1,grain,[&](size_t begin,size_t end){
+            for(size_t i=begin;i<end;i++){
+                const double t=double(i+1)/steps;
+                const auto dir=a.out*(1-t)+b.out*t;
+                if(dir.Magnitude()<tol || std::abs(contacts.nearest(p.Translated(gp_Vec(p,q)*t),dir.Normalized()).distance)>reach*.9)
+                    throw std::invalid_argument("Select continuous contact surfaces along each tip");
+            }
+        });
         skin(left,right,first,last);
         cap({left[0][4],left[1][4]},{right[0][4],right[1][4]});
     }
@@ -775,10 +791,31 @@ struct PathSupport {
             const int k=std::clamp(int(std::round(d/spacing)),0,n-1);
             return std::abs(d-k*spacing)<tab/2;
         };
-        auto a=at(0);
+        // Resolve independent contact stations before the ordered sewing pass.
+        // Defer a failed station until its turn so earlier span errors win.
+        const size_t grain=contacts.mesh && contacts.count>=512 ? 1 : 8;
+        std::vector<Station> stations;
+        std::vector<std::exception_ptr> failures;
+        if(cuts.size()>=2*grain && pamat::parallel_enabled()){
+            stations.resize(cuts.size());
+            failures.resize(cuts.size());
+            pamat::parallel_ranges(cuts.size(),grain,[&](size_t begin,size_t end){
+                Contacts query(contacts.source,contacts.mesh,contacts.selected,contacts.count);
+                for(size_t i=begin;i<end;++i){
+                    try { stations[i]=at(cuts[i],query); }
+                    catch(...) { failures[i]=std::current_exception(); break; }
+                }
+            });
+        }
+        const auto station=[&](size_t i){
+            if(stations.empty())return at(cuts[i],contacts);
+            if(failures[i])std::rethrow_exception(failures[i]);
+            return stations[i];
+        };
+        auto a=station(0);
         for(size_t i=1;i<cuts.size();++i){
             const bool first=i==1,last=i+1==cuts.size();
-            auto b=at(cuts[i]);
+            auto b=station(i);
             trunk(a,b,first,last);
             for(int j=0;j<count;++j){
                 const double index=j-(count-1)*.5,offset=index*pitch;
@@ -815,7 +852,7 @@ struct PathSupport {
             while(stop-cursor>tol){
                 auto knot=std::upper_bound(lengths.begin(),lengths.end(),cursor+tol);
                 double next=knot==lengths.end() || *knot>=stop-tol ? stop:*knot;
-                auto a=at(cursor),b=at(next);
+                auto a=at(cursor,contacts),b=at(next,contacts);
                 trunk(a,b,cursor<tol,next>length-tol);
                 cap(a.section(root,thickness),b.section(root,thickness));
                 cursor=next;
@@ -852,12 +889,12 @@ struct PathSupport {
                     const double u=fractions[k-1],v=fractions[k];
                     const double x=start+(stop-start)*u,y=start+(stop-start)*v;
                     const bool first=k==1,last=k+1==fractions.size();
-                    const auto left=at(x),right=at(y);
+                    const auto left=at(x,contacts),right=at(y,contacts);
                     // Use precisely the same sections for the trunk and fork.
                     // Subdividing them independently leaves unmatched seams.
                     trunk(left,right,x<tol,y>length-tol);
                     cursor=y;
-                    auto a=at(target+width*u),b=at(target+width*v);
+                    auto a=at(target+width*u,contacts),b=at(target+width*v,contacts);
                     skin(fork(left,a),fork(right,b),first,last);
                     // Touching tabs share an interior boundary. Capping it
                     // twice would leave two coincident walls inside the solid.
@@ -884,36 +921,41 @@ void checkMeshClearance(const TopoDS_Shape& solid,const Triangle* mesh,size_t co
         for(int i=2;i<=samples.NbPoints();++i)
             segments.emplace_back(samples.Value(i-1),samples.Value(i));
     }
-    BRepClass3d_SolidClassifier classifier(solid);
-    for(size_t i=0;i<count;i++){
-        const auto& tri=mesh[i];
-        Bnd_Box box;
-        for(auto& p:tri)box.Add(xyz(p));
-        if(bounds.IsOut(box))continue;
-        for(auto& p:tri)if(!bounds.IsOut(xyz(p))){
-            classifier.Perform(xyz(p),tol);
-            if(classifier.State()==TopAbs_IN)throw std::invalid_argument("Support intersects the source mesh");
+    pamat::parallel_ranges(count,256,[&](size_t begin,size_t end){
+        BRepClass3d_SolidClassifier classifier(solid);
+        for(size_t i=begin;i<end;i++){
+            const auto& tri=mesh[i];
+            Bnd_Box box;
+            for(auto& p:tri)box.Add(xyz(p));
+            if(bounds.IsOut(box))continue;
+            for(auto& p:tri)if(!bounds.IsOut(xyz(p))){
+                classifier.Perform(xyz(p),tol);
+                if(classifier.State()==TopAbs_IN)throw std::invalid_argument("Support intersects the source mesh");
+            }
+            for(const auto& [a,b]:segments){
+                Bnd_Box segment; segment.Add(a); segment.Add(b);
+                if(box.IsOut(segment))continue;
+                gp_Vec ray(a,b);
+                const double len=ray.Magnitude();
+                if(len<tol)continue;
+                double distance=Contacts::intersect(tri,a,ray/len).distance;
+                if(distance>tol && distance<len-tol)
+                    throw std::invalid_argument("Support crosses the source mesh");
+            }
         }
-        for(const auto& [a,b]:segments){
-            Bnd_Box segment; segment.Add(a); segment.Add(b);
-            if(box.IsOut(segment))continue;
-            gp_Vec ray(a,b);
-            const double len=ray.Magnitude();
-            if(len<tol)continue;
-            double distance=Contacts::intersect(tri,a,ray/len).distance;
-            if(distance>tol && distance<len-tol)
-                throw std::invalid_argument("Support crosses the source mesh");
-        }
-    }
+    });
 }
 
 TopoDS_Shape checkClearance(TopoDS_Shape solid,const PamatShape* source,const Triangle* mesh,size_t triangles){
     pamat::SweepValidationBudget budget;
     BOPAlgo_ArgumentAnalyzer check;
     check.SetShape1(solid);
+    check.SetRunParallel(pamat::parallel_enabled());
     check.SelfInterMode()=true;
     check.StopOnFirstFaulty()=true;
-    check.Perform();
+    try { check.Perform(); }
+    catch(...) { budget.Verify(); throw; }
+    budget.Verify();
     if(check.HasFaulty())throw std::invalid_argument("Support intersects itself. Reduce the width or spread");
     if(!source){
         checkMeshClearance(solid,mesh,triangles);
@@ -928,7 +970,10 @@ TopoDS_Shape checkClearance(TopoDS_Shape solid,const PamatShape* source,const Tr
     cut.SetArguments(objects);
     cut.SetTools(tools);
     cut.SetNonDestructive(true);
-    cut.Build();
+    cut.SetRunParallel(pamat::parallel_enabled());
+    try { cut.Build(); }
+    catch(...) { budget.Verify(); throw; }
+    budget.Verify();
     if(!cut.IsDone() || cut.HasErrors())throw std::invalid_argument("Cannot check support clearance");
     TopTools_IndexedMapOfShape solids;
     TopExp::MapShapes(cut.Shape(),TopAbs_SOLID,solids);
@@ -964,7 +1009,7 @@ extern "C" int pamat_path_support(const PamatShape* source,const size_t* selecte
             for(const auto& part:solids)publish(repairPiece(part));
         }else publish(shape);
         for(double distance:support.lengths){
-            const auto s=support.at(distance);
+            const auto s=support.at(distance,contacts);
             const XYZ sample[]={{s.wall.X(),s.wall.Y(),s.wall.Z()},
                 {s.out.X(),s.out.Y(),s.out.Z()},{s.across.X(),s.across.Y(),s.across.Z()}};
             emit(context,sample);

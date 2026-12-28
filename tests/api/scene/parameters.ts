@@ -7,6 +7,16 @@ import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatca
 import { startCore } from "../../support/core.js";
 import { rectangle, near } from "../../support/extrude.js";
 
+test("formula evaluation can specify the control unit without changing the scene", async t => {
+  const {scene} = await startCore(t, "Formula control units");
+  const unit = scene.units.length;
+  const inch = await scene.evaluateFormula("1 / 4", {expectedDimension:"length", unit:"in"});
+  assert.equal(inch.implicitUnit, "in");
+  near((await scene.evaluateFormula(inch, {expectedDimension:"length", unit:"mm"})).computed.value, 6.35);
+  await assert.rejects(scene.evaluateFormula("1", {expectedDimension:"length", unit:"deg"}), /dimension/);
+  assert.equal(scene.units.length, unit);
+});
+
 test("parameter names use lowercase identifiers with all digits after the first character", async t => {
   const {scene} = await startCore(t,"parameter-identifiers");
   for (const name of ["_", "_wall0123456789", "a9", "wall_thickness"]) {

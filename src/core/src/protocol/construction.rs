@@ -40,6 +40,9 @@ impl Default for PlaneDisplay {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ConstructionPlane {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub contours: Vec<Vec<[f64; 2]>>,
     pub reference: PlaneRef,
     pub name: String,
     pub frame: PlaneFrame,

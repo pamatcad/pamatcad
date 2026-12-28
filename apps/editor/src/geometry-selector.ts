@@ -1,8 +1,34 @@
-import type { BodyProxy, SketchProxy } from "@pamatcad/sdk";
+import type { BodyProxy, SketchProxy, TimelineStatus } from "@pamatcad/sdk";
 import { changeSelection, selectionKey, type SelectionItem } from "./selection";
+
+// All tool instances in a document share its proxy map, including while editing a feature.
+export const bodyMetadata = new WeakMap<Map<string, BodyProxy>, TimelineStatus["metadata"]>();
+
+export function bodyLabel(id: string, bodies: Map<string, BodyProxy>, fallback?: string) {
+  const proxy = bodies.get(id);
+  const name = proxy?.meshName || bodyMetadata.get(bodies)?.[id]?.name;
+  if (name) return name;
+  if (proxy?.kind === "surface") {
+    const number = proxy.surfaceNumber ?? [...bodies.values()].filter(p => p.kind === "surface").indexOf(proxy) + 1;
+    return "Surface " + number;
+  }
+  return fallback ?? (proxy ? "Body " + ([...bodies.keys()].indexOf(id) + 1) : "Missing body");
+}
 
 /** Shared pick/clear row for modeling tools. Geometry validation stays with the tool. */
 export class GeometrySelector {
+  static populate(container: HTMLElement, slot: string, title: string, action = title) {
+    container.innerHTML =
+      '<h3></h3><div class="extrude-pick-group"><button class="extrude-pick" type="button"><span class="extrude-pick-icon" aria-hidden="true"></span><span class="extrude-pick-label"></span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" class="extrude-clear">×</button></div>';
+    container.querySelector("h3")!.textContent = title;
+    container.querySelector(".extrude-pick-label")!.textContent = "Select " + title.toLowerCase() + "…";
+    const [pick, clear] = container.querySelectorAll("button");
+    pick.id = "pick-" + slot;
+    clear.id = "clear-" + slot;
+    pick.setAttribute("aria-label", action);
+    clear.setAttribute("aria-label", "Clear " + title);
+  }
+
   private pick: HTMLButtonElement;
   private clear: HTMLButtonElement;
   private empty: string;
@@ -19,31 +45,32 @@ export class GeometrySelector {
     const labels = items.map(item => {
       const label = this.label?.(item);
       if (label) return label;
-      if (item.kind === "helix") return "Helix · "+item.id;
-      if (item.kind === "plane") return "Plane · " + item.id;
-      if (item.kind === "axis") return "Axis · " + item.ref.id;
-      if (item.kind === "point") return "Point · " + item.ref.id;
-      if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
-      if (item.kind === "vertex") return `Vertex ${item.ref.vertexId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
+      if (item.kind === "helix") return "Helix "+item.id;
+      if (item.kind === "plane") return "Plane " + item.id;
+      if (item.kind === "axis") return "Axis " + item.ref.id;
+      if (item.kind === "point") return "Point " + item.ref.id;
+      if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "vertex") return `Vertex ${item.ref.vertexId}, ${bodyLabel(item.ref.bodyId, bodies)}`;
       if (item.kind === "region") {
         const index = (sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id);
-        return `${index < 0 ? "Selected area" : `Region ${index + 1}`} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+        return `${index < 0 ? "Selected area" : `Region ${index + 1}`}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       }
-      if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1} · Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
       if (item.kind === "face") {
         const ref = item.ref;
         const proxy = "faceKey" in ref ? [...bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey))) : bodies.get(ref.bodyId);
         const number = "faceKey" in ref ? (proxy?.faces.findIndex(f => f.faceKeys.includes(ref.faceKey)) ?? -1) + 1 : "faceId" in ref ? ref.faceId : "";
-        return `Face ${number || ""} · Body ${[...bodies.keys()].indexOf(proxy?.body.id ?? ref.bodyId) + 1}`;
+        return `Face ${number || ""}, ${bodyLabel(proxy?.body.id ?? ref.bodyId, bodies)}`;
       }
-      if (item.kind === "edge") return `Edge ${item.ref.edgeId} · Body ${[...bodies.keys()].indexOf(item.ref.bodyId) + 1}`;
-      return item.kind === "body" ? `Body ${[...bodies.keys()].indexOf(item.id) + 1}` : "";
+      if (item.kind === "edge") return `Edge ${item.ref.edgeId}, ${bodyLabel(item.ref.bodyId, bodies)}`;
+      if (item.kind === "sketch") return (sketches.get(item.id)?.spatial ? "3D Sketch " : "Sketch ") + ([...sketches.keys()].indexOf(item.id) + 1);
+      return item.kind === "body" ? bodyLabel(item.id, bodies) : "";
     });
     if (!labels.length && savedLabel) labels.push(savedLabel);
     const count = labels.length, first = items[0];
     let label = empty;
     const oneSketch = first?.kind === "region" && items.every(i => i.kind === "region" && i.ref.sketchId === first.ref.sketchId);
-    if (oneSketch) label = `${count} ${count === 1 ? "region" : "regions"} · Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
+    if (oneSketch) label = `${count} ${count === 1 ? "region" : "regions"}, Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
     else if (count === 1) label = labels[0];
     else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "items selected"}`;
     this.show(labels, active, label);

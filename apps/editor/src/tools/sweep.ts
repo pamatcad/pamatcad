@@ -1,3 +1,4 @@
+import { CoreError, type SurfaceSweepProfile, type SurfaceSweepParameters, type SurfaceSweepSection } from "@pamatcad/sdk";
 import type { ToolInput } from "../tool-window";
 import type { BodyProxy, Scene, SketchProxy, Transport, Parameters, ConstructionPath, ConstructionCurve, SweepOrientation, SweepSection, ProfileRef, Profiles, RevolveAxis, Formula, AngleUnit, ScalarUnit } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
@@ -11,7 +12,8 @@ import pivot from "../icons/handle-sketch-pivot.svg?raw";
 import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import reverseIcon from "../icons/reverse-direction.svg?raw";
 
-type Request = Parameters<"solid.sweep">;
+type SurfaceRequest = Parameters<"surface.sweep">;
+type Request = Parameters<"solid.sweep"> | SurfaceRequest;
 type Callbacks = { changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 
 export class SweepTool {
@@ -32,12 +34,14 @@ export class SweepTool {
   private disposed = false;
   private validVersion = -1;
   private request?: Request;
+  private legacy?: {input: SurfaceRequest; endPercent: number|string};
   private previewTask?: Promise<void>;
   private failure: HTMLElement;
   editFeature?: string;
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
-    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
+    private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks, private surface = false) {
+    if (surface) this.field("sweep-mode").closest("section")!.hidden = true;
     this.failure=panel.querySelector("#sweep-error")!;
     this.formulas.set("rotation",new FormulaInput(this.field("rotation"),"angle",scene,()=>this.change(true)));
     this.canvasFields.set("rotation",edgeField("sweep-canvas-rotation","∠",this.formulas.get("rotation")!,()=>{}));
@@ -58,6 +62,24 @@ export class SweepTool {
   private value(id:string){return this.field(id).value;}
   private addSelector(slot:string){
     this.inputs[slot]=[];
+    if (this.surface && (slot === "profiles" || slot.startsWith("section-"))) {
+      const group = this.field("pick-"+slot).parentElement!;
+      const row = document.createElement("div");
+      row.className = "tool-pick-row";
+      group.replaceWith(row);
+      const reverse = this.field("path-reverse").parentElement!.cloneNode(true) as HTMLElement;
+      const button = reverse.querySelector("button")!;
+      button.id = slot+"-reverse";
+      button.innerHTML = reverseIcon;
+      button.dataset.tooltip = "Reverse section";
+      button.setAttribute("aria-label", "Reverse section");
+      button.setAttribute("aria-pressed", "false");
+      button.onclick = () => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+        this.change();
+      };
+      row.append(group,reverse);
+    }
     this.selectors.set(slot,new GeometrySelector(this.panel,slot,()=>{this.slot=slot;this.updateForm();this.callbacks.changed();},()=>{
       this.inputs[slot]=[];this.savedPaths.delete(slot);if(slot==="axis")this.savedAxis=undefined;this.slot=slot;this.change();
     }));
@@ -76,27 +98,30 @@ export class SweepTool {
     return slot;
   }
   get selection(){return this.inputs[this.slot]??[];}
-  get profiles(){return this.inputs.profiles;}
+  get profiles(){
+    return this.surface && this.value("sweep-section")==="sections"
+      ? [...this.inputs.profiles, ...this.stations.flatMap(slot=>this.inputs[slot])] : this.inputs.profiles;
+  }
   get pending(){return this.previewPending;}
   get ready(){return !this.pending && this.validVersion===this.version && !!this.request;}
   get filter():SelectionFilter {
-    return this.slot==="profiles" || this.slot.startsWith("section-")?"profiles":this.slot==="path"||this.slot==="guide"?"curves":this.slot==="axis"?"axis":this.slot==="frame"?"support":this.slot==="support"?"faces":"bodies";
+    return this.slot==="profiles" || this.slot.startsWith("section-")?(this.surface?"surfaceProfiles":"profiles"):this.slot==="path"||this.slot==="guide"?"curves":this.slot==="axis"?"axis":this.slot==="frame"?"support":this.slot==="support"?"faces":"bodies";
   }
   async seed(selection:SelectionItem[]){
-    for(const item of selection){this.slot=item.kind==="helix"||item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
+    for(const item of selection){this.slot=this.surface?"profiles":item.kind==="helix"||item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
     this.slot=this.inputs.profiles.length?"path":"profiles";this.change();
   }
   async select(item?:SelectionItem,additive=false,seed=false){
     const sketch = item?.kind === "sketch" ? this.sketches.get(item.id) : undefined;
-    const spatialPath = sketch?.spatial && this.filter === "curves";
+    const spatialPath = sketch?.spatial && (this.filter === "curves" || this.filter === "surfaceProfiles");
     if (this.disposed || (item && !spatialPath && !accepts(this.filter,item))) return;
     let items: SelectionItem[] = item ? [item] : [];
     if (sketch) {
       if (sketch.spatial && !spatialPath) return;
-      items = spatialPath ? sketch.curves.map(c => ({kind:"sketchCurve", ref:c.entity}))
+      items = spatialPath || (this.filter==="surfaceProfiles" && !sketch.regions?.length) ? sketch.curves.map(c => ({kind:"sketchCurve", ref:c.entity}))
         : (sketch.regions ?? []).map(r => ({kind:"region", ref:r.region}));
     }
-    const multi=["profiles","path","guide","support","targets"].includes(this.slot);
+    const multi=(this.surface && this.slot.startsWith("section-")) || ["profiles","path","guide","support","targets"].includes(this.slot);
     this.inputs[this.slot]=selectGeometry(this.inputs[this.slot]??[],items,additive,multi,seed);
     this.savedPaths.delete(this.slot);if(this.slot==="axis")this.savedAxis=undefined;
     if(!seed)this.change();
@@ -109,9 +134,30 @@ export class SweepTool {
     this.savedPaths.set(slot,path);this.field(slot+"-reverse").setAttribute("aria-pressed",String(!!path.reverse));
   }
   async load(feature: ToolInput){
-    if(feature.operation.type!=="sweep")throw new Error("Expected a Sweep feature");this.editFeature=feature.id;
-    const {inputs,parameters:p}=feature.operation;
-    this.inputs.profiles=this.profileItems(inputs.profile);this.loadPath("path",inputs.path);
+    const op=feature.operation;
+    if(op.type!=="sweep" && op.type!=="surfaceSweep")throw new Error("Expected a Sweep feature");
+    this.editFeature=feature.id;
+    let p: SurfaceSweepParameters;
+    if(op.type==="surfaceSweep"){
+      const input=op.inputs;
+      if("curves" in input.profile)this.loadPath("profiles",input.profile);
+      else this.inputs.profiles=this.profileItems(input.profile);
+      if(input.parameters)p=input.parameters;
+      else {
+        const scale=input.scale??1;
+        const endPercent=typeof scale==="number"?100*scale: "("+ (typeof scale==="string"?scale:scale.expression)+") * 100";
+        this.legacy={input,endPercent};
+        p={orientation:input.guide?{type:"guide",path:input.guide}:input.fixed?{type:"fixedFrame"}:{type:"correctedFrenet"},
+          placement:{alignment:"preserve"},section:endPercent===100?{type:"constant"}:{type:"scale",endPercent}};
+      }
+    }else{
+      p=op.parameters;
+      this.inputs.profiles=this.profileItems(op.inputs.profile);
+      this.field("sweep-mode").value=op.parameters.mode??"newBody";
+      this.inputs.targets=(op.inputs.targets??[]).map(b=>({kind:"body",id:b.id}));
+      this.field("target-scope").value=op.inputs.targets?"selected":"all";
+    }
+    this.loadPath("path",op.inputs.path);
     const orientation=p.orientation??{type:"correctedFrenet"};this.field("sweep-orientation").value=orientation.type;
     if(orientation.type==="fixedFrame"&&orientation.frame){const f=orientation.frame;this.inputs.frame="bodyId"in f?[{kind:"face",ref:f,revision:this.bodies.get(f.bodyId)?.revision??""}]:[{kind:"plane",id:f.id}];}
     if(orientation.type==="fixedBinormal"){
@@ -123,9 +169,8 @@ export class SweepTool {
     this.field("sweep-alignment").value=p.placement?.alignment??"normalToPath";this.formulas.get("rotation")!.load(p.placement?.rotation??0);
     const section=p.section??{type:"constant"};this.field("sweep-section").value=section.type;
     if(section.type==="scale")this.formulas.get("end-percent")!.load(section.endPercent);
-    if(section.type==="sections")for(const station of section.sections){const slot=this.addStation(station.percentage);this.inputs[slot]=this.profileItems(station.profile);}
-    this.field("sweep-transition").value=p.transition??"transformed";this.field("sweep-mode").value=p.mode??"newBody";
-    this.inputs.targets=(inputs.targets??[]).map(b=>({kind:"body",id:b.id}));this.field("target-scope").value=inputs.targets?"selected":"all";
+    if(section.type==="sections")for(const station of section.sections){const slot=this.addStation(station.percentage);if("curves" in station.profile)this.loadPath(slot,station.profile);else this.inputs[slot]=this.profileItems(station.profile);}
+    this.field("sweep-transition").value=p.transition??"transformed";
     this.slot="profiles";this.change();
   }
   private updateForm(){
@@ -136,8 +181,12 @@ export class SweepTool {
     if(this.slot.startsWith("section-")&&section!=="sections")this.slot="profiles";
     const incompatible=orientation==="guide"&&section==="scale"?"Guide orientation controls sizing; choose Constant or Multiple sections.":orientation==="guide"&&this.value("guide-contact")==="border"&&section==="sections"?"Contact on border requires one section.":this.value("sweep-transition")==="round"&&this.value("sweep-alignment")==="preserve"?"Round corners require perpendicular alignment.":"";
     this.panel.querySelector("#sweep-compatibility")!.textContent=incompatible;
-    for(const[slot,selector]of this.selectors)selector.update(this.inputs[slot],slot===this.slot,this.sketches,this.bodies);
-    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":"Select closed sketch regions or planar faces.";
+    for(const[slot,selector]of this.selectors){
+      selector.update(this.inputs[slot],slot===this.slot,this.sketches,this.bodies);
+      if(this.surface && (slot==="profiles" || slot.startsWith("section-")))
+        this.field<HTMLButtonElement>(slot+"-reverse").disabled=!this.inputs[slot].some(item=>accepts("curves",item));
+    }
+    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":this.surface?"Select connected curves, a sketch region or a planar face. Shift-click adds curves.":"Select closed sketch regions or planar faces.";
   }
   private change(live = false) {
     this.version++;
@@ -160,8 +209,16 @@ export class SweepTool {
     if(items.every(i=>i.kind==="face"))return items.map(i=>i.ref);
     throw new Error("Select either sketch regions or planar faces for a profile.");
   }
+  private surfaceProfile(slot:string):SurfaceSweepProfile {
+    const items=this.inputs[slot];
+    if(!items.length)throw new Error("Select a sweep section.");
+    if(items.every(item=>accepts("curves",item)))return this.path(slot);
+    if(items.length===1 && (items[0].kind==="region" || items[0].kind==="face"))return items[0].ref;
+    throw new Error("Choose one connected curve chain, sketch region or planar face per section.");
+  }
   private async build():Promise<Request>{
-    const profile=this.profile("profiles"),path=this.path("path");
+    if(!this.inputs.profiles.length)throw new Error(this.surface?"Select a sweep section.":"Select a closed profile.");
+    const path=this.path("path");
     let orientation:SweepOrientation;const type=this.value("sweep-orientation") as SweepOrientation["type"];
     if(type==="fixedFrame"){const item=this.inputs.frame[0];orientation={type,...(item?.kind==="plane"?{frame:{sceneId:this.scene.id,id:item.id}}:item?.kind==="face"?{frame:item.ref}:{})};}
     else if(type==="fixedBinormal"){
@@ -174,6 +231,31 @@ export class SweepTool {
     const sectionType = this.value("sweep-section");
     const fields = sectionType === "scale" ? ["end-percent"] : sectionType === "sections" ? this.stations : [];
     await Promise.all(["rotation", ...fields].map(id => this.formulas.get(id)!.evaluate()));
+    const placement={alignment:this.value("sweep-alignment") as "normalToPath"|"preserve",
+      rotation:this.formulas.get("rotation")!.expression as Formula<AngleUnit>};
+    const transition=this.value("sweep-transition") as "transformed"|"miter"|"round";
+    const edit=this.editFeature?{editFeature:this.editFeature}:{};
+    if(this.surface){
+      const profile=this.surfaceProfile("profiles");
+      let section:SurfaceSweepSection={type:"constant"};
+      if(sectionType==="scale")section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};
+      if(sectionType==="sections")section={type:"sections",sections:this.stations.map(slot=>({
+        profile:this.surfaceProfile(slot),percentage:this.formulas.get(slot)!.expression as Formula<ScalarUnit>
+      }))};
+      const base={sceneId:this.scene.id,profile,path,...edit};
+      // Keep untouched legacy features on the original placement law.
+      const legacy=this.legacy?.input;
+      if(legacy && "curves" in profile && placement.alignment==="preserve" && placement.rotation===0 &&
+          transition==="transformed" && orientation.type===(legacy.guide?"guide":legacy.fixed?"fixedFrame":"correctedFrenet") &&
+          (orientation.type!=="fixedFrame" || !orientation.frame) &&
+          (orientation.type!=="guide" || (orientation.contact==="none" && orientation.correspondence==="length"))){
+        const value=section.type==="scale"?section.endPercent:section.type==="constant"?100:undefined;
+        if((typeof value==="object"?value.expression:value)===this.legacy?.endPercent)
+          return {...base,scale:legacy.scale,fixed:legacy.fixed,guide:orientation.type==="guide"?orientation.path:undefined};
+      }
+      return {...base,parameters:{orientation,section,placement,transition}};
+    }
+    const profile=this.profile("profiles");
     let section:SweepSection={type:"constant"};
     if(sectionType==="scale"){section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};}
     if(sectionType==="sections"){
@@ -183,15 +265,17 @@ export class SweepTool {
     const mode=this.value("sweep-mode") as "auto"|"newBody"|"join"|"cut"|"intersect";
     const targets=mode!=="newBody"&&this.value("target-scope")==="selected"?this.inputs.targets.filter(i=>i.kind==="body").map(i=>({sceneId:this.scene.id,id:i.id})):undefined;
     if(targets&&!targets.length)throw new Error("Select target bodies or choose All bodies.");
-    return{profile,path,parameters:{orientation,section,placement:{alignment:this.value("sweep-alignment")as"normalToPath"|"preserve",rotation:this.formulas.get("rotation")!.expression as Formula<AngleUnit>},transition:this.value("sweep-transition")as"transformed"|"miter"|"round",mode},...(targets?{targets}:{}),...(this.editFeature?{editFeature:this.editFeature}:{})};
+    return{profile,path,parameters:{orientation,section,placement,transition,mode},...(targets?{targets}:{}),...edit};
   }
   private updateHandles(request:Request) {
     const track=pathTrack(request.path,this.scene,this.sketches,this.bodies,this.guide);
     if(!track)return this.callbacks.handles();
     const {path,slide}=track;
     const profile=this.inputs.profiles[0];
+    const sectionPoints="curves" in request.profile
+      ? pathTrack(request.profile,this.scene,this.sketches,this.bodies,this.guide)?.path : undefined;
     let plane:Vector3, normal:Vector3, radial:Vector3, radius=0;
-    if(profile.kind==="region"){
+    if(profile.kind==="region" || (profile.kind==="sketchCurve" && !this.sketches.get(profile.ref.sketchId)?.spatial)){
       const proxy=this.sketches.get(profile.ref.sketchId);
       if(!proxy)return this.callbacks.handles();
       plane=new Vector3(...proxy.frame.origin);normal=new Vector3(...proxy.frame.normal);radial=new Vector3(...proxy.frame.u);
@@ -200,8 +284,16 @@ export class SweepTool {
       const station=body && face && faceStation(body,face);
       if(!station)return this.callbacks.handles();
       plane=station.origin;normal=station.normal;radial=station.tangent;
+    }else if(this.surface){
+      normal=path[1].clone().sub(path[0]).normalize();
+      const points=sectionPoints;
+      plane=points?.[0]??path[0];
+      radial=(points?.at(-1)?.clone().sub(plane)??new Vector3(1,0,0)).projectOnPlane(normal);
+      if(radial.lengthSq()<1e-12)radial=new Vector3(0,1,0).projectOnPlane(normal);
+      if(radial.lengthSq()<1e-12)radial=new Vector3(0,0,1).projectOnPlane(normal);
+      radial.normalize();
     }else return this.callbacks.handles();
-    const multiple=request.parameters.section?.type==="sections";
+    const multiple=request.parameters?.section?.type==="sections";
     const origin=path[0].clone();
     if(!multiple){
       // Single profiles can attach in the middle or at the far end of the spine.
@@ -219,6 +311,7 @@ export class SweepTool {
       const region=proxy.regions?.find(r=>r.region.id===profile.ref.id);
       for(const p of region?.boundary??[])radius=Math.max(radius,new Vector3(...p).sub(origin).projectOnPlane(normal).length());
     }
+    for(const point of sectionPoints??[])radius=Math.max(radius,point.clone().sub(origin).projectOnPlane(normal).length());
     const angle=this.canvasFields.get("rotation")!,field=angle.field;
     angle.input.setAttribute("aria-label","Profile rotation formula");
     const handles:ToolHandle[]=[{
@@ -249,6 +342,36 @@ export class SweepTool {
     }
     this.callbacks.handles(handles);
   }
+  private async surfacePreview(request:SurfaceRequest,current:()=>boolean) {
+    const draft=await this.transport.request("surface.sweep",{...request,preview:true,draft:true});
+    if(!current() || !("revision" in draft))return;
+    const bodies=[...draft.newSolids,...draft.affectedSolids,...(draft.newSurfaces??[]),...(draft.affectedSurfaces??[])];
+    const proxies=await Promise.all(bodies.map(body=>this.scene.getProxyFor(body,{preview:true,revision:draft.revision})));
+    if(!current())return;
+    this.callbacks.preview(proxies);
+    const hint=this.panel.querySelector("#selection-hint")!;
+    hint.textContent="Checking the sweep for intersections…";
+    // Let the draft paint and coalesce changes before the engine starts the full check.
+    await new Promise(resolve=>setTimeout(resolve,65));
+    if(!current())return;
+    try {
+      return await this.transport.request("surface.sweep",{...request,preview:true});
+    } catch(error) {
+      if(!current())return;
+      if(!(error instanceof CoreError))throw error;
+      const faults=error.details?.sweepFaces;
+      if(!faults?.length)throw error;
+      this.callbacks.preview(proxies.map((proxy,index)=>({
+        ...proxy,sweepFaults:faults.filter(([body])=>body===index).map(([,face])=>face),
+      })));
+      this.failure.textContent=error.message+" The affected faces are highlighted.";
+      this.callbacks.status(error.message);
+      await this.callbacks.discardPreview().catch(()=>{});
+      return;
+    } finally {
+      if(current())this.updateForm();
+    }
+  }
   private async preview(live = false) {
     if (this.pending || !this.active || this.disposed) return;
     this.previewPending = true;
@@ -259,10 +382,13 @@ export class SweepTool {
       if (!this.active || this.disposed) return;
       const request=await this.build();if(version!==this.version||!this.active||this.disposed)return;
       this.updateHandles(request);
-      const result=await this.transport.request("solid.sweep",{...request,preview:true});
-      if(!("revision"in result)||result.operation.type!=="sweep")throw new Error("Expected a Sweep preview");
+      const current=()=>version===this.version && this.active && !this.disposed;
+      const result="sceneId" in request ? await this.surfacePreview(request,current)
+        : await this.transport.request("solid.sweep",{...request,preview:true});
+      if(!result || !current())return;
+      if(!("revision"in result)||result.operation.type!==(this.surface?"surfaceSweep":"sweep"))throw new Error("Expected a Sweep preview");
       if(version!==this.version||!this.active||this.disposed)return;
-      const meshes=await Promise.allSettled([...result.newSolids,...result.affectedSolids].map(body=>this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
+      const meshes=await Promise.allSettled([...result.newSolids,...result.affectedSolids,...(result.newSurfaces??[]),...(result.affectedSurfaces??[])].map(body=>this.scene.getProxyFor(body,{preview:true,revision:result.revision})));
       if(version!==this.version||!this.active||this.disposed)return;
       const proxies=meshes.map(m=>{if(m.status==="rejected")throw m.reason;return m.value;});
       this.request=request;this.validVersion=version;this.callbacks.preview(proxies,result.removedSolids.map(b=>b.id));this.callbacks.status("Sweep preview");
@@ -274,7 +400,7 @@ export class SweepTool {
     }
   }
   get reviewInputs() { return this.request; }
-  async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return this.transport.request("solid.sweep",this.request);}
+  async apply(){if(!this.ready||!this.request)throw new Error("Wait for a valid preview before applying.");return "sceneId" in this.request?this.transport.request("surface.sweep",this.request):this.transport.request("solid.sweep",this.request);}
   async cancel(){this.close(false);await this.previewTask;await this.callbacks.discardPreview();}
   suspend(){this.active=false;this.version++;this.callbacks.handles();}
   resume(){this.active=true;this.updateForm();this.change();}

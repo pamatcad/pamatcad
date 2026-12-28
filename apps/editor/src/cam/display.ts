@@ -2,7 +2,7 @@ import * as T from "three";
 import { editorTheme, type ThemeDefinition } from "../theme";
 import type { CamProgram, CamSetup, CamFrame, BodyProxy } from "@pamatcad/sdk";
 import type { DocumentView } from "./forms";
-import { node, Panel, button, select, strip } from "./panel";
+import { node, mm, Panel, button, select, strip } from "./panel";
 import type { Viewport } from "../viewport";
 
 type V = [number, number, number];
@@ -27,8 +27,10 @@ export function previewFrame(doc: DocumentView, s: CamSetup): CamFrame | undefin
   }
   if (b.isEmpty()) return;
   if (!s.stock) {
-    b.min.sub(new T.Vector3(s.side, s.side, s.bottom));
-    b.max.add(new T.Vector3(s.side, s.side, s.top));
+    const side = mm(s.side), top = mm(s.top), bottom = mm(s.bottom);
+    if (![side, top, bottom].every(Number.isFinite)) return;
+    b.min.sub(new T.Vector3(side, side, bottom));
+    b.max.add(new T.Vector3(side, side, top));
   }
   const zero = b.getSize(new T.Vector3()).multiply(vec(s.anchor)).add(b.min);
   return {
@@ -130,8 +132,9 @@ export function display(
     if (!b) continue;
     hide.push(fix.body);
     translucent(layer, mesh(b, inv), "camFixture", 0.55);
-    if (fix.axial || fix.radial) {
-      const ext = box(b, inv).expandByVector(new T.Vector3(fix.radial, fix.radial, fix.axial));
+    const radial = mm(fix.radial), axial = mm(fix.axial);
+    if (Number.isFinite(radial) && Number.isFinite(axial) && (axial || radial)) {
+      const ext = box(b, inv).expandByVector(new T.Vector3(radial, radial, axial));
       translucent(layer, cuboid(ext.min, ext.max), "camClearance", 0.08);
     }
   }
@@ -351,8 +354,8 @@ export function simulate(panel: Panel, view: Viewport, doc: DocumentView, s: Cam
       const pt = from.clone().lerp(vec(m.to), end === start ? 1 : Math.min(1, (time - start) / (end - start)));
       if (m.feed > 0 && time > 0) stock.cut(from, pt, path.diameter / 2);
       tool.position.copy(pt);
-      tool.position.z += path.tool.stickout / 2;
-      tool.scale.set(path.diameter, path.diameter, path.tool.stickout);
+      tool.position.z += mm(path.tool.stickout) / 2;
+      tool.scale.set(path.diameter, path.diameter, mm(path.tool.stickout));
       info.textContent =
         path.name +
         " · " +

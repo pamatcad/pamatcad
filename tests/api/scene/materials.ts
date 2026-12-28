@@ -8,7 +8,7 @@ test("Solid measurements, material assignment, undo and rejection do not change 
   const {core,scene}=await startCore(t,"Body properties");
   const {body,ref}=await block(core,scene,2,20);
   const catalog=await scene.materials.list();
-  assert.equal(new Set(catalog.map(m=>m.id)).size,77);
+  assert.equal(new Set(catalog.map(m=>m.id)).size,79);
   for (const name of ["ABS","POM","PA6","PA12","PLA"]) {
     assert.equal(catalog.filter(m=>m.collection===name).length,8);
   }

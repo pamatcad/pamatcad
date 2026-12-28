@@ -14,10 +14,7 @@
 #parameters-dialog th { text-align: left; font-weight: 600; }
 #parameters-dialog td, #parameters-dialog th { padding: 6px 5px; border-bottom: 1px solid var(--border); }
 #parameters-dialog td:first-child input { width: 140px; }
-#parameters-dialog .parameter-unit { position: relative; display: block; }
-#parameters-dialog .parameter-unit select { appearance: none; -webkit-appearance: none; height: 34px; min-width: 90px; padding-right: 28px; line-height: 20px; }
-#parameters-dialog .parameter-unit::after { content: ""; position: absolute; right: 8px; top: calc(50% - 6px); width: 12px; height: 12px; background: currentColor; mask: url("./icons/tree-chevron.svg") center / contain no-repeat; transform: rotate(90deg); pointer-events: none; }
-#parameters-dialog .parameter-unit:has(select:disabled)::after { opacity: .55; }
+#parameters-dialog select { height: 34px; min-width: 90px; line-height: 20px; }
 #parameters-dialog td:nth-child(3) { width: 100%; }
 #parameters-dialog td:nth-child(3) textarea { min-width: 0; }
 #parameters-dialog output { display: block; min-width: 100px; white-space: nowrap; font-variant-numeric: tabular-nums; }

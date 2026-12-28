@@ -50,7 +50,7 @@ impl Scene {
             yz: plane("yz"),
         };
         let plane_objects = [(&planes.xy, Plane::Xy), (&planes.xz, Plane::Xz), (&planes.yz, Plane::Yz)]
-            .into_iter().map(|(reference, plane)| ConstructionPlane {
+            .into_iter().map(|(reference, plane)| ConstructionPlane { contours: vec![],
                 reference: reference.clone(), name: format!("{:?}", plane).to_uppercase(),
                 frame: PlaneFrame::builtin(plane), display: PlaneDisplay::builtin(),
             }).collect();
@@ -86,11 +86,11 @@ impl Scene {
     pub(crate) fn is_member_construction(&self, id: &str) -> bool {
         if let Some((parent, _)) = id.rsplit_once(":plane:") {
             return matches!(self.features.get(parent).map(|f| &f.data.operation),
-                Some(Operation::MeshParallelPlanes { resolved, .. }) if resolved.iter().any(|p| parallel_plane_id(parent, p.key) == id))
+                Some(Operation::MeshCrossSections { resolved, .. } | Operation::MeshParallelPlanes { resolved, .. } | Operation::MeshOrient { planes: resolved, .. }) if resolved.iter().any(|p| parallel_plane_id(parent, p.key) == id))
                 && self.data.construction.planes.iter().any(|p| p.reference.id == id);
         }
         self.features.get(id).is_some_and(|f| matches!(f.data.operation,
-            Operation::MeshPointsToPlane { .. } | Operation::Construction { .. }))
+            Operation::MeshPointsToPlane { .. } | Operation::MeshPointsToParallelPlane { .. } | Operation::MeshPointsToPerpendicularPlane { .. } | Operation::Construction { .. }))
     }
 
     pub(crate) fn apply_plane_displays(&mut self, displays: &BTreeMap<String, PlaneDisplay>) {
@@ -98,7 +98,7 @@ impl Scene {
         let builtin = format!("{}:origin:", self.data.id);
         let fitted: BTreeMap<_, _> = self.features.iter().flat_map(|(id, feature)| {
             let planes = match &feature.data.operation {
-                Operation::MeshParallelPlanes { resolved, .. } => resolved.as_slice(),
+                Operation::MeshCrossSections { resolved, .. } | Operation::MeshParallelPlanes { resolved, .. } | Operation::MeshOrient { planes: resolved, .. } => resolved.as_slice(),
                 _ => &[],
             };
             planes.iter().map(move |p| (parallel_plane_id(id, p.key), p.display))
@@ -107,6 +107,8 @@ impl Scene {
             let id = &p.reference.id;
             p.display = displays.get(id).or_else(|| fitted.get(id)).copied().unwrap_or_else(|| {
                 match self.features.get(id).map(|feature| &feature.data.operation) {
+                    Some(Operation::MeshPointsToParallelPlane { display: Some(bounds), .. }) |
+                    Some(Operation::MeshPointsToPerpendicularPlane { display: Some(bounds), .. }) |
                     Some(Operation::MeshPointsToPlane { display: Some(bounds), .. }) => *bounds,
                     _ if id.starts_with(&builtin) => PlaneDisplay::builtin(),
                     _ => PlaneDisplay::default(),
@@ -136,16 +138,19 @@ impl Scene {
             objects.push(ConstructionHelix { reference:HelixRef {scene_id:self.data.id.clone(),id:feature.id.clone()},name:"Helix".into(),points:points.clone() });
             return;
         }
-        if let Operation::MeshParallelPlanes { resolved, .. } = &feature.operation {
+        if let Operation::MeshCrossSections { resolved, .. } | Operation::MeshParallelPlanes { resolved, .. } | Operation::MeshOrient { planes: resolved, .. } = &feature.operation {
             let objects = &mut self.data.construction;
             let prefix = format!("{}:plane:", feature.id);
             objects.planes.retain(|p| !p.reference.id.starts_with(&prefix));
             for plane in resolved {
                 let id = parallel_plane_id(&feature.id, plane.key);
                 objects.planes.push(ConstructionPlane {
+                    contours: plane.contours.clone(),
                     display: objects.plane_displays.get(&id).copied().unwrap_or(plane.display),
                     reference: PlaneRef { scene_id: self.data.id.clone(), id },
-                    name: format!("Parallel Plane {}", plane.key),
+                    name: if matches!(feature.operation, Operation::MeshOrient { .. }) {
+                        format!("Oriented {}", match plane.key { 1 => "XY", 2 => "XZ", _ => "YZ" })
+                    } else if !plane.contours.is_empty() { format!("Cross Section {}", plane.key) } else { format!("Parallel Plane {}", plane.key) },
                     frame: plane.frame,
                 });
             }
@@ -154,6 +159,10 @@ impl Scene {
         let (geometry, name, initial_display) = match &feature.operation {
             Operation::Construction { definition, resolved: Some(geometry), .. } =>
                 (geometry, definition.name(), None),
+            Operation::MeshPointsToParallelPlane { resolved: Some(frame), display, .. } =>
+                (&ConstructionGeometry::Plane { frame: *frame }, "Points to Parallel Plane", *display),
+            Operation::MeshPointsToPerpendicularPlane { resolved: Some(frame), display, .. } =>
+                (&ConstructionGeometry::Plane { frame: *frame }, "Points to Perpendicular Plane", *display),
             Operation::MeshPointsToPlane { resolved: Some(frame), display, .. } =>
                 (&ConstructionGeometry::Plane { frame: *frame }, "Points to Plane", *display),
             _ => return,
@@ -165,7 +174,7 @@ impl Scene {
             ConstructionGeometry::Plane { frame } => {
                 let display = objects.plane_displays.get(&id).copied().or(initial_display).unwrap_or_default();
                 objects.planes.retain(|p| p.reference.id != id);
-                objects.planes.push(ConstructionPlane { reference: PlaneRef { scene_id, id: id.clone() }, name: name.clone(), frame: *frame, display });
+                objects.planes.push(ConstructionPlane { contours: vec![], reference: PlaneRef { scene_id, id: id.clone() }, name: name.clone(), frame: *frame, display });
             },
             ConstructionGeometry::Axis { geometry } => {
                 objects.axes.retain(|a| a.reference.id != id);

@@ -1,4 +1,4 @@
-import type { Core, Currency, SceneUnits } from "@pamatcad/sdk";
+import type { Core, ThreadSettings, ThreadStatus, Currency, SceneUnits } from "@pamatcad/sdk";
 import { initShortcutSettings } from "./shortcuts";
 import { automaticTheme, systemAppearance, hexColor, readThemes, themesKey, builtInThemes, editorTheme, ribbonKeys, ribbonRoles, type RibbonTheme } from "./theme";
 import "./settings.css";
@@ -8,6 +8,7 @@ type DefaultUnits = Required<SceneUnits>;
 const storageKey = "pamatcad.settings.defaultUnits";
 const materialKey = "pamatcad.settings.defaultMaterial";
 const satinId = "system/Stainless steel/Stainless steel 304 · Satin";
+const performanceKey = "pamatcad.settings.performance";
 const viewportStorageKey = "pamatcad.settings.viewport";
 
 function initThemeSettings(panel: HTMLElement) {
@@ -201,7 +202,7 @@ export async function readDefaultMaterial(materials: Core["materials"]) {
     .find(material => material.id === id);
 }
 
-export function initSettings(materials: Core["materials"], evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void) {
+export function initSettings(performance: Core["performance"], materials: Core["materials"], evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void) {
   const dialog = document.createElement("dialog");
   dialog.className = "settings-dialog";
   dialog.setAttribute("aria-labelledby", "settings-title");
@@ -217,6 +218,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
             <summary>General</summary>
             <button type="button" class="settings-page" aria-current="page" aria-controls="settings-units">Units</button>
             <button type="button" class="settings-page" aria-controls="settings-viewport">Viewport</button>
+            <button type="button" class="settings-page" aria-controls="settings-performance">Performance</button>
             <button type="button" class="settings-page" aria-controls="settings-themes">Themes</button>
             <button type="button" class="settings-page" aria-controls="settings-shortcuts">Keyboard shortcuts</button>
           </details>
@@ -245,6 +247,17 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
               <fieldset aria-labelledby="settings-viewport-display">
                 <label><span>Viewport size</span><input name="viewport-size" type="text" spellcheck="false"></label>
                 <label><span>Grid base</span><select name="grid-base"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label>
+              </fieldset>
+            </details>
+          </section>
+          <section id="settings-performance" aria-labelledby="settings-performance-title" hidden>
+            <h3 id="settings-performance-title">Performance</h3>
+            <details class="settings-section" open>
+              <summary id="settings-cpu">CPU</summary>
+              <fieldset aria-labelledby="settings-cpu">
+                <label><span>Use multithreading</span><input type="checkbox" name="multithreading" checked></label>
+                <label><span>CPU threads to keep spare</span><input type="number" name="spare-threads" min="0" step="1" value="2" required></label>
+                <output aria-live="polite" id="settings-thread-count"></output>
               </fieldset>
             </details>
           </section>
@@ -314,6 +327,54 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     viewportSize.value = settings.expression;
     gridBase.value = settings.gridBase;
   };
+  const enabled = form.querySelector<HTMLInputElement>('[name="multithreading"]')!;
+  const spare = form.querySelector<HTMLInputElement>('[name="spare-threads"]')!;
+  const count = form.querySelector<HTMLOutputElement>("#settings-thread-count")!;
+  const native = import.meta.env.MODE === "desktop";
+  const defaultsCPU = {multithreading: true, spareThreads: 2};
+  let savedCPU = defaultsCPU;
+  let policy: ThreadStatus | undefined;
+  if (native) {
+    try {
+      const value = JSON.parse(localStorage.getItem(performanceKey) ?? "null");
+      if (typeof value?.multithreading === "boolean" && Number.isSafeInteger(value.spareThreads) &&
+          value.spareThreads >= 0 && value.spareThreads <= 0xffffffff) savedCPU = value;
+    } catch { /* Use the engine defaults if storage is unavailable. */ }
+  }
+  const updateThreads = () => {
+    enabled.disabled = !native || !policy;
+    spare.disabled = enabled.disabled || !enabled.checked;
+    if (!native) {
+      count.textContent = "The web geometry engine uses one CPU thread.";
+    } else if (!policy) {
+      count.textContent = "Reading CPU settings…";
+    } else if (!spare.disabled && !spare.validity.valid) {
+      count.textContent = "Enter a whole number of spare threads.";
+    } else {
+      const threads = enabled.checked ? Math.max(1, Math.min(policy.ceiling, policy.logicalCpus - spare.valueAsNumber)) : 1;
+      count.textContent = `${threads} of ${policy.logicalCpus} logical CPU threads available for geometry` +
+        (policy.ceiling < policy.logicalCpus ? ` (launch limit ${policy.ceiling})` : "");
+    }
+  };
+  const setThreadDraft = (value: ThreadSettings) => {
+    enabled.checked = native && value.multithreading;
+    spare.value = String(value.spareThreads);
+    updateThreads();
+  };
+  enabled.onchange = () => {
+    if (!spare.validity.valid || !Number.isInteger(spare.valueAsNumber)) spare.value = String(savedCPU.spareThreads);
+    updateThreads();
+  };
+  spare.oninput = updateThreads;
+  spare.max = "4294967295";
+  setThreadDraft(savedCPU);
+  if (native) {
+    void performance(savedCPU).then(result => {
+      policy = result;
+      savedCPU = result.settings;
+      updateThreads();
+    }).catch(() => { count.textContent = "Could not read the geometry thread limit."; });
+  }
   const search = dialog.querySelector<HTMLInputElement>('input[type="search"]')!;
   const noMatches = form.querySelector<HTMLElement>(".settings-no-matches")!;
   const categories = [...form.querySelectorAll<HTMLDetailsElement>("nav > details")].map(tree => {
@@ -405,6 +466,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     setDraft(defaults);
     material.value = satinId;
     setViewportDraft(viewportDefaults);
+    setThreadDraft(defaultsCPU);
     theme.reset();
     shortcuts.reset();
     error.hidden = true;
@@ -430,6 +492,15 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
       if (!dialog.open || request !== revision) return;
       if (!Number.isFinite(size) || size <= 0) throw new Error("Viewport size must be a positive length.");
       const viewport: ViewportSettings = { expression, size, gridBase: gridBase.value === "imperial" ? "imperial" : "metric" };
+      if (native && policy) {
+        const next = {multithreading: enabled.checked, spareThreads: spare.valueAsNumber};
+        if (next.multithreading !== savedCPU.multithreading || next.spareThreads !== savedCPU.spareThreads) {
+          policy = await performance(next);
+          savedCPU = policy.settings;
+          localStorage.setItem(performanceKey, JSON.stringify(savedCPU));
+          if (!dialog.open || request !== revision) return;
+        }
+      }
       localStorage.setItem(storageKey, JSON.stringify(units));
       localStorage.setItem(viewportStorageKey, JSON.stringify(viewport));
       if (material.value === satinId) localStorage.removeItem(materialKey);
@@ -451,6 +522,7 @@ export function initSettings(materials: Core["materials"], evaluateLength: (expr
     if (dialog.open) return;
     setDraft(readDefaultUnits());
     setViewportDraft(readViewportSettings());
+    setThreadDraft(savedCPU);
     theme.open();
     shortcuts.open();
     search.value = "";

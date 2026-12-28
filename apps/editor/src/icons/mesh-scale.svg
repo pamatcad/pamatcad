@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Scale</title>
+  <g stroke="#456579" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M2 14 16 7 28 13V25L14 31 2 25Z" fill="#a2c3dd"/>
+    <path d="M2 14 14 20 28 13M14 20V31L28 13M2 25 14 20 16 7" fill="none"/>
+    <path d="M2 21 9 18 15 21V27L8 30 2 27Z" fill="#ffc76c"/>
+    <path d="M13 16 27 2M19 2H27V10" stroke="#315c8d" stroke-width="2.6" fill="none"/>
+  </g>
+</svg>

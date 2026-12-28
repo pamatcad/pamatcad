@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Orient</title>
+  <desc id="desc">A tilted mesh and three local axes rotate into alignment with the world axes.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <defs>
+    <g id="mesh">
+      <path d="M-78 -29 4 -68 78 -33 78 35 -4 73 -78 38Z" fill="#9eb3d1"/>
+      <path d="M-78 -29 4 -68 78 -33 -4 6Z" fill="#d2def2"/>
+      <path d="M-4 6 78 -33 78 35 -4 73Z" fill="#7b94bc"/>
+      <path d="M-78 38 -4 6 78 35M-4 6 4 -68M-4 6V73" fill="none" stroke-width="1.4"/>
+    </g>
+      <g id="axes" fill="none" stroke="#d87124" stroke-width="3">
+        <path d="M0 0V-101M-5 -92 0 -101 5 -92M0 0 96 53M86 54 96 53 92 44M0 0 -96 53M-86 54 -96 53 -92 44"/>
+        <circle r="5" fill="#fcb557"/>
+      </g>
+    </defs>
+    <g transform="translate(113 143) rotate(-26)"><use href="#mesh"/><use href="#axes"/></g>
+    <path d="M222 122h41v-13l24 19-24 19v-13h-41Z" fill="#7196b1"/>
+    <g transform="translate(389 143)"><use href="#mesh"/><use href="#axes"/></g>
+  </g>
+</svg>

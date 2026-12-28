@@ -32,6 +32,7 @@
       </a>
     </section>
     <main>
+      <div id="development-notice" hidden role="status"></div>
       <section class="ribbon" aria-label="Solid workbench">
         <div class="workbench">
           <button id="workbench" class="workbench-picker" type="button" value="solid" data-tooltip="Workbench"
@@ -106,6 +107,24 @@
             <button data-part-command="ground" data-tooltip-name="Ground / Unground" data-tooltip-description="Lock or release the selected instance’s placement relative to its parent." data-tooltip-command="scene.parts" aria-label="Ground / Unground" data-tooltip="Ground / Unground" disabled><img src="./src/icons/part-ground.svg" alt="" /><span class="ribbon-command-label">Ground / Unground</span></button>
           </div><span>Part</span></div>
         </div>
+        <div id="sheetMetal-ribbon" class="workbench-tools" hidden>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create">
+            <button id="sheet-baseFlange" data-sheet="baseFlange" data-tooltip-command="sheetMetal.baseFlange" data-tooltip="Base Flange" aria-label="Base Flange" disabled><img src="./src/icons/sheet-baseFlange.svg" alt=""/><span class="ribbon-command-label">Base Flange</span></button>
+            <button id="sheet-edgeFlange" data-sheet="edgeFlange" data-tooltip-command="sheetMetal.edgeFlange" data-tooltip="Edge Flange" aria-label="Edge Flange" disabled><img src="./src/icons/sheet-edgeFlange.svg" alt=""/><span class="ribbon-command-label">Edge Flange</span></button>
+            <button id="sheet-bend" data-sheet="bend" data-tooltip-command="sheetMetal.bend" data-tooltip="Bend" aria-label="Bend" disabled><img src="./src/icons/sheet-bend.svg" alt=""/><span class="ribbon-command-label">Bend</span></button>
+          </div><span>Create</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
+            <button id="sheet-cutout" data-sheet="cutout" data-tooltip-command="sheetMetal.cutout" data-tooltip="Cutout" aria-label="Cutout" disabled><img src="./src/icons/sheet-cutout.svg" alt=""/><span class="ribbon-command-label">Cutout</span></button>
+            <button id="sheet-convertToSolid" data-sheet="convertToSolid" data-tooltip-command="sheetMetal.convertToSolid" data-tooltip="Convert to Solid" aria-label="Convert to Solid" disabled><img src="./src/icons/sheet-convertToSolid.svg" alt=""/><span class="ribbon-command-label">Convert to Solid</span></button>
+          </div><span>Edit</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Flat Pattern">
+            <button id="sheet-flatPattern" data-sheet="flatPattern" data-tooltip-command="sheetMetal.flatPattern" data-tooltip="Flat Pattern" aria-label="Flat Pattern" disabled><img src="./src/icons/sheet-flatPattern.svg" alt=""/><span class="ribbon-command-label">Flat Pattern</span></button>
+            <button id="sheet-exportDxf" data-sheet="exportDxf" data-tooltip-command="sheetMetal.exportDxf" data-tooltip="Export DXF" aria-label="Export DXF" disabled><img src="./src/icons/sheet-exportDxf.svg" alt=""/><span class="ribbon-command-label">Export DXF</span></button>
+          </div><span>Flat Pattern</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Configuration">
+            <button id="sheet-sheetMetalRules" data-sheet="sheetMetalRules" data-tooltip="Sheet Metal Rules" aria-label="Sheet Metal Rules" disabled><img src="./src/icons/sheet-sheetMetalRules.svg" alt=""/><span class="ribbon-command-label">Sheet Metal Rules</span></button>
+          </div><span>Configuration</span></div>
+        </div>
         <div id="cam-ribbon" class="workbench-tools" hidden>
           <div class="tool-group">
             <div class="tools">
@@ -150,6 +169,9 @@
           </div><span>Create</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit"><button id="pattern-meshMove" data-tooltip-command="mesh.move" data-tooltip="Move" aria-label="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
             <button id="meshSimplify" data-tooltip-command="mesh.simplify" data-tooltip="Simplify Mesh" aria-label="Simplify Mesh" disabled><img alt="" /><span class="ribbon-command-label">Simplify Mesh</span></button>
+            <button id="meshScale" data-tooltip-command="mesh.scale" data-tooltip="Scale" aria-label="Scale" disabled><img alt="" /><span class="ribbon-command-label">Scale</span></button>
+            <button id="meshCalibrate" data-tooltip-command="mesh.calibrate" data-tooltip="Calibrate" aria-label="Calibrate" disabled><img alt="" /><span class="ribbon-command-label">Calibrate</span></button>
+            <button id="meshOrient" data-tooltip-command="mesh.orient" data-tooltip="Orient" aria-label="Orient" disabled><img alt="" /><span class="ribbon-command-label">Orient</span></button>
           </div><span>Edit</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Regions">
             <button id="meshGenerateRegions" data-tooltip-command="mesh.generateRegions" data-tooltip="Generate Regions" aria-label="Generate Regions" disabled><img alt="" /><span class="ribbon-command-label">Generate Regions</span></button>
@@ -161,11 +183,16 @@
             <button id="meshAssignSurface" data-tooltip-command="mesh.assignSurface" data-tooltip="Assign Surface" aria-label="Assign Surface" disabled><img alt="" /><span class="ribbon-command-label">Assign Surface</span></button>
             <button id="meshRefitRegions" data-tooltip-command="mesh.refitRegions" data-tooltip="Refit Regions" aria-label="Refit Regions" disabled><img alt="" /><span class="ribbon-command-label">Refit Regions</span></button>
             <button id="meshRemoveRegions" data-tooltip-command="mesh.removeRegions" data-tooltip="Remove Regions" aria-label="Remove Regions" disabled><img alt="" /><span class="ribbon-command-label">Remove Regions</span></button>
-            <button id="meshRegionDisplay" data-tooltip="Region Display" aria-label="Region Display" disabled><img alt="" /><span class="ribbon-command-label">Normal</span></button>
+            <button id="meshRegionDisplay" data-search-local data-tooltip="Region Display" aria-label="Region Display" disabled><img alt="" /><span class="ribbon-command-label">Normal</span></button>
           </div><span>Regions</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Reconstruction">
             <button id="meshPointsToPlane" data-tooltip-command="mesh.pointsToPlane" data-tooltip="Points to Plane" aria-label="Points to Plane" disabled><img alt="" /><span class="ribbon-command-label">Points to Plane</span></button>
+            <button id="meshPointsToParallelPlane" data-tooltip-command="mesh.pointsToParallelPlane" data-tooltip="Points to Parallel Plane" aria-label="Points to Parallel Plane" disabled><img alt="" /><span class="ribbon-command-label">Points to Parallel Plane</span></button>
+            <button id="meshPointsToPerpendicularPlane" data-tooltip-command="mesh.pointsToPerpendicularPlane" data-tooltip="Points to Perpendicular Plane" aria-label="Points to Perpendicular Plane" disabled><img alt="" /><span class="ribbon-command-label">Points to Perpendicular Plane</span></button>
+            <button id="meshCrossSections" data-tooltip-command="mesh.crossSections" data-tooltip="Cross Sections" aria-label="Cross Sections" disabled><img alt="" /><span class="ribbon-command-label">Cross Sections</span></button>
             <button id="meshParallelPlanes" data-tooltip-command="mesh.parallelPlanes" data-tooltip="Parallel Planes" aria-label="Parallel Planes" disabled><img alt="" /><span class="ribbon-command-label">Parallel Planes</span></button>
+            <button id="meshFitFlatSurface" data-tooltip-command="mesh.fitFlatSurface" data-tooltip="Fit Flat Surface" aria-label="Fit Flat Surface" disabled><img alt="" /><span class="ribbon-command-label">Fit Flat Surface</span></button>
+            <button id="meshFitCurvedSurface" data-tooltip-command="mesh.fitCurvedSurface" data-tooltip="Fit Curved Surface" aria-label="Fit Curved Surface" disabled><img alt="" /><span class="ribbon-command-label">Fit Curved Surface</span></button>
           </div><span>Reconstruction</span></div>
         </div>
         <div id="support-ribbon" class="workbench-tools" hidden>
@@ -365,7 +392,8 @@
 <div class="tool-fields extrude-fields">
 <section class="extrude-section"><h3>Profiles</h3>
 <div id="loft-profiles" class="loft-list" aria-label="Ordered profiles"></div>
-<div class="loft-actions"><button type="button" id="loft-pick-profile">Add profile</button><button type="button" id="loft-up" aria-label="Move profile earlier">↑</button><button type="button" id="loft-down" aria-label="Move profile later">↓</button><button type="button" id="loft-remove-profile">Remove</button></div></section>
+<div class="loft-actions"><button type="button" id="loft-pick-profile">Add profile</button><button type="button" id="loft-pick-point">Add point</button><button type="button" id="loft-up" aria-label="Move profile earlier">↑</button><button type="button" id="loft-down" aria-label="Move profile later">↓</button><button type="button" id="loft-remove-profile">Remove</button></div>
+<label class="extrude-row" id="loft-strength-row" hidden><span>Influence (%)</span><textarea id="loft-strength" rows="1" aria-label="Influence (%)"></textarea></label></section>
 <section class="extrude-section"><h3>Connection points</h3>
 <p class="loft-hint">Drag a point along the selected profile. Shift-drag to move all free points together.</p>
 <div class="loft-actions"><button type="button" id="loft-auto">Auto</button><button type="button" id="loft-reverse" hidden aria-pressed="false">Reverse section</button></div></section>
@@ -659,9 +687,150 @@
       </div>
       <div class="actions"><p id="slot-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
+    <template id="meshFitCurvedSurface-fields">
+      <h2 class="extrude-heading" tabindex="0">Fit Curved Surface</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <div id="rim-actions">
+            <h3>Boundary</h3>
+            <button type="button" id="add-boundary" disabled>Add boundary</button>
+            <button type="button" id="pick-surface-edges" aria-pressed="false">Use surface edges</button>
+          </div>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-boundary" aria-label="Select boundary points"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Pick mesh points…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-boundary" aria-label="Clear boundary points">×</button>
+          </div>
+          <div id="boundary-rows"></div>
+          <div id="rim-chains"></div>
+          <template id="rim-chain">
+            <div class="extrude-pick-group">
+              <label><span></span>
+                <select>
+                  <option value="g0">Position (G0)</option>
+                  <option value="g1" selected>Tangent (G1)</option>
+                  <option value="g2">Curvature (G2)</option>
+                </select>
+              </label>
+              <button type="button" class="extrude-clear">×</button>
+            </div>
+          </template>
+        </section>
+        <section class="extrude-section">
+          <div id="guide-actions">
+            <h3>Guides <span id="guide-count"></span></h3>
+            <button type="button" id="straighten-line" hidden>Straighten</button>
+            <button type="button" id="pick-line" disabled>Add line</button>
+            <button type="button" id="finish-line" hidden>Finish line</button>
+          </div>
+          <div id="guide-lines"></div>
+          <template id="guide-row">
+            <div class="extrude-pick-group">
+              <button type="button" class="extrude-pick"><span class="extrude-pick-icon"></span><span class="extrude-pick-label"></span><span class="extrude-pick-change">Select</span></button>
+              <button type="button" class="extrude-clear">×</button>
+            </div>
+          </template>
+          <p id="selection-hint" aria-live="polite"></p>
+          <div id="straighten-preview" hidden>
+            <label class="extrude-row"><span>Amount</span><input id="straighten-amount" type="range" min="0" max="100" value="100" /><output id="straighten-value">100%</output></label>
+            <label class="simplify-check"><input id="straighten-original" type="checkbox" checked /> Show original and plane</label>
+          </div>
+          <details id="guide-suggestions" hidden>
+            <summary>Guide suggestions</summary>
+            <button type="button" id="find-guides">Find guides</button>
+            <div id="suggested-lines"></div>
+          </details>
+          <div id="guide-review" hidden>
+            <output id="guide-comparison" aria-live="polite"></output>
+            <div><button type="button" id="discard-guides">Discard</button>
+            <button type="button" id="keep-guides" disabled>Accept selected</button></div>
+          </div>
+        </section>
+        <section class="extrude-section simplify-fields">
+          <label class="extrude-row"><span>Method</span><select id="guide-method">
+            <option value="curveNetwork">Curve network</option>
+            <option value="pointFitting">Point fitting</option>
+          </select></label>
+          <label class="extrude-row"><span>Guide join</span><select id="guide-continuity">
+            <option value="g1">Tangent (G1)</option>
+            <option value="g0">Position (G0)</option>
+          </select></label>
+          <div id="guide-preview-row">
+            <label class="simplify-check"><input id="guide-preview" type="checkbox" /> Preview surface</label>
+            <output id="fit-deviation" title="Maximum fit point error before normal offset" aria-live="polite"></output>
+          </div>
+          <p id="fit-warning" role="status"></p>
+          <details id="guide-settings">
+            <summary>Fit settings</summary>
+            <label class="extrude-row"><span>Smoothing (%)</span><input id="guide-smoothing" type="number" min="0" max="100" step="any" value="0" /></label>
+            <label class="simplify-check" title="Turn off to let smoothing relax ordinary picks. Shared junctions stay fixed." hidden><input id="guide-preserve" type="checkbox" checked /> Preserve all fit points</label>
+            <label class="extrude-row"><span>Offset direction</span><select id="guide-offset-mode"><option value="normal">Surface normal</option><option value="radial">From centroid</option></select></label>
+            <label class="extrude-row formula-field"><span>Offset</span><textarea rows="1" id="fit-offset">0</textarea></label>
+          </details>
+        </section>
+      </div>
+      <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshFitSurface-fields">
+      <h2 class="extrude-heading" tabindex="0">Fit Surface</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section">
+          <h3>Boundary</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-boundary" aria-label="Select boundary points"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Pick mesh points…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-boundary" aria-label="Clear boundary points">×</button>
+          </div>
+        </section>
+        <section class="extrude-section" id="fit-parallel" hidden>
+          <h3>Parallel to (optional)</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-parallel" aria-label="Select reference plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Pick a plane or planar face…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-parallel" aria-label="Clear reference plane">×</button>
+          </div>
+        </section>
+        <section class="extrude-section" id="fit-interior" hidden>
+          <h3>Surface points</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-interior" aria-label="Select surface points"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Pick interior points…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-interior" aria-label="Clear surface points">×</button>
+          </div>
+          <label class="extrude-row formula-field"><span>Tolerance</span><textarea rows="1" id="fit-tolerance">0.01 mm</textarea></label>
+          <output id="fit-deviation" aria-live="polite"></output>
+          <details id="fit-tangency-settings">
+            <summary>Fit settings</summary>
+            <label class="simplify-check">
+              <input id="fit-follow-tangency" type="checkbox" checked aria-controls="fit-tangency-influence" />
+              Follow mesh tangency
+            </label>
+            <label class="extrude-row" title="Guide the surface direction at each pick. The bend between picks is automatic. Zero uses positions alone.">
+              <span>Tangency influence (%)</span>
+              <input id="fit-tangency-influence" type="number" min="0" max="100" step="any" value="50" />
+            </label>
+          </details>
+        </section>
+        <section class="extrude-section">
+          <label class="extrude-row formula-field"><span>Offset</span><textarea rows="1" id="fit-offset">0</textarea></label>
+          <p id="selection-hint"></p>
+        </section>
+      </div>
+      <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
     <template id="meshPointsToPlane-fields">
       <h2 class="extrude-heading" tabindex="0">Points to Plane</h2>
       <div class="tool-fields extrude-fields">
+        <section hidden class="extrude-section" id="sample-reference-section">
+          <h3>Reference plane</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-sample-reference" aria-label="Select plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select plane…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-sample-reference" aria-label="Clear reference plane">×</button>
+          </div>
+        </section>
+        <section hidden class="extrude-section" id="sample-second-section">
+          <h3>Second plane (optional)</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-sample-second" aria-label="Select second plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select second plane…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-sample-second" aria-label="Clear second plane (optional)">×</button>
+          </div>
+        </section>
         <section class="extrude-section">
           <h3>Points <output id="sample-count" aria-live="polite">0</output></h3>
           <p id="selection-hint">Pick at least three points on mesh surfaces. Click a marker to remove it.</p>
@@ -669,6 +838,31 @@
         </section>
       </div>
       <div class="actions"><p id="fit-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshCrossSections-fields">
+      <h2 class="extrude-heading" tabindex="0">Cross Sections</h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section" id="section-mesh"></section>
+        <div id="section-mode" role="group" aria-label="Section mode">
+          <button type="button" value="single">Single</button>
+          <button type="button" value="parallel">Parallel</button>
+          <button type="button" value="radial">Radial</button>
+        </div>
+        <section class="extrude-section" id="section-plane"></section>
+        <label class="extrude-row" hidden><span>Rotation axis</span><select id="section-source"><option value="interactive">Interactive</option><option value="existing">Select axis</option><option value="points">Two points</option></select></label>
+        <section class="extrude-section" id="section-axis" hidden></section>
+        <button id="section-repick" type="button" hidden>Pick points again</button>
+        <label class="extrude-row formula-field"><span>Offset</span><textarea id="section-offset" rows="1">0</textarea></label>
+        <button id="section-center" type="button">Center on mesh</button>
+        <label class="extrude-row formula-field" hidden><span>Start angle</span><textarea id="section-start" rows="1">0</textarea></label>
+        <label class="extrude-row formula-field" hidden><span>Angle step</span><textarea id="section-angle" rows="1">30</textarea></label>
+        <label class="extrude-row formula-field" hidden><span>Spacing</span><textarea id="section-spacing" rows="1">5</textarea></label>
+        <label class="extrude-row" hidden><span>Sections</span><input id="section-count" type="number" min="2" max="256" value="3"></label>
+        <label class="extrude-row" hidden><span>Symmetric</span><input id="section-symmetric" type="checkbox" checked></label>
+        <button id="section-distribute" type="button" hidden>Distribute across mesh</button>
+        <p id="selection-hint" role="status"></p>
+      </div>
+      <div class="actions"><p id="section-error" class="field-error" role="alert"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
     </template>
     <template id="meshParallelPlanes-fields">
       <h2 class="extrude-heading" tabindex="0">Parallel Planes</h2>
@@ -716,7 +910,7 @@
           <div id="region-curve-fields" hidden>
             <label class="extrude-row" title="Maximum turn between neighboring facets of a smooth region.">
               <span id="region-smoothness-label">Smoothness angle</span>
-              <input id="region-smoothness" type="number" min="0" step="any" placeholder="Auto" />
+              <textarea id="region-smoothness" rows="1"></textarea>
             </label>
             <label class="extrude-row" title="Allow more variation in how quickly neighboring patches bend.">
               <span>Curvature tolerance (%)</span>
@@ -729,13 +923,13 @@
             <small>Clear a value to restore Auto.</small>
           </div>
         </details>
-        <label class="extrude-row"><span id="region-angle-label">Angle</span><input id="region-angle" type="number" step="any" /></label>
+        <label class="extrude-row formula-field"><span id="region-angle-label">Angle</span><textarea id="region-angle" rows="1"></textarea></label>
         <label class="extrude-row"><span>Surface</span><select id="region-surface"><option value="plane">Plane</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option><option value="unknown">Unrecognized</option></select></label>
         <details id="region-advanced">
           <summary>Fit settings</summary>
           <label class="extrude-row"><span>Min. triangles</span><input id="region-min" type="number" min="1" value="2" /></label>
           <label class="simplify-check"><input id="region-auto" type="checkbox" checked />Automatic tolerance</label>
-          <label class="extrude-row"><span id="region-tolerance-label">Tolerance</span><input id="region-tolerance" type="number" step="any" /></label>
+          <label class="extrude-row formula-field"><span id="region-tolerance-label">Tolerance</span><textarea id="region-tolerance" rows="1"></textarea></label>
         </details>
         <label class="extrude-row"><span>Display</span><select id="region-view"><option value="regions">Region colors</option><option value="surfaces">Surface types</option><option value="normal">Normal</option></select></label>
         <p id="selection-hint"></p>
@@ -745,6 +939,76 @@
         </section>
       </div>
       <div class="actions"><span id="region-error" class="field-error" role="status" hidden></span><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
+    </template>
+    <template id="meshTransform-fields">
+      <h2 class="extrude-heading" tabindex="0"></h2>
+      <div class="tool-fields extrude-fields">
+        <section class="extrude-section" id="mesh-section">
+          <h3>Mesh body</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-mesh" aria-label="Select mesh body"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select mesh body…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-mesh" aria-label="Clear mesh body">×</button>
+          </div>
+        </section>
+        <div id="mesh-scaling" hidden>
+          <label class="extrude-row"><span>Mode</span>
+            <select id="mesh-scale-mode">
+              <option value="proportional">Proportional</option>
+              <option value="independent">Independent</option>
+            </select>
+          </label>
+          <label id="mesh-factor-row" class="extrude-row formula-field"><span>Multiplier</span><textarea rows="1" id="mesh-factor" aria-label="Multiplier"></textarea></label>
+          <div id="mesh-independent" hidden>
+            <label class="extrude-row"><span>Coordinates</span>
+              <select id="mesh-scale-coordinates">
+                <option value="world">World</option>
+                <option value="mesh">Mesh</option>
+              </select>
+            </label>
+            <label class="extrude-row formula-field"><span>X multiplier</span><textarea rows="1" id="mesh-factor-x" aria-label="X multiplier"></textarea></label>
+            <label class="extrude-row formula-field"><span>Y multiplier</span><textarea rows="1" id="mesh-factor-y" aria-label="Y multiplier"></textarea></label>
+            <label class="extrude-row formula-field"><span>Z multiplier</span><textarea rows="1" id="mesh-factor-z" aria-label="Z multiplier"></textarea></label>
+          </div>
+        </div>
+        <section class="extrude-section" id="mesh-distances" hidden>
+          <h3>Reference distances</h3>
+          <p id="calibration-hint" class="loft-hint"></p>
+          <div id="distance-list"></div>
+          <button type="button" id="distance-add">Add distance</button>
+          <output id="calibration-mean" aria-live="polite"></output>
+        </section>
+        <div id="mesh-orientation" hidden>
+        <section class="extrude-section" id="orient-xy-section">
+          <h3>XY plane</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-orient-xy" aria-label="Select XY plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select XY plane…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-orient-xy" aria-label="Clear xy plane">×</button>
+          </div>
+        </section>
+        <section class="extrude-section" id="orient-xz-section">
+          <h3>XZ plane</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-orient-xz" aria-label="Select XZ plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select XZ plane…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-orient-xz" aria-label="Clear xz plane">×</button>
+          </div>
+        </section>
+        <section class="extrude-section" id="orient-yz-section">
+          <h3>YZ plane</h3>
+          <div class="extrude-pick-group">
+            <button type="button" class="extrude-pick" id="pick-orient-yz" aria-label="Select YZ plane"><span class="extrude-pick-icon"></span><span class="extrude-pick-label">Select YZ plane…</span><span class="extrude-pick-change" hidden>Change</span></button>
+            <button type="button" class="extrude-clear" id="clear-orient-yz" aria-label="Clear yz plane">×</button>
+          </div>
+        </section>
+          <div class="mesh-flips">
+            <label class="tessellate-keep"><input type="checkbox" id="orient-flipX" />Flip X</label>
+            <label class="tessellate-keep"><input type="checkbox" id="orient-flipZ" />Flip Z</label>
+          </div>
+          <label class="tessellate-keep"><input type="checkbox" id="orient-moveToOrigin" />Move intersection to origin</label>
+          <label class="tessellate-keep"><input type="checkbox" id="orient-copyConstruction" />Copy construction geometry</label>
+        </div>
+        <p class="loft-hint" id="mesh-transform-warning" role="note">Existing construction geometry stays in place and keeps its original size.</p>
+      </div>
+      <div class="actions"><span id="mesh-transform-error" class="field-error" role="status" hidden></span><button type="button" id="cancel">Cancel</button><button type="button" id="apply">Apply</button></div>
     </template>
     <template id="meshSimplify-fields">
       <h2 class="extrude-heading" tabindex="0">Simplify Mesh</h2>
@@ -763,9 +1027,9 @@
         </select></label>
         <label class="simplify-check"><input id="simplify-boundary" type="checkbox" checked />Preserve boundaries</label>
         <label class="simplify-check"><input id="simplify-sharp" type="checkbox" checked />Preserve sharp edges</label>
-        <label class="extrude-row"><span id="simplify-angle-label">Feature angle</span><input id="simplify-angle" type="number" step="any" /></label>
+        <label class="extrude-row formula-field"><span id="simplify-angle-label">Feature angle</span><textarea id="simplify-angle" rows="1"></textarea></label>
         <label class="simplify-check"><input id="simplify-limit" type="checkbox" />Limit deviation</label>
-        <label class="extrude-row" hidden><span id="simplify-tolerance-label">Tolerance</span><input id="simplify-tolerance" type="number" step="any" /></label>
+        <label class="extrude-row formula-field" hidden><span id="simplify-tolerance-label">Tolerance</span><textarea id="simplify-tolerance" rows="1"></textarea></label>
         <details>
           <summary>Advanced</summary>
           <label class="simplify-check"><input id="simplify-optimize" type="checkbox" />Optimize vertex positions</label>
@@ -833,9 +1097,8 @@
             </section>
           </template>
         </details>
-        <p id="shell-error" class="field-error" role="status"></p>
       </div>
-      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
+      <div class="actions"><p id="shell-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
     <template id="offsetFace-fields">
       <h2 class="extrude-heading" tabindex="0">Offset Face</h2>
@@ -871,10 +1134,9 @@
         <section class="extrude-section" id="surface-options"></section>
         <section class="extrude-section" id="surface-selections"></section>
         <section class="extrude-section" id="surface-parameters"></section>
-        <p id="surface-error" class="field-error" role="status"></p>
         <p id="selection-hint"></p>
       </div>
-      <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
+      <div class="actions"><p id="surface-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button" disabled>Apply</button></div>
     </template>
     <template id="splitBody-fields">
       <h2 class="extrude-heading" tabindex="0">Split Body</h2>
@@ -975,8 +1237,7 @@
     <label id="construction-value-label" class="extrude-row formula-field"><span id="construction-value-name">Offset</span><textarea id="construction-value" rows="1" spellcheck="false" data-tooltip="Formula using values or document parameters">0</textarea></label>
     <button id="construction-reverse" type="button" class="icon-button" aria-label="Reverse path" data-tooltip="Reverse the path start and direction" aria-pressed="false" hidden></button>
     <p id="selection-hint" class="tool-hint"></p>
-    <p id="construction-error" class="field-error" role="status"></p>
-    </div><div class="actions"><button id="cancel" data-tooltip="Cancel construction">Cancel</button><button id="apply" data-tooltip="Create construction geometry">Apply</button></div>
+    </div><div class="actions"><p id="construction-error" class="field-error" role="status"></p><button id="cancel" data-tooltip="Cancel construction">Cancel</button><button id="apply" data-tooltip="Create construction geometry">Apply</button></div>
   </template>
   <template id="extrude-fields">
       <h2 class="extrude-heading" tabindex="0">Extrude</h2>

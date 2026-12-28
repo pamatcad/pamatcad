@@ -1,7 +1,7 @@
 import { confirmAction } from "../confirmation";
 import type { CamProgram, CamState, CamSetup, CamStep, CamAction, CamKind } from "@pamatcad/sdk";
 import type { Viewport } from "../viewport";
-import { node, button, input, Panel, report, strip, download, select, choices } from "./panel";
+import { node, button, input, diameterLabel, Panel, report, strip, download, select, choices } from "./panel";
 import { type DocumentView, operationForm, setupForm, warning } from "./forms";
 import { library, uid, manager } from "./library";
 import { display, simulate } from "./display";
@@ -66,13 +66,13 @@ export class CamWorkspace {
   private close() {
     this.stop?.();
     this.stop = undefined;
-    this.panel?.root.remove();
+    this.panel?.dispose();
     this.panel = undefined;
     this.draw();
   }
   private open(title: string) {
     this.close();
-    this.panel = new Panel(title, () => this.close());
+    this.panel = new Panel(title, this.doc!.scene, () => this.close());
     return this.panel;
   }
   private choose(id: string) {
@@ -143,7 +143,7 @@ export class CamWorkspace {
         };
         const issue = warning(op.tool);
         const ready = this.program?.paths.some((p) => p.id === op.id);
-        const title = (issue ? "⚠ " : step.suppressed ? "– " : ready ? "✓ " : "○ ") + op.name + " · Ø" + op.tool.diameter + (op.tool.inches?" in":" mm");
+        const title = (issue ? "⚠ " : step.suppressed ? "– " : ready ? "✓ " : "○ ") + op.name + ", " + diameterLabel(op.tool);
         const select = node("button", row, title);
         select.type = "button";
         select.title = [issue, op.tool.name, step.suppressed ? "Suppressed" : ready ? "Ready" : "Generate path"]

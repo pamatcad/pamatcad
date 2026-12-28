@@ -1,4 +1,18 @@
 import "./style.css";
+import type { CamTool, Formula, FormulaUnit, Scene } from "@pamatcad/sdk";
+import { FormulaInput, unitScale } from "../formula-input";
+import { initToolWindow } from "../tool-window";
+
+export function mm(value: Formula<FormulaUnit>, inches = false) {
+  if (typeof value === "number") return value * (inches ? 25.4 : 1);
+  return typeof value === "object" ? value.computed.value * unitScale[value.computed.unit] : NaN;
+}
+
+export function diameterLabel(tool: CamTool) {
+  const diameter = mm(tool.diameter, tool.inches) / (tool.inches ? 25.4 : 1);
+  return "Ø " + Number(diameter.toPrecision(8)) + (tool.inches ? " in" : " mm");
+}
+
 export function node<K extends keyof HTMLElementTagNameMap>(tag: K, parent: HTMLElement, label?: string) {
   const el = document.createElement(tag);
   if (label !== undefined) el.textContent = label;
@@ -17,6 +31,7 @@ export function report(error: unknown) {
 }
 export function row(parent: HTMLElement, label: string) {
   const l = node("label", parent);
+  l.className = "extrude-row";
   node("span", l, label);
   return l;
 }
@@ -85,38 +100,86 @@ export function tabs(parent: HTMLElement, names: string[]) {
   return sections;
 }
 export class Panel {
-  root = node("form", document.querySelector("main")!);
+  root = node("form", document.getElementById("viewport")!);
   body = node("div", this.root);
   footer = node("footer", this.root);
-  constructor(title: string, close: () => void) {
+  private window: ReturnType<typeof initToolWindow>;
+  private formulas = new WeakMap<HTMLTextAreaElement, FormulaInput>();
+  private revision = 0;
+  constructor(title: string, private scene: Scene, close: () => void) {
     this.root.id = "cam-panel";
     this.root.setAttribute("aria-label", title);
-    const header = node("header", this.root);
-    this.root.prepend(header);
-    node("h2", header, title);
-    button(header, "×", close).ariaLabel = "Close CAM window";
-    this.body.className = "cam-body";
+    const heading = node("h2", this.root, title);
+    heading.tabIndex = 0;
+    this.root.prepend(heading);
+    this.body.className = "tool-fields extrude-fields cam-body";
+    this.footer.className = "actions";
     const message = node("output", this.footer);
     message.id = "cam-error";
+    message.className = "field-error";
     message.role = "alert";
     button(this.footer, "Close", close);
+    this.window = initToolWindow(this.root, () => {});
+    this.window.restore();
+    button(this.root.querySelector(".tool-window-header")!, "×", close).ariaLabel = "Close CAM window";
+    this.root.oninput = () => this.revision++;
     this.root.onsubmit = (e) => e.preventDefault();
     this.root.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key === "Escape") close();
     };
   }
+  dispose() {
+    this.window.dispose();
+    this.root.remove();
+  }
+  formula<T extends object, K extends keyof T>(parent: HTMLElement, label: string, obj: T, key: K,
+    unit: "mm" | "in" | "deg" = "mm", changed?: () => void, tool?: () => CamTool) {
+    const field = node("textarea", row(parent, label));
+    field.rows = 1;
+    field.parentElement!.classList.add("formula-field");
+    const input = new FormulaInput(field, unit === "deg" ? "angle" : "length", this.scene, () => {
+      obj[key] = input.expression as T[K];
+      void input.evaluate().catch(() => {});
+    }, {
+      unit,
+      prepare: tool && (source => {
+        const t = tool();
+        return source.replaceAll("tool.diameter", "(" + mm(t.diameter, t.inches) + " mm)");
+      }),
+      resolved: value => {
+        obj[key] = value as T[K];
+        changed?.();
+      },
+    });
+    this.formulas.set(field, input);
+    const value = obj[key] as Formula<FormulaUnit>;
+    if (unit === "in" && typeof value === "number") input.load(value + " in", value * 25.4, false, true);
+    else input.load(value);
+    if (typeof value !== "number") void input.evaluate().catch(() => {});
+    return input;
+  }
+  async evaluateFormulas(changedTool = false) {
+    const fields = this.body.querySelectorAll<HTMLTextAreaElement>("textarea.formula-editor:enabled");
+    await Promise.all([...fields].map(field => {
+      const formula = this.formulas.get(field);
+      if (changedTool) formula?.invalidate();
+      return formula?.evaluate();
+    }));
+  }
   save(label: string, run: () => unknown) {
     const b = button(this.footer, label, async () => {
-      if (!this.root.reportValidity()) return;
+      const revision = this.revision;
       b.disabled = true;
       try {
+        await this.evaluateFormulas();
+        if (revision !== this.revision || !this.root.isConnected || !this.root.reportValidity()) return;
         await run();
       } finally {
         b.disabled = false;
       }
     });
-    b.className = "cam-primary";
+    return b;
   }
 }
 export async function download(filename: string, content: string) {

@@ -205,14 +205,13 @@ export class CutWithPinsTool {
           for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
           const corners = new Float32Array(bytes.buffer);
           const positions = new Float32Array(original.positions.length + corners.length);
-          positions.set(original.positions);
           if (shift.some(d => d !== 0)) {
             for (let i=0; i<original.positions.length; i+=3) {
-              positions[i] += shift[0];
-              positions[i+1] += shift[1];
-              positions[i+2] += shift[2];
+              positions[i] = original.positions[i] + shift[0];
+              positions[i+1] = original.positions[i+1] + shift[1];
+              positions[i+2] = original.positions[i+2] + shift[2];
             }
-          }
+          } else positions.set(original.positions);
           positions.set(corners,original.positions.length);
           let size = corners.length/3;
           for (let i=0; i<runs.length; i+=2) size += 3*(runs[i+1]-runs[i]);

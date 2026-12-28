@@ -23,6 +23,22 @@ pub(crate) struct RegionSettings<'a> {
     pub tolerance_mm: Option<f64>,
 }
 
+pub(crate) fn sample_center(points: &[[f64; 3]]) -> Result<[f64; 3]> {
+    if points.is_empty() || points.iter().flatten().any(|x| !x.is_finite()) {
+        return Err(invalid("Pick at least one finite point on every plane"));
+    }
+    let mut origin = points[0];
+    for (i, p) in points.iter().enumerate().skip(1) {
+        for j in 0..3 {
+            origin[j] += (p[j] - origin[j]) / (i + 1) as f64;
+        }
+    }
+    if origin.iter().any(|v| !v.is_finite()) {
+        return Err(invalid("Sample coordinates are too large"));
+    }
+    Ok(origin)
+}
+
 pub(crate) fn fit_planes(groups: &[&[[f64; 3]]]) -> Result<(Vec<[f64; 3]>, [f64; 3])> {
     if !groups.iter().any(|points| points.len() >= 3) {
         return Err(invalid("Pick at least three points on one plane"));
@@ -32,15 +48,7 @@ pub(crate) fn fit_planes(groups: &[&[[f64; 3]]]) -> Result<(Vec<[f64; 3]>, [f64;
     let mut origins = Vec::with_capacity(groups.len());
     let mut a = [[0.; 3]; 3];
     for &points in groups {
-        if points.is_empty() || points.iter().flatten().any(|x| !x.is_finite()) {
-            return Err(invalid("Pick at least one finite point on every plane"));
-        }
-        let mut origin = points[0];
-        for (i, p) in points.iter().enumerate().skip(1) {
-            for j in 0..3 {
-                origin[j] += (p[j] - origin[j]) / (i + 1) as f64;
-            }
-        }
+        let origin = sample_center(points)?;
         origins.push(origin);
         for p in points {
             let d = sub(*p, origin);
@@ -189,6 +197,12 @@ impl Fit {
             slope: if kind == Kind::Cone { d[8].tan() } else { 0. },
         }
     }
+}
+
+pub(crate) fn section_circle(points: &[[f64;2]]) -> Option<([f64;2], f64)> {
+    let xyz: Vec<_> = points.iter().map(|&[x,y]| [x,y,0.]).collect();
+    let fit = circle(&xyz, [0.,0.,1.])?;
+    Some(([fit.center[0], fit.center[1]], fit.radius))
 }
 
 // Solve the centered two-dimensional circle equations. Centering avoids loss
@@ -1277,6 +1291,34 @@ impl Topology<'_> {
 }
 
 impl IndexedBody {
+    pub(super) fn scaled_regions(&self, previous: &MeshRegionData) -> Result<MeshRegionData> {
+        let topology = Topology::new(self, None);
+        let records: BTreeMap<_, _> = previous.items.iter().map(|r| (r.id, r)).collect();
+        // Preserve the segmentation, including manual assignments. Recompute the
+        // measurements and discard analytic dimensions no longer supported by the points.
+        let mut data = topology.describe(
+            previous.triangle_regions.clone(), BTreeMap::new(), RegionOrigin::Generated,
+            |id, faces| {
+                let old = records[&id].surface;
+                let fit = match old {
+                    Kind::Plane => topology.fit(faces, Some(RegionSurface::Plane)),
+                    Kind::Cylinder => topology.fit(faces, Some(RegionSurface::Cylinder)),
+                    Kind::Cone => topology.fit(faces, Some(RegionSurface::Cone)),
+                    Kind::Sphere => topology.fit_sphere(faces),
+                    Kind::Torus => topology.fit_torus(faces),
+                    Kind::Smooth => topology.fit(faces, None)
+                        .or_else(|| topology.fit_torus(faces)).or_else(|| topology.fit_sphere(faces)),
+                    _ => return Ok((old, None)),
+                };
+                Ok((fit.map(|f| f.kind).unwrap_or(Kind::Smooth), fit))
+            },
+        )?;
+        for region in &mut data.items {
+            region.origin = records[&region.id].origin;
+        }
+        Ok(data)
+    }
+
     pub(crate) fn inherit_regions(
         &self,
         labels: Vec<u32>,

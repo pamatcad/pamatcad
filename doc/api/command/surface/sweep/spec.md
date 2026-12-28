@@ -8,7 +8,7 @@ Carry a section along a path to form a sheet.
 
 # Description
 
-Pick the section curves first. Select a connected spine starting on the section plane. Check the orientation at bends before applying.
+Select a section and a connected path. Choose how the section turns at bends. Drag the rotation ring to turn the section or drag intermediate sections along the path. End size 50% halves the section dimensions.
 
 # Scope
 
@@ -20,15 +20,17 @@ Carry a section along a path to form a sheet.
 
 # Inputs
 
-One connected section and one connected spine. The section must be positioned at the spine start.
+Each profile is one connected open or closed curve chain, sketch region or planar face. Sweep outer and hole boundaries separately. Section stations must match in closure and number of boundaries. Use a connected path and optional guide.
 
 # Parameters
 
-Pass `profile` and `path`. Use `path.reverse` to swap ends. A single `guide` controls orientation, or set `fixed` to keep the starting direction. A positive `scale` changes the end size along an open path. The default is 1.
+Pass `profile`, `path` and `parameters`. Use [Sweep orientation, placement, section and transition](../../solid/sweep/spec.md#parameters), including their defaults and compatibility rules. Use `reverse` on curve chains to reverse traversal. Use the sketch plane for planar sketch sections. For a straight model edge without a unique plane use the path tangent as the rotation axis. No Boolean mode or targets apply. Leave the ends open and reject unresolved self-intersections.
+
+Older curve sweeps without `parameters` keep their original placement, optional `guide`, `fixed` and positive scale factor (default 1). Do not combine these fields with `parameters`.
 
 # Preview, results and effects
 
-Preview shows the proposed bodies. Apply records one editable operation. Cancel discards the preview.
+With `preview: true`, `draft: true` returns provisional sheets for display. Request a regular preview for validation and solid closure. Only a validated preview can be reused on Apply. Apply records one editable operation. Cancel discards the preview.
 
 # Topology and references
 
@@ -36,12 +38,16 @@ Follow the [surface lifecycle](../../../surface.md). Retain surviving face refer
 
 # Errors
 
-Invalid or ambiguous inputs and invalid geometry leave committed bodies and history unchanged.
+Self-intersections can include `sweepFaces`, pairs of zero-based draft body indices and face IDs. Invalid input or geometry preserves committed bodies and history.
 
 # Test cases
 
 Sweep a 15 mm circle around a 40 mm radius quarter bend and along a closed circle. Check open ends on the elbow and solid closure on the ring. Reject disconnected paths. Run the applicable [connected workflows](../../../surface.md#acceptance).
 
+- Check open chains, region and face boundaries with holes, all seven frames, guide options, reverse, ring rotation, 50/100/200% end sizes, uneven path lengths and all three corner transitions.
+- Drag an intermediate section, keep the last at 100%, check taper and rotation formulas, parameter rename, edits, Cancel and replay. Reject invalid stations, mismatched profiles and incompatible settings without history changes.
+- Check draft and fault highlighting on a tight spline, legacy replay, closed-path conversion and unchanged Solid Sweep behavior.
+
 # History
 
-Initial Surface command.
+Added shared Sweep placement, guide and corner controls, percentage taper, multiple sections and viewport handles. Previous curve-only sweeps retain their original placement.

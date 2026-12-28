@@ -1,6 +1,7 @@
 import { curveOf, selectionForCurve, surfaceLabel } from "./surface";
+import { FormulaInput } from "../formula-input";
 import type { ToolInput } from "../tool-window";
-import type { BodyProxy, ConstructionCurve, ConstructionPath, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, SurfaceLoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
+import type { BodyProxy, Formula, ConstructionCurve, ConstructionPath, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, SurfaceLoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
 import { GeometrySelector } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
@@ -9,7 +10,9 @@ import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag
 import "./loft.css";
 
 type Request = Parameters<"solid.loft"> | Parameters<"surface.loft">;
-type Section = SurfaceLoftSection & {offset?: number};
+type Section = SurfaceLoftSection & {
+  offset?: number; points?: [number,number][]; continuity?: LoftContinuity; strength?: Formula<"scalar">;
+};
 type Callbacks = { project: ProjectLoftPoint; changed(live?: boolean): void; discardPreview(): Promise<void>; preview(bodies?: BodyProxy[], removed?: string[]): void; handles(items?: ToolHandle[]): void; status(text: string): void };
 
 export class LoftTool {
@@ -19,7 +22,9 @@ export class LoftTool {
   private index = -1;
   private railIndex = -1;
   private savedWalls = new Map<string, LoftEnd>();
-  private slot: "profiles" | "curves" | "bodies" | "faces" = "profiles";
+  private strength: FormulaInput;
+  private strengthRow?: Section;
+  private slot: "points" | "profiles" | "curves" | "bodies" | "faces" = "profiles";
   private supportEdge = -1;
   private cancelDrag?: () => void;
   private activeSource?: number;
@@ -37,6 +42,12 @@ export class LoftTool {
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks, private surface = false) {
+    this.button("loft-pick-point").onclick=()=>{this.slot="points";this.index=-1;this.refresh();};
+    this.strength=new FormulaInput(this.field("loft-strength") as HTMLTextAreaElement,"scalar",scene,()=>{
+      if(!this.strengthRow)return;
+      this.strengthRow.strength=this.strength.expression as Formula<"scalar">;
+      this.change(true);
+    });
     if (surface) {
       this.selectField("loft-mode").value="newBody";
       this.selectField("loft-mode").closest<HTMLElement>("section")!.hidden=true;
@@ -83,6 +94,10 @@ export class LoftTool {
   private button(id:string) { return this.field(id) as HTMLButtonElement; }
   private selectField(id:string) { return this.field(id) as HTMLSelectElement; }
   private profileItem(section:Section):SelectionItem {
+    if ("point" in section) {
+      const p=section.point;
+      return p.type==="construction"?{kind:"point",ref:p.point}:p.type==="sketch"?{kind:"sketchPoint",ref:p.point}:{kind:"vertex",ref:p.vertex};
+    }
     if ("curves" in section) return selectionForCurve(section.curves[0]);
     const {profile}=section;
     return "sketchId" in profile ? {kind:"region",ref:profile} : {kind:"face",ref:profile,revision:this.bodies.get(profile.bodyId)?.revision??""};
@@ -100,7 +115,10 @@ export class LoftTool {
   get pending(){return this.previewPending;}
   get ready(){return !this.pending && this.validVersion===this.version && !!this.request;}
   async seed(items:SelectionItem[]) {
-    for(const item of items)await this.select(item,true,true);
+    for(const item of items){
+      if(accepts("points",item))this.slot="points";
+      await this.select(item,true,true);
+    }
     this.change();
   }
   async load(feature: ToolInput) {
@@ -109,7 +127,9 @@ export class LoftTool {
       const {sections,rails,smooth}=feature.operation.inputs;
       this.sections=structuredClone(sections);
       this.rails=structuredClone(rails??[]);
-      this.sections.forEach((s,i)=>s.continuity??=smooth && i>0 && i<sections.length-1 ? "g1" : "g0");
+      this.sections.forEach((s,i)=>{
+        if(!("point" in s))s.continuity??=smooth && i>0 && i<sections.length-1 ? "g1" : "g0";
+      });
       this.index=this.sections.length-1;
       this.railIndex=this.rails.length-1;
       this.change();
@@ -121,7 +141,7 @@ export class LoftTool {
     this.sections=structuredClone(inputs.sections);this.rails=structuredClone(inputs.rails??[]);
     this.savedWalls.clear();
     this.sections.forEach((section, i) => {
-      if (section.continuity) return;
+      if ("point" in section || section.continuity) return;
       const end = i === 0 ? inputs.start : i === this.sections.length-1 ? inputs.end : undefined;
       if (end?.type === "tangent" || end?.type === "curvature") {
         this.savedWalls.set(selectionKey(this.profileItem(section)), end);
@@ -151,6 +171,13 @@ export class LoftTool {
       row.supports??=[];
       while(row.supports.length<=this.supportEdge)row.supports.push(null);
       row.supports[this.supportEdge]=ref;
+      this.slot="profiles";
+    } else if(this.slot==="points") {
+      if(item.kind==="point")this.sections.push({point:{type:"construction",point:item.ref}});
+      else if(item.kind==="sketchPoint")this.sections.push({point:{type:"sketch",point:item.ref}});
+      else if(item.kind==="vertex")this.sections.push({point:{type:"vertex",vertex:item.ref}});
+      else return;
+      this.index=this.sections.length-1;
       this.slot="profiles";
     } else if(this.slot==="profiles") {
       const region=item.kind==="sketch"?this.sketches.get(item.id)?.regions:undefined;
@@ -226,6 +253,12 @@ export class LoftTool {
         }
         return prefix+(n===1 ? "Helix" : n+" curves");
       }
+      if("point" in section){
+        const p=section.point;
+        const name=p.type==="construction"?"Point "+p.point.id:p.type==="vertex"?"Vertex "+p.vertex.vertexId:
+          "Sketch "+([...this.sketches.keys()].indexOf(p.point.sketchId)+1)+", point "+((this.sketches.get(p.point.sketchId)?.points.findIndex(q=>q.entity.id===p.point.id)??-1)+1);
+        return (i+1)+". "+name;
+      }
       const {profile}=section;
       const label=surfaceLabel(this.profileItem(section),this.bodies);
       if (label) return (i+1)+". "+label;
@@ -245,6 +278,12 @@ export class LoftTool {
       button.setAttribute("aria-pressed", String(i===this.index));
       button.onclick=()=>{this.index=i;this.slot="profiles";this.refresh();};
       const section=this.sections[i], key=selectionKey(this.profileItem(section));
+      if("point" in section){
+        const tip=document.createElement("span");
+        tip.textContent="Sharp tip";
+        row.append(button,tip);
+        return row;
+      }
       const endpoint=i===0 || i===this.sections.length-1;
       const select=document.createElement("select");
       select.setAttribute("aria-label", "Continuity for profile "+(i+1));
@@ -289,6 +328,7 @@ export class LoftTool {
       select.onchange=()=>{
         this.savedWalls.delete(key);
         section.continuity=select.value as LoftContinuity;
+        if(select.value==="g0")delete section.strength;
         this.slot="profiles";this.index=i;
         if(select.value!=="g0" && missing>=0){this.slot="faces";this.supportEdge=missing;}
         this.change();
@@ -303,16 +343,22 @@ export class LoftTool {
     this.button("loft-remove-rail").disabled=this.railIndex<0;
     this.button("loft-remove-profile").disabled=this.index<0;
     const section=this.sections[this.index];
+    this.button("loft-pick-point").setAttribute("aria-pressed",String(this.slot==="points"));
+    const smooth=section?.continuity==="g1" || section?.continuity==="g2";
+    this.field("loft-strength-row").hidden=!smooth;
+    if(smooth && this.strengthRow!==section)this.strength.load(section.strength??100);
+    this.strengthRow=smooth?section:undefined;
     this.button("loft-reverse").hidden=!section || !("curves" in section);
     this.button("loft-reverse").setAttribute("aria-pressed",String(!!section && "curves" in section && !!section.reverse));
     this.button("loft-auto").disabled=!(section?.points?.length || section?.offset!==undefined);
     this.button("loft-pick-profile").setAttribute("aria-pressed",String(this.slot==="profiles"));
-    this.field("selection-hint").textContent=this.slot==="faces" ? "Pick the adjoining face to follow at the highlighted edge." : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Shift-click to add or remove curves in a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
+    this.field("selection-hint").textContent=this.slot==="points"?"Pick a sketch point, construction point or vertex for a sharp end.":this.slot==="faces" ? "Pick the adjoining face to follow at the highlighted edge." : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Shift-click to add or remove curves in a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
   }
   private showConnections() {
     if(this.cancelDrag)return;
     const points=this.connections.map(row=>row.filter(point=>point.editable));
-    const current=points[this.index];
+    if(this.index<0){this.callbacks.handles();return;}
+    const current=points[this.index]?.length ? points[this.index] : points.find(row=>row.length);
     if(!current?.length){this.callbacks.handles();return;}
     // The preview supplies the same ordered sources on each profile, even across a wrapped seam.
     const open=current.at(-1)?.parameter===1;
@@ -351,6 +397,7 @@ export class LoftTool {
       return {outline,track,pins};
     });
     const handles=profiles.flatMap(profile=>profile.pins);
+    const pinCount=handles.length;
     const select=(index:number,i:number)=>{
       const switched=index!==this.index;
       this.index=index;active=i;this.activeSource=points[index][i]?.source;
@@ -363,19 +410,38 @@ export class LoftTool {
           button.setAttribute("aria-pressed",String(row===index && column===active));
         });
       });
+      handles.length=pinCount;
+      const field=this.strength, section=this.strengthRow;
+      if(section && this.slot==="profiles"){
+        const original=section.strength??100;
+        const percent=typeof original==="number"?original:typeof original==="object"?original.computed.value:field.value;
+        for(const [side,[origin,vector]] of (this.connections[index][0].tangents??[]).entries()){
+          const length=Math.hypot(...vector);
+          if(!(length>0 && percent>0))continue;
+          handles.push({
+            id:"loft-influence-"+index+"-"+side,kind:"length",unit:"scalar",label:"Tangent influence for profile "+(index+1),
+            origin,direction:vector.map(v=>v/length) as ToolHandle["direction"],tangent:[0,1,0],
+            value:percent,factor:length/percent,min:1,maxStep:1,cancelOnEscape:true,
+            change:value=>field.setFromHandle(value),
+            finish:cancelled=>{
+              if(cancelled){section.strength=original;field.load(original);this.change();}
+            }
+          });
+        }
+      }
       this.callbacks.handles(handles);
     };
     handles[0].inputs!.push({element:guides,offset:[0,0],draw:project=>{
       const positions=profiles.map(({pins})=>pins.map(pin=>project(pin.origin)));
       paths.forEach((path,i)=>{
-        const line=positions.map(row=>row[i].toArray()).join(" ");
+        const line=positions.map((row,j)=>(row[i]??project(this.connections[j][0].position)).toArray()).join(" ");
         path.setAttribute("points",i===active?"":line);
         if(i===active)match.setAttribute("points",line);
       });
       profiles.forEach(({track,outline,pins},row)=>{
         const boundary=track.samples.map(sample=>project(sample.position));
         outline.setAttribute("points",boundary.map(p=>p.toArray()).join(" "));
-        if(row!==this.index || active<0)return;
+        if(row!==this.index || !pins.length || active<0)return;
         // Walk from the moving pin in both directions, measuring grip length in screen pixels.
         const center=positions[row][active], count=boundary.length;
         const next=track.samples.findIndex(sample=>sample.parameter>pins[active].value);
@@ -399,7 +465,7 @@ export class LoftTool {
         arrows.setAttribute("d",sides.every(side=>side.length)?"M"+grip.join(" L"):"");
       });
     }});
-    select(this.index,active);
+    select(this.index,points[this.index]?.length?active:-1);
   }
   private startDrag(event:PointerEvent,button:HTMLButtonElement,track:ReturnType<typeof profileTrack>,points:LoftConnection[],
     point:LoftConnection,pins:ToolHandle[],handles:ToolHandle[]) {
@@ -448,7 +514,7 @@ export class LoftTool {
     this.failure.textContent="";this.field("loft-use-rails").hidden=true;this.updateForm();this.callbacks.changed();if(!this.pending)this.previewTask=this.preview();
   }
   private build():Request {
-    if(this.sections.length<2)throw new Error("Select at least two profiles.");
+    if(this.sections.length<2)throw new Error("Select at least two sections.");
     if(this.rails.some(r=>!r.curves.length))throw new Error("Select curves for the empty guide rail.");
     if(this.surface) return {
       sceneId:this.scene.id,sections:structuredClone(this.sections),rails:structuredClone(this.rails),editFeature:this.editFeature
@@ -462,7 +528,7 @@ export class LoftTool {
     for (const end of ["start","end"] as const) {
       const section=sections[end==="start"?0:sections.length-1];
       const saved=this.savedWalls.get(selectionKey(this.profileItem(section)));
-      if(saved){conditions[end]=saved;delete section.continuity;}
+      if(saved && "profile" in section){conditions[end]=saved;delete section.continuity;}
     }
     return {...conditions,sections,rails:structuredClone(this.rails),mode,targets,editFeature:this.editFeature};
   }
@@ -485,6 +551,13 @@ export class LoftTool {
       const proxies = meshes.map(mesh => {
         if (mesh.status === "rejected") throw mesh.reason;
         return mesh.value;
+      });
+      // Keep the editable expression and use the core's evaluated percentage for dragging.
+      result.operation.inputs.sections.forEach((resolved,index)=>{
+        if(!("strength" in resolved) || resolved.strength===undefined)return;
+        const section=this.sections[index];
+        section.strength=resolved.strength;
+        if(this.strengthRow===section && document.activeElement!==this.strength.input)this.strength.load(section.strength);
       });
       if (result.operation.type==="surfaceLoft") {
         // Reverse section must toggle the direction actually shown by the preview.
@@ -529,6 +602,7 @@ export class LoftTool {
   resume() { this.active=true; this.change(); }
   close(discard=true) {
     this.disposed=true;
+    this.strength.invalidate();
     this.cancelDrag?.();
     this.version++;
     this.callbacks.handles();

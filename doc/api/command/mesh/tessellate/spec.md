@@ -20,6 +20,8 @@ Use solid geometry in mesh operations without exporting a file.
 Select distinct solid bodies from the viewport or navigator.
 
 # Parameters
+Custom deviations retain length and angle formulas in the timeline. Numeric literals use mm and degrees.
+
 Use the same precision as [Export Mesh](../../scene/export/spec.md). Choose Low poly (0.5 mm, 25°), Medium (default, 0.1 mm, 12°), High (0.02 mm, 5°) or Custom. Both deviations must be positive and the angle cannot exceed 180°. Keep original body is checked by default and applies to all selected solids.
 
 # Preview, results and effects
@@ -32,6 +34,8 @@ Weld coincident vertices within each body. Preserve each source face and its sur
 Return an invalid parameter error for empty, duplicate, foreign or non-solid inputs and invalid deviations. A failed conversion publishes no partial results.
 
 # Test cases
+Rename and change a precision parameter after reopening. Compare the closed mesh with STL export, replay twice, then restore the original precision.
+
 Compare a curved solid at Low poly and High with mesh export. Check inherited planar and curved regions, repeatability, welded topology, multiple solids, placement, both retention modes, failed inputs, upstream edits, undo, redo, replay and reopening with and without checkpoints. Use outputs with Move, Simplify and Export.
 
 Verify ribbon help, body selection, precision presets, custom input, preview, cancellation, visibility and timeline editing in the browser.

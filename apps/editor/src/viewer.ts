@@ -2,7 +2,7 @@ import { Core, type Scene, type BodyProxy, type SolidMaterial, type ExportTarget
 import { downloadFile, fileBase64 } from "./files/browser-file";
 import { partOccurrences } from "./parts";
 import { editorTransport } from "./runtime/transport";
-import { editorTheme, ribbonImage } from "./theme";
+import { editorTheme, ribbonImage, updateSelectChevron } from "./theme";
 import { ExportTool, rememberExportFormat, saveExport, type ExportKind } from "./tools/export";
 import { Viewport } from "./viewport";
 import { configureScene, type WebConfig } from "./web-config";
@@ -10,6 +10,7 @@ import { decodePreview, encodePreview, scenePreview, type Preview } from "./web-
 import { viewerState, type ViewerState } from "./files/viewer-storage";
 import solidIcon from "./icons/scene.svg?raw";
 import meshIcon from "./icons/mesh-body.svg?raw";
+import chevronIcon from "./icons/tree-chevron.svg?raw";
 import "./style.css";
 import "./viewer.css";
 
@@ -30,7 +31,7 @@ function exportDialog(kind: ExportKind, target?: ExportTarget) {
   const apply = element<HTMLButtonElement>("apply");
   const cancel = element<HTMLButtonElement>("cancel");
   let tool: ExportTool;
-  tool = new ExportTool(panel, kind, target ? [target] : undefined,
+  tool = new ExportTool(panel, current, kind, target ? [target] : undefined,
     () => [...selected.values()], () => [...hidden], () => { if (tool) apply.disabled = cancel.disabled || !tool.ready; });
   apply.disabled = !tool.ready;
   cancel.onclick = () => dialog.close();
@@ -190,6 +191,7 @@ function settingsFor(branchId: string, values: number[]): WebConfig {
 
 async function start() {
   if (document.getElementById("browser-unsupported")) return;
+  updateSelectChevron(chevronIcon, getComputedStyle(document.documentElement).color);
   const assets = window.pamatcadAssets?.urls;
   const viewport = new Viewport(element("viewport"), () => {}, () => {}, editorTheme.definition);
   editorTheme.subscribe(theme => viewport.setTheme(theme));

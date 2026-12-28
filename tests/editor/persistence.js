@@ -68,8 +68,22 @@ async function testPersistenceEditor() {
     await openHome();
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
     await wait(()=>[...document.querySelectorAll('.recent-document[data-kind="manual"]')].some(card=>card.querySelector('strong').textContent===savedName),"Saved file available");
+    const steps=[];
+    const replay=[];
+    const observer=new MutationObserver(records=>{
+      for(const record of records) {
+        const match=/^Restoring saved steps (\d+)\/(\d+)$/.exec(record.addedNodes[0]?.textContent);
+        if(match) steps.push([Number(match[1]), Number(match[2])]);
+        const text=record.addedNodes[0]?.textContent;
+        if(text?.startsWith("Replaying file commands")) replay.push(text);
+      }
+    });
+    observer.observe(find("status"),{childList:true});
     [...document.querySelectorAll('.recent-document[data-kind="manual"]')].find(card=>card.querySelector('strong').textContent===savedName).querySelector('.recent-open').click();
     await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Reopen saved file");
+    observer.disconnect();
+    check(steps.length>0&&steps.every(([current,total],i)=>current===i+1&&total===steps.length),"Restore progress counts each saved step");
+    check(!find("progress").hasAttribute("value"),"Restore clears progress for later operations");
     await openHome();
     [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
     await wait(()=>document.querySelector('.recent-document[data-kind="manual"]')&&!document.querySelector('.store-browser[aria-busy="true"]'),"Recents saved file");
@@ -176,6 +190,23 @@ async function testPersistenceEditor() {
     find("document-tabs").querySelector('[aria-selected="true"]').closest('.document-tab-group').querySelector('.close-document').click();
     await wait(()=>!find("document-tabs").querySelector(`[data-document="${reopenedId}"]`)&&!find("menu-new").disabled,"Close saved edits");
     check(native ? (await closeState(null))[0].length===3 : !document.querySelector(".confirmation[open]"),"Manual Save clears the dirty state");
+    if(native){
+      // Rename the cached ZIP member in both headers to force replay of the saved definitions.
+      const saved=await nativeInvoke("document_storage",{request:{type:"read",id:manualId}});
+      const base64=btoa(atob(saved.base64).replaceAll("scene.json","stale.json"));
+      await nativeInvoke("document_storage",{request:{type:"write",base64,thumbnail:saved.entry.thumbnail,
+        name:savedName,destination:manualId.slice(5)}});
+      await openHome();
+      [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Recents").click();
+      const selector=`[data-file-id="${CSS.escape(manualId)}"] .recent-open`;
+      await wait(()=>document.querySelector(selector),"Replay file available");
+      observer.observe(find("status"),{childList:true});
+      document.querySelector(selector).click();
+      await wait(()=>find("document-home-panel").hidden&&!find("js").disabled,"Replay saved file");
+      observer.disconnect();
+      check(replay[0]===`Replaying file commands 1/${steps.length} (Sketch)`&&
+        replay[1]===`Replaying file commands 2/${steps.length} (Extrude)`,"Replay shows the current command: "+replay.join(", "));
+    }
     // Create a separate autosave to exercise restart recovery.
     find("menu-new").click();
     await wait(()=>!find("menu-new").disabled&&find("features").children.length===0,"New recovery document");
@@ -183,6 +214,7 @@ async function testPersistenceEditor() {
     const draft=await run(createModel);
     await run(`await scene.parameters.update(${JSON.stringify(draft.parameter)},{formula:"13"});const s=await scene.sketches.get(${JSON.stringify(draft.sketch)});await s.edit();await s.dimensions.update(${JSON.stringify(draft.dimension)},{value:"width + 2"});await s.complete();await scene.timeline.seek((await scene.timeline.status()).head);await scene.timeline.recompute({scope:"active"});return {ok:true};`);
     await openHome();
+    [...find("document-home-panel").querySelectorAll('[role="tab"]')].find(tab=>tab.textContent==="Autosave").click();
     await wait(()=>document.querySelector('.recent-document[data-kind="autosave"]'),"New recovery preview");
     const latest=[...document.querySelectorAll('.recent-document[data-kind="autosave"]')].find(card=>card.querySelector("strong").textContent===recoveryName);
     check(latest&&latest.dataset.fileId!==recovery,"The never-saved copy still autosaves");

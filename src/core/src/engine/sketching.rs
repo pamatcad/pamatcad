@@ -321,11 +321,11 @@ impl Engine {
         for operation in self.timelines[&input.sketch.scene_id].operations.values() {
             match operation {
                 Operation::SurfaceLoft { inputs, .. } => for section in &inputs.sections {
-                    if let SurfaceLoftSection::Profile(LoftSection { profile: ProfileRef::Region(r), .. }) = section {
+                    if let SurfaceLoftSection::Profile { profile: ProfileRef::Region(r), .. } = section {
                         sketch.retain_profile(r);
                     }
                 },
-                Operation::Loft { inputs, .. } => for section in &inputs.sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } },
+                Operation::Loft { inputs, .. } => for section in &inputs.sections { if let LoftSection::Profile { profile: ProfileRef::Region(r), .. } = section { sketch.retain_profile(r); } },
                 Operation::Sweep { inputs, parameters, .. } => {
                     for region in inputs.profile.regions() { sketch.retain_profile(region); }
                     if let SweepSection::Sections { sections } = &parameters.section { for section in sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } } }
@@ -938,8 +938,16 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>, mut preview: Option<(String, ProposedChanges)>)
+    pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>, preview: Option<(String, ProposedChanges)>)
         -> Result<(Engine, RecomputeReport)> {
+        self.evaluate_timeline_with_progress(scene_id, branch, definitions, through, force_after, preview, &mut |_| {})
+    }
+
+    pub(super) fn evaluate_timeline_with_progress(
+        &mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize,
+        force_after: Option<usize>, mut preview: Option<(String, ProposedChanges)>,
+        on_step: &mut dyn FnMut(&TimelineEntry),
+    ) -> Result<(Engine, RecomputeReport)> {
         use super::modeling::ModelingCommand;
         let graph = Self::graph_for_scene(definitions, self.histories.get(scene_id));
         let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
@@ -963,6 +971,7 @@ impl Engine {
         }
         let mut unavailable = std::collections::BTreeSet::new();
         for (index, entry) in definitions.timeline.iter().take(through).enumerate() {
+            on_step(entry);
             let id = entry.id();
             let mut dependencies = inputs.get(id).into_iter().flatten();
             let forward = dependencies.clone().find(|(source, _)| positions[source] >= index);
@@ -1019,7 +1028,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -1028,7 +1037,7 @@ impl Engine {
                         | TimelineEntry::MeshReassignTriangles {id}
                         | TimelineEntry::MeshAssignSurface {id}
                         | TimelineEntry::MeshRefitRegions {id}
-                        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
+                        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale {id} | TimelineEntry::MeshCalibrate {id} | TimelineEntry::MeshOrient {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshPointsToPerpendicularPlane {id} | TimelineEntry::MeshPointsToParallelPlane {id} | TimelineEntry::MeshCrossSections {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id,..} => {
                         let previous = &definitions.features.get(id).ok_or_else(|| invalid("Missing feature definition"))?.data;
                         // The preview was evaluated at this exact checkpoint. Any rebuilt
                         // predecessor requires evaluating against the new prefix instead.
@@ -1093,6 +1102,9 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshImport { inputs,.. } => inputs.scene_id(),
             Operation::MeshMove { inputs,.. } => inputs.scene_id(),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.scene_id(),
+            Operation::MeshPointsToPerpendicularPlane { inputs,.. } => inputs.scene_id(),
+            Operation::MeshPointsToParallelPlane { inputs,.. } => inputs.scene_id(),
+            Operation::MeshCrossSections { inputs,.. } => inputs.scene_id(),
             Operation::MeshParallelPlanes { inputs,.. } => inputs.scene_id(),
             Operation::MeshRegions { inputs } => inputs.scene_id(),
             Operation::MeshGenerateRegions { inputs } => inputs.scene_id(),
@@ -1105,6 +1117,9 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshRefitRegions { inputs } => inputs.scene_id(),
             Operation::MeshRemoveRegions { inputs } => inputs.scene_id(),
             Operation::MeshSimplify { inputs,.. } => inputs.scene_id(),
+            Operation::MeshOrient { inputs,.. } => inputs.scene_id(),
+            Operation::MeshCalibrate { inputs,.. } => inputs.scene_id(),
+            Operation::MeshScale { inputs,.. } => inputs.scene_id(),
             Operation::CutWithPins { inputs,.. } => inputs.scene_id(),
             Operation::MembraneSlot { inputs,.. } => inputs.scene_id(),
             Operation::BranchedSlot { inputs,.. } => inputs.scene_id(),
@@ -1120,6 +1135,13 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, .. } => inputs.edges.first().map(|e| e.edge.scene_id.as_str()).ok_or_else(|| invalid("Missing fillet edges")),
             Operation::Shell { inputs } => inputs.scene_id(),
             Operation::OffsetFace { inputs } => inputs.scene_id(),
+            Operation::MeshFitFlatSurface { inputs } => inputs.scene_id(),
+            Operation::MeshFitCurvedSurface { inputs } => inputs.scene_id(),
+            Operation::BaseFlange { inputs } => inputs.scene_id(),
+            Operation::EdgeFlange { inputs } => inputs.scene_id(),
+            Operation::Bend { inputs } => inputs.scene_id(),
+            Operation::ConvertToSolid { inputs } => inputs.scene_id(),
+            Operation::Cutout { inputs } => inputs.scene_id(),
             Operation::SurfacePatch { inputs } => inputs.scene_id(),
             Operation::SurfaceExtrude { inputs } => inputs.scene_id(),
             Operation::SurfaceSweep { inputs } => inputs.scene_id(),
@@ -1166,6 +1188,9 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshPointsToPerpendicularPlane { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshPointsToParallelPlane { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshCrossSections { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshParallelPlanes { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshRegions { inputs } => inputs.evaluate(scene),
             Operation::MeshGenerateRegions { inputs } => inputs.evaluate(scene),
@@ -1178,6 +1203,9 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::MeshRefitRegions { inputs } => inputs.evaluate(scene),
             Operation::MeshRemoveRegions { inputs } => inputs.evaluate(scene),
             Operation::MeshSimplify { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshOrient { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshCalibrate { inputs,.. } => inputs.evaluate(scene),
+            Operation::MeshScale { inputs,.. } => inputs.evaluate(scene),
             Operation::CutWithPins { inputs,.. } => inputs.evaluate(scene),
             Operation::MembraneSlot { inputs,.. } => inputs.evaluate(scene),
             Operation::BranchedSlot { inputs,.. } => inputs.evaluate(scene),
@@ -1193,6 +1221,13 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Fillet { inputs, parameters } => Fillet { edges: inputs.edges, parameters }.evaluate(scene),
             Operation::Shell { inputs } => inputs.evaluate(scene),
             Operation::OffsetFace { inputs } => inputs.evaluate(scene),
+            Operation::MeshFitFlatSurface { inputs } => inputs.evaluate(scene),
+            Operation::MeshFitCurvedSurface { inputs } => inputs.evaluate(scene),
+            Operation::BaseFlange { inputs } => inputs.evaluate(scene),
+            Operation::EdgeFlange { inputs } => inputs.evaluate(scene),
+            Operation::Bend { inputs } => inputs.evaluate(scene),
+            Operation::ConvertToSolid { inputs } => inputs.evaluate(scene),
+            Operation::Cutout { inputs } => inputs.evaluate(scene),
             Operation::SurfacePatch { inputs } => inputs.evaluate(scene),
             Operation::SurfaceExtrude { inputs } => inputs.evaluate(scene),
             Operation::SurfaceSweep { inputs } => inputs.evaluate(scene),
@@ -1213,7 +1248,23 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Chamfer { inputs, parameters } => Chamfer { edges: inputs.edges, parameters, edge_scope: inputs.edge_scope }.evaluate(scene),
             Operation::IntersectSketch { inputs, .. } => inputs.evaluate(scene),
             Operation::Construction { definition, .. } => CreateConstruction {scene_id:scene.data.id.clone(),definition:*definition}.evaluate(scene),
-            Operation::Loft { inputs, .. } => inputs.evaluate(scene),
+            Operation::Loft { mut inputs, connections, .. } => {
+                // Older automatic circle lofts used equal angular steps. Preserve
+                // that correspondence on replay without turning Auto into a user
+                // offset. A fresh Loft or an explicit edit has no saved rows.
+                let uniform = inputs.sections.len() == 2 && connections.len() == 2
+                    && inputs.rails.is_empty()
+                    && inputs.sections.iter().all(|s| matches!(s, LoftSection::Profile { offset: None, points, .. } if points.is_empty()))
+                    && connections.iter().flatten().all(|p| p.source == p.parameter);
+                if uniform { if let LoftSection::Profile { offset, .. } = &mut inputs.sections[0] { *offset = Some(0); } }
+                let mut changes = inputs.evaluate(scene)?;
+                if uniform {
+                    if let Operation::Loft { inputs, .. } = &mut changes.operation {
+                        if let LoftSection::Profile { offset, .. } = &mut inputs.sections[0] { *offset = None; }
+                    }
+                }
+                Ok(changes)
+            }
             Operation::Helix {inputs,..} => inputs.evaluate(scene), Operation::Coil {inputs} => inputs.evaluate(scene), Operation::Thread{inputs,..}=>inputs.evaluate(scene),
             Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
@@ -1487,5 +1538,41 @@ impl Engine {
             &input.sketch,
             |s| s.modify_curves(&input.curves, operation, &values, radius_formula),
         )
+    }
+}
+
+impl Engine {
+    pub(super) fn fit_geometry(
+        &mut self,
+        session: u64,
+        input: FitGeometry,
+    ) -> Result<FitGeometryResult> {
+        let scene = self.scene(&input.sketch.scene_id)?;
+        let section = scene.plane(&input.section)?;
+        let paths = input.samples(section, self.sketch(&input.sketch)?.frame)?;
+        let mut max_deviation_mm = 0.;
+        let fits = self.update_sketch_checked(
+            session,
+            input.preview.unwrap_or(false),
+            &input.sketch,
+            |s| s.fit_paths(&input, paths),
+            |s, fits| {
+                for (curve, samples) in fits {
+                    let error = s.fit_deviation(curve, samples)?;
+                    if !error.is_finite() || error > input.tolerance_mm {
+                        return Err(invalid(&format!(
+                            "Fit deviation {error:.6} mm exceeds tolerance"
+                        )));
+                    }
+                    max_deviation_mm = f64::max(max_deviation_mm, error);
+                }
+                Ok(())
+            },
+            &[],
+        )?;
+        Ok(FitGeometryResult {
+            curves: fits.into_iter().map(|(curve, _)| curve).collect(),
+            max_deviation_mm,
+        })
     }
 }

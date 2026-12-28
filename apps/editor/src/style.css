@@ -42,6 +42,18 @@ input:not([type="radio"]):not([type="checkbox"]) {
   min-height: 32px;
   font-variant-numeric: tabular-nums;
 }
+@media (forced-colors: none) {
+  body select:not([multiple], [size], .store-desktop select, #sketch-pattern-controls [data-pattern-choice]) {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 26px;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    background-size: 12px 12px;
+    text-overflow: ellipsis;
+  }
+}
 button,
 summary,
 select {
@@ -290,7 +302,16 @@ button:active:not(:disabled) {
   max-height: 224px;
 }
 #ribbon-results [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
+}
+#ribbon-results :is(img, svg) {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  pointer-events: none;
 }
 #ribbon-search :is([role="option"], [role="status"]) {
   padding: 4px 8px;
@@ -726,9 +747,8 @@ h2 {
 }
 #camera-modes input {
   margin: 0;
-  accent-color: var(--accent-border);
 }
-#tool-panel {
+:is(#tool-panel, #cam-panel) {
   --tool-window-top: min(calc(var(--ribbon-height) + 24px), max(0px, calc(100% - 188px)));
   --tool-action-background: var(--primary);
   --tool-action-foreground: var(--on-primary);
@@ -748,7 +768,7 @@ h2 {
   overflow: clip;
   padding: 0;
 }
-#tool-panel[data-custom-position] { z-index: 6; }
+:is(#tool-panel, #cam-panel)[data-custom-position] { z-index: 6; }
 .tool-window-header {
   display: flex;
   align-items: center;
@@ -762,12 +782,12 @@ h2 {
   touch-action: none;
   user-select: none;
 }
-#tool-panel .tool-window-header h2 { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+:is(#tool-panel, #cam-panel) .tool-window-header h2 { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
 .tool-window-header h2 :is(img, svg) { width: 24px; height: 24px; flex-shrink: 0; }
 .tool-window-toggle { display: grid; place-items: center; padding: 2px; min-width: 28px; min-height: 28px; color: var(--foreground-muted); border-radius: 5px; }
 .tool-window-toggle::before { content: ""; background: currentColor; mask: url("./icons/collapse-left.svg") center / contain no-repeat; width: 16px; height: 16px; transform: rotate(90deg); }
 .tool-window-collapsed .tool-window-toggle::before { transform: rotate(-90deg); }
-#tool-panel.tool-window-collapsed > :not(.tool-window-header) { display: none; }
+:is(#tool-panel, #cam-panel).tool-window-collapsed > :not(.tool-window-header) { display: none; }
 .tool-window-resize { position: absolute; touch-action: none; }
 .tool-window-resize[data-edge="n"], .tool-window-resize[data-edge="s"] { left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
 .tool-window-resize[data-edge="e"], .tool-window-resize[data-edge="w"] { top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
@@ -782,17 +802,12 @@ h2 {
 .tool-fields { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding-right: 4px; }
 #tool-panel fieldset { margin: 16px 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 3px; }
 #tool-panel legend { color: var(--foreground-muted); font-size: 12px; }
-#tool-panel select { max-width: 150px; padding: 4px 8px; border: 1px solid var(--field-border); border-radius: 3px; }
-#tool-panel .formula-field { display: grid; grid-template-columns: 1fr 130px; gap: 3px; }
-#tool-panel .formula-field textarea { min-width: 0; }
-.field-error, #tool-panel .field-error { color: var(--error); font-size: 12px; line-height: 18px; grid-column: 1 / -1; overflow-wrap: anywhere; }
-.geometry-input { margin: 12px 0; }
-.geometry-input > div { display: flex; gap: 8px; margin-top: 4px; }
-.geometry-input button { border: 1px solid var(--field-border); padding: 4px 8px; min-height: 32px; }
-.geometry-input [aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
-.geometry-input small { display: block; color: var(--foreground-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; margin-top: 4px; }
+:is(#tool-panel, #cam-panel) select { max-width: 150px; padding: 4px 8px; border: 1px solid var(--field-border); border-radius: 3px; }
+:is(#tool-panel, #cam-panel) .formula-field { display: grid; grid-template-columns: 1fr 130px; gap: 3px; }
+:is(#tool-panel, #cam-panel) .formula-field textarea { min-width: 0; }
+.field-error, :is(#tool-panel, #cam-panel) .field-error { color: var(--error); font-size: 12px; line-height: 18px; grid-column: 1 / -1; overflow-wrap: anywhere; }
 #tool-panel:has(.extrude-fields) { width: 320px; }
-#tool-panel:has(textarea.formula-editor) { min-width: min(var(--formula-min-width, 0px), 100%); }
+:is(#tool-panel, #cam-panel):has(textarea.formula-editor) { min-width: min(var(--formula-min-width, 0px), 100%); }
 #tool-panel:has(.tool-pick-row) { width: max-content; max-width: 100%; }
 #tool-panel:has(#construction-selectors):not([data-custom-size]) { max-width: min(320px, 100%); }
 .extrude-heading .icon-surface-fill { fill: var(--surface); }
@@ -802,9 +817,8 @@ h2 {
 .extrude-heading .icon-selection-edge { stroke: var(--highlight); }
 .extrude-heading .icon-handle-fill { fill: var(--handle); }
 .extrude-heading .icon-handle-edge { stroke: var(--handle-edge); }
-#tool-panel .extrude-fields { padding: 0 10px; }
+:is(#tool-panel, #cam-panel) .extrude-fields { padding: 0 10px; }
 #tool-panel .shell-fields [hidden] { display: none; }
-#tool-panel .shell-check { display: flex; justify-content: flex-start; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 13px; }
 #tool-panel .shell-fillet { align-items: center; }
 #tool-panel .shell-fillet + .shell-fillet { margin-top: 5px; }
 #tool-panel .shell-fillet .shell-check { margin: 0; }
@@ -815,17 +829,14 @@ h2 {
 #shell-walls[open] summary { margin-bottom: 8px; }
 #tool-panel #shell-wall-list h4 { display: flex; justify-content: space-between; align-items: center; margin-top: 0; }
 #tool-panel #shell-wall-list h4 button { min-height: 22px; width: 24px; padding: 0; font-size: 15px; }
-#shell-error:empty { display: none; }
 .extrude-section { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .extrude-section:last-child { border-bottom: 0; }
 #tool-panel .extrude-section h3 { margin: 0 0 6px; color: var(--foreground-muted); font-size: 12px; line-height: 18px; font-weight: 600; }
 #tool-panel .extrude-section h4 { margin: 10px 0 4px; color: var(--foreground-muted); font-size: 12px; line-height: 18px; font-weight: 600; }
-#tool-panel .extrude-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 7px; margin: 4px 0 0; font-size: 12px; line-height: 18px; }
-#tool-panel .extrude-row > span, .extrude-label { color: var(--foreground-muted); }
-#tool-panel .extrude-row :is(input, select, textarea) { width: 100%; max-width: none; min-width: 0; min-height: 28px; padding-block: 3px; font: 400 13px/20px var(--font-family); font-variant-numeric: tabular-nums; }
-#tool-panel .extrude-row textarea { max-width: 100%; }
-#tool-panel .extrude-row textarea[id^="pin-"] { min-width: 100%; }
-#tool-panel .extrude-row select { padding-right: 4px; }
+:is(#tool-panel, #cam-panel) .extrude-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 7px; margin: 4px 0 0; font-size: 12px; line-height: 18px; }
+:is(#tool-panel, #cam-panel) .extrude-row > span, .extrude-label { color: var(--foreground-muted); }
+:is(#tool-panel, #cam-panel) .extrude-row :is(input:where(:not([type="checkbox"], [type="radio"])), select, textarea) { width: 100%; max-width: none; min-width: 0; min-height: 28px; padding-block: 3px; font: 400 13px/20px var(--font-family); font-variant-numeric: tabular-nums; }
+:is(#tool-panel, #cam-panel) .extrude-row textarea.formula-editor { min-width: 100%; max-width: 100%; padding-block: 3px; }
 #fillet-profile-track { position: relative; height: 72px; margin: 14px 8px 8px; border-bottom: 2px solid var(--field-border); touch-action: none; }
 #fillet-profile-curve { position: absolute; inset: 0 0 12px; width: 100%; height: 48px; pointer-events: none; }
 #fillet-profile-curve path { stroke: var(--foreground-strong); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
@@ -835,12 +846,34 @@ h2 {
 .fillet-point-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
 #tool-panel .fillet-point-actions button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
 #tool-panel .chamfer-dimension[hidden] { display: none; }
-#tool-panel #slot-warning, #tool-panel #export-warning { color: var(--warning); background: var(--warning-fill); padding: 6px 8px; border-radius: 4px; }
+#tool-panel #fit-warning:empty { display: none; }
+#tool-panel #slot-warning, #tool-panel #export-warning, #tool-panel #fit-warning, #tool-panel #mesh-transform-warning { color: var(--warning); background: var(--warning-fill); padding: 6px 8px; border-radius: 4px; }
 .fillet-hint { font-size: 12px; line-height: 1.5; color: var(--foreground-muted); }
 #tool-panel :is(#fillet-radius-row, #fillet-end-row, #fillet-transition-row, #fillet-chaining-row, .fillet-point-row)[hidden] { display: none; }
 .extrude-selection { margin-top: 8px; }
 #tool-panel :is(#limit1-selection, #limit2-selection) > .extrude-pick-group { margin-top: 8px; }
 .extrude-label { display: block; margin-bottom: 4px; font-size: 12px; }
+#mesh-scaling { padding-top: 5px; }
+#tool-panel #mesh-scaling [hidden] { display: none; }
+#tool-panel #mesh-scaling textarea { min-width: 100%; box-sizing: border-box; }
+.edge-grip[data-handle="mesh-scale-x"], .edge-field:has(#mesh-scale-value-x) { --scale-color: var(--axis-x); }
+.edge-grip[data-handle="mesh-scale-y"], .edge-field:has(#mesh-scale-value-y) { --scale-color: var(--axis-y); }
+.edge-grip[data-handle="mesh-scale-z"], .edge-field:has(#mesh-scale-value-z) { --scale-color: var(--axis-z); }
+.edge-grip[data-handle^="mesh-scale-"], .edge-field:has([id^="mesh-scale-value-"]) {
+  --handle-edge: var(--scale-color);
+  --handle: color-mix(in srgb, var(--scale-color) 45%, var(--panel-background));
+}
+#tool-panel #mesh-orientation label { margin: 0; min-height: 24px; }
+.mesh-flips { display: flex; gap: 18px; margin-top: 7px; }
+#calibration-hint { margin: 0 0 8px; }
+#distance-list { display: grid; gap: 7px; max-height: 225px; overflow-y: auto; }
+#distance-list > div { display: grid; grid-template-columns: 67px minmax(70px,1fr) auto 28px; gap: 6px; align-items: center; }
+#tool-panel #distance-list label { margin: 0; font-size: 12px; color: var(--foreground-muted); }
+#tool-panel #distance-list .formula-field { min-width: 0; grid-template-columns: minmax(0,1fr); }
+#tool-panel #distance-list textarea { min-width: 100%; max-width: 100%; box-sizing: border-box; }
+#distance-list output { font-variant-numeric: tabular-nums; }
+#distance-add { margin-top: 8px; }
+#calibration-mean:not(:empty) { display: block; margin-top: 10px; font-weight: 600; }
 #sample-planes { display: grid; gap: 5px; max-height: 185px; overflow-y: auto; margin-bottom: 8px; }
 .extrude-pick-group { display: flex; min-width: 0; }
 .tool-pick-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -873,33 +906,50 @@ h2 {
 .extrude-sides button[aria-pressed="true"] { background: var(--active-background); color: var(--on-accent); border-color: var(--accent-border); font-weight: 500; }
 #tool-panel #side2 { margin-top: 12px; border-top: 1px solid var(--border); }
 #tool-panel .extrude-reverse { justify-content: flex-start; margin: 12px 0 0; font-size: 12px; }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset) { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset):hover:not(:disabled) { background: var(--hover-background); }
-#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #region-brush, #region-reset):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
-#tool-panel :is(#extrude-error, #revolve-error, #sweep-error) { margin: 0; }
-#tool-panel :is(#extrude-error, #revolve-error, #sweep-error):empty { display: none; }
-#tool-panel p,
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #distance-add, #region-brush, #region-reset, #pick-line, #finish-line, #pick-surface-edges) { min-height: 32px; padding: 4px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #distance-add, #region-brush, #region-reset, #pick-line, #finish-line, #pick-surface-edges):hover:not(:disabled) { background: var(--hover-background); }
+#tool-panel :is(#chamfer-flip-side, #clear-samples, #add-sample-plane, #distance-add, #region-brush, #region-reset, #pick-line, #finish-line, #pick-surface-edges):focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+:is(#tool-panel, #cam-panel) p,
 dialog p {
   color: var(--foreground-muted);
   line-height: 1.5;
   font-size: 12px;
 }
-#tool-panel label {
+:is(#tool-panel, #cam-panel) label {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin: 8px 0;
   gap: 8px;
 }
-#tool-panel input, #tool-panel textarea.formula-editor {
+:is(#tool-panel, #cam-panel) input, :is(#tool-panel, #cam-panel) textarea.formula-editor {
   border: 1px solid var(--field-border);
   background: var(--field-background);
   border-radius: 3px;
   padding: 5px 8px;
   width: 98px;
 }
-#tool-panel input[type="checkbox"] { width: auto; padding: 0; accent-color: var(--accent); }
-#tool-panel .actions {
+:is(#tool-panel, #cam-panel) input:is([type="checkbox"], [type="radio"]) {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  order: -1;
+}
+:is(#tool-panel, #cam-panel) :is(.shell-check, .simplify-check, .tessellate-keep, .extrude-row:has(> input[type="checkbox"])) {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+:is(#tool-panel, #cam-panel) .extrude-row:has(> input[type="checkbox"]) > span { color: inherit; }
+.actions > .field-error { margin: 0; }
+:is(#tool-panel, #cam-panel) .actions > .field-error:empty { display: none; }
+#tool-panel .extrude-fields > :is(.extrude-row, .mesh-precision):last-child {
+  margin-bottom: 9px;
+}
+:is(#tool-panel, #cam-panel) .actions {
   display: flex;
   flex-shrink: 0;
   justify-content: flex-end;
@@ -932,7 +982,7 @@ dialog button:disabled {
   color: var(--foreground-muted);
   border-color: var(--border);
 }
-#tool-panel > .actions {
+:is(#tool-panel, #cam-panel) > .actions {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -942,7 +992,7 @@ dialog button:disabled {
   border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel-background) 80%, var(--hover-background));
 }
-#tool-panel > .actions button {
+:is(#tool-panel, #cam-panel) > .actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -952,12 +1002,12 @@ dialog button:disabled {
   border-color: transparent;
   border-radius: 5px;
 }
-#tool-panel > .actions button:last-of-type {
+:is(#tool-panel, #cam-panel) > .actions button:last-of-type {
   background: var(--tool-action-background);
   color: var(--tool-action-foreground);
   font-weight: 600;
 }
-#tool-panel > .actions button:last-of-type::before {
+:is(#tool-panel, #cam-panel) > .actions button:last-of-type::before {
   content: "";
   width: 17px;
   height: 17px;
@@ -965,18 +1015,18 @@ dialog button:disabled {
   background: currentColor;
   mask: url("./icons/check.svg") center / contain no-repeat;
 }
-#tool-panel > .actions button:last-of-type:hover:not(:disabled) {
+:is(#tool-panel, #cam-panel) > .actions button:last-of-type:hover:not(:disabled) {
   background: color-mix(in srgb, var(--tool-action-background) 96%, #000000);
 }
-#tool-panel > .actions button:last-of-type:active:not(:disabled) {
+:is(#tool-panel, #cam-panel) > .actions button:last-of-type:active:not(:disabled) {
   background: color-mix(in srgb, var(--tool-action-background) 90%, #000000);
 }
-#tool-panel > .actions button:disabled {
+:is(#tool-panel, #cam-panel) > .actions button:disabled {
   background: var(--hover-background);
   color: var(--foreground-muted);
   border-color: var(--border);
 }
-#tool-panel :is(input, textarea)[aria-invalid="true"], .tool-handle-input[aria-invalid="true"] { border-color: var(--error); }
+:is(#tool-panel, #cam-panel) :is(input, textarea)[aria-invalid="true"], .tool-handle-input[aria-invalid="true"] { border-color: var(--error); }
 .timeline {
   --panel-background: var(--timeline-background);
   display: flex;
@@ -1476,7 +1526,7 @@ textarea.tool-handle-input:is(.extrude-field,.sweep-field)[id][aria-invalid="tru
 #tool-panel > .actions:has(> #sketch-text-edit-actions:not([hidden])) > button { display: none; }
 
 .timeline-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-background); box-shadow: var(--floating-shadow); }
-.timeline-menu, .sketch-popup, .formula-completions, #camera-modes, .store-context-menu, .store-submenu {
+#web-menu .menu-items, .timeline-menu, .sketch-popup, .formula-completions, #camera-modes, .store-context-menu, .store-submenu {
   color: var(--ribbon-popup-title);
   border: 1px solid var(--ribbon-popup-border);
   border-radius: 7px;
@@ -1592,9 +1642,9 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
 #tool-panel #sketch-pattern-controls select { width: 100%; min-width: 0; max-width: none; }
 #pattern-selection-hint { margin: 0; }
 #pattern-result { display: block; font-size: 12px; }
-#sketch-pattern-actions { display: grid; grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
-#tool-panel > .actions #sketch-pattern-actions button { min-height: 32px; }
-#tool-panel > .actions:has(> #sketch-pattern-actions:not([hidden])) > button { display: none; }
+#sketch-pattern-actions, #sketch-fit-actions { display: grid; grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+#tool-panel > .actions :is(#sketch-pattern-actions, #sketch-fit-actions) button { min-height: 32px; }
+#tool-panel > .actions:has(> :is(#sketch-pattern-actions, #sketch-fit-actions):not([hidden])) > button { display: none; }
 
 #tool-panel .sweep-station { display: grid; gap: 8px; margin: 8px 0; }
 #tool-panel .sweep-remove-section { justify-self: end; }
@@ -1611,6 +1661,48 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
 .measure-value { font-variant-numeric: tabular-nums; color: var(--selection-foreground); }
 .measure-value:hover, .measure-remove:hover { background: var(--hover-background); }
 #measure-status:empty { display: none; }
+.boundary-point {
+  position: absolute; transform: translate(-50%, -50%); z-index: 3; touch-action: none;
+  width: 14px; height: 14px; min-height: 0; padding: 0; border-radius: 50%; cursor: grab;
+  background: var(--measure-selection); border: 2px solid var(--background); box-shadow: 0 0 0 1px var(--handle-edge);
+}
+#fit-deviation:not(:empty) { display: block; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.boundary-point.surface-point { background: var(--success); }
+.boundary-point.guide-endpoint { background: var(--highlight); width: 16px; height: 16px; }
+#guide-lines { display: grid; gap: 4px; max-height: 156px; overflow-y: auto; }
+#tool-panel:has(#guide-settings[open]) #guide-lines { max-height: 92px; }
+#tool-panel #guide-settings { margin-top: 8px; padding-bottom: 0; }
+#tool-panel #guide-settings summary { padding: 4px 8px; }
+#tool-panel #guide-suggestions { margin-top: 6px; }
+#tool-panel #guide-suggestions summary { padding: 5px 0; }
+#tool-panel #straighten-amount { min-width: 0; flex: 1; }
+#tool-panel #straighten-preview .extrude-row, #tool-panel #guide-review > div {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0; justify-content: flex-end;
+}
+#tool-panel #suggested-lines label { display: flex; gap: 6px; align-items: center; margin: 5px 0; }
+#tool-panel #guide-comparison { display: block; margin-top: 6px; font-size: 12px; }
+#tool-panel :is(#guide-review, #guide-suggestions) button { padding: 4px 9px; font-size: 12px; }
+#tool-panel #guide-settings textarea.formula-editor { min-width: 100%; }
+#tool-panel #guide-actions ~ #selection-hint { margin: 8px 0 0; }
+#guide-lines:not(:empty) { margin-top: 8px; }
+#guide-actions, #rim-actions, #guide-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#tool-panel :is(#guide-actions, #rim-actions) h3 { margin: 0 auto 0 0; }
+#tool-panel :is(#guide-actions, #rim-actions) button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+#rim-actions { margin-bottom: 8px; }
+#boundary-rows:not(:empty) { display: grid; gap: 4px; margin-top: 4px; max-height: 126px; overflow-y: auto; }
+#rim-chains:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }
+#tool-panel #rim-chains label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; flex: 1; margin: 0; }
+#tool-panel #rim-chains select { min-width: 0; width: 52%; border-radius: 3px 0 0 3px; }
+.boundary-point.linked-edge { background: var(--highlight); cursor: pointer; }
+.boundary-point.inactive-loop { opacity: .55; }
+.boundary-point.linked-edge[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--success); }
+#guide-preview-row { margin-top: 6px; }
+#guide-preview-row #fit-deviation { margin: 0 0 0 auto; font-size: 12px; color: var(--foreground-muted); }
+.boundary-point.guide-junction { box-shadow: 0 0 0 2px var(--highlight); }
+.boundary-point[data-sharp="true"] { border-radius: 1px; }
+.boundary-point:hover, .boundary-point:focus-visible { background: var(--handle); }
+.boundary-point:active { cursor: grabbing; }
+
 .measure-overlay {
   position: absolute;
   inset: 0;
@@ -1638,9 +1730,8 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
 #tool-panel .simplify-fields [hidden] { display: none; }
 #tool-panel #simplify-slider { width: 100%; margin: 4px 0; padding: 0; border: 0; accent-color: var(--accent); }
 .simplify-fields output, .simplify-fields td { font-variant-numeric: tabular-nums; }
-#tool-panel .simplify-fields .simplify-check { justify-content: flex-start; gap: 6px; margin: 6px 0; font-size: 12px; }
-.simplify-fields details { padding: 7px 0; border-top: 1px solid var(--border); }
-.simplify-fields summary { cursor: pointer; font-weight: 600; }
+.simplify-fields details, #fit-tangency-settings { padding: 7px 0; border-top: 1px solid var(--border); }
+.simplify-fields summary, #fit-tangency-settings summary { cursor: pointer; font-weight: 600; }
 #tool-panel #region-source { border-bottom: 0; }
 #tool-panel .region-paint-actions {
   display: grid;
@@ -1649,23 +1740,22 @@ dialog :is(.actions, footer) button.destructive:enabled:hover { background: colo
 }
 #region-source[hidden] + #region-paint { margin-top: 9px; }
 #tool-panel .region-paint-actions button { padding-inline: 5px; font-size: 12px; }
-#tool-panel #region-brush[aria-pressed="true"]:enabled {
+#tool-panel :is(#region-brush,#pick-surface-edges)[aria-pressed="true"]:enabled {
   background: var(--selection-background);
   border-color: var(--accent-border);
   color: var(--selection-foreground);
 }
-#tool-panel .region-paint-actions button:disabled { background: var(--hover-background); color: var(--foreground-muted); border-color: var(--border); }
+#tool-panel :is(.region-paint-actions, #guide-actions) button:disabled { background: var(--hover-background); color: var(--foreground-muted); border-color: var(--border); }
 #tool-panel .extrude-row:has(#region-surface) { margin: 0 0 9px; }
-#tool-panel #region-curves { margin-top: 8px; }
+#tool-panel #region-curves, #fit-tangency-settings { margin-top: 8px; }
 #tool-panel .extrude-row:has(#region-angle) { margin-block: 8px; }
-#tool-panel #region-curve-fields .extrude-row { grid-template-columns: 146px minmax(0, 1fr); }
+#tool-panel #region-curve-fields .extrude-row, #tool-panel #fit-tangency-settings .extrude-row { grid-template-columns: 146px minmax(0, 1fr); }
 #region-curve-fields small { display: block; margin-top: 4px; color: var(--foreground-muted); }
-:is(#region-curves, #region-advanced) > summary { padding: 4px 8px; }
+:is(#region-curves, #region-advanced, #fit-tangency-settings) > summary { padding: 4px 8px; }
 .simplify-fields table { margin-top: 6px; width: 100%; text-align: right; font-size: 12px; }
 .simplify-fields th:first-child { text-align: left; font-weight: 400; }
 
 #tool-panel .mesh-precision .extrude-row { grid-template-columns: 139px minmax(0, 1fr); }
-#tool-panel label.tessellate-keep { justify-content: flex-start; font-size: 12px; }
 
 main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
   grid-template-columns: calc(clamp(340px, var(--browser-width, 340px), 55%) + 24px) minmax(0, 1fr);
@@ -1709,3 +1799,60 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 #mcp-session { width: 100%; padding: 4px; }
 #mcp-timing { margin-left: auto; font-size: 11px; color: var(--foreground-muted); }
 #mcp-selection { color: var(--foreground-muted); font-size: 11px; }
+
+#sketch-fit { display: grid; gap: 6px; }
+#sketch-workspace:has(#sketch-fit:not([hidden])) .sketch-geometry-mode { display: none; }
+#sketch-workspace:has(#sketch-fit:not([hidden])) .sketch-state .check { margin: 0; border: 0; padding: 0; }
+#tool-panel #sketch-fit .extrude-row { grid-template-columns: 70px minmax(0, 1fr); margin: 0; }
+#tool-panel #sketch-fit .check { margin: 2px 0; font-size: 12px; }
+#fit-endpoints { display: grid; gap: 6px; }
+#fit-result { grid-column: 1 / -1; white-space: pre-line; color: var(--foreground-muted); font-size: 12px; }
+
+#development-notice {
+  position: absolute;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 4px 9px;
+  background: var(--ribbon-background);
+  color: var(--ribbon-text);
+  border: 1px solid var(--ribbon-border);
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.sheet-tool summary { cursor: pointer; margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--foreground-muted); }
+.sheet-tool p { margin: 6px 0; color: var(--foreground-muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+#tool-panel .sheet-tool .extrude-row { grid-template-columns: 105px minmax(0, 1fr); }
+#tool-panel .sheet-tool .extrude-row:has(select[aria-label="Rule"]) { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.sheet-tool input[type="checkbox"] { justify-self: start; }
+.sheet-tool svg { width: 100%; height: auto; max-height: 48vh; background: #f9fbfc; }
+.sheet-tool path { fill: #d7e7ee; stroke: #2a4357; vector-effect: non-scaling-stroke; }
+.sheet-tool .up, .sheet-tool .down { stroke: #0067bc; stroke-dasharray: 6 3; }
+.sheet-tool .down { stroke: #b44921; }
+
+.section-axis-point {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--ribbon-icon-handle-edge);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--background);
+  background: var(--ribbon-icon-handle);
+  touch-action: none;
+  cursor: grab;
+  z-index: 4;
+}
+
+#section-mode { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; }
+#section-mode button { display:grid; justify-items:center; gap:3px; padding:6px; height:auto; border:1px solid var(--border); }
+#section-mode svg { width:32px; height:26px; }
+#section-mode button[aria-pressed="true"] { color:var(--on-accent); border-color:var(--accent-border); background:var(--active-background); }
+#tool-panel :is(#section-center, #section-distribute, #section-repick) { border:1px solid var(--border); border-radius:4px; padding:5px; text-align:center; }

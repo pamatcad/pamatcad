@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" stroke-width="1.35" stroke-linejoin="round">
+  <title>Cross Sections</title>
+  <path d="M7 9 18 3l8 5v15l-11 6-8-5Z" fill="#91b2c5" stroke="#456579"/>
+  <path d="m7 9 8 5 11-6M15 14v15M7 9l8 20L26 8" fill="none" stroke="#456579"/>
+  <path d="m1 17 17-9 13 7-17 9Z" fill="#ffdb83" fill-opacity=".72" stroke="#996422"/>
+  <path d="m7 16 11-6 8 5-11 6Z" stroke="#c05524" stroke-width="2" fill="none"/>
+</svg>

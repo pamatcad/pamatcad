@@ -16,8 +16,9 @@ const toolIcons = import.meta.glob<string>("../icons/sketch-*.svg", { query: "?r
 import { dimensionChoices, dimensionLayout, inferDimension, scaleDimensionFormula } from "../sketch-dimensions";
 import { connectedSelection, constraintSelection } from "./sketch-constraints";
 import { TextControls } from "./sketch-text";
+import { FitGeometryControls } from "./sketch-fit-geometry";
 import { PatternControls, patternTools, isPatternTool } from "./sketch-patterns";
-const editing = new Set<SketchToolName>(["select", "dimension", "project", "offset", "rounding", "scale", "move", "split", "remove", ...patternTools]);
+const editing = new Set<SketchToolName>(["select", "dimension", "project", "fitGeometry", "offset", "rounding", "scale", "move", "split", "remove", ...patternTools]);
 const pointSnapPixels = 8;
 const title = (s: string) => (s === "rounding" ? "fillet" : s).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -28,7 +29,7 @@ type Hooks = {
   sketchState(id: string): Promise<SketchState>;
   changed(pending: boolean, live?: boolean): void;
   proxy(proxy: SketchProxy): void;
-  visibility(choosingPlane: boolean): void;
+  visibility(choosingPlane: boolean, fitting?: boolean): void;
   status(text: string): void;
 };
 export class SketchTool {
@@ -57,6 +58,7 @@ export class SketchTool {
   private lifetime?: AbortController;
   private popup?: HTMLElement;
   private textControls: TextControls;
+  private fitControls: FitGeometryControls;
   private patternControls: PatternControls;
   private editingText?: string | null; // null is a newly placed, uncommitted text draft.
   private dragText?: { id: string; cursor: Point; origin: Point };
@@ -179,7 +181,7 @@ export class SketchTool {
     });
     this.get("sketch-action").onclick = () => {
       if (this.creating) return;
-      if ((this.tool === "move" || isPatternTool(this.tool)) && (this.pending || !this.draftValid || this.moveGesture)) return;
+      if ((this.tool === "move" || this.tool === "fitGeometry" || isPatternTool(this.tool)) && (this.pending || !this.draftValid || this.moveGesture)) return;
       this.creating = true;
       void this.run(() => this.action()).finally(() => {
         this.creating = false;
@@ -222,7 +224,7 @@ export class SketchTool {
       void this.run(() => this.action()).finally(() => { this.creating = false; this.hooks.changed(this.pending); });
     };
     for (const field of this.panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("#sketch-config input, #sketch-config select, #sketch-config textarea, .sketch-live-dimensions textarea")) {
-      if (field.closest("#sketch-pattern-controls") || field.type === "file" || ["sketch-font-family", "sketch-weight"].includes(field.id)) {
+      if (field.closest("#sketch-fit, #sketch-pattern-controls") || field.type === "file" || ["sketch-font-family", "sketch-weight"].includes(field.id)) {
         continue;
       }
       const changed = () => {
@@ -241,6 +243,10 @@ export class SketchTool {
         this.setNumericField(field.id, Number(field.value));
       } else field.addEventListener("input", changed);
     }
+    this.get("sketch-fit-cancel").onclick = () => this.escape();
+    this.fitControls = new FitGeometryControls(this.panel, this.scene, this.viewport, () => {
+      if (this.active && this.tool === "fitGeometry") this.schedulePreview();
+    });
     this.patternControls = new PatternControls(this.panel, this.scene, () => this.sketch, () => {
       if (!this.active || !isPatternTool(this.tool)) return;
       this.options.patternInputs = this.patternControls.inputs; this.options.patternDirections = this.patternControls.directions;
@@ -267,7 +273,7 @@ export class SketchTool {
     return this.creating || this.blockingCount > 0;
   }
   get ready() {
-    return !!this.sketch && !this.pickingSupport && !this.pending && !this.creating && !this.points.length &&
+    return this.tool !== "fitGeometry" && !!this.sketch && !this.pickingSupport && !this.pending && !this.creating && !this.points.length &&
       !this.dragEntity && !this.editingText && (!isPatternTool(this.tool) || !this.patternControls.hasDraft) && !this.annotationDrag && !this.dragQueued && !this.updateRunning && !this.previewQueued;
   }
   get pickingSupport() {
@@ -396,7 +402,7 @@ export class SketchTool {
     this.references();
     this.selectionChanged(false, !regions);
   }
-  private display(state = (this.tool === "move" || isPatternTool(this.tool)) ? this.editPreview ?? this.state : this.state, proxy = (this.tool === "move" || isPatternTool(this.tool)) ? this.editProxy ?? this.proxy : this.proxy, hover?: string) {
+  private display(state = (this.tool === "move" || this.tool === "fitGeometry" || isPatternTool(this.tool)) ? this.editPreview ?? this.state : this.state, proxy = (this.tool === "move" || this.tool === "fitGeometry" || isPatternTool(this.tool)) ? this.editProxy ?? this.proxy : this.proxy, hover?: string) {
     if (this.pickingPivot) {
       state = this.state;
       proxy = this.proxy;
@@ -501,6 +507,7 @@ export class SketchTool {
   }
   choose(tool: SketchToolName, variant = 0) {
     const previous = this.tool;
+    if (previous === "fitGeometry") this.fitControls.clear();
     const patternSources = this.geometry().map(e => e.reference);
     this.options.patternHighlight = undefined; this.options.patternInputs = undefined; this.options.patternDirections = undefined;
     const discardText = this.editingText !== undefined && !this.creating;
@@ -595,10 +602,11 @@ export class SketchTool {
     this.input("sketch-angle").hidden = !(tool === "arc" && variant === 0 || tool === "move");
     const action = this.get("sketch-action");
     this.get("sketch-pattern-actions").hidden = !isPatternTool(tool);
-    this.get(isPatternTool(tool) ? "sketch-pattern-actions" : "sketch-action-home").append(action);
-    action.hidden = tool !== "move" && !isPatternTool(tool);
-    action.toggleAttribute("disabled", tool === "move" || isPatternTool(tool));
-    action.textContent = action.hidden ? "" : isPatternTool(tool) ? "Apply pattern" : "Apply " + tool;
+    this.get("sketch-fit-actions").hidden = tool !== "fitGeometry";
+    this.get(tool === "fitGeometry" ? "sketch-fit-actions" : isPatternTool(tool) ? "sketch-pattern-actions" : "sketch-action-home").append(action);
+    action.hidden = tool !== "move" && tool !== "fitGeometry" && !isPatternTool(tool);
+    action.toggleAttribute("disabled", tool === "move" || tool === "fitGeometry" || isPatternTool(tool));
+    action.textContent = action.hidden ? "" : tool === "fitGeometry" ? "Apply fit" : isPatternTool(tool) ? "Apply pattern" : "Apply " + tool;
     action.dataset.tooltip = action.textContent;
     if (tool === "move") {
       moveFields.forEach(id => this.setNumericField(id,0));
@@ -624,7 +632,12 @@ export class SketchTool {
     this.handles();
     this.updateCursor();
     this.hooks.changed(this.pending);
-    if (discardText || isPatternTool(previous) && !this.creating) void this.run(() => this.scene.discardPreview(), false, true);
+    if (discardText || (previous === "fitGeometry" || isPatternTool(previous)) && !this.creating) void this.run(() => this.scene.discardPreview(), false, true);
+    if (previous === "fitGeometry" || tool === "fitGeometry") this.hooks.visibility(this.pickingSupport, tool === "fitGeometry");
+    if (tool === "fitGeometry" && this.state) {
+      this.selected.clear();
+      this.fitControls.activate(this.state);
+    }
     if (tool === "text") this.textControls.activate();
     if (isPatternTool(tool) && patternSources.length) this.schedulePreview();
     if (["offset", "rounding", "scale", "move"].includes(tool) && this.geometry().length) this.schedulePreview();
@@ -824,6 +837,7 @@ export class SketchTool {
   }
   click(hit: Hit) {
     if (this.creating || this.editingText !== undefined) return;
+    if (this.tool === "fitGeometry") { if (hit.point) this.fitControls.pick(hit.point); return; }
     if (hit.picks[0]?.kind === "pattern" || hit.picks[0]?.kind === "patternOutput") { this.pick(hit.picks[0],hit.additive); return; }
     if (isPatternTool(this.tool) && this.state && this.patternControls.picking) {
       if (!this.patternControls.pick(hit.picks, this.state, hit.item)) this.hooks.status("Select compatible geometry for the active pattern selector.");
@@ -1193,10 +1207,17 @@ export class SketchTool {
     this.version++;
     this.previewQueued = false;
     this.draftValid = false;
-    if (this.tool === "move" || isPatternTool(this.tool)) this.get("sketch-action").setAttribute("disabled","");
+    if (this.tool === "move" || this.tool === "fitGeometry" || isPatternTool(this.tool)) this.get("sketch-action").setAttribute("disabled","");
     this.get("sketch-text-done").setAttribute("disabled", "");
     this.hooks.changed(this.pending, this.tool === "rectangle" && !!this.points.length);
-    if (!this.sketch || editing.has(this.tool) && !isPatternTool(this.tool) && !["offset", "rounding", "scale", "move"].includes(this.tool) || !editing.has(this.tool) && !this.points.length || !this.active) {
+    if (this.tool === "fitGeometry") {
+      this.editPreview = undefined; this.editProxy = undefined;
+      this.showError("");
+      if (this.proxy) this.hooks.proxy(this.proxy);
+      this.display();
+      if (!this.fitControls.input()) return;
+    }
+    if (!this.sketch || editing.has(this.tool) && !isPatternTool(this.tool) && !["fitGeometry", "offset", "rounding", "scale", "move"].includes(this.tool) || !editing.has(this.tool) && !this.points.length || !this.active) {
       return;
     }
     if (isPatternTool(this.tool) && !this.patternControls.completeSelection) {
@@ -1240,7 +1261,7 @@ export class SketchTool {
       if (results[0].status === "rejected") throw results[0].reason;
       if (results[1].status === "rejected") throw results[1].reason;
       const state = results[0].value, proxy = results[1].value;
-      if ((tool === "move" || isPatternTool(tool)) && version !== this.version) return;
+      if ((tool === "move" || tool === "fitGeometry" || isPatternTool(tool)) && version !== this.version) return;
       if (!editing.has(tool) && tool !== "text" && tool !== "spline") {
         const oldIds = new Set(this.state?.entities.map(e => e.reference.id));
         const created = state.entities.filter(e => !oldIds.has(e.reference.id));
@@ -1265,11 +1286,12 @@ export class SketchTool {
       }
       if (interaction === this.interaction && this.active && !this.creating) {
         if (move) { this.moveAccepted = move; this.moveCandidate = undefined; this.writeMove(); }
-        if (isPatternTool(tool) || ["offset", "rounding", "scale", "move"].includes(tool)) { this.editPreview = state; this.editProxy = proxy; void this.handles(); }
+        if (isPatternTool(tool) || ["fitGeometry", "offset", "rounding", "scale", "move"].includes(tool)) { this.editPreview = state; this.editProxy = proxy; void this.handles(); }
         this.hooks.proxy(proxy);
         this.display(state, proxy);
         const waitingForRadius = tool === "slot" && !this.cursor && this.points.length === 2 && !this.dirty.has("sketch-radius");
         this.draftValid = version === this.version && !waitingForRadius;
+        if (tool === "fitGeometry") this.fitControls.result(state);
         if (tool === "text") this.get("sketch-text-done").toggleAttribute("disabled", !this.draftValid);
         if (editing.has(tool)) this.get("sketch-action").toggleAttribute("disabled", !this.draftValid);
         if (version === this.version) {
@@ -1423,6 +1445,16 @@ export class SketchTool {
     return curves.length === 1 && curves[0].geometry.type === "spline" && !curves[0].geometry.closed && [curves[0].geometry.points[0], curves[0].geometry.points.at(-1)].includes(id);
   }
   private async action(preview = false, move?: MoveDraft) {
+    if (this.tool === "fitGeometry") {
+      const input=this.fitControls.input(), version=this.version;
+      if (!input) throw Error("Select a saved section and a valid fit range.");
+      const result=await this.sketch!.fitGeometry({...input,preview});
+      if (this.active && this.tool==="fitGeometry" && version===this.version) {
+        if (preview) this.fitControls.preview = result;
+        else this.choose("select");
+      }
+      return;
+    }
     if (isPatternTool(this.tool)) {
       const parameters=this.patternControls.parameters(), id=this.patternControls.id, interaction=this.interaction, version=this.version, tool=this.tool;
       const pattern=await (id ? this.sketch!.patterns.update(id,parameters,{preview}) : this.sketch!.patterns.add(parameters,{preview}));
@@ -1839,7 +1871,7 @@ export class SketchTool {
     const d = this.state?.dimensions.find(d => d.id === id);
     if (!d) return;
     const formula = d.parameters.value;
-    const source = typeof formula === "object" ? formula.expression : typeof formula === "number" ? `${formula} ${d.kind === "angle" ? "deg" : "mm"}` : formula ?? `${d.computed.value} ${d.computed.unit}`;
+    const source = formula != null && typeof formula === "object" ? formula.expression : typeof formula === "number" ? `${formula} ${d.kind === "angle" ? "deg" : "mm"}` : formula ?? `${d.computed.value} ${d.computed.unit}`;
     if (!context) {
       if (d.kind === "radius" && d.parameters.displayKind !== "diameter" && d.parameters.curve && this.state!.constraints.filter(c => c.kind === "tangent" && c.parameters.curves?.some(r => r.id === d.parameters.curve!.id)).length >= 2) {
         this.choose("rounding"); this.selected.clear(); this.selected.add(d.parameters.curve.id);
@@ -1950,6 +1982,7 @@ export class SketchTool {
     }, false);
   }
   suspend() {
+    if (this.tool === "fitGeometry") this.fitControls.clear();
     for (const field of this.formulas.values()) field.invalidate();
     if (this.tool === "move") {
       if (this.moveGesture) {
@@ -1990,6 +2023,10 @@ export class SketchTool {
   resume() {
     this.viewport.pickVertices = this.tool === "project";
     this.active = true;
+    if (this.tool === "fitGeometry") {
+      this.hooks.visibility(false, true);
+      this.fitControls.refresh();
+    }
     this.lifetime?.abort();
     this.lifetime = new AbortController();
     const signal = this.lifetime.signal;

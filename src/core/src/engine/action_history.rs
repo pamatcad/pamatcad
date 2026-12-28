@@ -88,6 +88,13 @@ impl Request {
             Self::SolidShell(input) => input.command.clone().operation(),
             Self::SolidOffsetFace(input) => input.command.clone().operation(),
             Self::SolidBoolean(input) => input.command.clone().operation(),
+            Self::MeshFitFlatSurface(input) => input.command.clone().operation(),
+            Self::MeshFitCurvedSurface(input) => input.command.clone().operation(),
+            Self::BaseFlange(input) => input.command.clone().operation(),
+            Self::EdgeFlange(input) => input.command.clone().operation(),
+            Self::Bend(input) => input.command.clone().operation(),
+            Self::ConvertToSolid(input) => input.command.clone().operation(),
+            Self::Cutout(input) => input.command.clone().operation(),
             Self::SurfacePatch(input) => input.command.clone().operation(),
             Self::SurfaceExtrude(input) => input.command.clone().operation(),
             Self::SurfaceSweep(input) => input.command.clone().operation(),
@@ -121,6 +128,9 @@ impl Request {
             Self::BranchedSide(input) => input.command.clone().operation(),
             Self::MeshTessellate(input) => input.command.clone().operation(),
             Self::MeshPointsToPlane(input) => input.command.clone().operation(),
+            Self::MeshPointsToPerpendicularPlane(input) => input.command.clone().operation(),
+            Self::MeshPointsToParallelPlane(input) => input.command.clone().operation(),
+            Self::MeshCrossSections(input) => input.command.clone().operation(),
             Self::MeshParallelPlanes(input) => input.command.clone().operation(),
             Self::MeshRegions(input) => input.command.clone().operation(),
             Self::MeshGenerateRegions(input) => input.command.clone().operation(),
@@ -133,6 +143,9 @@ impl Request {
             Self::MeshRefitRegions(input) => input.command.clone().operation(),
             Self::MeshRemoveRegions(input) => input.command.clone().operation(),
             Self::MeshSimplify(input) => input.command.clone().operation(),
+            Self::MeshOrient(input) => input.command.clone().operation(),
+            Self::MeshCalibrate(input) => input.command.clone().operation(),
+            Self::MeshScale(input) => input.command.clone().operation(),
             Self::MeshMove(input) => input.command.clone().operation(),
             Self::PartApply(input) => input.command.clone().operation(),
             _ => return None,
@@ -205,6 +218,9 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::CamEdit(i) => (&*i.scene_id, "Edit CAM sequence", true),
         Request::SceneRemove(input) => (&*input.scene_id, "Remove", true),
         Request::MeshPointsToPlane(input) => return model_action(input, "Points to Plane", "Edit Points to Plane"),
+        Request::MeshPointsToPerpendicularPlane(input) => return model_action(input, "Points to Perpendicular Plane", "Edit Points to Perpendicular Plane"),
+        Request::MeshPointsToParallelPlane(input) => return model_action(input, "Points to Parallel Plane", "Edit Points to Parallel Plane"),
+        Request::MeshCrossSections(input) => return model_action(input, "Cross Sections", "Edit Cross Sections"),
         Request::MeshParallelPlanes(input) => return model_action(input, "Parallel Planes", "Edit Parallel Planes"),
         Request::MeshRegions(input) => return model_action(input, "Regions", "Edit Regions"),
         Request::MeshGenerateRegions(input) => return model_action(input, "Generate Regions", "Edit Generate Regions"),
@@ -217,6 +233,9 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::MeshRefitRegions(input) => return model_action(input, "Refit Groups", "Edit Refit Groups"),
         Request::MeshRemoveRegions(input) => return model_action(input, "Remove Regions", "Edit Remove Regions"),
         Request::MeshSimplify(input) => return model_action(input, "Simplify Mesh", "Edit Simplify Mesh"),
+        Request::MeshOrient(input) => return model_action(input, "Orient", "Edit Orient"),
+        Request::MeshCalibrate(input) => return model_action(input, "Calibrate", "Edit Calibrate"),
+        Request::MeshScale(input) => return model_action(input, "Scale", "Edit Scale"),
         Request::CutWithPins(input) => return model_action(input, "Cut with Pins", "Edit Cut with Pins"),
         Request::MembraneSlot(input) => return model_action(input, "Membrane Slot Support", "Edit Membrane Slot Support"),
         Request::BranchedSlot(input) => return model_action(input, "Branched Slot Support", "Edit Branched Slot Support"),
@@ -237,6 +256,13 @@ fn action(request: &Request) -> Option<Action<'_>> {
         Request::SolidShell(input) => return model_action(input, "Shell", "Edit Shell"),
         Request::SolidOffsetFace(input) => return model_action(input, "Offset Face", "Edit Offset Face"),
         Request::SolidBoolean(input) => return model_action(input, "Boolean", "Edit Boolean"),
+        Request::MeshFitFlatSurface(input) => return model_action(input, "Fit Flat Surface", "Edit Fit Flat Surface"),
+        Request::MeshFitCurvedSurface(input) => return model_action(input, "Fit Curved Surface", "Edit Fit Curved Surface"),
+        Request::BaseFlange(input) => return model_action(input, "Base Flange", "Edit Base Flange"),
+        Request::EdgeFlange(input) => return model_action(input, "Edge Flange", "Edit Edge Flange"),
+        Request::Bend(input) => return model_action(input, "Bend", "Edit Bend"),
+        Request::ConvertToSolid(input) => return model_action(input, "Convert to Solid", "Edit Convert to Solid"),
+        Request::Cutout(input) => return model_action(input, "Cutout", "Edit Cutout"),
         Request::SurfacePatch(input) => return model_action(input, "Surface Patch", "Edit Surface Patch"),
         Request::SurfaceExtrude(input) => return model_action(input, "Surface Extrude", "Edit Surface Extrude"),
         Request::SurfaceSweep(input) => return model_action(input, "Surface Sweep", "Edit Surface Sweep"),
@@ -289,6 +315,9 @@ fn action(request: &Request) -> Option<Action<'_>> {
         }
         Request::SketchTextExplode(input) => {
             return Some(sketch_action(&input.sketch, "Explode sketch text", false))
+        }
+        Request::SketchFitGeometry(input) if input.preview != Some(true) => {
+            return Some(sketch_action(&input.sketch, "Fit Geometry", false))
         }
         Request::SketchPatternAdd(input) if input.preview != Some(true) => {
             return Some(sketch_action(&input.sketch, "Add sketch pattern", false))
@@ -678,8 +707,10 @@ impl Engine {
         &mut self,
         session: u64,
         request: Request,
+        progress: Option<super::OpenProgress>,
     ) -> Result<Response> {
         match request {
+            Request::SceneOpen(input) => return self.open_archive(input, progress).map(Response::SceneOpen),
             Request::SceneHistoryStatus(input) => {
                 return self
                     .action_status(&input.scene_id, false)

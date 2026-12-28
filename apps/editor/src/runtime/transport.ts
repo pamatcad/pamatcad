@@ -1,4 +1,4 @@
-import { CoreError, type BatchResults, type Request, type SketchProxy, type Method, type Parameters, type Result } from "@pamatcad/sdk";
+import { CoreError, type BatchResults, type TimelineEntry, type Request, type SketchProxy, type Method, type Parameters, type Result } from "@pamatcad/sdk";
 
 type Response = { method: Method; value: unknown; storage?: string };
 type Batch = { requests: readonly Request[]; stopOnError?: boolean; previewProxies?: boolean; sketchRevisions?: (string | undefined)[] };
@@ -6,7 +6,8 @@ type Item = { elapsedMs: number; result: { Ok?: Response | null; Err?: NonNullab
   proxy?: Parameters<"scene.getProxyFor">; revision?: string };
 export type BatchTiming = { id: number; elapsedMs: number; index: number; count: number; skipped: boolean; cached: boolean };
 type Command = (method: Method, params: unknown) => void | ((elapsedMs: number, batch?: BatchTiming) => void);
-type Pending = { resolve(value: Response | Item[]): void; reject(error: Error): void };
+type OpenProgress = (command: TimelineEntry["type"] | null, current: number, total: number) => void;
+type Pending = { progress?: OpenProgress; resolve(value: Response | Item[]): void; reject(error: Error): void };
 type Dispatch = (method: Method, params: unknown) => Promise<Response>;
 const libraryKey = "pamatcad.materials.collections";
 const usesLibrary = (method: Method) => method === "materials.collections" || method === "materials.edit";
@@ -19,24 +20,40 @@ const reads = new Set<Method>([
   "scene.getProxyFor", "scene.materials.list", "body.get", "body.physicalProperties", "face.properties",
   "body.faces.all", "body.vertices.all", "sketch.state", "sketch.getProxy", "sketch.regions.all", "cam.state",
 ]);
-export const regionMethods = new Set<Method>([
-  "mesh.regions",
-  "mesh.generateRegions", "mesh.regenerateRegions", "mesh.combineRegions", "mesh.splitRegion",
-  "mesh.createRegion", "mesh.reassignTriangles", "mesh.assignSurface", "mesh.refitRegions",
-  "mesh.removeRegions",
-]);
-const bodyPreviews = new Set<Method>([
-  "surface.patch", "surface.extrude", "surface.sweep", "surface.revolve", "surface.loft", "surface.trim", "surface.stitch", "surface.unstitch", "surface.moveFaces", "surface.deleteFaces", "surface.reverseNormals", "surface.extend", "surface.cutByPlane", "surface.editControlPoints", "surface.import",
-  "solid.extrude", "solid.revolve", "solid.sweep", "solid.loft", "solid.boolean", "solid.splitBody",
-  "solid.shell", "solid.offsetFace", "solid.fillet", "solid.chamfer", "solid.pattern", "solid.mirror",
-  "solid.coil", "solid.thread", "scene.parts.apply", "mesh.import", "mesh.simplify", ...regionMethods, "mesh.tessellate",
-  "body.cutWithPins", "support.membraneSlot", "support.branchedSlot", "support.membraneBottom",
-  "support.branchedBottom", "support.membraneSide", "support.branchedSide",
-]);
+// Every SDK ModelingRequest has editFeature. Require an explicit batching
+// choice for each one, including commands whose previews have no body proxy.
+type ModelingMethod = {
+  [M in Method]: Parameters<M> extends Record<string, never> ? never :
+    "editFeature" extends keyof Parameters<M> ? M : never
+}[Method];
+const bodyPreviews: Partial<Record<Method, boolean>> = {
+  "sheetMetal.baseFlange": true, "sheetMetal.edgeFlange": true, "sheetMetal.bend": true, "sheetMetal.cutout": true, "sheetMetal.convertToSolid": true,
+  "surface.patch": true, "surface.extrude": true, "surface.sweep": true, "surface.revolve": true,
+  "surface.loft": true, "surface.trim": true, "surface.stitch": true, "surface.unstitch": true,
+  "surface.moveFaces": true, "surface.deleteFaces": true, "surface.reverseNormals": true,
+  "surface.extend": true, "surface.cutByPlane": true, "surface.editControlPoints": true, "surface.import": true,
+  "solid.extrude": true, "solid.revolve": true, "solid.sweep": true, "solid.loft": true,
+  "solid.boolean": true, "solid.splitBody": true, "solid.shell": true, "solid.offsetFace": true,
+  "solid.fillet": true, "solid.chamfer": true, "solid.pattern": true, "solid.mirror": true,
+  "solid.coil": true, "solid.thread": true, "solid.move": false,
+  "scene.parts.apply": true, "scene.construction.create": false, "scene.construction.helix": false,
+  "sketch.intersect": false, "mesh.import": true, "mesh.move": false,
+  "mesh.pointsToPlane": false, "mesh.pointsToPerpendicularPlane": false, "mesh.pointsToParallelPlane": false,
+  "mesh.crossSections": false, "mesh.parallelPlanes": false,
+  "mesh.fitFlatSurface": true, "mesh.fitCurvedSurface": true, "mesh.scale": true, "mesh.calibrate": true,
+  "mesh.orient": true, "mesh.simplify": true, "mesh.tessellate": true, "mesh.regions": true,
+  "mesh.generateRegions": true, "mesh.regenerateRegions": true, "mesh.combineRegions": true,
+  "mesh.splitRegion": true, "mesh.createRegion": true, "mesh.reassignTriangles": true,
+  "mesh.assignSurface": true, "mesh.refitRegions": true, "mesh.removeRegions": true,
+  "body.cutWithPins": true, "support.membraneSlot": true, "support.branchedSlot": true,
+  "support.membraneBottom": true, "support.branchedBottom": true,
+  "support.membraneSide": true, "support.branchedSide": true,
+} satisfies Record<ModelingMethod, boolean>;
+export const modelingMethods = new Set(Object.keys(bodyPreviews));
 const solvedEdits = new Set<Method>(["sketch.settings", "sketch.construction", "sketch.support.update",
   "sketch.remove", "sketch.splines.setHandleMode", "sketch.splines.join"]);
 const sketchPreviews = new Set<Method>(["sketch.primitives.add", "sketch.texts.update", "sketch.patterns.add",
-  "sketch.patterns.update", "sketch.transform", "sketch.curves.modify"]);
+  "sketch.fitGeometry", "sketch.patterns.update", "sketch.transform", "sketch.curves.modify"]);
 
 export function editorTransport(onCommand: Command, onSuccess?: (method: Method, params: unknown, result: unknown) => void, onPending?: (count: number) => void,
   {automatic = true, interactive = () => true}: { automatic?: boolean; interactive?: () => boolean } = {}) {
@@ -50,15 +67,19 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
       return invoke<Item[]>("execute_batch", { batch });
     };
     dispatch = async (method, params) => {
-      const { invoke } = await import("@tauri-apps/api/core");
+      const progress = method === "scene.open" && transport.onOpenProgress;
+      const { invoke, Channel } = await import("@tauri-apps/api/core");
+      const onProgress = progress ? new Channel<[TimelineEntry["type"] | null, number, number]>(step => progress(...step)) : undefined;
       try {
         const legacyMaterials = usesLibrary(method) ? localStorage.getItem(libraryKey) : undefined;
-        return await invoke<Response>("execute", { request: { method, params }, legacyMaterials });
+        return await invoke<Response>("execute", { request: { method, params }, legacyMaterials, onProgress });
       } catch (failure) {
         if (failure && typeof failure === "object" && "message" in failure) {
           throw new CoreError(String(failure.message), -32000, failure as NonNullable<CoreError["details"]>);
         }
         throw new Error(String(failure));
+      } finally {
+        if (onProgress) onProgress.onmessage = () => {};
       }
     };
   } else {
@@ -80,22 +101,26 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
       if (data.id === undefined && data.error) return stop(new Error(data.error.message));
       const job = pending.get(data.id);
       if (!job) return;
+      if (data.progress) {
+        job.progress?.(data.progress[0], data.progress[1], data.progress[2]);
+        return;
+      }
       pending.delete(data.id);
       if (data.error) job.reject(new CoreError(data.error.message, -32000, data.error));
       else job.resolve(data.response);
     };
     worker.postMessage(assets ? {module: assets.module, wasm: assets.wasm}
       : {moduleUrl: new URL("wasm/pamatcad.mjs", document.baseURI).href});
-    const post = (message: object) =>
+    const post = (message: object, progress?: OpenProgress) =>
       new Promise<Response | Item[]>((resolve, reject) => {
         if (stopped) return reject(stopped);
         const id = ++next;
-        pending.set(id, { resolve, reject });
-        try { worker.postMessage({ id, ...message }); }
+        pending.set(id, { resolve, reject, progress });
+        try { worker.postMessage({ id, ...message, reportProgress: !!progress }); }
         catch (error) { pending.delete(id); reject(error); }
       });
     const send = (method: Method, params: unknown, storage?: string | null) =>
-      post({ request: {method, params}, storage }) as Promise<Response>;
+      post({ request: {method, params}, storage }, method === "scene.open" ? transport.onOpenProgress : undefined) as Promise<Response>;
     dispatchBatch = batch => post({batch}) as Promise<Item[]>;
     dispatch = async (method, params) => {
       if (!usesLibrary(method)) return send(method, params);
@@ -226,7 +251,9 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
     // Scripts and the viewer may only want the modeling result. Limit dependent
     // reads to active tools, which consume the results through their usual SDK calls.
     if (!automatic || !interactive() || !params) return single(command);
-    if ("preview" in params && params.preview && bodyPreviews.has(method)) {
+    // Draft updates already contain the display changes, including on validation.
+    if (method === "mesh.fitCurvedSurface" && "draft" in params && params.draft) return single(command);
+    if ("preview" in params && params.preview && bodyPreviews[method]) {
       const [result] = await execute({requests: [command], previewProxies: true}, true);
       return unwrap(result);
     }
@@ -247,7 +274,8 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
     }
     return single(command);
   }
-  return {
+  const transport = {
+    onOpenProgress: undefined as OpenProgress | undefined,
     request<M extends Method>(method: M, params: Parameters<M>) {
       return request({method, params} as Request) as Promise<Result<M>>;
     },
@@ -266,4 +294,5 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
     },
     close() { boundary(); close(); },
   };
+  return transport;
 }

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
+     fill="none" stroke="#405c65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title desc">
+  <title id="title">Bend</title>
+  <desc id="desc">Fold an existing sheet along a straight sketch line. Choose which side stays fixed.</desc>
+  <g transform="translate(4 24) scale(6.5)" stroke-width=".48">
+    <path fill="#e1e9ed" d="M2 23H30V26H2Z"/>
+    <path stroke="#487561" stroke-dasharray="2 2" d="M14 16V30"/>
+  </g>
+  <path stroke="#70858c" stroke-width="4" d="M233 128H279M268 117L279 128 268 139"/>
+  <g transform="translate(300 24) scale(6.5)" stroke-width=".48">
+    <path fill="#e1e9ed" d="M2 23H14Q17 23 17 20V11H20V20Q20 26 14 26H2Z"/>
+    <path stroke="#a5b8c2" stroke-dasharray="2 2" d="M21 24.5H30"/>
+    <path stroke="#487561" d="M30 20Q30 12 23 10M26 7L23 10 25 14"/>
+  </g>
+</svg>

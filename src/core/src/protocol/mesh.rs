@@ -3,6 +3,63 @@ use crate::model::mesh::MeshAsset;
 use std::sync::Arc;
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GuideDraftRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_revision: Option<String>,
+    #[serde(default)]
+    pub validate: bool,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GuidePanel {
+    pub id: u32,
+    // Row-major square grid. Omitted on a cache hit against the requested base.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as="Option<_>")]
+    pub positions: Vec<[f32; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as="Option<_>")]
+    pub normals: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideSpan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<usize>,
+    pub segment: usize,
+    pub positions: Vec<[f64; 3]>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideDraft {
+    pub validated: bool,
+    pub panels: Vec<GuidePanel>,
+    pub rebuilt: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as="Option<_>")]
+    pub adjusted_spans: Vec<GuideSpan>,
+}
+
+/// Display geometry in part coordinates. Triangle lists contain three positions per triangle.
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Default, Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FitDiagnostics {
+    pub rejected_triangles: Vec<[f64; 3]>,
+    pub tight_bend_triangles: Vec<[f64; 3]>,
+    pub collapse_points: Vec<[f64; 3]>,
+    pub intersections: Vec<Vec<[f64; 3]>>,
+    pub reversed_triangles: Vec<[f64; 3]>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum MeshFormat {
@@ -16,8 +73,194 @@ pub enum MeshFormat {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshBoundaryEdge {
+    pub curve: ConstructionCurve,
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub reversed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continuity: Option<LoftContinuity>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshBoundaryPoint {
+    pub position: [f64; 3],
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub sharp: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edge_to_next: Option<MeshBoundaryEdge>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshFitFlatSurface {
+    pub scene_id: String,
+    pub boundary: Vec<MeshBoundaryPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parallel_to: Option<SketchSupport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset: Option<Formula<LengthUnit>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshSurfaceGuide {
+    pub normal: [f64; 3],
+    // Accept curvature tensors from older timelines. Only the normal guides the fit.
+    #[serde(default, skip_serializing)]
+    #[ts(skip)]
+    pub curvature: Option<[f64; 6]>,
+    pub confidence: f64,
+}
+
+// Both archive generations use one timeline operation. Only an edit of
+// an existing point-only fit may use the legacy inputs in a live request.
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum CurvedSurfaceInputs {
+    Guides(MeshFitCurvedSurface),
+    #[cfg_attr(feature = "api-schema", schemars(skip))]
+    Legacy(LegacyCurvedSurface),
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LegacyCurvedSurface {
+    pub scene_id: String,
+    pub boundary: Vec<MeshBoundaryPoint>,
+    pub points: Vec<[f64; 3]>,
+    // Optional local measurements in boundary order followed by interior point order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Option<MeshSurfaceGuide>>>")]
+    pub guides: Vec<Option<MeshSurfaceGuide>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[serde(alias = "followMeshCurvature")]
+    pub follow_mesh_tangency: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[serde(alias = "curvatureInfluence")]
+    pub tangency_influence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tolerance: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset: Option<Formula<LengthUnit>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MeshGuideNode {
+    Boundary {
+        #[serde(rename = "boundaryIndex", skip_serializing_if = "Option::is_none")]
+        #[ts(optional, rename = "boundaryIndex")]
+        boundary_index: Option<usize>,
+        segment: usize,
+        parameter: f64,
+    },
+    Point {
+        position: [f64; 3],
+        #[serde(default)]
+        #[ts(optional, as = "Option<bool>")]
+        sharp: bool,
+    },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MeshFitMethod {
+    PointFitting,
+    CurveNetwork,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MeshFitOffsetMode {
+    Normal,
+    Radial,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshFitCurvedSurface {
+    pub scene_id: String,
+    // Execution only. Removed before binding references or recording the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<GuideDraftRequest>,
+    pub boundary: Vec<MeshBoundaryPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub additional_boundaries: Option<Vec<Vec<MeshBoundaryPoint>>>,
+    pub nodes: Vec<MeshGuideNode>,
+    pub lines: Vec<Vec<usize>>,
+    // Selected line and percent. The editor bakes the resulting positions on acceptance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub straighten: Option<(usize, f64)>,
+    // Source picks for exact re-trimming of crossing splines (line, local pick, original position).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub slide_origins: Option<Vec<(usize, usize, [f64; 3])>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub method: Option<MeshFitMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continuity: Option<LoftContinuity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub smoothing: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preserve_points: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset_mode: Option<MeshFitOffsetMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset: Option<Formula<LengthUnit>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MeshPointsToPlane {
     pub scene_id: String,
+    pub points: Vec<[f64; 3]>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshPointsToPerpendicularPlane {
+    pub scene_id: String,
+    pub references: Vec<PlaneRef>,
+    pub points: Vec<[f64; 3]>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshPointsToParallelPlane {
+    pub scene_id: String,
+    pub reference: PlaneRef,
     pub points: Vec<[f64; 3]>,
 }
 
@@ -41,6 +284,9 @@ pub struct MeshParallelPlanes {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FittedPlane {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub contours: Vec<Vec<[f64; 2]>>,
     pub key: u32,
     pub frame: PlaneFrame,
     pub display: PlaneDisplay,
@@ -83,6 +329,83 @@ pub struct MeshImport {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshScale {
+    pub body: BodyRef,
+    pub multiplier: MeshScaleMultiplier,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub coordinate_system: Option<MeshScaleCoordinates>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) output: Option<Arc<MeshAsset>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MeshScaleMultiplier {
+    Independent { x: Formula<ScalarUnit>, y: Formula<ScalarUnit>, z: Formula<ScalarUnit> },
+    Proportional(Formula<ScalarUnit>),
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum MeshScaleCoordinates {
+    World,
+    Mesh,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshScaleGuide {
+    pub center: [f64; 3],
+    pub axes: [[f64; 3]; 3],
+    pub half_size: [f64; 3],
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshDistance {
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub length: Formula<LengthUnit>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshCalibrate {
+    pub body: BodyRef,
+    pub distances: Vec<MeshDistance>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshOrient {
+    pub body: BodyRef,
+    pub xy: PlaneRef,
+    pub xz: PlaneRef,
+    pub yz: PlaneRef,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub move_to_origin: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub copy_construction: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub flip_x: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub flip_z: bool,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MeshMove {
     pub scene_id: String,
     pub bodies: Vec<BodyRef>,
@@ -120,10 +443,10 @@ pub struct MeshSimplify {
     pub mode: MeshSimplifyMode,
     pub preserve_boundaries: bool,
     pub preserve_sharp_edges: bool,
-    pub feature_angle: f64,
+    pub feature_angle: Formula<AngleUnit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub tolerance_mm: Option<f64>,
+    pub tolerance_mm: Option<Formula<LengthUnit>>,
     #[serde(default)]
     #[ts(optional, as = "Option<_>")]
     pub optimize_positions: bool,
@@ -435,7 +758,7 @@ macro_rules! region_input {
             )*
             #[serde(skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
-            pub tolerance_mm: Option<f64>,
+            pub tolerance_mm: Option<Formula<LengthUnit>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
             pub input_key: Option<String>,
@@ -450,8 +773,8 @@ macro_rules! generation_input {
     ($name:ident, $selection:tt) => {
         region_input!($name, $selection, {
             method: RegionMethod, recognition: MeshRecognition, detect_curved_surfaces: bool,
-            smoothness_angle_degrees: f64, curvature_tolerance_percent: f64,
-            merge_sensitivity: f64, angle_degrees: f64, min_triangles: usize
+            smoothness_angle_degrees: Formula<AngleUnit>, curvature_tolerance_percent: f64,
+            merge_sensitivity: f64, angle_degrees: Formula<AngleUnit>, min_triangles: usize
         });
     };
 }
@@ -496,7 +819,7 @@ pub struct MeshRegions {
     pub detect_curved_surfaces: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub smoothness_angle_degrees: Option<f64>,
+    pub smoothness_angle_degrees: Option<Formula<AngleUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub curvature_tolerance_percent: Option<f64>,
@@ -505,10 +828,10 @@ pub struct MeshRegions {
     pub merge_sensitivity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub angle_degrees: Option<f64>,
+    pub angle_degrees: Option<Formula<AngleUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub tolerance_mm: Option<f64>,
+    pub tolerance_mm: Option<Formula<LengthUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub min_triangles: Option<usize>,
@@ -585,4 +908,42 @@ pub struct MeshRegion {
 pub struct MeshRegionData {
     pub triangle_regions: Vec<u32>,
     pub items: Vec<MeshRegion>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SectionMode {
+    Single,
+    Parallel,
+    Radial,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MeshCrossSections {
+    pub body: BodyRef,
+    pub plane: SketchSupport,
+    pub mode: SectionMode,
+    #[ts(optional)]
+    pub offset: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    pub spacing: Option<Formula<LengthUnit>>,
+    #[ts(optional)]
+    pub count: Option<u32>,
+    #[ts(optional)]
+    pub angle: Option<Formula<AngleUnit>>,
+    #[ts(optional)]
+    pub axis: Option<AxisRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub start_angle: Option<Formula<AngleUnit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub symmetric: Option<bool>,
+    // Two points in the offset support frame, in millimetres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub axis_points: Option<[[f64; 2]; 2]>,
 }

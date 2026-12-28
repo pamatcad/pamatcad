@@ -99,7 +99,7 @@ impl Scene {
                             .or_default()
                             .push(entry.id().into());
                         parts.owners.insert(entry.id().into(), owner.clone());
-                        if let Operation::MeshParallelPlanes { resolved, .. } = &feature.data.operation {
+                        if let Operation::MeshCrossSections { resolved, .. } | Operation::MeshParallelPlanes { resolved, .. } | Operation::MeshOrient { planes: resolved, .. } = &feature.data.operation {
                             for plane in resolved {
                                 parts.owners.insert(parallel_plane_id(entry.id(), plane.key), owner.clone());
                             }

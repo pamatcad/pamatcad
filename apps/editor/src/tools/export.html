@@ -1,7 +1,7 @@
     <template id="mesh-precision-fields">
         <label id="preset-row" class="extrude-row"><span>Precision</span><select id="preset"><option value="low">Low poly</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="custom">Custom</option></select></label>
-        <label id="linear-row" class="extrude-row"><span>Surface deviation (mm)</span><input id="linear" type="number" step="any" min="0"></label>
-        <label id="angular-row" class="extrude-row"><span>Angular deviation (°)</span><input id="angular" type="number" step="any" min="0" max="180"></label>
+        <label id="linear-row" class="extrude-row formula-field"><span>Surface deviation</span><textarea id="linear" rows="1"></textarea></label>
+        <label id="angular-row" class="extrude-row formula-field"><span>Angular deviation</span><textarea id="angular" rows="1"></textarea></label>
     </template>
     <template id="export-fields">
       <h2 class="extrude-heading" tabindex="0" id="export-heading"></h2>

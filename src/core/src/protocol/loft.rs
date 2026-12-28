@@ -11,20 +11,31 @@ pub enum LoftContinuity {
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct LoftSection {
-    pub profile: ProfileRef,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub continuity: Option<LoftContinuity>,
-    // Cyclic advance from the automatic seam, in connection points.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub offset: Option<i32>,
-    // Pairs of normalized correspondence and destination boundary parameters.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional, as = "Option<_>")]
-    pub points: Vec<[f64; 2]>,
+#[serde(untagged, deny_unknown_fields)]
+pub enum LoftSection {
+    Point {
+        point: ConstructionPointInput,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        anchor: Option<[f64; 3]>,
+    },
+    Profile {
+        profile: ProfileRef,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        continuity: Option<LoftContinuity>,
+        // Cyclic advance from the automatic seam, in connection points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        offset: Option<i32>,
+        // Pairs of normalized correspondence and destination boundary parameters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<_>")]
+        points: Vec<[f64; 2]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        strength: Option<Formula<ScalarUnit>>,
+    },
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -76,4 +87,8 @@ pub struct LoftConnection {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<_>")]
     pub samples: Vec<[f64; 3]>,
+    // Mid-span origin and inward tangent for each adjacent smooth band.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub tangents: Vec<[[f64; 3]; 2]>,
 }

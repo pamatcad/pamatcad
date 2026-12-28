@@ -9,6 +9,11 @@ use std::{
 
 thread_local! { static ENGINE: RefCell<Engine> = RefCell::new(Engine::default()); }
 
+#[cfg(target_os = "emscripten")]
+extern "C" {
+    fn pamatcad_open_progress(command: *const u8, len: usize, current: usize, total: usize);
+}
+
 /// Dispatch one SDK request to the engine owned by this worker.
 ///
 /// # Safety
@@ -18,7 +23,17 @@ thread_local! { static ENGINE: RefCell<Engine> = RefCell::new(Engine::default())
 pub unsafe extern "C" fn pamatcad_execute(input: *const c_char) -> *mut c_char {
     let result = serde_json::from_slice(CStr::from_ptr(input).to_bytes())
         .map_err(|e| CoreError::new(ErrorCode::InvalidParameter, e.to_string()))
-        .and_then(|request| ENGINE.with(|engine| engine.borrow_mut().execute(request)));
+        .and_then(|request| ENGINE.with(|engine| {
+            #[cfg(target_os = "emscripten")]
+            if matches!(request, pamatcad_core::protocol::Request::SceneOpen(_)) {
+                let report: pamatcad_core::OpenProgress = Box::new(|command, current, total| {
+                    let bytes = command.unwrap_or_default().as_bytes();
+                    pamatcad_open_progress(bytes.as_ptr(), bytes.len(), current, total);
+                });
+                return engine.borrow_mut().execute_with_progress(0, request, Some(report));
+            }
+            engine.borrow_mut().execute(request)
+        }));
     CString::new(serde_json::to_vec(&result).unwrap())
         .unwrap()
         .into_raw()

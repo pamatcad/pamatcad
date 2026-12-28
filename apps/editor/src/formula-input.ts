@@ -1,4 +1,4 @@
-import type { Formula, FormulaDimension, FormulaUnit, Scene } from "@pamatcad/sdk";
+import type { EvaluatedFormula, Formula, FormulaDimension, FormulaUnit, Scene } from "@pamatcad/sdk";
 import { parameterAutocomplete, resizeFormulaField } from "./formula-autocomplete";
 
 export const unitScale: Record<FormulaUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8, deg: 1, rad: 180 / Math.PI, scalar: 1 };
@@ -24,11 +24,17 @@ export class FormulaInput {
   private showComputedWhenFocused = false;
 
   constructor(readonly input: HTMLTextAreaElement, readonly dimension: FormulaDimension, private scene: Scene, private changed: () => void,
-    private options: { optional?: boolean; sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
+    private options: {
+      unit?: FormulaUnit;
+      prepare?: (source: string) => string;
+      resolved?: (value: EvaluatedFormula<FormulaUnit>) => void;
+      optional?: boolean; sketch?: () => { sceneId: string; id: string } | undefined; resized?: () => void; error?: HTMLElement } = {}) {
     this.formula = input.value;
     this.valid = this.literal = input.value === "0";
-    this.error = options.error ?? document.createElement("small");
-    if (!options.error) {
+    const shared = options.error ?? input.closest(".tool-fields")?.parentElement
+      ?.querySelector<HTMLElement>(":scope > .actions > .field-error");
+    this.error = shared ?? document.createElement("small");
+    if (!shared) {
       this.error.className = "field-error";
       this.error.id = input.id + "-error";
       this.error.setAttribute("aria-live", "polite");
@@ -38,7 +44,7 @@ export class FormulaInput {
     this.bind(input, options.resized ?? (() => {}));
   }
 
-  get unit() { return this.dimension === "scalar" ? "scalar" : this.scene.units[this.dimension]; }
+  get unit() { return this.options.unit ?? (this.dimension === "scalar" ? "scalar" : this.scene.units[this.dimension]); }
 
   /** Attach another view of the same expression and computed value. */
   bind(field: HTMLTextAreaElement, resized: () => void) {
@@ -153,8 +159,16 @@ export class FormulaInput {
     const version = ++this.version;
     try {
       if (typeof expression === "string" && !expression.trim()) throw new Error("Enter a value.");
-      const promise = this.scene.evaluateFormula(expression, { expectedDimension: this.dimension, sketch })
-        .then(({computed}) => computed.value * unitScale[computed.unit]);
+      const source = this.source;
+      const prepared = this.options.prepare?.(source);
+      const input = prepared === undefined || prepared === source ? expression :
+        typeof expression === "object" ? { ...expression, expression: prepared } : prepared;
+      const promise = this.scene.evaluateFormula(input, { expectedDimension: this.dimension, unit: this.options.unit, sketch })
+        .then(result => {
+          if (version === this.version && this.input.isConnected)
+            this.options.resolved?.({ ...result, expression: source });
+          return result.computed.value * unitScale[result.computed.unit];
+        });
       this.evaluation = { version, unit, sketch: sketch?.id, promise };
       const value = await promise;
       if (version === this.version && [...this.fields.keys()].some(field => field.isConnected)) {
@@ -189,9 +203,10 @@ export class FormulaInput {
       field.setCustomValidity(message);
       field.setAttribute("aria-invalid", String(!!message));
     }
-    if (message || !this.options.error || this.error.textContent === this.errorMessage) {
+    if (message || this.error.textContent === this.errorMessage) {
       this.error.textContent = message;
-      this.error.hidden = !message;
+      // A shared footer also receives operation errors directly from its tool.
+      this.error.hidden = !message && !this.error.closest(".actions");
     }
     this.errorMessage = message;
   }

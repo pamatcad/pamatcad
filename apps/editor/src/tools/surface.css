@@ -1,12 +1,166 @@
 #surface-selections h3 {
   margin-top: 6px;
 }
+#surface-selections:has(> .loft-list, .sweep-remove-section, #pick-surface-extendTarget) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+#surface-selections > .loft-list {
+  gap: 4px;
+  margin: 0;
+}
+#surface-selections > .loft-list:empty {
+  display: none;
+}
+#surface-selections > div:has(> .sweep-remove-section) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+#tool-panel #surface-selections > div:has(> .sweep-remove-section) > h3 {
+  margin: 0;
+}
+#surface-selections > div:has(> .sweep-remove-section) > .extrude-pick-group {
+  grid-column: 1 / -1;
+}
+#surface-selections .sweep-remove-section {
+  grid-area: 1 / 2;
+}
+#surface-selections .sweep-remove-section,
+#patch-add-guide {
+  padding: 4px 8px;
+}
+#surface-parameters .loft-actions + div:not([hidden]) {
+  margin-top: 8px;
+}
 #surface-options > button {
   margin: 6px 0;
 }
 #surface-parameters input {
   min-width: 0;
   width: 100%;
+}
+#surface-selections .patch-mismatch > button {
+  border-inline-start: 3px solid var(--error);
+  border-radius: 3px;
+}
+#surface-selections .patch-focused > button,
+#tool-panel .patch-issues button[aria-pressed="true"] {
+  background: var(--error-fill);
+  color: var(--error);
+}
+.patch-issues {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+#tool-panel .patch-issues h3 {
+  margin: 0;
+  color: var(--error);
+}
+#tool-panel .patch-issues button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  background: var(--field-background);
+}
+#tool-panel .patch-issues button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--error);
+  outline: none;
+}
+.patch-issues button span {
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+}
+.patch-issues strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.patch-issues b, .patch-distance b {
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-size: 11px;
+  background: var(--error-fill);
+  color: var(--error);
+}
+.patch-overlay svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--error);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.patch-curve { stroke-width: 3px; }
+.patch-gap { stroke-width: 2px; stroke-dasharray: 5 5; }
+.patch-overlay .muted { opacity: .48; }
+.patch-end, .patch-distance {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--panel-background);
+  border: 1px solid var(--error);
+  pointer-events: none;
+}
+.patch-end {
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+  border-radius: 50%;
+}
+.patch-distance {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  color: var(--foreground);
+  font: 600 12px/17px var(--font-family);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#surface-parameters .surface-pole-toggle {
+  justify-content: flex-start;
+}
+#surface-parameters .surface-pole-toggle,
+.surface-pole-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+.surface-pole-count {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.surface-pole-count button {
+  padding: 4px 8px;
+}
+#surface-parameters .surface-pole-toggle input {
+  width: auto;
+  margin: 0;
+}
+#surface-parameters .surface-pole-toggle:not(:has(#surface-preserve)),
+#surface-parameters .extrude-row:has(#surface-movement, #surface-refine) {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  margin-top: 9px;
+}
+.surface-selection-box {
+  position: absolute;
+  border: 1px solid var(--handle-edge);
+  background: color-mix(in srgb, var(--handle) 20%, transparent);
 }
 .surface-net-line {
   stroke: var(--handle-edge);
@@ -26,6 +180,9 @@
   border-radius: 2px;
   background: var(--field-background);
   box-shadow: 0 0 0 1px var(--field-background);
+}
+.surface-pole.surface-influenced {
+  background: color-mix(in srgb, var(--handle) var(--influence), var(--field-background));
 }
 .surface-pole:enabled:hover,
 .surface-pole[aria-pressed="true"] {
@@ -53,21 +210,53 @@
 }
 .surface-normal {
   position: absolute;
-  top: 0;
+  top: -2px;
   left: 0;
-  width: 36px;
-  border-top: 2px solid var(--handle-edge);
-  transform-origin: 0 0;
+  width: 48px;
+  height: 4px;
+  color: #355a80;
+  background: currentColor;
+  transform-origin: 0 50%;
   pointer-events: none;
+  filter: drop-shadow(0 0 1px white) drop-shadow(0 0 1px white);
+}
+.surface-normal.reversed {
+  color: #de6500;
+}
+.surface-normal::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: white;
+  border: 1px solid currentColor;
 }
 .surface-normal::after {
   content: "";
   position: absolute;
-  right: -1px;
+  right: -11px;
   top: -5px;
-  width: 6px;
-  height: 6px;
-  transform: rotate(45deg);
-  border: solid var(--handle-edge);
-  border-width: 2px 2px 0 0;
+  border: 7px solid transparent;
+  border-left: 14px solid currentColor;
+  border-right: 0;
+}
+
+#surface-selections > label:has(#surface-reference) {
+  margin-top: 8px;
+}
+#tool-panel #surface-selections .normals-group,
+#tool-panel #surface-selections .unstitch-group {
+  justify-content: flex-start;
+  margin: 10px 0 2px;
+}
+#surface-flip,
+#surface-keepConnected {
+  margin: 0;
+}
+#normals-result,
+#unstitch-result {
+  font-size: 13px;
 }

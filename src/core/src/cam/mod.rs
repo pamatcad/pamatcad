@@ -17,10 +17,32 @@ pub(crate) fn invalid(msg: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, msg)
 }
 
+// Only resolved snapshots reach the motion planner. Numeric inputs retain their base units.
+fn value<U: Copy + Into<FormulaUnit>>(formula: &Formula<U>) -> Result<f64> {
+    match formula {
+        Formula::Number(n) => Ok(*n),
+        Formula::Evaluated(e) => Ok(e.computed.value * e.computed.unit.into().scale()),
+        Formula::Expression(_) => Err(invalid("Unresolved CAM dimension")),
+    }
+}
+
+impl CamTool {
+    pub(crate) fn diameter_mm(&self) -> Result<f64> {
+        // Only a bare numeric diameter uses the selected tool unit.
+        let diameter = value(&self.diameter)?;
+        Ok(if self.inches && matches!(self.diameter, Formula::Number(_)) {
+            diameter * 25.4
+        } else {
+            diameter
+        })
+    }
+}
+
 pub(crate) struct Job<'a> {
     scene: &'a Scene,
     setup: &'a CamSetup,
 
+    travel: V,
     frame: CamFrame,
     model: [V; 2],
     fixtures: Vec<[V; 2]>,
@@ -29,16 +51,19 @@ pub(crate) struct Job<'a> {
 impl<'a> Job<'a> {
     pub(crate) fn new(scene: &'a Scene, setup: &'a CamSetup) -> Result<Self> {
         let m = &setup.machine;
+        let [x, y, z] = &m.travel;
+        let travel = [value(x)?, value(y)?, value(z)?];
+        let (top, bottom, side) = (value(&setup.top)?, value(&setup.bottom)?, value(&setup.side)?);
         if setup.id.is_empty()
             || setup.name.trim().is_empty()
             || setup.models.is_empty()
             || !(54..=59).contains(&setup.work_offset)
             || setup.anchor.iter().any(|&a| ![0., 0.5, 1.].contains(&a))
             || setup.anchor == [0.5; 3]
-            || [setup.top, setup.bottom, setup.side, m.delay]
+            || [top, bottom, side, m.delay]
                 .iter()
                 .any(|&a| a < 0.)
-            || m.travel
+            || travel
                 .iter()
                 .chain(&m.velocity)
                 .chain(&m.acceleration)
@@ -67,12 +92,12 @@ impl<'a> Job<'a> {
             bounds(&frame, [&scene.bodies[stock]])?
         } else {
             [
-                sub(model[0], [setup.side, setup.side, setup.bottom]),
-                add(model[1], [setup.side, setup.side, setup.top]),
+                sub(model[0], [side, side, bottom]),
+                add(model[1], [side, side, top]),
             ]
         };
         let size = sub(hi, lo);
-        if (0..3).any(|k| size[k] <= EPS || size[k] > m.travel[k] + EPS) {
+        if (0..3).any(|k| size[k] <= EPS || size[k] > travel[k] + EPS) {
             return Err(invalid("Stock exceeds travel or has zero thickness"));
         }
         let zero = std::array::from_fn(|k| lo[k] + size[k] * setup.anchor[k]);
@@ -81,21 +106,22 @@ impl<'a> Job<'a> {
         frame.max = sub(hi, zero);
         let mut fixtures = vec![];
         for fix in &setup.fixtures {
-            if fix.radial < 0.
-                || fix.axial < 0.
+            let (radial, axial) = (value(&fix.radial)?, value(&fix.axial)?);
+            if radial < 0.
+                || axial < 0.
                 || setup.models.contains(&fix.body)
                 || setup.stock.as_ref() == Some(&fix.body)
             {
                 return Err(invalid("Invalid fixture selection or clearance"));
             }
             let [a, b] = bounds(&frame, [&scene.bodies[&fix.body]])?;
-            let e = [fix.radial, fix.radial, fix.axial];
+            let e = [radial, radial, axial];
             fixtures.push([sub(a, e), add(b, e)]);
         }
         Ok(Self {
             scene,
             setup,
-
+            travel,
             frame,
             model: model.map(|v| sub(v, zero)),
             fixtures,
@@ -142,7 +168,7 @@ impl<'a> Job<'a> {
                 let from = paths[j].moves.last().unwrap().to;
                 let to = paths[i].moves[0].to;
                 let lift = [from[0], from[1], to[2]];
-                let radius = paths[i].tool.shank.max(paths[i].diameter) / 2.;
+                let radius = value(&paths[i].tool.shank)?.max(paths[i].diameter) / 2.;
                 if self.fixtures.iter().any(|&fixture| {
                     motion::blocked(from, lift, fixture, radius)
                         || motion::blocked(lift, to, fixture, radius)

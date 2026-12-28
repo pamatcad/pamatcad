@@ -4,7 +4,7 @@ use crate::{
     kernel::{PinMeshSplit, Shape},
     model::{Body, Scene},
     protocol::{
-        AxisGeometry, BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult,
+        AxisGeometry, BodyProperties, BodyProxy, BodyRef, FaceRef, Feature, FeaturePreview, FeatureResult, FitDiagnostics,
         HelicalGuide, ModelingRequest, Operation, ProxyQuery, Volume, VolumeUnit,
     },
 };
@@ -20,6 +20,17 @@ pub(super) struct PreviewOverlay {
     reusable: Option<ReusablePreview>,
     pin_split: Option<PinMeshSplit>,
     coil: Option<CoilPreview>,
+    sweep_draft: bool,
+    guides: Option<GuidePreview>,
+}
+
+// Only the preceding preview of this tool/session can supply retained panels.
+// Never put these handles in ProposedChanges or in a document checkpoint.
+pub(crate) struct GuidePreview {
+    scope: (u64, Option<String>, Option<String>),
+    pub cache: crate::kernel::GuideCache,
+    pub output: crate::protocol::GuideDraft,
+    pub send_all: bool,
 }
 
 // Lives only on the current session's preview. Store counts once per body,
@@ -56,7 +67,11 @@ struct ReusablePreview {
 
 #[derive(Default)]
 pub(crate) struct PreviewData {
+    pub guides: Option<GuidePreview>,
+    pub max_point_error_mm: Option<f64>,
+    pub fit_diagnostics: Option<FitDiagnostics>,
     pub extend_handle: Option<AxisGeometry>,
+    pub extend_edges: Option<Vec<usize>>,
     pub pin_split: Option<PinMeshSplit>,
     pub helical_guide: Option<HelicalGuide>,
 }
@@ -64,6 +79,7 @@ pub(crate) struct PreviewData {
 pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
     const PART_SCOPED: bool = true;
     const REUSE_PREVIEW: bool = false;
+    fn provisional(&self) -> bool { false }
     fn scene_id(&self) -> Result<&str>;
     fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
     fn operation(self) -> Operation;
@@ -90,6 +106,18 @@ pub(crate) struct ProposedChanges {
 }
 
 impl ProposedChanges {
+    fn check_sheet_edits(&self,scene:&Scene)->Result<()> {
+        if matches!(self.operation, Operation::ConvertToSolid{..} | Operation::BaseFlange{..} | Operation::EdgeFlange{..} | Operation::Bend{..} | Operation::Cutout{..}) {
+            return Ok(())
+        }
+        for item in self.updated.iter().filter(|change|change.material_changed) {
+            if crate::sheet_metal::active_sheet(scene,&item.body.reference){
+                return Err(CoreError::new(ErrorCode::InvalidParameter,"This edit would discard sheet metal bends. Use a sheet operation or Convert to Solid first."));
+            }
+        }
+        Ok(())
+    }
+
     fn affected(&self, solid:bool) -> Vec<BodyRef> {
         self.updated
             .iter()
@@ -99,7 +127,7 @@ impl ProposedChanges {
     }
 
     fn preview(self, scene: &Scene, revision: String, data: PreviewData) -> Result<(FeaturePreview, PreviewOverlay)> {
-        let PreviewData { pin_split, helical_guide, extend_handle } = data;
+        let PreviewData { mut guides, max_point_error_mm, fit_diagnostics, pin_split, helical_guide, extend_handle, extend_edges } = data;
         let mut pin_split = pin_split.filter(|_| matches!(self.operation, Operation::CutWithPins { .. }));
         let affected_solids = self.affected(true);
         let affected_surfaces = self.affected(false);
@@ -181,8 +209,12 @@ impl ProposedChanges {
             None
         };
         let result = FeaturePreview {
+            fit_draft: guides.as_mut().map(|g| std::mem::take(&mut g.output)),
+            max_point_error_mm,
+            fit_diagnostics,
             control_net,
             extend_handle,
+            extend_edges,
             helical_guide,
             pin_seam: pin_split.as_ref().map(|split|split.seam.clone()),
             pin_guide: pin_split.as_mut().and_then(|split| split.guide.take()),
@@ -197,7 +229,7 @@ impl ProposedChanges {
             affected_solids,
             removed_solids, new_surfaces, affected_surfaces, removed_surfaces,
         };
-        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None, coil: None }))
+        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None, coil: None, sweep_draft: false, guides }))
     }
 }
 
@@ -212,7 +244,7 @@ impl Engine {
             if query.revision.as_ref().is_some_and(|r|r!=&mesh.revision){return Err(CoreError::new(ErrorCode::InvalidState,"Mesh revision has changed"));}
             return Ok(mesh.proxy(query.body,mesh.revision.clone()));
         }
-        let (shape, revision, preview_keys, coil) = if query.preview.unwrap_or(false) {
+        let (shape, revision, preview_keys, coil, sweep_draft) = if query.preview.unwrap_or(false) {
             self.previews
                 .get_mut(&(session, query.body.scene_id.clone()))
                 .and_then(|overlay| Some((
@@ -220,6 +252,7 @@ impl Engine {
                     overlay.revision.clone(),
                     overlay.face_keys.get(&query.body.id),
                     overlay.coil.as_mut(),
+                    overlay.sweep_draft,
                 )))
                 .ok_or_else(|| {
                     CoreError::new(
@@ -229,7 +262,7 @@ impl Engine {
                 })?
         } else {
             let body = self.body(&query.body)?;
-            (&body.shape, body.revision.to_string(), None, None)
+            (&body.shape, body.revision.to_string(), None, None, false)
         };
         if query
             .revision
@@ -242,7 +275,11 @@ impl Engine {
             ));
         }
         if query.preview.unwrap_or(false) {
-            let mut proxy = if let Some(coil) = coil {
+            let mut proxy = if sweep_draft {
+                // Use the existing coarse display mesh only while checking the sweep.
+                let mut level = 5;
+                self.artifacts.display_proxy(shape, query.body, revision, Some((&mut level, usize::MAX)))?
+            } else if let Some(coil) = coil {
                 // Equal shares are independent of request order, including unbatched API reads.
                 let limit = CoilPreview::LIMIT / coil.body_count;
                 let mut level = coil.measured.get(&query.body.id).map_or(coil.level, |&(level, _)| level);
@@ -281,6 +318,12 @@ impl Engine {
         session: u64,
         request: ModelingRequest<C>,
     ) -> Result<FeatureResult> {
+        self.execute_modeling_with_draft(session, request, None)
+    }
+
+    pub(super) fn execute_modeling_with_draft<C: ModelingCommand>(
+        &mut self, session: u64, request: ModelingRequest<C>, draft: Option<crate::protocol::GuideDraftRequest>,
+    ) -> Result<FeatureResult> {
         let scene_id = request.command.scene_id()?.to_owned();
         let input = if let Some(id) = &request.edit_feature {
             self.scene(&scene_id)?;
@@ -314,13 +357,30 @@ impl Engine {
         let preview = request.preview.unwrap_or(false);
         let mut data = PreviewData::default();
         let mut previous_coil = None;
+        let command_is_draft = command.provisional();
+        if command_is_draft && !preview {
+            return Err(CoreError::new(ErrorCode::InvalidParameter, "A sweep draft requires preview mode"));
+        }
+        let provisional = command_is_draft || draft.as_ref().is_some_and(|d| !d.validate);
         if preview {
-            if let Some(overlay) = self.previews.remove(&(session, scene_id.clone())) {
+            let previous = self.previews.remove(&(session, scene_id.clone()));
+            if let Some(draft) = draft {
+                let scope = (self.timelines.get(&scene_id).map_or(0, |doc| doc.revision),
+                             request.edit_feature.clone(), owner.clone());
+                let previous = previous.filter(|p| p.guides.as_ref().is_some_and(|g| g.scope == scope));
+                let send_all = previous.as_ref().is_none_or(|p| Some(&p.revision) != draft.base_revision.as_ref());
+                data.guides = Some(GuidePreview {
+                    scope, send_all,
+                    cache: previous.and_then(|p| p.guides).map(|g| g.cache).unwrap_or_default(),
+                    output: crate::protocol::GuideDraft { validated: draft.validate, ..Default::default() },
+                });
+            } else if let Some(overlay) = previous {
                 data.pin_split = overlay.pin_split;
                 previous_coil = overlay.coil;
             }
         }
-        let reuse_key = if C::REUSE_PREVIEW {
+        // A live draft never owns an applicable shape, even on an exact command match.
+        let reuse_key = if C::REUSE_PREVIEW && !provisional {
             self.timelines.get(&scene_id).and_then(|doc| {
                 serde_json::to_vec(&(std::any::type_name::<C>(), &request.edit_feature, &command)).ok().map(|bytes| (doc.revision, bytes))
             })
@@ -357,6 +417,7 @@ impl Engine {
             self.modeling_evaluations += 1;
             changes
         };
+        changes.check_sheet_edits(input.as_ref().unwrap_or(self.scene(&scene_id)?))?;
         self.next_revision += 1;
         if preview {
             let reusable = reuse_key.map(|(document_revision, command)| ReusablePreview {
@@ -372,6 +433,7 @@ impl Engine {
                     body_count: overlay.shapes.len(), measured: BTreeMap::new(),
                 });
             }
+            overlay.sweep_draft = command_is_draft;
             overlay.reusable = reusable;
             self.previews.insert(session_key, overlay);
             return Ok(FeatureResult::Preview(result));
@@ -395,7 +457,10 @@ impl Engine {
         };
         let tool_name = |op:&Operation| match op {
             Operation::MeshPointsToPlane {..} => Some("Points to Plane"),
+            Operation::MeshPointsToPerpendicularPlane {..} => Some("Points to Perpendicular Plane"),
+            Operation::MeshPointsToParallelPlane {..} => Some("Points to Parallel Plane"),
             Operation::MeshParallelPlanes {..} => Some("Parallel Planes"),
+            Operation::MeshCrossSections {..} => Some("Cross Sections"),
             Operation::Construction{definition,..}=>Some(definition.name()),Operation::Helix{..}=>Some("Helix"),
             Operation::Coil{..}=>Some("Coil"),Operation::Thread{..}=>Some("Thread"),_=>None
         };
@@ -427,6 +492,7 @@ impl Engine {
         previous: Option<&Feature>,
         owner: Option<String>,
     ) -> Result<Feature> {
+        changes.check_sheet_edits(&self.scenes[&scene_id])?;
         let affected_solids = changes.affected(true);
         let affected_surfaces = changes.affected(false);
         let (removed_solids,removed_surfaces): (Vec<_>,Vec<_>)=changes.removed.into_iter().partition(|b|self.scenes[&scene_id].bodies[&b.id].shape.is_solid());

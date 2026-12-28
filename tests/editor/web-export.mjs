@@ -239,6 +239,8 @@ export async function testWebExport(browser, url) {
     for (const file of ["editor.html", "cli.html"]) {
       await page.goto(pathToFileURL(join(dir, file)).href);
       await ready();
+      assert.ok(await page.locator("#branch, #inputs select").evaluateAll(fields => fields.length === 2 &&
+        fields.every(field => getComputedStyle(field).backgroundImage !== "none")), "Offline viewer dropdowns include their chevrons");
       assert.equal(await input.inputValue(), "12");
       assert.equal(await cached(), null);
       assert.equal(await page.locator("aside").getAttribute("data-brand"), "Pārbaude");

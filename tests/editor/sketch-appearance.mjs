@@ -468,7 +468,7 @@ export async function testConstraintRelations(page) {
       await page.evaluate(ids => { const t = window.relationCheck.tool; t.selected.clear(); ids.forEach(id => t.selected.add(id)); t.selectionChanged(); }, ids);
       return page.evaluate(() => {
         const t = window.relationCheck.tool, d = t.viewport.sketchDisplay;
-        const geometry = Object.fromEntries(d.children.filter(n => n.isLineSegments2 || n.isPoints).map(n => [n.userData.pick.id,
+        const geometry = Object.fromEntries(d.children.filter(n => (n.isLineSegments2 || n.isPoints) && n.userData.pick?.kind === "geometry").map(n => [n.userData.pick.id,
           { color: n.material.color.getHexString(), size: n.material.linewidth ?? n.material.size }]));
         const constraints = Object.fromEntries([...d.constraintSprites.values()].map(n => [n.userData.pick.id,
           decodeURIComponent(n.material.map.image.src.split(",")[1]).match(/\.icon-solid-edge\{stroke:([^}]+)/)[1]]));

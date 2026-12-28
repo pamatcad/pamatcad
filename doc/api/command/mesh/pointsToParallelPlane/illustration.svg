@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Points to Parallel Plane</title>
+  <desc id="desc">The gold plane through three picked points is parallel to the blue reference plane.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#92bbcf" d="M52 185 288 98 460 154 224 241Z"/>
+    <path d="M52 185V95M460 154V64M224 241V151" fill="none" stroke-dasharray="5 6"/>
+    <path fill="#ffdc8c" stroke="#ab7225" d="M52 85 288 -2 460 54 224 141Z" transform="translate(0 10)"/>
+    <path d="M140 107V217m-7-100 7-10 7 10m-14 90 7 10 7-10" fill="none" stroke-width="3"/>
+    <g fill="#e4572e" stroke="white" stroke-width="3"><circle cx="182" cy="82" r="8"/><circle cx="300" cy="49" r="8"/><circle cx="276" cy="103" r="8"/></g>
+  </g>
+</svg>

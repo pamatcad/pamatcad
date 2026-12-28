@@ -72,7 +72,11 @@ If sketch creates a closed region, then this region should be highlighted.
 
 ## Tool window
 
-The Sketch workbench ribbon contains Geometry, Constraints, and Tools sections, each with two rows of icons. Tool variants and parameters remain in the tool window, including a single Geometry row with Normal and Construction icons. These set the selected geometry mode, or the drawing mode when nothing is selected. Creating or editing a sketch activates this workbench; Finish or Cancel returns to Solid. Editing an existing sketch rolls the timeline cursor to just after that sketch and shows only geometry available at that boundary. Finish attempts to rebuild through the cursor position recorded before editing, or the edited feature if it was later; Cancel restores the previous cursor, selection and visibility. Failed completion keeps the edit open for correction. Switching document tabs restores each document's workbench and active tool.
+The Sketch workbench ribbon contains Geometry, Constraints, and Tools sections, each with two rows of icons. Tool variants and parameters remain in the tool window, including a single Geometry row with Normal and Construction icons. These set the selected geometry mode, or the drawing mode when nothing is selected.
+
+Creating or editing a sketch activates the Sketch workbench. Choose New sketch under Create in Solid or Mesh, or under Geometry in Sketch. In Surface, choose Create Sketch. For a new sketch, Finish or Cancel restores the starting workbench.
+
+Editing an existing sketch rolls the timeline cursor to just after that sketch and shows only geometry available at that boundary. Finish attempts to rebuild through the cursor position recorded before editing, or the edited feature if it was later; Cancel restores the previous cursor, selection and visibility. Failed completion keeps the edit open for correction. Switching document tabs restores each document's workbench and active tool.
 
 A tool window appears in the sketch mode, some of the interface is shared and some is action-dependent. The interface is defined in sections:
 

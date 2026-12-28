@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Scale</title>
+  <desc id="desc">A diagonal arrow scales all dimensions together. Red, green and blue handles scale X, Y and Z separately.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <defs>
+      <g id="mesh">
+        <path d="M-78 -29 4 -68 78 -33 78 35 -4 73 -78 38Z" fill="#9eb3d1"/>
+        <path d="M-78 -29 4 -68 78 -33 -4 6Z" fill="#d2def2"/>
+        <path d="M-4 6 78 -33 78 35 -4 73Z" fill="#7b94bc"/>
+        <path d="M-78 38 -4 6 78 35M-4 6 4 -68M-4 6V73" fill="none" stroke-width="1.4"/>
+      </g>
+      <g id="grip" stroke="currentColor">
+        <path d="M0 0H63" stroke-width="3" stroke-dasharray="3 5"/>
+        <path d="M59 -4H82V-11L102 0 82 11V4H59Z" fill="currentColor"/>
+      </g>
+      <circle id="center" r="6" fill="#fff" stroke-width="3"/>
+    </defs>
+    <path d="M256 26V230" stroke="#aabacc" stroke-width="1"/>
+    <g transform="translate(124 117)">
+      <use href="#mesh" transform="scale(1.05)"/>
+      <use href="#grip" color="#bd6822" transform="rotate(-38) scale(1.23)"/>
+      <use href="#center"/>
+    </g>
+    <g transform="translate(384 126)">
+      <use href="#mesh" transform="scale(1.12 .82)"/>
+      <use href="#grip" color="#b04046" transform="rotate(29)"/>
+      <use href="#grip" color="#357851" transform="rotate(-29)"/>
+      <use href="#grip" color="#335f9f" transform="rotate(-90)"/>
+      <use href="#center"/>
+      <g stroke="none" font-family="sans-serif" font-weight="bold" font-size="18">
+        <text x="96" y="62" fill="#b04046">X</text>
+        <text x="96" y="-50" fill="#357851">Y</text>
+        <text x="13" y="-93" fill="#335f9f">Z</text>
+      </g>
+    </g>
+    <g font-size="19" font-family="sans-serif" text-anchor="middle" fill="#405d72" stroke="none">
+      <text x="125" y="231">Proportional</text>
+      <text x="384" y="231">Independent</text>
+    </g>
+  </g>
+</svg>

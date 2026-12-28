@@ -925,7 +925,7 @@ pub fn declarations() -> Vec<String> {
         SketchPatternParameters::decl(),
         PatternInstance::decl(),
         SketchPattern::decl(),
-        AddSketchPattern::decl(),
+        AddSketchPattern::decl(), FitMode::decl(), FitSelection::decl(), FitGeometry::decl(), FitGeometryResult::decl(),
         UpdateSketchPattern::decl(),
         SplineHandleMode::decl(),
         SplineFitPoint::decl(),
@@ -967,4 +967,57 @@ pub fn declarations() -> Vec<String> {
         ModifySketchCurves::decl(),
         SketchEditResult::decl(),
     ]
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FitMode {
+    Auto,
+    Line,
+    Arc,
+    Circle,
+    Ellipse,
+    Spline,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FitSelection {
+    All,
+    Contour(usize),
+    Interval {
+        contour: usize,
+        from: usize,
+        to: usize,
+    },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FitGeometry {
+    pub sketch: SketchRef,
+    pub section: PlaneRef,
+    pub selection: FitSelection,
+    pub mode: FitMode,
+    pub tolerance_mm: f64,
+    #[ts(optional)]
+    pub tangency: Option<bool>,
+    #[ts(optional)]
+    pub horizontal_vertical: Option<bool>,
+    #[ts(optional)]
+    pub fixed: Option<bool>,
+    #[ts(optional)]
+    pub dimensions: Option<bool>,
+    #[ts(optional)]
+    pub preview: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FitGeometryResult {
+    pub curves: Vec<SketchEntityRef>,
+    pub max_deviation_mm: f64,
 }

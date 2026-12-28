@@ -109,6 +109,7 @@ pub struct ParameterUsage {
     pub parameters: Vec<String>,
     pub branches: Vec<BranchImpact>,
     pub working_sketch: Option<String>,
+    pub cam: Vec<String>,
 }
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]

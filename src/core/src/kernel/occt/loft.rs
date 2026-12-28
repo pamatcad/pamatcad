@@ -5,8 +5,11 @@ impl Shape {
     pub(crate) fn loft(
         profiles: &[(Shape, Option<usize>)],
         sections: &[(Option<i32>, Option<LoftContinuity>, &[[f64; 2]])],
-        // None caps a solid. Surface rows use zero for a face or a signed curve count.
-        paths: Option<&[i32]>,
+        solid: bool,
+        // MIN marks a tip, zero a face, signed counts a chain of curves.
+        paths: &[i32],
+        strengths: &[f64],
+        tips: &[[f64; 3]; 2],
         rails: &[Vec<Shape>],
         smooth: bool,
         modes: [i32; 2],
@@ -39,6 +42,7 @@ impl Shape {
                     editable,
                     guided,
                     samples,
+                    tangents: vec![],
                 });
             }
         }
@@ -46,7 +50,11 @@ impl Shape {
             fn pamat_loft(
                 profiles: *const *const c_void,
                 slots: *const usize,
+                solid: bool,
                 paths: *const i32,
+                strengths: *const f64,
+                tips: *const [f64; 3],
+                tangents: *mut [[f64; 3]; 2],
                 offsets: *const i64,
                 pins: *const [f64; 2],
                 pin_counts: *const usize,
@@ -78,6 +86,8 @@ impl Shape {
                 size: usize,
             ) -> i32;
         }
+        assert_eq!(sections.len(), paths.len());
+        assert_eq!(sections.len(), strengths.len());
         let faces: Vec<_> = profiles
             .iter()
             .map(|(s, _)| s.raw.as_ptr().cast_const())
@@ -114,13 +124,18 @@ impl Shape {
             .map(|wall| wall.map_or(usize::MAX, |(_, i)| i)).collect();
         let support_counts = supports.each_ref().map(Vec::len);
         let mut points: Points = vec![vec![]; sections.len()];
+        let mut tangents = vec![[[0.; 3]; 2]; 2 * sections.len()];
         let mut output = std::ptr::null_mut();
         let mut error = [0; 1024];
         let status = unsafe {
             pamat_loft(
                 faces.as_ptr(),
                 slots.as_ptr(),
-                paths.map_or(std::ptr::null(), |rows| rows.as_ptr()),
+                solid,
+                paths.as_ptr(),
+                strengths.as_ptr(),
+                tips.as_ptr(),
+                tangents.as_mut_ptr(),
                 offsets.as_ptr(),
                 pins.as_ptr(),
                 pin_counts.as_ptr(),
@@ -142,6 +157,11 @@ impl Shape {
         let shape = NonNull::new(output)
             .map(Self::from_raw)
             .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Loft returned no geometry"))?;
+        for (row, handles) in points.iter_mut().zip(tangents.chunks_exact(2)) {
+            if let Some(first) = row.first_mut() {
+                first.tangents.extend(handles.iter().copied().filter(|h| h[1] != [0.; 3]));
+            }
+        }
         Ok((shape, points))
     }
 }

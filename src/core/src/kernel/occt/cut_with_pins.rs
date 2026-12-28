@@ -92,6 +92,7 @@ pub(crate) struct PinMeshSplit {
     pub preview: Vec<PinMeshPreview>,
     pub guide: Option<ConstructionGuide>,
     source: Weak<MeshAsset>,
+    previous: Option<Arc<MeshAsset>>,
     index: usize,
     matrix: PlacementMatrix,
     axes: [Point; 4],
@@ -136,6 +137,8 @@ unsafe extern "C" {
             *const Face,
             usize,
             *const u32,
+            usize,
+            usize,
             usize,
             usize,
             *const Point,
@@ -215,6 +218,7 @@ impl PinCut {
             }
             *cache = Some(PinMeshSplit {
                 preview: Vec::new(),
+                previous: None,
                 guide: None,
                 source,
                 index: mesh.index,
@@ -234,8 +238,8 @@ impl PinCut {
         mesh: &PlacedMesh,
         samples: &[Point],
         cache: &mut Option<PinMeshSplit>,
-    ) -> Result<MeshAsset> {
-        type Pieces = (Vec<IndexedBody>, Vec<PinMeshPreview>);
+    ) -> Result<Arc<MeshAsset>> {
+        type Pieces = (Vec<IndexedBody>, Vec<PinMeshPreview>, std::vec::IntoIter<IndexedBody>);
         extern "C" fn piece(
             context: *mut c_void,
             p: *const Point,
@@ -245,28 +249,33 @@ impl PinCut {
             r: *const u32,
             nr: usize,
             unchanged: usize,
+            base_points: usize,
+            base_faces: usize,
             d: *const Point,
         ) {
-            // Copy before returning. The next edit replaces the connector buffers.
-            let ((bodies, preview), mut points, triangles, runs, shift) = unsafe {
+            // The native split keeps the shell prefixes fixed across dimension
+            // edits. Reuse an exclusively owned preview, never a published asset.
+            let ((bodies, preview, previous), source, faces, runs, shift) = unsafe {
                 (
                     &mut *context.cast::<Pieces>(),
-                    std::slice::from_raw_parts(p, np).to_vec(),
-                    std::slice::from_raw_parts(t, nt).to_vec(),
-                    if nr == 0 {
-                        vec![]
-                    } else {
-                        std::slice::from_raw_parts(r, nr).to_vec()
-                    },
+                    std::slice::from_raw_parts(p, np),
+                    std::slice::from_raw_parts(t, nt),
+                    if nr == 0 { vec![] } else { std::slice::from_raw_parts(r, nr).to_vec() },
                     *d,
                 )
             };
-            if shift != [0.; 3] {
-                for p in &mut points {
-                    p[0] += shift[0];
-                    p[1] += shift[1];
-                    p[2] += shift[2];
-                }
+            let mut body = previous.next().unwrap_or_default();
+            let points = &mut body.points;
+            let triangles = &mut body.triangles;
+            triangles.truncate(base_faces);
+            triangles.extend_from_slice(&faces[triangles.len()..]);
+            if shift == [0.; 3] {
+                points.truncate(base_points);
+                points.extend_from_slice(&source[points.len()..]);
+            } else {
+                // Always translate from the original split to avoid cumulative drift.
+                points.clear();
+                points.extend(source.iter().map(|p| std::array::from_fn(|i| p[i] + shift[i])));
             }
             let mut corners = Vec::with_capacity((nt - unchanged) * 36);
             for &i in triangles[unchanged..].iter().flatten() {
@@ -279,18 +288,15 @@ impl PinCut {
                 shift,
                 corners: STANDARD.encode(corners),
             });
-            bodies.push(IndexedBody {
-                inherited: None,
-                name: String::new(),
-                points,
-                triangles,
-            });
+            bodies.push(body);
         }
 
         let g = mesh.geometry();
         let mut error = [0; 1024];
         let split = self.trace(mesh, samples, false, cache)?;
-        let mut pieces = Pieces::default();
+        let previous = split.previous.take().and_then(|asset| Arc::try_unwrap(asset).ok())
+            .map(|asset| asset.bodies).unwrap_or_default();
+        let mut pieces: Pieces = (Vec::new(), Vec::new(), previous.into_iter());
         let mut failed = u32::MAX;
         let status = unsafe {
             pamat_cut_pin_mesh(
@@ -327,7 +333,9 @@ impl PinCut {
                 format!("{} {}", g.name, i + 1)
             };
         }
-        cache.as_mut().unwrap().preview = pieces.1;
-        Ok(MeshAsset { bodies: pieces.0 })
+        let asset = Arc::new(MeshAsset { bodies: pieces.0 });
+        split.previous = Some(asset.clone());
+        split.preview = pieces.1;
+        Ok(asset)
     }
 }

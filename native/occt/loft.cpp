@@ -86,7 +86,7 @@ struct Section {
     gp_Pln plane;
     std::vector<Span> edges;
     gp_Pnt center;
-    bool closed=true, planar=true;
+    bool closed=true, planar=true, tip=false;
     bool circle() const {return edges.size()==1 && !Handle(Geom_Circle)::DownCast(edges[0].curve).IsNull();}
     Span interval(double low,double high) const {
         // The global cut list includes every original corner on every section.
@@ -101,6 +101,7 @@ struct Section {
         return edges[i%n].part(u,std::min(1.,v));
     }
     double locate(const gp_Pnt& p) const {
+        if(tip)return center.Distance(p)<=tol?0:-1;
         double best=tol, location=-1;
         for(size_t i=0;i<edges.size();++i) {
             const auto& e=edges[i];
@@ -162,6 +163,7 @@ Section pathSection(const PamatShape* const* curves, int length) {
 // sections, projected perpendicular to the chain, for the end normal.
 void alignPaths(std::vector<Section>& sections, const int* modes) {
     for (auto& s : sections) {
+        if(s.tip)continue;
         gp_XYZ sum(0,0,0);
         for (const auto& e : s.edges) sum+=e.point(0).XYZ()+e.point(.5).XYZ()+e.point(1).XYZ();
         s.center=gp_Pnt(sum/(3.*s.edges.size()));
@@ -273,7 +275,10 @@ Rail rail(const PamatShape* const* curves,size_t count,const std::vector<Section
     Rail r{join.BSplineCurve(),{},{}};
     for(const auto& s:sections) {
         std::vector<double> hits;
-        if (s.closed && s.planar) {
+        if (s.tip) {
+            GeomAPI_ProjectPointOnCurve projection(s.center,r.curve);
+            for(int j=1;j<=projection.NbPoints();++j)hits.push_back(projection.Parameter(j));
+        } else if (s.closed && s.planar) {
             GeomAPI_IntCS intersection(r.curve,new Geom_Plane(s.plane));
             require(intersection.IsDone() && intersection.NbSegments()==0,"Loft rail must cross each profile plane once");
             for(int j=1;j<=intersection.NbPoints();++j){double u,v,w;intersection.Parameters(j,u,v,w);hits.push_back(w);}
@@ -359,7 +364,8 @@ Handle(Geom_BSplineCurve) spline(const Span& e) {return GeomConvert::CurveToBSpl
 #include "loft_continuity.hxx"
 }
 
-extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,const int* paths,const int64_t* offsets,
+extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,bool makeSolid,const int* paths,
+    const double* strengths,const double (*tips)[3],double (*tangents)[2][3],const int64_t* offsets,
     const double (*pins)[2],const size_t* pinCounts,size_t count,
     const PamatShape* const* curves,const size_t* lengths,size_t railCount,
     const int* joints,const int* modes,const PamatShape* const* supports,const size_t* supportSlots,const size_t* supportCounts,
@@ -369,7 +375,8 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
         std::vector<Section> sections;
         size_t cursor=0;
         for(size_t i=0;i<count;++i) {
-            if(paths && paths[i]) {
+            if(paths[i]==INT32_MIN)continue;
+            if(paths[i]) {
                 sections.push_back(pathSection(profiles+cursor,paths[i]));
                 cursor+=std::abs(paths[i]);
             } else {
@@ -377,11 +384,61 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
                 ++cursor;
             }
         }
+        require(!sections.empty(),"Loft needs a regular section");
         const bool closed=sections.front().closed;
         for(const auto& row:sections) require(row.closed==closed,"Use all open or all closed sections");
-        if(closed && std::all_of(sections.begin(),sections.end(),[](const auto& s){return s.planar;}))
-            align(sections);
-        else alignPaths(sections,modes);
+        const bool matchCircle=makeSolid && sections.size()==count && count==2 && !railCount &&
+            !pinCounts[0] && !pinCounts[1] && offsets[0]==INT64_MIN && offsets[1]==INT64_MIN &&
+            (sections[0].circle()!=sections[1].circle());
+        const size_t circleRow=sections.front().circle()?0:1;
+        const bool planarLoops=closed && std::all_of(sections.begin(),sections.end(),[](const auto& s){return s.planar;});
+        if(planarLoops)align(sections);
+        // Keep singular ends out of winding and seam matching. Each panel
+        // collapses its entire end row to the same point, without a tiny wire.
+        const size_t first=paths[0]==INT32_MIN ? 1 : 0;
+        for(size_t end=0;end<2;++end){
+            if(paths[end?count-1:0]!=INT32_MIN)continue;
+            Section tip;
+            tip.tip=true;
+            tip.closed=closed;
+            tip.center=gp_Pnt(tips[end][0],tips[end][1],tips[end][2]);
+            NCollection_Array1<gp_Pnt> poles(1,2);
+            poles.Init(tip.center);
+            tip.edges.push_back({new Geom_BezierCurve(poles),0,1});
+            sections.insert(end?sections.end():sections.begin(),tip);
+        }
+        if(!planarLoops)alignPaths(sections,modes);
+
+        // Equal angular steps give adjacent panels different transverse speeds
+        // at a smooth join. Lines and arcs have constant speed on each span.
+        std::vector<std::pair<double,double>> perimeter;
+        if(matchCircle){
+            const auto& loop=sections[1-circleRow].edges;
+            double length=0, shortest=std::numeric_limits<double>::max();
+            gp_Vec first,previous;
+            for(size_t i=0;i<loop.size();++i){
+                const auto& edge=loop[i];
+                if(!edge.curve->IsKind(STANDARD_TYPE(Geom_Line)) &&
+                   !edge.curve->IsKind(STANDARD_TYPE(Geom_Circle))) break;
+                const gp_Vec start=edge.curve->DN(edge.a,1)*(edge.b-edge.a);
+                const double spanLength=start.Magnitude();
+                if(spanLength<=tol || (i && previous.Angle(start)>Precision::Angular()))break;
+                if(!i)first=start;
+                previous=edge.curve->DN(edge.b,1)*(edge.b-edge.a);
+                perimeter.emplace_back(double(i)/loop.size(),length);
+                length+=spanLength;
+                shortest=std::min(shortest,spanLength);
+            }
+            if(perimeter.size()==loop.size() && shortest>knotTol*length &&
+               previous.Angle(first)<=Precision::Angular()){
+                for(auto& point:perimeter)point.second/=length;
+                // Keep the aligned seam but avoid splitting again at the old
+                // equal-angle divisions. Circle parameters remain turn fractions.
+                auto& circle=sections[circleRow].edges;
+                circle.front().b=circle.back().b;
+                circle.resize(1);
+            }else perimeter.clear();
+        }
         auto same=[closed](double a,double b){return closed?coincident(a,b):std::abs(a-b)<knotTol;};
         std::vector<Rail> rails;
         for(size_t i=0;i<railCount;++i){rails.push_back(rail(curves,lengths[i],sections));curves+=lengths[i];}
@@ -393,13 +450,18 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
         }
         std::vector<double> railSources;
         for(size_t s=0;s<count;++s){
+            if(sections[s].tip){
+                pairs.push_back(pairing({{0,0}},closed));
+                continue;
+            }
             const double shift=offsets[s]==INT64_MIN?0.:wrap(static_cast<double>(offsets[s])/sections[s].edges.size());
             std::vector<std::pair<double,double>> manual;
             for(size_t i=0;i<pinCounts[s];++i)manual.emplace_back(pins[i][0],pins[i][1]);
             pins+=pinCounts[s];
             require(manual.empty() || offsets[s]==INT64_MIN,"Use one Loft connection definition per section");
-            const auto base=manual.empty()?pairing({{0,shift}},closed):pairing(manual,closed);
-            if(s==0)for(const auto& r:rails)railSources.push_back(base.convert(r.boundary[0],true));
+            const auto base=s==circleRow && !perimeter.empty() ? pairing(perimeter,closed) :
+                manual.empty()?pairing({{0,shift}},closed):pairing(manual,closed);
+            if(s==first)for(const auto& r:rails)railSources.push_back(base.convert(r.boundary[first],true));
             std::vector<std::pair<double,double>> guided;
             for(size_t i=0;i<rails.size();++i){
                 double a=railSources[i], b=rails[i].boundary[s];
@@ -425,6 +487,12 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
         const size_t panels=cuts.size()-(closed?0:1);
         std::vector<std::vector<Span>> rings(count);
         for(size_t s=0;s<count;++s)for(size_t i=0;i<cuts.size();++i){
+            if(sections[s].tip){
+                const auto& p=sections[s].center;
+                if(i==0)connection(context,s,p.X(),p.Y(),p.Z(),0,0,false,false,nullptr,0);
+                if(i<panels)rings[s].push_back(sections[s].edges.front());
+                continue;
+            }
             if (i==panels) {
                 auto xyz=rings[s].back().point(1);
                 const bool guided=std::any_of(railSources.begin(),railSources.end(),[&](double v){return same(v,1);});
@@ -447,17 +515,19 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
         BRepBuilderAPI_Sewing sewing(tol);
         std::vector<TopoDS_Face> faces;
         auto add=[&](const TopoDS_Face& f){faces.push_back(f);sewing.Add(f);};
-        if (!paths) for(size_t s:{count-1,size_t(0)}) {
+        if (makeSolid) for(size_t s:{count-1,size_t(0)}) {
+            if(sections[s].tip)continue;
             BRepBuilderAPI_MakeWire wire;for(const auto& e:rings[s])wire.Add(e.edge());
             add(BRepBuilderAPI_MakeFace(sections[s].plane,wire.Wire(),true).Face());
         }
+        const size_t caps=faces.size();
         std::array<std::vector<Handle(Geom_Surface)>,2> walls;
         for(size_t end=0;end<2;++end){
             if(supportCounts[end]) {
                 const size_t row=end?count-1:0;
-                if(paths)require(size_t(std::abs(paths[row]))==supportCounts[end],"Missing Loft edge support");
+                if(!makeSolid)require(size_t(std::abs(paths[row]))==supportCounts[end],"Missing Loft edge support");
                 walls[end]=supportSurfaces(sections[row],rings[row],supports,supportSlots,supportCounts[end],
-                    paths ? profiles+(end ? cursor-supportCounts[end] : 0) : nullptr);
+                    !makeSolid ? profiles+(end ? cursor-supportCounts[end] : 0) : nullptr);
             }
             supports+=supportCounts[end];supportSlots+=supportCounts[end];
         }
@@ -481,8 +551,24 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
             for(size_t i=0;i<panels;++i){
                 size_t j=(i+1)%cuts.size();
                 const auto& a=rings[s-1][i];const auto& b=rings[s][i];
-                if((s==1 ? modes[0] : joints[s-1]) || (s+1==count ? modes[1] : joints[s])){
-                    add(continuousPanel(rings,sections,s,i,joints,modes,walls,uprights,guided));
+                if(sections[s-1].tip || sections[s].tip ||
+                   (s==1 ? modes[0] : joints[s-1]) || (s+1==count ? modes[1] : joints[s])){
+                    add(continuousPanel(rings,sections,s,i,joints,modes,walls,uprights,guided,strengths));
+                    if(i==0){
+                        auto surface=BRep_Tool::Surface(faces.back());
+                        double u0,u1,v0,v1;
+                        surface->Bounds(u0,u1,v0,v1);
+                        for(size_t end=0;end<2;++end){
+                            const size_t row=s-1+end;
+                            if(!(row==0 ? modes[0] : row+1==count ? modes[1] : joints[row]))continue;
+                            gp_Pnt p;gp_Vec du,dv;
+                            surface->D1((u0+u1)/2,end?v1:v0,p,du,dv);
+                            auto& handle=tangents[2*row+end];
+                            p.Coord(handle[0][0],handle[0][1],handle[0][2]);
+                            dv*= (end?-1.:1.)*(v1-v0)/3.;
+                            dv.Coord(handle[1][0],handle[1][1],handle[1][2]);
+                        }
+                    }
                 }
                 else if(!guided[i] && !guided[j])add(BRepFill::Face(a.edge(),b.edge()));
                 else if(a.curve->IsKind(STANDARD_TYPE(Geom_Line)) && b.curve->IsKind(STANDARD_TYPE(Geom_Line)))
@@ -496,7 +582,7 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
         for(size_t station=1;station+1<count;++station){
             if(!joints[station])continue;
             for(size_t i=0;i<panels;++i){
-                const size_t first=(paths?0:2)+(station-1)*panels+i;
+                const size_t first=caps+(station-1)*panels+i;
                 auto before=BRep_Tool::Surface(faces[first]);
                 auto after=BRep_Tool::Surface(faces[first+panels]);
                 double a,b,c,d,e,f,g,h;before->Bounds(a,b,c,d);after->Bounds(e,f,g,h);
@@ -518,7 +604,7 @@ extern "C" int pamat_loft(const PamatShape* const* profiles,const size_t* slots,
             }
         }
         sewing.Perform();
-        if (paths) {
+        if (!makeSolid) {
             auto sheet=sewing.SewedShape();
             require(!sheet.IsNull() && sewing.NbMultipleEdges()==0 && sewing.NbDeletedFaces()==0 &&
                 (sheet.ShapeType()==TopAbs_SHELL || sheet.ShapeType()==TopAbs_FACE),

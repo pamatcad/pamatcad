@@ -71,8 +71,8 @@ export async function testGeometryExport(browser, url) {
     await context(part, "Export Mesh…");
     await page.locator("#export-format").selectOption("obj");
     await page.locator("#export-preset").selectOption("high");
-    assert.equal(await page.locator("#export-linear").inputValue(), "0.02");
-    await page.locator("#export-angular").fill("8");
+    assert.equal(await page.locator("#export-linear").inputValue(), "0.02 mm");
+    await page.locator("#export-angular").fill("16 deg / 2");
     assert.equal(await page.locator("#export-preset").inputValue(), "custom");
     const obj = await download("obj");
     assert.equal([...obj.matchAll(/^o /gm)].length, 1);

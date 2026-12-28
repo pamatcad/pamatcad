@@ -1,4 +1,4 @@
-#include "../occt/bridge_internal.hxx"
+#include "../occt/parallel.hxx"
 #include "cut_with_pins.hxx"
 #include <BRepMesh_Triangulator.hxx>
 #include <algorithm>
@@ -45,10 +45,11 @@ struct Tree {
     std::vector<Node> nodes;
     std::vector<Index> order;
     std::vector<V> local;
-    Index build(const Face* faces, Index start, Index end) {
-        Index id=nodes.size();
+    Index build(const Face* faces, Index start, Index end, std::vector<Node>& out, int depth=-1) {
+        Index id=out.size();
         Node node{{},start,end};
-        nodes.push_back(node);
+        out.push_back(node);
+        if (depth==0) return id;
         for (Index i=start;i<end;++i)
             for (auto v:faces[order[i]]) node.box.add(local[v]);
         if (end-start>48) {
@@ -61,10 +62,10 @@ struct Tree {
             });
             Index m=split-order.begin();
             if (std::min(m-start,end-m)<(end-start)/8) m=(start+end)/2;
-            node.left=build(faces,start,m);
-            node.right=build(faces,m,end);
+            node.left=build(faces,start,m,out,depth-1);
+            node.right=build(faces,m,end,out,depth-1);
         }
-        nodes[id]=node;
+        out[id]=node;
         return id;
     }
     template<class Visit> void query(const Bounds& box, Visit visit, Index i=0) const {
@@ -661,32 +662,35 @@ struct Boundary {
                 }
             }
         }
-        std::vector<Index> remap(points.size(),none);
-        for (int j=0;j<2;++j) {
-            auto& part=split.parts[j==split.inverted?1:0];
-            std::fill(remap.begin(),remap.end(),none);
-            auto copy=[&](Index v) {
-                if (remap[v]==none) remap[v]=part.add(split.source[v]);
-                return remap[v];
-            };
-            for (Index f=0;f<retired.size();++f) {
-                if (retired[f]) continue;
-                if (side[f]<0) throw std::invalid_argument("Select a connected mesh");
-                if (side[f]!=j) continue;
-                Face t=face(f);
-                for (auto& v:t) v=copy(v);
-                part.tri(t[0],t[1],t[2],split.inverted);
-                if (f<count) {
-                    if (!part.runs.empty() && part.runs.back()==f) ++part.runs.back();
-                    else part.runs.insert(part.runs.end(),{f,f+1});
-                    ++part.unchanged;
+        // The labels and seam are now fixed. Keep face and vertex order within each half.
+        pamat::parallel_ranges(2,count>=32768?1:2,[&](size_t begin,size_t end){
+            std::vector<Index> remap(points.size(),none);
+            for (size_t j=begin;j<end;++j) {
+                auto& part=split.parts[j==split.inverted?1:0];
+                if (j!=begin) std::fill(remap.begin(),remap.end(),none);
+                auto copy=[&](Index v) {
+                    if (remap[v]==none) remap[v]=part.add(split.source[v]);
+                    return remap[v];
+                };
+                for (Index f=0;f<retired.size();++f) {
+                    if (retired[f]) continue;
+                    if (side[f]<0) throw std::invalid_argument("Select a connected mesh");
+                    if (side[f]!=j) continue;
+                    Face t=face(f);
+                    for (auto& v:t) v=copy(v);
+                    part.tri(t[0],t[1],t[2],split.inverted);
+                    if (f<count) {
+                        if (!part.runs.empty() && part.runs.back()==f) ++part.runs.back();
+                        else part.runs.insert(part.runs.end(),{f,f+1});
+                        ++part.unchanged;
+                    }
                 }
+                for (auto v:loop) part.boundary.push_back(copy(v));
+                part.baseFaces=part.faces.size();
+                part.basePoints=part.points.size();
+                for (const auto& p:part.points) part.bounds.add(xyz(p));
             }
-            for (auto v:loop) part.boundary.push_back(copy(v));
-            part.baseFaces=part.faces.size();
-            part.basePoints=part.points.size();
-            for (const auto& p:part.points) part.bounds.add(xyz(p));
-        }
+        });
     }
 };
 
@@ -697,22 +701,55 @@ extern "C" int pamat_pin_section(const PinCut* cut, const Point* points, Index v
         auto split=std::make_unique<Split>();
         Tree& tree=split->tree;
         auto& local=tree.local;
-        local.reserve(vertices);
-        split->source.reserve(vertices);
-        for (Index i=0;i<vertices;++i) {
-            V d;
-            for (int j=0;j<3;++j) {
-                auto row=matrix[j];
-                d.SetCoord(j+1,row[0]*points[i][0]+row[1]*points[i][1]+row[2]*points[i][2]+row[3]);
+        local.resize(vertices);
+        split->source.resize(vertices);
+        pamat::parallel_ranges(vertices,8192,[&](size_t begin,size_t end){
+            for (size_t i=begin;i<end;++i) {
+                V d;
+                for (int j=0;j<3;++j) {
+                    auto row=matrix[j];
+                    d.SetCoord(j+1,row[0]*points[i][0]+row[1]*points[i][1]+row[2]*points[i][2]+row[3]);
+                }
+                split->source[i]=d;
+                d-=xyz(cut->origin);
+                local[i]=V(d.Dot(xyz(cut->u)),d.Dot(xyz(cut->v)),d.Dot(xyz(cut->normal)));
             }
-            split->source.push_back(d);
-            d-=xyz(cut->origin);
-            local.emplace_back(d.Dot(xyz(cut->u)),d.Dot(xyz(cut->v)),d.Dot(xyz(cut->normal)));
-        }
-        split->inverted=validate(local,faces,count);
+        });
         tree.order.resize(count);
         std::iota(tree.order.begin(),tree.order.end(),0);
-        tree.build(faces,0,count);
+        if (count>=65536 && pamat::parallel_enabled()) {
+            // Split the top three levels exactly as in the serial tree. Each
+            // remaining subtree partitions a disjoint interval of order.
+            tree.build(faces,0,count,tree.nodes,3);
+            std::vector<Index> roots;
+            for (Index i=0;i<tree.nodes.size();++i)
+                if (!tree.nodes[i].left) roots.push_back(i);
+            std::vector<std::vector<Tree::Node>> subtrees(roots.size());
+            pamat::parallel_ranges(roots.size()+1,1,[&](size_t begin,size_t end){
+                for (size_t job=begin;job<end;++job) {
+                    if (!job) {
+                        split->inverted=validate(local,faces,count);
+                        continue;
+                    }
+                    const auto& node=tree.nodes[roots[job-1]];
+                    tree.build(faces,node.start,node.end,subtrees[job-1]);
+                }
+            });
+            // Relocate child indices without changing traversal or tie breaking.
+            for (size_t i=0;i<roots.size();++i) {
+                auto& nodes=subtrees[i];
+                const Index offset=tree.nodes.size()-1;
+                for (auto& node:nodes) if (node.left) {
+                    node.left+=offset;
+                    node.right+=offset;
+                }
+                tree.nodes[roots[i]]=nodes.front();
+                tree.nodes.insert(tree.nodes.end(),nodes.begin()+1,nodes.end());
+            }
+        } else {
+            split->inverted=validate(local,faces,count);
+            tree.build(faces,0,count,tree.nodes);
+        }
         auto box=tree.nodes.front().box;
         const double eps=std::min(cut->limit,std::max(1e-8,(box.hi-box.lo).Modulus()*(solid?0.0006:1e-6)));
         auto& surface=split->surface;
@@ -860,23 +897,31 @@ Index crossing_wall(const Split& split,const Face* faces,const V* cap,double eps
 }
 
 void check_caps(const Split& split,const PinCut& cut,const Face* faces,const Part& part,Index start,Index* failed) {
-    for (size_t f=start;f<part.faces.size();++f) {
-        V cap[3];
-        for (int i=0;i<3;++i) {
-            V p=xyz(part.points[part.faces[f][i]])-xyz(cut.origin);
-            cap[i]=V(p.Dot(xyz(cut.u)),p.Dot(xyz(cut.v)),p.Dot(xyz(cut.normal)));
-        }
-        auto wall=crossing_wall(split,faces,cap,cut.limit*1e-7);
-        if (wall!=none) {
-            V p=split.tree.local[faces[wall][0]]-split.surface.origin;
-            double best=1e100;
-            for (Index i=0;i<split.seam.size();++i) {
-                double d=(p-split.seam[i]).SquareModulus();
-                if (d<best) { best=d; *failed=i; }
+    // Each query only reads the tree. Resolve the earliest failing face
+    // afterwards so a folded cap highlights the same span at any thread count.
+    const size_t count=part.faces.size()-start;
+    std::vector<Index> walls(count,none);
+    pamat::parallel_ranges(count,256,[&](size_t begin,size_t end){
+        for (size_t i=begin;i<end;++i) {
+            V cap[3];
+            for (int j=0;j<3;++j) {
+                V p=xyz(part.points[part.faces[start+i][j]])-xyz(cut.origin);
+                cap[j]=V(p.Dot(xyz(cut.u)),p.Dot(xyz(cut.v)),p.Dot(xyz(cut.normal)));
             }
-            throw std::invalid_argument("The cap crosses another wall. Move the highlighted span away from the fold");
+            walls[i]=crossing_wall(split,faces,cap,cut.limit*1e-7);
+            if (walls[i]!=none) break;
         }
+    });
+    for (auto wall:walls) if (wall!=none) {
+        V p=split.tree.local[faces[wall][0]]-split.surface.origin;
+        double best=1e100;
+        for (Index i=0;i<split.seam.size();++i) {
+            double d=(p-split.seam[i]).SquareModulus();
+            if (d<best) { best=d; *failed=i; }
+        }
+        throw std::invalid_argument("The cap crosses another wall. Move the highlighted span away from the fold");
     }
+
 }
 
 // Use constrained planar triangulation for a concave rim. The outer and
@@ -1153,7 +1198,7 @@ std::pair<double,double> centre_range(const Split& split,const Face* faces,doubl
     return {entry<exit?entry+20*tol:0.,std::min(span,exit-20*tol)};
 }
 
-using Sink=void(*)(void*,const Point*,size_t,const Face*,size_t,const Index*,size_t,size_t,const Point*);
+using Sink=void(*)(void*,const Point*,size_t,const Face*,size_t,const Index*,size_t,size_t,size_t,size_t,const Point*);
 extern "C" int pamat_cut_pin_mesh(PinCut* cut,Split* split,const Face* faces,
     Index* failed,Sink receive,void* context,char* error,size_t size) {
     return checked([&]{
@@ -1179,10 +1224,17 @@ extern "C" int pamat_cut_pin_mesh(PinCut* cut,Split* split,const Face* faces,
             fitted=true;
             // Both pieces use the same outer cap. Do not publish either
             // piece until the connector and both fills have succeeded.
-            for (int side=0;side<2;++side) {
-                Index start=connector(*split,*cut,faces,side,sign,socket==side?cut->offset:0.);
-                if (!side) check_caps(*split,*cut,faces,split->parts[side],start,failed);
-            }
+            Index start=0;
+            std::exception_ptr secondFailure;
+            pamat::parallel_ranges(2,split->seam.size()>=256?1:2,[&](size_t begin,size_t end){
+                if (!begin) start=connector(*split,*cut,faces,0,sign,socket==0?cut->offset:0.);
+                if (end==2) {
+                    try { connector(*split,*cut,faces,1,sign,socket==1?cut->offset:0.); }
+                    catch (...) { secondFailure=std::current_exception(); }
+                }
+            });
+            check_caps(*split,*cut,faces,split->parts[0],start,failed);
+            if (secondFailure) std::rethrow_exception(secondFailure);
         };
         double direction=split->small?-1.:1.;
         const double span=cut->limit/0.05;
@@ -1238,7 +1290,7 @@ extern "C" int pamat_cut_pin_mesh(PinCut* cut,Split* split,const Face* faces,
             Point shift=coords(xyz(cut->normal)*(i?(side?2.:-2.)*cut->depth:0.));
             if (side!=socket) base+=xyz(shift);
             receive(context,p.points.data(),p.points.size(),p.faces.data(),p.faces.size(),
-                    p.runs.data(),p.runs.size(),p.unchanged,&shift);
+                    p.runs.data(),p.runs.size(),p.unchanged,p.basePoints,p.baseFaces,&shift);
         }
         // Keep the cached split in the original frame, including on orientation changes.
         cut->origin=coords(base);

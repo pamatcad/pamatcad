@@ -12,18 +12,19 @@ import { variants, type SketchToolName } from "./tools/sketch-geometry";
 import meshIcon from "./icons/mesh-body.svg?url";
 import camIcon from "./icons/cam.svg?url";
 import supportIcon from "./icons/support-3d.svg?url";
-const workbenches = { solid: solidIcon, surface:surfaceIcon, sketch: sketchIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
+import sheetIcon from "./icons/sheet-metal.svg?url";
+const workbenches = { solid: solidIcon, surface:surfaceIcon, sketch: sketchIcon, sheetMetal:sheetIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
 // Keep image-based commands isolated (pattern icons reuse local SVG IDs).
-const images = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
+const images = import.meta.glob<string>("./icons/{sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?raw", import: "default", eager: true });
-const urls = import.meta.glob<string>("./icons/{support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
+const urls = import.meta.glob<string>("./icons/{sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?url", import: "default", eager: true });
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
 const geometry: SketchToolName[] = ["point", "line", "rectangle", "circle", "arc", "ellipse", "slot", "spline", "text"];
 const constraints: ConstraintKind[] = ["equal", "coincident", "fix", "concentric", "midpoint", "parallel", "perpendicular", "tangent", "horizontal", "vertical", "symmetric", "collinear", "pointOnCurve"];
-const editing: (SketchToolName | "intersectSketch")[] = ["dimension", "project", "intersectSketch", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
-const title = (name: string) => name === "3d" ? "3D" : name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
+const editing: (SketchToolName | "intersectSketch")[] = ["dimension", "project", "fitGeometry", "intersectSketch", "offset", "split", "rounding", "scale", "move", "remove", "gridPattern", "circularPattern", "alongLinePattern"];
+const title = (name: string) => name === "sheetMetal" ? "Sheet Metal" : name === "3d" ? "3D" : name === "cam" ? "CAM" : (name === "rounding" ? "fillet" : name).replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
 
 export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench) => void,
   currentSketch: () => SketchTool | undefined, runShortcut: (command: HTMLButtonElement) => void) {
@@ -87,6 +88,11 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     button.type = "button";
     button.value = name;
     button.setAttribute("role", "menuitemradio");
+    if (name === "sheetMetal") {
+      button.dataset.tooltip = title(name);
+      button.dataset.tooltipCommand = "sheetMetal";
+      button.dataset.tooltipDescription = "Create folded parts from sheet stock and develop flat patterns for cutting.";
+    }
     button.tabIndex = -1;
     const image = document.createElement("img");
     image.src = icon;
@@ -150,6 +156,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.tooltip = title(name);
+      if (name === "fitGeometry") button.dataset.tooltipCommand = "sketch.fitGeometry";
       button.setAttribute("aria-label", button.dataset.tooltip);
       const iconName = label === "Constraints" ? "constraint-" + name.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
       button.innerHTML = icons[`./icons/sketch-${iconName}.svg`];
@@ -184,6 +191,14 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     sketch.append(group);
   }
 
+  const newSketch = solid.querySelector<HTMLButtonElement>("#new-sketch")!;
+  const sketchLinks = ["mesh", "sketch", "sheetMetal"].map(workbench => {
+    const command = newSketch.cloneNode(true) as HTMLButtonElement;
+    command.id = workbench + "-new-sketch";
+    command.onclick = () => newSketch.click();
+    root.querySelector("#" + workbench + "-ribbon .tools")!.prepend(command);
+    return command;
+  });
   bindRibbonPaints(root);
   const imageSources = new Map(Object.entries(urls).map(([file, url]) => [new URL(url, document.baseURI).href, file]));
   // In dev, HTML <img> tags use source paths even when ?url imports are inlined.
@@ -225,6 +240,9 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       visibleCount: commands.length };
   });
   registerRibbonShortcuts(sections);
+  const modelingSections = ["solid", "sheetMetal", "surface", "mesh", "support", "construction", "configuration", "tools"]
+    .flatMap(name => sections.filter(section => section.host.id === name + "-ribbon"));
+  let searchSections = sections;
   const search = root.querySelector<HTMLElement>("#ribbon-search")!;
   const input = search.querySelector("input")!;
   const results = search.querySelector<HTMLElement>("#ribbon-results")!;
@@ -262,26 +280,52 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
     const prefix = input.value.trim().toLowerCase();
     results.replaceChildren();
     matches.length = 0;
-    for (const section of sections) {
-      if (!prefix || section.host.hidden) continue;
+    const seen = new Set<string>();
+    const candidates = [];
+    for (const section of prefix ? searchSections : []) {
       for (const command of section.commands) {
         const label = command.dataset.tooltip ?? command.textContent.trim();
         if (command.disabled || !label.toLowerCase().startsWith(prefix)) continue;
-        const tool = command.dataset.tool as SketchToolName | undefined;
-        const names = tool && variants[tool].length > 1 ? variants[tool] : [undefined];
-        names.forEach((name, index) => {
-          const row = document.createElement("div");
-          const rowIndex = matches.length;
-          row.id = "ribbon-result-" + rowIndex;
-          row.setAttribute("role", "option");
-          row.textContent = name ? label + " — " + name : label;
-          row.onpointermove = () => { if (selected !== rowIndex) selectMatch(rowIndex, false); };
-          row.onpointerdown = event => event.preventDefault(); // Keep focus in the search field until click.
-          row.onclick = () => runMatch(rowIndex);
-          results.append(row);
-          matches.push({ command, variant: name ? index : undefined });
-        });
+        if (section.host.hidden && command.hasAttribute("data-search-local")) continue;
+        // New sketch and Import Mesh each have several ribbon entries.
+        const action = command.dataset.tooltipCommand;
+        if (action === "sketch.create" || action === "mesh.import") {
+          if (seen.has(action)) continue;
+          seen.add(action);
+        }
+        candidates.push({ command, label, host: section.host });
       }
+    }
+    for (const { command, label, host } of candidates) {
+      const duplicate = candidates.some(other => other.command !== command && other.label === label);
+      const workspace = host.id === "support-ribbon" ? "3d" : host.id.replace(/-ribbon$/, "");
+      const tool = command.dataset.tool as SketchToolName | undefined;
+      const names = tool && variants[tool].length > 1 ? variants[tool] : [undefined];
+      names.forEach((name, index) => {
+        const row = document.createElement("div");
+        const rowIndex = matches.length;
+        row.id = "ribbon-result-" + rowIndex;
+        row.setAttribute("role", "option");
+        const variantIcon = name && icons[`./icons/sketch-${tool}-${index}.svg`];
+        if (variantIcon) {
+          row.innerHTML = variantIcon;
+          bindRibbonPaints(row);
+        } else {
+          row.append(command.querySelector("img, svg")!.cloneNode(true));
+        }
+        const icon = row.firstElementChild!;
+        icon.querySelector("title")?.remove();
+        icon.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+        icon.removeAttribute("aria-labelledby");
+        icon.setAttribute("aria-hidden", "true");
+        const suffix = name ?? (duplicate ? title(workspace) : "");
+        row.append(suffix ? label + " — " + suffix : label);
+        row.onpointermove = () => { if (selected !== rowIndex) selectMatch(rowIndex, false); };
+        row.onpointerdown = event => event.preventDefault(); // Keep focus in the search field until click.
+        row.onclick = () => runMatch(rowIndex);
+        results.append(row);
+        matches.push({ command, variant: name ? index : undefined });
+      });
     }
     results.hidden = !matches.length;
     empty.hidden = !prefix || !!matches.length;
@@ -473,6 +517,10 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
   return {
     openSearch() {
       if (selector.disabled || !search.hidden) return;
+      searchSections = sections.filter(section => !section.host.hidden);
+      if (selector.value !== "sketch" && selector.value !== "cam") {
+        searchSections.push(...modelingSections.filter(section => section.host.hidden));
+      }
       searchOrigin = pointer;
       search.style.maxHeight = "";
       input.value = "";
@@ -492,6 +540,11 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
         paintImage(workbenchIcon);
       }
       workbenchName.textContent = title(workbench);
+      root.querySelector<HTMLElement>("#sheetMetal-ribbon")!.hidden = workbench !== "sheetMetal";
+      const notice = document.getElementById("development-notice")!;
+      notice.hidden = !hasDocument || (workbench !== "sheetMetal" && workbench !== "cam");
+      notice.textContent = title(workbench) + " is under heavy development and is not yet fully usable.";
+      for (const command of root.querySelectorAll<HTMLButtonElement>("[data-sheet]")) command.disabled = selector.disabled || newSketch.disabled;
       for (const button of workbenchButtons) {
         const selected = button.value === workbench;
         button.setAttribute("aria-checked", String(selected));
@@ -507,6 +560,7 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       solid.hidden = workbench !== "solid";
       sketch.hidden = workbench !== "sketch";
       toolsRibbon.hidden = workbench !== "solid";
+      for (const command of sketchLinks) command.disabled = newSketch.disabled;
       root.setAttribute("aria-label", title(workbench) + " workbench");
       for (const button of buttons) {
         button.disabled = busy || !tool?.sketch || tool.pickingSupport;

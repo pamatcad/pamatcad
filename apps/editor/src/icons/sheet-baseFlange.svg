@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#65727b"
+     stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>Base Flange</title>
+  <path fill="#aebec3" d="M2 16L16 23 30 16V18.4L16 25.4 2 18.4Z"/>
+  <path fill="#e4e8ea" d="M2 16L16 9 30 16 16 23Z"/>
+  <path d="M16 23v2.4"/>
+  <path stroke="#487561" d="M2 16L16 9 30 16 16 23Z"/>
+  <path stroke="#487561" d="M16 15V2M12.5 5.5L16 2 19.5 5.5"/>
+</svg>

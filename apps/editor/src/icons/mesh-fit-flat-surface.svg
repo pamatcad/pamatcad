@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Fit Flat Surface</title>
+  <g stroke="#456579" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3 16 14 6 29 14 18 25Z" fill="#c6e7fa"/>
+    <path d="m8.5 11 15 8.5M10.5 20.5l11-10.5" stroke="#719eb8"/>
+    <g fill="#ffb24c"><rect x="1" y="14" width="4" height="4"/><rect x="12" y="4" width="4" height="4"/><rect x="27" y="12" width="4" height="4"/><rect x="16" y="23" width="4" height="4"/></g>
+  </g>
+</svg>

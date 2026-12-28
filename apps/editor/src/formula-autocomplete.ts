@@ -19,7 +19,7 @@ export function resizeFormulaField(input: HTMLElement) {
   const columns = Math.max(compact ? 7 : move ? 8 : edge || input.matches(".extrude-field, .sweep-field") ? 6 : 12, longest * 3, Math.min(text.length + (compact || move ? 1 : 2), 40));
   input.style.setProperty("--formula-columns", String(columns));
   input.style.width = `calc(${columns}ch + ${compact ? 29 : move ? 6 : edge ? 0 : 18}px)`;
-  const panel = input.closest<HTMLElement>("#tool-panel");
+  const panel = input.closest<HTMLElement>("#tool-panel, #cam-panel");
   if (panel) {
     const widths = [...panel.querySelectorAll<HTMLElement>("textarea.formula-editor")]
       .filter(field => field.getClientRects().length)

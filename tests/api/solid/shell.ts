@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Shell } from "@pamatcad/sdk";
+import type { LoftSection, Shell } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { block, circle, near, volume } from "../../support/extrude.js";
 
@@ -11,6 +11,70 @@ async function cube(t: import("node:test").TestContext) {
   const bottom=await feature.faces.startCap({profile})!.only();
   return {core,scene,body,ref,top,bottom};
 }
+
+test("Shell opens both ends of a smooth offset duct loft",async t=>{
+  const {core,scene}=await startCore(t,"Offset duct");
+  const width=151, depth=71, radius=21, base=5, rise=73, offsetX=42, diameter=63, thickness=3;
+  const x=width/2, y=depth/2, a=x-radius, b=y-radius;
+  const sections:LoftSection[]=[];
+  for(const z of [base,base+rise]){
+    const plane=await scene.construction.create({type:"offsetPlane",support:scene.construction.builtin.planes.xy,offset:z});
+    assert.ok("id" in plane);
+    const sketch=await scene.sketches.create({sceneId:scene.id,id:plane.id});
+    if(z===base){
+      const sides:[[number,number],[number,number],[number,number]][]=[
+        [[-a,-y],[a,-y],[a,-b]], [[x,-b],[x,b],[a,b]],
+        [[a,y],[-a,y],[-a,b]], [[-x,b],[-x,-b],[-a,-b]],
+      ];
+      for(const [i,[from,to,center]] of sides.entries()){
+        await sketch.primitives.add("line",{from,to});
+        await sketch.primitives.add("arc",{center,radius,start:90*i-90,end:90*i});
+      }
+    }else{
+      await sketch.primitives.add("circle",{center:[offsetX,0],diameter});
+    }
+    await sketch.complete();
+    sections.push({profile:await sketch.regions.only(),continuity:"g1"});
+  }
+
+  const perimeter=4*(a+b)+2*Math.PI*radius;
+  const fixed=await core.solid.loft({sections:[sections[0]!,{...sections[1]!,offset:0}]},{preview:true});
+  near(fixed.operation.connections[1]![1]!.parameter,1/8);
+  const reverse=await core.solid.loft({sections:[...sections].reverse()},{preview:true});
+  const loft=await core.solid.loft({sections});
+  for(const row of [reverse.operation.connections[0]!,loft.operation.connections[1]!]){
+    assert.equal(row.length,8);
+    let length=0;
+    for(const [i,point] of row.entries()){
+      near(point.parameter,length/perimeter);
+      length+=i%2===0 ? Math.PI*radius/2 : i%4===1 ? 2*a : 2*b;
+    }
+  }
+  const ref=loft.newSolids[0]!, body=await scene.bodies.get(ref.id);
+  const caps=[];
+  for(const face of await body.faces.all()){
+    const props=await body.faces.properties(face);
+    if(props.surface==="plane")caps.push({face,z:props.centroid[2]});
+  }
+  assert.equal(caps.length,2);
+  const faces=caps.sort((p,q)=>p.z-q.z).map(cap=>cap.face);
+  const input={body:ref,faces,thickness,direction:"inside" as const};
+  const initial=await volume(body);
+  await core.solid.shell(input,{preview:true});
+  near(await volume(body),initial);
+  await core.solid.shell(input);
+  assert.equal((await scene.bodies.all()).length,1);
+  const result=await volume(body);
+  near(result,71769.56,1);
+  // The planar rims are bounded by approximated spline offsets. Compare their
+  // measured areas to the ideal rounded rectangle and annulus within 0.1%.
+  const inletArea=thickness*(perimeter-Math.PI*thickness);
+  const outletArea=Math.PI*thickness*(diameter-thickness);
+  near((await body.faces.properties(faces[0]!)).areaMm2,inletArea,inletArea*0.001);
+  near((await body.faces.properties(faces[1]!)).areaMm2,outletArea,outletArea*0.001);
+  assert.ok((await scene.timeline.replay({branch:"main",after:null})).success);
+  near(await volume(body),result);
+});
 
 test("Shell opens one or two faces and merges the two-sided rim",async t=>{
   const {core,scene,body,ref,top,bottom}=await cube(t);

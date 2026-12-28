@@ -35,6 +35,7 @@ run("em++", [
   "-o",
   join(output, "pamatcad.mjs"),
   "--no-entry",
+  "--js-library", join(root, "src/wasm/progress.js"),
   "-O2",
   "-fexceptions",
   "-sMODULARIZE",

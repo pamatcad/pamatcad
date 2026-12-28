@@ -35,28 +35,79 @@
 #include <cstdlib>
 #include <thread>
 
-bool pamat::parallel_enabled() {
-    // OCCT counts the caller. Workers start lazily and are shared across operations.
-    static const bool enabled = [] {
-        const unsigned cpus = std::thread::hardware_concurrency();
-        unsigned limit = std::min(4u, cpus > 1 ? cpus - 1 : 1u);
+#include <charconv>
+#include <cstring>
+
+namespace {
+struct ThreadPolicy {
+    const unsigned logical = std::max(1u, std::thread::hardware_concurrency());
+    unsigned ceiling = logical;
+    bool enabled = true;
+    unsigned spare = 2;
+
+    ThreadPolicy() {
         const char* setting = std::getenv("PAMATCAD_THREADS");
-        if (setting && setting[0] >= '1' && setting[0] <= '4' && !setting[1])
-            limit = std::min(limit, static_cast<unsigned>(setting[0] - '0'));
-#ifdef PAMATCAD_SWEEP_BENCHMARK
-        if (std::getenv("PAMATCAD_SWEEP_PROFILE") && setting && setting[0]=='8' && !setting[1])
-            limit = std::min(8u, cpus > 1 ? cpus - 1 : 1u);
-#endif
-        const auto& pool = OSD_ThreadPool::DefaultPool(static_cast<int>(limit));
+        if (setting && *setting) {
+            unsigned cap = 0;
+            const auto parsed = std::from_chars(setting, setting + std::strlen(setting), cap);
+            if (parsed.ec == std::errc{} && !*parsed.ptr && cap > 0)
+                ceiling = std::min(cap, logical);
+        }
+        const auto& pool = OSD_ThreadPool::DefaultPool(limit());
+        if (pool->NbThreads() != limit()) pool->Init(limit());
+        pool->SetNbDefaultThreadsToLaunch(limit());
 #ifdef PAMATCAD_SWEEP_BENCHMARK
         if (std::getenv("PAMATCAD_SWEEP_PROFILE"))
             std::fprintf(stderr, "PAMATCAD_SWEEP_POOL %d\n", pool->NbThreads());
 #endif
-        return pool->HasThreads() && pool->NbThreads() <= static_cast<int>(limit);
-    }();
-    return enabled;
+    }
+
+    int limit() const {
+        return enabled && logical > spare ? static_cast<int>(std::min(logical - spare, ceiling)) : 1;
+    }
+};
+
+ThreadPolicy& thread_policy() {
+    static ThreadPolicy policy;
+    return policy;
+}
+}
+
+bool pamat::parallel_enabled() {
+    return thread_policy().limit() > 1;
 }
 #endif
+
+extern "C" int pamat_performance(bool update, bool enabled, unsigned spare, unsigned* info,
+                                  char* error, size_t size) {
+    return checked([&] {
+#ifdef __EMSCRIPTEN__
+        info[0] = info[1] = info[2] = 1;
+        info[3] = 0;
+        info[4] = 2;
+#else
+        auto& policy = thread_policy();
+        const auto& pool = OSD_ThreadPool::DefaultPool();
+        if (update) {
+            auto next = policy;
+            next.enabled = enabled;
+            next.spare = spare;
+            const int count = next.limit();
+            if (pool->NbThreads() != count) {
+                pool->Init(count);
+                pool->SetNbDefaultThreadsToLaunch(count);
+            }
+            policy.enabled = enabled;
+            policy.spare = spare;
+        }
+        info[0] = policy.logical;
+        info[1] = policy.ceiling;
+        info[2] = pool->NbThreads();
+        info[3] = policy.enabled;
+        info[4] = policy.spare;
+#endif
+    }, error, size);
+}
 
 // Transient addresses only: Rust replaces adjacent face slots with semantic
 // origins before canonicalizing a boundary. No geometric measurements name faces.

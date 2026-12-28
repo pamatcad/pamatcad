@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
+     fill="none" stroke="#405c65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title desc">
+  <title id="title">Sheet Metal</title>
+  <desc id="desc">Create folded parts from sheet stock and develop flat patterns for cutting.</desc>
+  <g transform="translate(4 24) scale(6.5)" stroke-width=".48">
+    <rect x="2" y="6" width="28" height="20" fill="#e1e9ed"/>
+    <path stroke="#487561" stroke-dasharray="3 2" d="M9 6V26M23 6V26"/>
+  </g>
+  <path stroke="#70858c" stroke-width="4" d="M233 128H279M268 117L279 128 268 139"/>
+  <g transform="translate(300 24) scale(6.5)" stroke-width=".48">
+    <path fill="#e1e9ed" d="M5 21.75L19 14.75 28.5 19.5 14.5 26.5Z"/>
+    <path fill="#e1e9ed" d="M2 11L16 4 17.5 4.75 3.5 11.75Z"/>
+    <path fill="#c5d3d9" d="M3.5 11.75L17.5 4.75V13Q17.5 14 19 14.75L5 21.75Q3.5 21 3.5 20Z"/>
+    <path fill="#e1e9ed" d="M2 11L3.5 11.75V20Q3.5 21 5 21.75L13 25.75Q14.5 26.5 14.5 25V17.25L16 18V26Q16 29 13 27.5L5 23.5Q2 22 2 20Z"/>
+    <path fill="#e1e9ed" d="M14.5 17.25L28.5 10.25 30 11 16 18Z"/>
+    <path fill="#a5b8c2" d="M16 18L30 11V19Q30 20.5 29 21L15 28Q16 27.5 16 26Z"/>
+  </g>
+</svg>

@@ -14,6 +14,7 @@ pub(crate) type Location = (String, usize);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FaceProfile {
+    Tip { end: bool },
     Region { sketch: String, region: String },
     Face { key: String },
 }
@@ -228,7 +229,7 @@ impl FaceTopology {
         }
         let (profiles, double) = scene.face_profiles(&feature.operation)?;
         for body in bodies {
-            if matches!(feature.operation, Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::MembraneSlot { .. } | Operation::BranchedSlot { .. } | Operation::MembraneBottom { .. } | Operation::BranchedBottom { .. } | Operation::MembraneSide { .. } | Operation::BranchedSide { .. }) {
+            if matches!(feature.operation, Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::MembraneSlot { .. } | Operation::BranchedSlot { .. } | Operation::MembraneBottom { .. } | Operation::BranchedBottom { .. } | Operation::MembraneSide { .. } | Operation::BranchedSide { .. }) {
                 // Preserve existing single-body keys. Distinguish equal face
                 // slots on pieces separated by a base-plane cut.
                 let slots = body.shape.face_ids(None)?;
@@ -328,20 +329,28 @@ impl FaceTopology {
                     continue;
                 }
                 if let Operation::Loft { inputs, connections, .. } = &feature.operation {
-                    let panels = connections.first().map_or(0, Vec::len);
+                    let panels = inputs.sections.iter().zip(connections)
+                        .find_map(|(row, points)| matches!(row, LoftSection::Profile { .. }).then_some(points.len()))
+                        .unwrap_or(0);
+                    // The native builder emits the last cap first, skipping singular ends.
+                    let last = inputs.sections.len().saturating_sub(1);
+                    let caps: Vec<_> = [last, 0].into_iter()
+                        .filter(|&i| matches!(inputs.sections.get(i), Some(LoftSection::Profile { .. }))).collect();
                     if inputs.sections.len() < 2 || panels == 0 || connections.len() != inputs.sections.len()
-                        || slots.len() != 2 + panels * (inputs.sections.len()-1) {
+                        || slots.len() != caps.len() + panels * last {
                         return Err(invalid("Loft face origins do not match its sections"));
                     }
-                    let profiles = inputs.sections.iter().map(|s| scene.face_profile(&s.profile)).collect::<Result<Vec<_>>>()?;
+                    let profiles = inputs.sections.iter().enumerate().map(|(i, section)| match section {
+                        LoftSection::Profile { profile, .. } => scene.face_profile(profile),
+                        LoftSection::Point { .. } => Ok(FaceProfile::Tip { end: i == last }),
+                    }).collect::<Result<Vec<_>>>()?;
                     for (offset, slot) in slots.clone().enumerate() {
-                        let (a, b, panel) = match offset {
-                            0 => (profiles.len()-1, profiles.len()-1, None),
-                            1 => (0, 0, None),
-                            side => {
-                                let band = (side-2)/panels;
-                                (band, band+1, Some((side-2)%panels))
-                            }
+                        let (a, b, panel) = if let Some(&cap) = caps.get(offset) {
+                            (cap, cap, None)
+                        } else {
+                            let side = offset - caps.len();
+                            let band = side / panels;
+                            (band, band+1, Some(side % panels))
                         };
                         let definition = FaceDefinition::Loft {
                             feature: feature.id.clone(), first: profiles[a].clone(), last: profiles[b].clone(),
@@ -594,7 +603,7 @@ impl Scene {
     }
     pub(crate) fn face_profiles(&self, operation: &Operation) -> Result<(Vec<ProfileRef>, bool)> {
         Ok(match operation {
-            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshParallelPlanes {..} | Operation::MeshRegions {..}
+            Operation::Helix{..} | Operation::Coil{..} | Operation::Thread{..} | Operation::Remove {..} | Operation::MeshImport {..} | Operation::MeshMove {..} | Operation::MeshPointsToPlane {..} | Operation::MeshPointsToPerpendicularPlane {..} | Operation::MeshPointsToParallelPlane {..} | Operation::MeshCrossSections {..} | Operation::MeshParallelPlanes {..} | Operation::MeshRegions {..}
                 | Operation::MeshGenerateRegions {..}
                 | Operation::MeshRegenerateRegions {..}
                 | Operation::MeshCombineRegions {..}
@@ -603,7 +612,7 @@ impl Scene {
                 | Operation::MeshReassignTriangles {..}
                 | Operation::MeshAssignSurface {..}
                 | Operation::MeshRefitRegions {..}
-                | Operation::MeshRemoveRegions {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
+                | Operation::MeshRemoveRegions {..} | Operation::MeshScale {..} | Operation::MeshCalibrate {..} | Operation::MeshOrient {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part {..} | Operation::ImportSolid {..} | Operation::Loft {..} | Operation::Pattern {..} | Operation::Move {..} | Operation::Mirror {..} | Operation::Construction {..} | Operation::Fillet {..} | Operation::Shell {..} | Operation::OffsetFace {..} | Operation::Chamfer {..} | Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody {..} | Operation::Boolean {..} | Operation::IntersectSketch {..} => (vec![], false),
             Operation::Sweep { inputs, .. } => (match &inputs.profile {
                 Profiles::Face(f) => vec![ProfileRef::Face(f.clone())], Profiles::Faces(fs) => fs.iter().cloned().map(ProfileRef::Face).collect(),
                 p => p.regions().iter().cloned().map(ProfileRef::Region).collect(),

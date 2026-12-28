@@ -96,9 +96,165 @@ export async function testFloatingRibbon(browser, url) {
           return menu.contains(document.elementFromPoint(b.left + 10, b.top + 10));
         }), "Popup is visible outside the clipped ribbon card");
       };
-      for (const workbench of ["mesh", "cam", "solid"]) {
+      for (const workbench of ["mesh", "sheetMetal", "cam", "solid"]) {
         await page.locator("#workbench").click();
         await page.locator('#workbench-menu button[value="' + workbench + '"]').click();
+        assert.equal(await page.locator("#development-notice").isVisible(), ["cam","sheetMetal"].includes(workbench));
+        if (workbench === "sheetMetal") {
+          await resize(1600, 1000);
+          await page.locator("#sheet-sheetMetalRules").click();
+          const rules = page.locator(".sheet-tool");
+          const preset = rules.getByLabel("Rule", {exact:true});
+          await rules.waitFor();
+          assert.equal(await preset.inputValue(),"steel-mm-v1-1");
+          await preset.selectOption("steel-in-v1-598");
+          assert.equal(await rules.getByLabel("Thickness").getAttribute("placeholder"),"0.0598 in");
+          await preset.selectOption("ss304-in-v1-625");
+          assert.equal(await rules.getByLabel("Thickness").getAttribute("placeholder"),"0.0625 in");
+          await rules.getByLabel("Thickness").fill("0.075");
+          await rules.getByLabel("Corner relief × T").fill("0.75");
+          await rules.getByLabel("Save copy as").fill("Custom stainless");
+          await page.locator("#apply").click();
+          await rules.waitFor({state:"detached"});
+          await page.locator("#sheet-sheetMetalRules").click();
+          await rules.waitFor();
+          assert.equal(await rules.getByLabel("Thickness").getAttribute("placeholder"),"0.075 in");
+          assert.equal(await rules.getByLabel("Corner relief × T").getAttribute("placeholder"),"0.75");
+          await preset.selectOption("steel-mm-v1-1");
+          await page.locator("#apply").click();
+          await page.locator("#sheetMetal-new-sketch").click();
+          await page.locator("#sketch-support").waitFor();
+          await page.evaluate(async () => {await chooseSketchPlane();beginRectangleDraft();});
+          for(const field of ["width","height"])await page.locator("#"+field).fill("50");
+          await page.locator("#height").press("Enter");
+          await page.locator("#apply").click();
+          await page.locator("#sheet-baseFlange").click();
+          const tool=page.locator("#tool-panel:has(.sheet-tool)");
+          const ready = tool.locator("#apply:enabled");
+          await ready.waitFor({timeout:5000});
+          assert.equal(await tool.getByRole("button",{name:"Preview"}).count(),0);
+          assert.equal(await page.locator("dialog:modal").count(),0);
+          const toggle = tool.locator(".tool-window-toggle");
+          await toggle.click();
+          assert.equal(await ready.isVisible(),false);
+          await toggle.click();
+          assert.notEqual(await ready.evaluate(button=>getComputedStyle(button).cursor),"wait");
+          const canvas = page.locator("#model-canvas");
+          const originalPreview = await canvas.screenshot();
+          const thickness = tool.getByLabel("Thickness");
+          await thickness.fill("-1 mm");
+          await tool.locator('[role="alert"]:not(:empty)').waitFor({timeout:5000});
+          assert.equal(await ready.count(),0);
+          await thickness.fill("2 mm");
+          await ready.waitFor({timeout:5000});
+          await settle();
+          const editedPreview = await canvas.screenshot();
+          assert.ok(!editedPreview.equals(originalPreview), "Thickness updates the preview");
+          const bounds = await canvas.boundingBox();
+          await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          await settle();
+          const beforeZoom = await canvas.screenshot();
+          await page.mouse.wheel(0, -100);
+          await settle();
+          assert.ok(!beforeZoom.equals(await canvas.screenshot()), "Viewport zoom works during Base Flange");
+          await page.keyboard.press("Escape");
+          await tool.waitFor({state:"detached"});
+          await page.locator("#sheet-baseFlange").click();
+          await tool.getByRole("button",{name:"Apply"}).click();
+          await tool.waitFor({state:"detached",timeout:5000});
+          await page.locator("#sheet-edgeFlange").click();
+          await tool.locator("#pick-edges").waitFor();
+          assert.equal(await tool.locator("select[multiple]").count(),0);
+          const clearEdges = tool.locator("#clear-edges");
+          // The two adjacent edges run at ±30 degrees from the sketch origin.
+          const pickEdge = (side = 1) => page.mouse.click(
+            bounds.x + bounds.width/2 + 120,
+            bounds.y + bounds.height/2 + side*120/Math.sqrt(3));
+          await pickEdge();
+          await ready.waitFor({timeout:5000});
+          await pickEdge(-1);
+          await tool.locator("#pick-edges").getByText("2 items selected").waitFor({timeout:5000});
+          await ready.waitFor({timeout:5000});
+          const settings = tool.getByText("Corner and relief settings",{exact:true});
+          await settings.click();
+          const relief = tool.getByLabel("Corner relief",{exact:true});
+          assert.equal(await relief.inputValue(),"0");
+          await relief.selectOption({label:"Tangent"});
+          await ready.waitFor({timeout:5000});
+          await relief.selectOption({label:"Round"});
+          await tool.getByLabel("Extension",{exact:true}).fill("0.8 mm");
+          await ready.waitFor({timeout:5000});
+          await relief.selectOption({label:"From rule"});
+          await ready.waitFor({timeout:5000});
+          await settings.click();
+          await clearEdges.click();
+          assert.ok(await tool.locator("#apply").isDisabled());
+          await pickEdge();
+          await ready.waitFor({timeout:5000});
+          await resize(760);
+          const header = await tool.locator(".tool-window-header").boundingBox();
+          await page.mouse.move(header.x + 40,header.y + 12);
+          await page.mouse.down();
+          await page.mouse.move(50,header.y + 12,{steps:5});
+          await page.mouse.up();
+          assert.ok((await tool.boundingBox()).x < header.x);
+          const canvasLength = page.locator("#flange-canvas-length");
+          const dragGrip = async (selector, points) => {
+            await settle();
+            const [from,to] = await page.locator(selector).evaluate((element,points) =>
+              points.map(([x,y]) => {
+                const p = new DOMPoint(x,y).matrixTransform(element.getScreenCTM());
+                return [p.x,p.y];
+              }),points);
+            await page.mouse.move(...from);
+            await page.mouse.down();
+            await page.mouse.move(...to,{steps:5});
+            await page.mouse.up();
+            await ready.waitFor({timeout:5000});
+          };
+          await dragGrip('[data-handle="flange-length"] .edge-axis',[[0,0],[0,-21]]);
+          assert.ok(parseFloat(await canvasLength.inputValue()) > 20,await canvasLength.inputValue());
+          await dragGrip('[data-handle="flange-angle"] .chamfer-arc',
+            [90,60].map(angle => [78*Math.cos(angle*Math.PI/180),78*Math.sin(angle*Math.PI/180)]));
+          assert.equal(parseFloat(await tool.locator("#flange-angle").inputValue()),60);
+          await canvasLength.fill("25 mm");
+          await ready.waitFor({timeout:5000});
+          assert.match(await tool.locator("#flange-length").inputValue(),/25/);
+          await tool.locator("#flange-angle").fill("75 deg");
+          await ready.waitFor({timeout:5000});
+          assert.match(await page.locator("#flange-canvas-angle").inputValue(),/75/);
+          await resize(1600, 1000);
+          const moved = await tool.locator(".tool-window-header").boundingBox();
+          await page.mouse.move(moved.x + 40,moved.y + 12);
+          await page.mouse.down();
+          await page.mouse.move(1300,moved.y + 12,{steps:5});
+          await page.mouse.up();
+          await tool.getByRole("button",{name:"Apply"}).click();
+          await tool.waitFor({state:"detached",timeout:5000});
+          await page.locator('.timeline-feature[data-icon="edgeFlange"]').click({button:"right"});
+          await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+          await ready.waitFor({timeout:5000});
+          assert.match(await tool.locator("#flange-length").inputValue(),/25/);
+          await tool.locator("#cancel").click();
+          await tool.waitFor({state:"detached"});
+          await page.locator("#sheet-flatPattern").click();
+          await tool.locator("svg path").first().waitFor();
+          assert.ok((await tool.innerText()).includes("allowance"));
+          await page.keyboard.press("Escape");
+        }
+        if (workbench === "mesh") {
+          const create = page.locator('#mesh-ribbon [aria-label="Create"] button').first();
+          assert.equal(await create.getAttribute("aria-label"), "New sketch");
+          assert.equal(await create.getAttribute("data-tooltip-command"), "sketch.create");
+          assert.equal(await create.locator("svg").innerHTML(), await page.locator("#new-sketch svg").innerHTML());
+          await create.click();
+          await page.locator("#sketch-support").waitFor();
+          assert.equal(await page.locator("#workbench").getAttribute("value"), "sketch");
+          await page.evaluate(() => chooseSketchPlane("XY"));
+          await page.locator("#apply").click();
+          await page.locator("#tool-panel").waitFor({ state: "hidden" });
+          assert.equal(await page.locator("#workbench").getAttribute("value"), "mesh");
+        }
         for (const width of [1600, 1280, 960, 760]) {
           await resize(width);
           const state = await checkLayout();
@@ -132,13 +288,30 @@ export async function testFloatingRibbon(browser, url) {
       }
       await page.keyboard.press("Escape");
       await resize(1600);
+      await page.locator("#workbench").click();
+      await page.getByRole("menuitemradio", { name: "Sketch", exact: true }).click();
+      const newSketch = page.locator('#sketch-ribbon [aria-label="Geometry"] button').first();
+      assert.equal(await newSketch.getAttribute("aria-label"), "New sketch");
+      await newSketch.click();
+      await page.locator("#sketch-support").waitFor();
+      assert.ok(await newSketch.isDisabled(), "A new sketch cannot start inside another sketch");
+      await page.locator("#cancel").click();
+      await page.locator("#tool-panel").waitFor({ state: "hidden" });
+      await page.locator("#new-sketch:enabled").waitFor({ state: "attached" });
+      assert.equal(await page.locator("#workbench").getAttribute("value"), "sketch");
+      assert.ok(await newSketch.isEnabled());
+      await page.locator("#workbench").click();
+      await page.getByRole("menuitemradio", { name: "Solid", exact: true }).click();
       await page.locator("#new-sketch").click();
       await page.evaluate(() => chooseSketchPlane("XY"));
       await page.waitForFunction(() => !document.querySelector("#apply").disabled);
       await settle();
       const full = await checkLayout();
       assert.equal(full.more, false);
-      assert.deepEqual(full.sections.map(section => section.commands.length), [9, 13, 12, 12, 1]);
+      assert.deepEqual(full.sections.map(section => section.commands.length), [10, 13, 13, 12, 1]);
+      assert.ok(full.sections[0].commands[0].disabled);
+      assert.ok(full.sections[2].commands.some(command => command.name === "Fit Geometry" && !command.disabled),
+        "Fit Geometry belongs to the active sketch Tools group");
       assert.ok(full.sections[2].commands.some(command => command.name === "Intersect Sketch" && command.disabled),
         "Intersect Sketch requires completed sketches outside the planar editor");
       // Resizing must retain the actual command nodes, rather than stale cloned controls.
@@ -200,7 +373,8 @@ export async function testFloatingRibbon(browser, url) {
       await page.locator("#ribbon-more").click();
       await checkPopup();
       assert.deepEqual(await popup.locator("h3").allTextContents(), ["Tools", "Construction", "Configuration"]);
-      assert.equal(await popup.locator("button").count(), 25);
+      assert.equal(await popup.locator("button").count(), full.sections.slice(2).reduce((n, section) => n + section.commands.length, 0));
+      assert.equal(await popup.getByRole("button", {name:"Fit Geometry", exact:true}).count(), 1);
       assert.deepEqual(await popup.locator(".icon-geometry-highlight").evaluateAll(paths => paths.map(path => getComputedStyle(path).stroke)),
         Array(3).fill("rgb(56, 94, 136)"), "Sketch pattern icons retain the highlighted edge color in More");
       await page.screenshot({ path: `/private/tmp/pamatcad-ribbon-overflow-${deviceScaleFactor}x.png` });

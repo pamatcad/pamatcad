@@ -1,4 +1,5 @@
 interface Module {
+  onOpenProgress?: (command: string | null, current: number, total: number) => void;
   stringToNewUTF8(text: string): number;
   UTF8ToString(ptr: number): string;
   _pamatcad_execute_batch(input: number): number;
@@ -24,6 +25,11 @@ self.onmessage = async ({ data }) => {
     const stored = typeof data.storage === "string" ? wasm.stringToNewUTF8(data.storage) : 0;
     const input = wasm.stringToNewUTF8(JSON.stringify(data.batch ?? data.request));
     try {
+      if (data.reportProgress) {
+        wasm.onOpenProgress = (command, current, total) => {
+          self.postMessage({ id: data.id, progress: [command, current, total] });
+        };
+      }
       const result = data.batch ? wasm._pamatcad_execute_batch(input)
         : data.storage === undefined ? wasm._pamatcad_execute(input)
         : wasm._pamatcad_execute_with_library(input, stored);
@@ -36,6 +42,7 @@ self.onmessage = async ({ data }) => {
         wasm._pamatcad_release(result);
       }
     } finally {
+      wasm.onOpenProgress = undefined;
       if (stored) wasm._free(stored);
       wasm._free(input);
     }

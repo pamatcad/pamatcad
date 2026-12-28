@@ -301,7 +301,7 @@ impl Scene {
                     "application/octet-stream",
                 )
             }
-            _ => mesh::export(request, &bodies, &mesh_entries)?,
+            _ => mesh::export(self, request, &bodies, &mesh_entries)?,
         };
         Ok(EncodedFile {
             media_type: media_type.into(),

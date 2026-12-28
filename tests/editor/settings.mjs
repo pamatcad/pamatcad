@@ -41,6 +41,24 @@ export async function testSettings(browser, url) {
     assert.deepEqual(await documentUnits(), defaults);
     await openSettings();
     assert.equal(await dialog.locator("[data-search-match], mark").count(), 0, "Empty search has no search highlights");
+    await dialog.getByRole("button", {name: "Performance", exact: true}).click();
+    const enabled = dialog.getByRole("checkbox", {name: "Use multithreading"});
+    const spare = dialog.getByRole("spinbutton", {name: "CPU threads to keep spare"});
+    assert.equal(await spare.inputValue(), "2");
+    if (await enabled.isDisabled()) {
+      assert.match(await dialog.locator("#settings-thread-count").textContent(), /one CPU thread/);
+      assert.ok(await spare.isDisabled());
+    } else {
+      assert.ok(await enabled.isChecked());
+      await spare.fill("0");
+      await enabled.uncheck();
+      assert.ok(await spare.isDisabled());
+      assert.match(await dialog.locator("#settings-thread-count").textContent(), /^1 of /);
+      await enabled.check();
+      assert.ok(await spare.isEnabled());
+      await spare.fill("2");
+    }
+    await dialog.getByRole("button", {name: "Units", exact: true}).click();
     const inactivePage = dialog.getByRole("button", {name: "Viewport", exact: true});
     assert.equal(await inactivePage.evaluate(element => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", "Inactive page has no highlight");
     const unitsPage = dialog.getByRole("button", {name: "Units", exact: true});
@@ -174,11 +192,17 @@ export async function testSettings(browser, url) {
     const lightBody = await navigatorIcon();
     await themes();
     assert.deepEqual(await picker.locator("option").allTextContents(), ["Auto (follow system)", "Slate Light", "Slate Dark"]);
+    const lightChevron = await picker.evaluate(el => getComputedStyle(el).backgroundImage);
+    assert.notEqual(lightChevron, "none");
+    assert.equal(await picker.evaluate(el => el.offsetHeight), 28);
     assert.equal(await picker.inputValue(), "Auto");
     assert.ok(await duplicate.isDisabled() && await remove.isDisabled());
     assert.ok(await swatch.isDisabled());
     await page.emulateMedia({colorScheme:"dark"});
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".ribbon")).backgroundColor === "rgb(37, 44, 52)");
+    const darkChevron = await picker.evaluate(el => getComputedStyle(el).backgroundImage);
+    assert.notEqual(darkChevron, "none");
+    assert.notEqual(darkChevron, lightChevron, "The existing dropdown follows theme changes");
     assert.equal(await background("#viewport"), "rgb(25, 31, 38)");
     assert.ok(await duplicate.isDisabled() && await remove.isDisabled());
     for (const slate of ["Slate Light", "Slate Dark"]) {

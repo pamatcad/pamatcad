@@ -24,7 +24,7 @@ export class MeshTessellateTool {
 
   constructor(panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
-    this.precision = new MeshPrecision(panel, "tessellate", () => this.change(true));
+    this.precision = new MeshPrecision(panel, scene, "tessellate", () => this.change(true));
     this.keep = panel.querySelector("#tessellate-keep")!;
     this.keep.onchange = () => this.change();
     this.error = panel.querySelector("#tessellate-error")!;
@@ -88,7 +88,11 @@ export class MeshTessellateTool {
         await this.scene.discardPreview();
         return;
       }
-      if (!this.precision.valid) throw Error("Enter positive deviations with an angle of at most 180°.");
+      if (!this.precision.valid) {
+        this.callbacks.preview();
+        await this.scene.discardPreview();
+        return;
+      }
       const request: Request = {
         bodies: [...this.ids].map(id => ({sceneId: this.scene.id, id})),
         mesh: this.precision.value, keepOriginalBody: this.keep.checked, editFeature: this.editFeature,

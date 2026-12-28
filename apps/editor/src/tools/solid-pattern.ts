@@ -287,15 +287,7 @@ export class SolidPatternTool {
     const section = document.createElement("section");
     section.className = "extrude-section";
     section.dataset.field = slot;
-    section.innerHTML =
-      '<h3></h3><div class="extrude-pick-group"><button class="extrude-pick" type="button"><span class="extrude-pick-icon"></span><span class="extrude-pick-label"></span><span class="extrude-pick-change" hidden>Change</span></button><button type="button" class="extrude-clear">×</button></div>';
-    section.querySelector("h3")!.textContent = label;
-    const [pick, clear] = section.querySelectorAll("button");
-    pick.id = "pick-" + slot;
-    clear.id = "clear-" + slot;
-    pick.setAttribute("aria-label", label);
-    clear.setAttribute("aria-label", "Clear " + label);
-    section.querySelector(".extrude-pick-label")!.textContent = "Select " + label.toLowerCase() + "…";
+    GeometrySelector.populate(section, slot, label);
     this.panel.querySelector(".tool-fields")!.append(section);
     this.picks.set(
       slot,
@@ -411,7 +403,8 @@ export class SolidPatternTool {
     for (const [id, picker] of this.picks) {
       if (id === "source" && this.input("copy").value === "instances") {
         picker.show(this.selectedParts.map(id => this.occurrences.find(p => p.instance === id)?.qualifiedName ?? id), id === this.slot, this.selectedParts.length ? undefined : "Select Parts…");
-      } else if(id==="source" && this.input("copy").value==="sketches") picker.show(this.items.source.map(item=>item.kind==="sketch"?"Sketch "+([...this.sketches.keys()].indexOf(item.id)+1):""),id===this.slot,"Select sketches…");
+      } else if (id === "source" && this.input("copy").value === "sketches")
+        picker.update(this.items.source, id === this.slot, this.sketches, this.bodies, undefined, "Select sketches…");
       else if (id === "source" && this.features)
         picker.show(
           this.featureIds.map((f) => this.eligible.get(f) ?? f),

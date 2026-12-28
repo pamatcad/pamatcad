@@ -14,7 +14,9 @@ After building the web editor, use `PAMATCAD_EDITOR_TEST=diagnostics npm run tes
 
 ## Scenario benchmarks
 
-Native geometry uses OCCT's shared pool, up to four threads including the caller, leaving one logical CPU free when possible. Set `PAMATCAD_THREADS` to 1–4 before launch to lower the limit. Use 1 for a serial comparison. WASM remains single-threaded.
+Native geometry shares one OCCT pool per process. General → Performance defaults to multithreading with two spare logical CPUs. The caller counts toward the limit. Disabling multithreading or reserving all CPUs gives serial geometry. `PAMATCAD_THREADS` sets an optional positive integer ceiling at launch. WASM uses one thread.
+
+Read `core.performance` with `{}` or set `{"settings":{"multithreading":true,"spareThreads":2}}` between operations. The SDK equivalent is `core.performance({multithreading:true,spareThreads:2})`. The response includes the logical CPU count, launch ceiling and effective geometry threads. The desktop editor saves preferences locally. Server changes apply to all clients of that process.
 
 `npm run test:performance -- --test-name-pattern="native parallel geometry|15-letter|100 slots"` measures a 36-hole plate, text and a mostly cached sketch. The plate case separates Boolean cut, preview proxy, full remesh with face seeding disabled, STL export and four-plane split. Compare the mesh signature across runs. Timings are in milliseconds.
 
@@ -54,7 +56,7 @@ Set `PAMATCAD_PROXY_PROFILE=1` on a native host to log matches, mesh seeds, face
 
 Native diagnostics can record Sweep phase timings with `PAMATCAD_SWEEP_PROFILE=1`. The overlap cleanup total includes its partition time. `PAMATCAD_ARCHIVE_PROFILE=1` reports checkpoint restoration or rebuilding time after archive parsing, plus a reason when the evaluated cache is rejected.
 
-`npm run test:performance -- --sweep-benchmark` tests serial, 2, 4 and 8 threads where available. Native Sweep and Coil solid intersection checks share one validation work limit across pool workers. Production uses at most four threads. The benchmark uses a fresh host per case and records unfinished requests separately. Set `PAMATCAD_COIL_FULL_VALIDATION=1` for the benchmark-only full-check comparison.
+`npm run test:performance -- --sweep-benchmark` tests serial, 2, 4 and 8 threads where available. Native Sweep and Coil solid intersection checks share one validation work limit across pool workers. The benchmark uses a fresh host per case and records unfinished requests separately. Set `PAMATCAD_COIL_FULL_VALIDATION=1` for the benchmark-only full-check comparison.
 
 Coil encloses a centered, constant built-in section in a disk of radius `b`, including a 0.00001 mm margin. For an ideal circular helix of radius `R > b` and pitch `p`, the angular half-window is `a = asin(b/R)`. The clearance test requires `p(1 − a/π) > 2b`.
 

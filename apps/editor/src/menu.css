@@ -10,10 +10,6 @@
   flex-direction: column;
   min-width: 160px;
   padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--panel-background);
-  box-shadow: var(--floating-shadow);
 }
 #web-menu .menu-items button,
 #web-menu .menu-items summary {

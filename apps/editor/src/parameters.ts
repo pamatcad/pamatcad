@@ -50,7 +50,6 @@ export function initParameters(options: {
       name.pattern = "[a-z_][a-z0-9_]*"; name.spellcheck = false; name.autocapitalize = "none";
       const unit = document.createElement("select"); unit.setAttribute("aria-label",`Parameter ${index+1} unit`); unit.dataset.tooltip = "Parameter unit";
       for (const u of units) { const option = document.createElement("option"); option.value=u;option.textContent=u === "scalar" ? "unitless" : u;unit.append(option); } unit.value=draft.unit;
-      const unitField = document.createElement("span"); unitField.className = "parameter-unit"; unitField.append(unit);
       const formula = document.createElement("textarea"); formula.value=source(draft.formula);formula.spellcheck=false;formula.setAttribute("aria-label",`Parameter ${index+1} formula`);formula.dataset.tooltip="Parameter formula";
       const computed=document.createElement("output");computed.textContent="—";computed.setAttribute("aria-label",`Parameter ${index+1} computed value`);
       const actions=document.createElement("div");actions.className="parameter-row-actions";
@@ -59,7 +58,7 @@ export function initParameters(options: {
       const remove=document.createElement("button");remove.type="button";remove.textContent="Remove";remove.dataset.remove="";remove.dataset.tooltip="Remove parameter";
       remove.onclick=()=>{if(draft.id)removed.push(draft.id);drafts.splice(index,1);dirty=true;renderRows();void preview();};
       actions.append(highlight,remove);
-      for(const field of [name,unitField,formula,computed,actions]){const cell=document.createElement("td");cell.append(field);row.append(cell);}body.append(row);
+      for(const field of [name,unit,formula,computed,actions]){const cell=document.createElement("td");cell.append(field);row.append(cell);}body.append(row);
       name.oninput=()=>{draft.name=name.value;dirty=true;void preview();};
       unit.onchange=()=>{draft.unit=unit.value as FormulaUnit;dirty=true;void preview();};
       formula.oninput=()=>{draft.formula=formula.value;dirty=true;void preview();};
@@ -80,7 +79,7 @@ export function initParameters(options: {
         const p=result.parameters.find(p=>draft.id ? p.id===draft.id : p.name===draft.name.trim());
         const output=body.rows[index]?.querySelector("output");if(output)output.textContent=p?value(p):"—";
       }
-      const used=result.removals.filter(r=>r.parameters.length||r.branches.length||r.workingSketch);
+      const used=result.removals.filter(r=>r.parameters.length||r.branches.length||r.cam.length||r.workingSketch);
       const signature=JSON.stringify(used);if(signature!==usageSignature){usageSignature=signature;confirm.checked=false;}
       removals.hidden=!used.length;
       const list=removals.querySelector("div")!;list.replaceChildren();
@@ -89,6 +88,7 @@ export function initParameters(options: {
       for(const use of used){
         const item=document.createElement("p");
         item.textContent=`${use.name} → ${value(use)}. ${use.parameters.length?"Parameters: "+use.parameters.join(", ")+". ":""}${use.branches.map(b=>`${branches.find(n=>n.id===b.branch)?.name??b.branch}: ${b.features.join(", ")}`).join("; ")}${use.workingSketch?`. Working sketch: ${use.workingSketch}`:""}`;
+        if (use.cam.length) item.textContent += " CAM " + use.cam.join(", ");
         list.append(item);
       }
     }catch(e){if(run===generation){showError(e instanceof Error?e.message:String(e));valid=false;for(const output of body.querySelectorAll("output"))output.textContent="—";}}

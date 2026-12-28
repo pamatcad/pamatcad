@@ -74,25 +74,26 @@ impl Shape {
     pub(crate) fn support_section(
         &self,
         frame: Frame,
-        z: f64,
+        heights: &[f64],
         slots: &[usize],
-    ) -> Result<Vec<(WallCut, bool)>> {
+    ) -> Result<Vec<(usize, WallCut, bool)>> {
         unsafe extern "C" {
             fn pamat_support_section(
                 shape: *const c_void,
                 frame: *const [f64; 3],
-                z: f64,
+                heights: *const f64,
+                levels: usize,
                 slots: *const usize,
                 count: usize,
-                emit: extern "C" fn(*mut c_void, *const WallCut, i32),
+                emit: extern "C" fn(*mut c_void, usize, *const WallCut, i32),
                 context: *mut c_void,
                 error: *mut c_char,
                 size: usize,
             ) -> i32;
         }
-        extern "C" fn emit(context: *mut c_void, cut: *const WallCut, selected: i32) {
+        extern "C" fn emit(context: *mut c_void, index: usize, cut: *const WallCut, selected: i32) {
             unsafe {
-                (*context.cast::<Vec<(WallCut, bool)>>()).push((*cut, selected != 0));
+                (*context.cast::<Vec<(usize, WallCut, bool)>>()).push((index, *cut, selected != 0));
             }
         }
         let mut cuts = Vec::new();
@@ -102,7 +103,8 @@ impl Shape {
             pamat_support_section(
                 self.raw.as_ptr(),
                 axes.as_ptr(),
-                z,
+                heights.as_ptr(),
+                heights.len(),
                 slots.as_ptr(),
                 slots.len(),
                 emit,

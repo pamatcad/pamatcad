@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Calibrate</title>
+  <desc id="desc">Editing a measured edge from 50 mm to 70 mm enlarges the entire mesh.</desc>
+  <g stroke="#456579" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <defs>    <g id="mesh">
+      <path d="M-78 -29 4 -68 78 -33 78 35 -4 73 -78 38Z" fill="#9eb3d1"/>
+      <path d="M-78 -29 4 -68 78 -33 -4 6Z" fill="#d2def2"/>
+      <path d="M-4 6 78 -33 78 35 -4 73Z" fill="#7b94bc"/>
+      <path d="M-78 38 -4 6 78 35M-4 6 4 -68M-4 6V73" fill="none" stroke-width="1.4"/>
+    </g></defs>
+    <use href="#mesh" transform="translate(102 115) scale(.8)"/>
+        <path d="M222 122h41v-13l24 19-24 19v-13h-41Z" fill="#7196b1"/>
+    <use href="#mesh" transform="translate(392 113) scale(1.12)"/>
+    <g fill="none" stroke="#d87124" stroke-width="3">
+      <path d="M40 145v20l59 28v-20M305 156v20l82 39v-20"/>
+    </g>
+    <g fill="#fcb557"><circle cx="40" cy="145" r="5"/><circle cx="99" cy="173" r="5"/><circle cx="305" cy="156" r="5"/><circle cx="387" cy="195" r="5"/></g>
+    <g fill="#263e50" stroke="none" font-family="sans-serif" font-size="21"><text x="21" y="221">50 mm</text><text x="295" y="237">70 mm</text></g>
+  </g>
+</svg>

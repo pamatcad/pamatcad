@@ -22,6 +22,8 @@ Use a committed scene. Use planar faces or sketch regions. Specify positive step
 
 ## Parameters
 
+Offsets, allowances, stepdown and stepover retain length formulas, including `tool.diameter`. Ramp angle accepts angle formulas in degrees.
+
 Use `scene.cam.pocket({ setup, operation })`. Share [height and entry rules](../contour/spec.md) with Contour. Omit holding tabs and set lead lengths to zero. A cutter must fit within the selected boundary after allowances.
 
 ## Preview, results and effects
@@ -37,6 +39,8 @@ Keep document-local references. Do not modify CAD bodies.
 Report invalid inputs or unresolved references with INVALID_PARAMETER. Publish no partial export.
 
 ## Test cases
+
+Verify the stepover expression survives a parameter rename and the generated moves remain identical after replacing that parameter with its value.
 
 Check island survival, multiple depths, formula evaluation, cleanup with a smaller cutter, unreachable regions, invalid stepover and simulation at different playback speeds.
 

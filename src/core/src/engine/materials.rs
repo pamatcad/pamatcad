@@ -141,11 +141,13 @@ fn system_collections() -> Vec<MaterialCollection> {
             0.40,
         ),
         ("Black steel", "S235", 7850., 0.9, "#50565a", 0.58),
+        ("Black steel", "Mild steel", 7850., 0.9, "#565b60", 0.56),
         ("Black steel", "S355", 7850., 1.1, "#45494e", 0.55),
         ("Black steel", "AISI 1018", 7870., 1.2, "#626569", 0.48),
         ("Black steel", "AISI 1045", 7850., 1.5, "#55595d", 0.42),
         ("Black steel", "AISI 4140", 7850., 2., "#4b5054", 0.38),
         ("Aluminum", "Aluminum 1050", 2710., 3., "#e0e3e5", 0.40),
+        ("Aluminum", "Aluminum 5052-H32", 2680., 4., "#d6dbe0", 0.42),
         ("Aluminum", "Aluminum 5083", 2660., 4., "#d6dbe0", 0.42),
         ("Aluminum", "Aluminum 6061", 2700., 4.5, "#dce1e4", 0.38),
         ("Aluminum", "Aluminum 6082", 2700., 4.5, "#d8dfe2", 0.37),
@@ -319,6 +321,15 @@ impl Engine {
             let feature = &stored.data;
             for (i, body) in feature.new_solids.iter().enumerate() {
                 if assigned.contains_key(&body.id) {
+                    continue;
+                }
+                if let Operation::BaseFlange { inputs } = &feature.operation {
+                    if let Some(id) = &inputs.rule.material_id {
+                        static SYSTEM: std::sync::OnceLock<Vec<SolidMaterial>> = std::sync::OnceLock::new();
+                        if let Some(material) = SYSTEM.get_or_init(catalog).iter().find(|m| m.id == *id) {
+                            assigned.insert(body.id.clone(), material);
+                        }
+                    }
                     continue;
                 }
                 let source = match &feature.operation {

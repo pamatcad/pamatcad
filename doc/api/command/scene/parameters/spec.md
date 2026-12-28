@@ -24,6 +24,8 @@ Parameters are shared across branches and separate between documents. Names are 
 
 ## Parameters
 
+An optional `unit` on `scene.evaluateFormula` sets the implicit and display unit for that evaluation. It must match `expectedDimension`. Removal previews include affected CAM setups and operations in `cam`.
+
 Each parameter has a stable ID, name, unit, formula, and computed value. The SDK exposes `scene.parameters.list`, `preview`, `apply`, `add`, `update`, and `remove`; batches use `scene.parameters.change` with the inspected revision. Supported units are mm, cm, m, in, deg, rad, and scalar (shown as unitless). Bare numbers in a parameter formula use its selected unit. Explicit units retain their physical meaning. Reject cycles, missing inputs, incompatible dimensions, division by zero, and nonfinite results. Renaming preserves bindings and updates displayed references.
 
 Addition and subtraction infer an exact unit for unitless terms within each complete additive group. If the unit-bearing terms all use the same unit, assign that unit to every unitless term regardless of operand order; if their units differ, reject the ambiguous inference. Explicit quantities of compatible dimensions still convert normally when no unitless term needs inference. Parentheses define separate groups. Multiplication/division retain their unit powers: scalar factors preserve a quantity’s unit, equal dimensions divide to a unitless ratio, and incompatible unit powers cannot be added. An entirely unitless result uses the destination’s existing implicit-unit rules. Parameter references supply their declared unit; sketch-dimension references supply their computed/display unit. Apply these rules in the shared parser for direct evaluation, parameters, sketch equations, offsets, text, and solid features.
@@ -55,6 +57,7 @@ InvalidParameter for invalid names, formulas, units, or cycles. NotFound for unk
 
 ## Test cases
 
+- Verify explicit input units, CAM removal warnings and replacement of a referenced parameter after reopening.
 - Accept the positive/negative length and angle limits, reject values immediately beyond them in mm/cm/m/in/deg/rad and numeric inputs, and retain finite scalar arithmetic, large ratios/cancellation and multi-turn angles. Parameter errors include the computed value and limit, preserve the table and dependent geometry, and recover after correction. Exercise native and WASM.
 
 - Exact arithmetic examples: `1 mm + 3 mm * 6` → 19 mm; `1 mm + 3 * 6` → 19 mm; `1 mm + 360 deg / 120 deg` → 4 mm; reject `1 mm + 3 mm * 3 deg` and `1 mm + 360 deg / 3`.

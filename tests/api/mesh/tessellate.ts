@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unzipSync, zipSync } from "fflate";
-import type { BodyProxy, BodyRef, ExportMeshQuality } from "@pamatcad/sdk";
+import type { BodyProxy, BodyRef } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { block, circle } from "../../support/extrude.js";
 
@@ -29,7 +29,7 @@ test("Tessellate matches Mesh Export precision and preserves selected bodies thr
   const cylinder = (await core.solid.extrude(profile, {length1: 11, mode: "newBody"})).newSolids[0]!;
   const bodies = [box.ref, cylinder];
   const before = await scene.timeline.list();
-  const preview = async (mesh: ExportMeshQuality) => {
+  const preview = async (mesh: typeof low) => {
     const file = await scene.export({format: "stl", mesh});
     const result = await core.mesh.tessellate({bodies, mesh}, {preview: true});
     assert.ok("revision" in result && result.operation.type === "meshTessellate");
@@ -103,7 +103,7 @@ test("Tessellate replays from a consumed solid and feeds Move, Simplify and Expo
   const archive = unzipSync(Buffer.from((await scene.save()).file.base64, "base64"));
   assert.equal(Object.keys(archive).some(path => path.startsWith("imports/")), false);
   const cached = Object.keys(archive).filter(path => path.startsWith("meshes/"));
-  assert.equal(cached.length, 1, "The mesh is shared by every checkpoint");
+  assert.equal(cached.length, 2, "Tessellate and Simplify each store one mesh across checkpoints");
   for (const state of ["cached", "corrupt mesh", "missing mesh", "full replay"]) {
     if (state === "corrupt mesh") archive[cached[0]!] = new Uint8Array([0]);
     if (state === "missing mesh") delete archive[cached[0]!];
@@ -119,4 +119,40 @@ test("Tessellate replays from a consumed solid and feeds Move, Simplify and Expo
       assert.deepEqual((await opened.timeline.list()).slice(-3).map(e => e.type), ["meshTessellate", "meshMove", "meshSimplify"]);
     } finally { await opened.close(); }
   }
+});
+
+test("Mesh precision drives tessellation and export after rename, replay and reopen", async t => {
+  const {core, scene} = await startCore(t, "Live mesh precision");
+  const {profile} = await circle(scene, 10);
+  const solid = await core.solid.extrude(profile, {length1: 12});
+  const precision = await scene.parameters.add({name: "resolution", unit: "scalar", formula: 1});
+  const mesh = {surfaceDeviationMm: "0.5 mm / resolution", angularDeviationDegrees: "23 deg / resolution"};
+  const result = await core.mesh.tessellate({bodies: solid.newSolids, mesh});
+  const body = result.newMeshes![0]!;
+  const coarse = await scene.getProxyFor(body);
+  const {scene: opened} = await core.scene.open((await scene.save()).file.base64);
+  const ref = {...body, sceneId: opened.id};
+  await opened.parameters.update(precision.id, {name: "detail", formula: 5});
+  const fine = await opened.getProxyFor(ref);
+  assertClosed(fine);
+  assert.ok(fine.triangles.length > coarse.triangles.length);
+  assert.ok("id" in result);
+  const operation = (await opened.features.get(result.id)).operation;
+  assert.ok(operation.type === "meshTessellate");
+  const quality = operation.inputs.mesh!;
+  assert.ok(typeof quality.angularDeviationDegrees === "object");
+  assert.equal(quality.angularDeviationDegrees.expression, "23 deg / detail");
+  assert.equal(quality.angularDeviationDegrees.computed.value, 4.6);
+  const file = await opened.export({format: "stl", mesh: quality, scope: {type: "visible", hidden: [body.id]}});
+  assert.equal(Buffer.from(file.bytes).readUInt32LE(80), fine.triangles.length / 3);
+  assert.ok((await opened.timeline.replay({branch:"main", after:null})).success);
+  // Imported BREP and a freshly rebuilt cylinder can use different vertex numbering.
+  const rebuilt = await opened.getProxyFor(ref);
+  assertClosed(rebuilt);
+  assert.equal(rebuilt.triangles.length, fine.triangles.length);
+  assert.ok((await opened.timeline.replay({branch:"main", after:null})).success);
+  assert.deepEqual((await opened.getProxyFor(ref)).triangles, rebuilt.triangles);
+  await opened.parameters.update(precision.id, {formula: 1});
+  assert.deepEqual((await opened.getProxyFor(ref)).triangles, coarse.triangles);
+  await assert.rejects(opened.export({format:"stl", mesh: {...high, surfaceDeviationMm:"1 deg"}}), /dimension/);
 });

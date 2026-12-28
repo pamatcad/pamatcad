@@ -31,7 +31,7 @@ export type ToolHandle = {
   axisLabel?: string;
   /** 3D Move has one rotation ring, selected by an axis or plane grip. */
   rotationAxis?: string;
-  revolve?: {radius:number; side:number; symmetric:boolean; from?:number; evenSpacing?:boolean};
+  revolve?: {radius:number; side:number; symmetric:boolean; from?:number; evenSpacing?:boolean; compact?:boolean};
   axisSpan?: number;
   /** Prefer placing formula labels clear of the preview bodies. */
   labelBounds?: T.Box3[];
@@ -61,6 +61,7 @@ export type ToolHandle = {
   min?: number;
   max?: number;
   change(value: number, second?: number): void;
+  cancelOnEscape?: boolean;
   finish?(cancelled: boolean): void;
   reposition?: {
     start(event: PointerEvent): boolean;
@@ -124,6 +125,12 @@ export class ToolHandles {
       else handle.finish?.(event.type !== "pointerup");
     };
     canvas.addEventListener("pointerup", stop, true);
+    window.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !this.drag?.handle.cancelOnEscape) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      stop(new PointerEvent("pointercancel", {pointerId:this.drag.pointer}));
+    }, true);
     canvas.addEventListener("pointercancel", stop, true);
     canvas.addEventListener("lostpointercapture", stop, true);
   }
@@ -299,7 +306,7 @@ export class ToolHandles {
         const result = new T.MeshBasicMaterial({color:role === "fill" ? this.color : this.edgeColor,side:T.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:role === "pick" ? 0 : 1});
         result.userData.role = role; return result;
       };
-      const paths = item.revolve?.side === 2 ? [] : new SVGLoader().parse(item.artwork ?? (item.kind === "angle" ? moveRotate : item.kind === "plane" ? movePlane : moveAxis)).paths;
+      const paths = item.revolve?.compact || item.revolve?.side === 2 ? [] : new SVGLoader().parse(item.artwork ?? (item.kind === "angle" ? moveRotate : item.kind === "plane" ? movePlane : moveAxis)).paths;
       for (const path of paths) {
         const style = path.userData!.style as StrokeStyle & { fill?: string; stroke?: string };
         if (style.fill && style.fill !== "none") {
@@ -406,7 +413,9 @@ export class ToolHandles {
           const {ray,outline,sweep,otherRay,otherSweep} = group.userData.turn;
           // Leave space outside the profile for the sweep, within a readable screen size.
           const maxRadius = Math.max(132,Math.min(240,this.canvas.clientWidth*.35,this.canvas.clientHeight*.33));
-          const radius = item.revolve ? T.MathUtils.clamp(item.revolve.radius/mm+42,132,maxRadius) : moveRingRadius;
+          const radius = item.revolve?.compact
+            ? T.MathUtils.clamp(item.revolve.radius/mm,96,Math.min(165,maxRadius)) * (item.revolve.side===2 ? .72 : 1)
+            : item.revolve ? T.MathUtils.clamp(item.revolve.radius/mm+42,132,maxRadius) : moveRingRadius;
           group.scale.setScalar(mm * radius / moveRingRadius);
           ray.rotation.z = angle;
           const from = item.revolve?.from ?? 0;
@@ -559,6 +568,14 @@ export class ToolHandles {
         label.style.setProperty("--sweep-angle",axis.angle()+"rad");
       }
     }
+    // Keep axis captions clear of the projected control net.
+    if (grips[0].item.id.startsWith("surface-move-")) {
+      for (const item of this.items) {
+        if (!item.id.startsWith("surface-pole-")) continue;
+        const p = this.project(new T.Vector3(...item.origin));
+        blocked.push(new DOMRect(p.x - 8, p.y - 8, 16, 16));
+      }
+    }
     for (const p of [center, ...grips.filter(g => !g.label.hidden).map(g => g.p)]) blocked.push(new DOMRect(p.x-13,p.y-13,26,26));
     for (const {item,p} of grips) {
       if ((!item.extrude && !item.edge) || item.edge?.dimension) continue;
@@ -709,6 +726,10 @@ export class ToolHandles {
             const width = this.canvas.clientWidth, height = this.canvas.clientHeight;
             draw(point => this.project(new T.Vector3(...point), width, height));
             continue;
+          }
+          if (supplied.kind === "plane" && element instanceof HTMLButtonElement) {
+            element.dataset.handle = supplied.id;
+            element.onpointerdown = event => this.start(event,supplied);
           }
           element.style.left = p.x+"px";
           element.style.top = p.y+"px";

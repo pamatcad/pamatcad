@@ -24,6 +24,8 @@ Select one mesh in the active scope, including open meshes. Triangle numbers are
 
 # Parameters
 
+Region commands retain length formulas for `toleranceMm` and angle formulas for `angleDegrees` and `smoothnessAngleDegrees` where supported.
+
 `mesh.regions` takes `body` and an `action`.
 
 - `generate` replaces all regions, or only the supplied `regions`. Method `geometric` (default) fits connected regions. Recognition `conservative` (default) protects coarse polygonal detail. `aggressive` accepts coarser arcs. Method `angular` joins edge neighbors up to `angleDegrees` (default 30, range 0–180). `minTriangles` defaults to 2, minimum 1. Smaller regions remain unresolved.
@@ -52,6 +54,7 @@ InvalidParameter for invalid bodies, settings, selections, disconnected combinat
 
 # Test cases
 
+- Rename a shared angle parameter after reopening and verify the updated expression and fitted regions on replay.
 - Open an earlier project, verify region membership and replay, then save and reopen with the new command names.
 - Generate on imported STL, OBJ and 3MF and on tessellations. Verify planar boxes, holes, partial and full cylinders, cones, countersinks, circular arcs, polygonal ambiguity in both modes, angular boundaries, unknowns, tolerance and repeated runs.
 - Round circular holes, slot ends and intersecting edges. Check rim radii, adjacent flats, walls, smooth corner patches, faceted boundaries, placement, refitting and repeatability on tessellated and reimported meshes.

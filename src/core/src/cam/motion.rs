@@ -156,7 +156,7 @@ impl Planner<'_> {
         if !self.path.moves.is_empty() && length < EPS {
             return Ok(());
         }
-        let radius = self.path.tool.shank.max(self.path.diameter) / 2.;
+        let radius = value(&self.path.tool.shank)?.max(self.path.diameter) / 2.;
         if self.fixtures.iter().any(|&b| blocked(a, to, b, radius)) {
             return Err(invalid("Path intersects fixture clearance"));
         }
@@ -213,13 +213,14 @@ impl Planner<'_> {
         if length < EPS {
             return Err(invalid("Path too short"));
         }
-        let lead = interpolate(start, line[1], -op.lead_in / dist(start, line[1]));
+        let lead = interpolate(start, line[1], -value(&op.lead_in)? / dist(start, line[1]));
         self.go(Rapid, xyz(lead, self.safe))?;
         self.go(Rapid, xyz(lead, self.retract))?;
         self.go(Rapid, xyz(lead, self.feed_z))?;
-        let slope = op.ramp_angle.to_radians().tan();
+        let ramp_angle = value(&op.ramp_angle)?;
+        let slope = ramp_angle.to_radians().tan();
         if op.entry != CamEntry::Plunge
-            && (!(0.1..=45.).contains(&op.ramp_angle) || op.lead_in > 0.)
+            && (!(0.1..=45.).contains(&ramp_angle) || value(&op.lead_in)? > 0.)
         {
             return Err(invalid(
                 "Use a ramp angle from 0.1 to 45 degrees without a lead-in",
@@ -279,11 +280,11 @@ impl Planner<'_> {
         }
         let mut intervals = vec![];
         for t in &op.tabs {
-            if t.width <= 0.
-                || t.height <= 0.
+            if value(&t.width)? <= 0.
+                || value(&t.height)? <= 0.
                 || !(0.0..=1.0).contains(&t.position)
-                || t.width >= length
-                || t.height >= top - self.bottom
+                || value(&t.width)? >= length
+                || value(&t.height)? >= top - self.bottom
                 || op.entry != CamEntry::Plunge
             {
                 return Err(invalid(
@@ -291,13 +292,13 @@ impl Planner<'_> {
                 ));
             }
             // The centre must rise one radius before the tab and clear its far end.
-            let span = t.width + self.path.diameter;
+            let span = value(&t.width)? + self.path.diameter;
             let a = t.position * length - span / 2.;
             let b = a + span;
             if a <= 0. || b >= length {
                 return Err(invalid("Move tab away from entry"));
             }
-            intervals.push((a, b, self.bottom + t.height));
+            intervals.push((a, b, self.bottom + value(&t.height)?));
         }
         let mut at = 0.;
         for pair in line.windows(2) {
@@ -327,7 +328,7 @@ impl Planner<'_> {
             at += len;
         }
         let prev = line[line.len() - 2];
-        let exit = interpolate(end, prev, -op.lead_out / dist(end, prev));
+        let exit = interpolate(end, prev, -value(&op.lead_out)? / dist(end, prev));
         self.go(Lead, xyz(exit, z))?;
         self.go(Retract, xyz(exit, self.retract))?;
         self.go(Retract, xyz(exit, self.safe))
@@ -357,12 +358,12 @@ impl Job<'_> {
     ) -> Result<CamPath> {
         let op = &step.operation;
         let t = &op.tool;
-        let d = t.diameter * if t.inches { 25.4 } else { 1. };
+        let d = t.diameter_mm()?;
         if d < EPS
             || t.flutes == 0
-            || t.shank <= 0.
-            || t.stickout < t.cutting_length
-            || [op.radial, op.axial, op.lead_in, op.lead_out]
+            || value(&t.shank)? <= 0.
+            || value(&t.stickout)? < value(&t.cutting_length)?
+            || [value(&op.radial)?, value(&op.axial)?, value(&op.lead_in)?, value(&op.lead_out)?]
                 .iter()
                 .any(|&a| a < 0.)
         {
@@ -370,12 +371,8 @@ impl Job<'_> {
         }
         let preset = speed(t, op, &self.setup.machine, d)?;
         let (geometry, level) = self.geometry(op)?;
-        let length = |text: &str| {
-            Formula::Expression(text.replace("tool.diameter", &format!("({d} mm)")))
-                .resolve_in_scene(self.scene, LengthUnit::Mm)
-        };
         let height = |h: &CamHeight| -> Result<f64> {
-            Ok(length(&h.offset)?
+            Ok(value(&h.offset)?
                 + match h.reference {
                     CamReference::Geometry => level,
                     CamReference::Zero => 0.,
@@ -386,11 +383,11 @@ impl Job<'_> {
                 })
         };
         let top = height(&op.top)?;
-        let bottom = height(&op.bottom)? + op.axial;
+        let bottom = height(&op.bottom)? + value(&op.axial)?;
         let safe = height(&op.clearance)?;
         let retract = height(&op.retract)?;
         let feed_z = height(&op.feed_height)?;
-        let down = length(&op.stepdown)?;
+        let down = value(&op.stepdown)?;
         if down < EPS
             || top - bottom <= EPS
             || (op.entry != CamEntry::Plunge && top < self.frame.max[2] - EPS && !op.remaining)
@@ -398,7 +395,7 @@ impl Job<'_> {
             || retract < feed_z
             || feed_z < top.max(self.frame.max[2])
             || safe <= self.frame.max[2]
-            || top.max(self.frame.max[2]) - bottom > t.cutting_length + EPS
+            || top.max(self.frame.max[2]) - bottom > value(&t.cutting_length)? + EPS
             || (top - bottom) / down > 1000.
         {
             return Err(invalid("Check heights, stepdown and cutting length"));
@@ -434,30 +431,26 @@ impl Job<'_> {
         if pocket {
             if geometry.iter().any(|p| p.first() != p.last())
                 || !op.tabs.is_empty()
-                || op.lead_in > 0.
-                || op.lead_out > 0.
+                || value(&op.lead_in)? > 0.
+                || value(&op.lead_out)? > 0.
             {
                 return Err(invalid(
                     "Pocket requires closed regions without tabs or tangential leads",
                 ));
             }
-            step_over = length(if op.stepover.is_empty() {
-                "0.6 * tool.diameter"
-            } else {
-                &op.stepover
-            })?;
+            step_over = value(&op.stepover)?;
             if step_over < EPS || step_over > d {
                 return Err(invalid(
                     "Stepover must be positive and no larger than diameter",
                 ));
             }
-            base = offset(&polygons(1, 0., &geometry, &[])?, -r - op.radial)?;
+            base = offset(&polygons(1, 0., &geometry, &[])?, -r - value(&op.radial)?)?;
             if base.is_empty() {
                 return Err(invalid("Tool does not fit pocket"));
             }
         } else {
             for p in &geometry {
-                base.extend(contour(p, op.side, r + op.radial)?);
+                base.extend(contour(p, op.side, r + value(&op.radial)?)?);
             }
             if base.is_empty() {
                 return Err(invalid("Contour offset collapsed"));
@@ -531,7 +524,7 @@ impl Job<'_> {
                 .fold((self.frame.min[k], self.frame.max[k]), |(lo, hi), m| {
                     (lo.min(m.to[k]), hi.max(m.to[k]))
                 });
-            if hi - lo > self.setup.machine.travel[k] + EPS {
+            if hi - lo > self.travel[k] + EPS {
                 return Err(invalid("Path exceeds machine travel"));
             }
         }

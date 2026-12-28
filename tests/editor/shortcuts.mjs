@@ -17,7 +17,11 @@ export async function testShortcuts(browser, url) {
       assert.equal(await commandSearch.isVisible(), true, "Search opens for " + query);
       assert.equal(await commandSearch.evaluate(field => field === document.activeElement), true);
       await page.keyboard.type(query);
-      return results.allTextContents();
+      assert.ok(await results.evaluateAll(rows => rows.every(row => {
+        const icon = row.querySelector("svg, img");
+        return icon?.getAttribute("aria-hidden") === "true" && !icon.querySelector("[id]") && icon.getBoundingClientRect().width > 0;
+      })), "Every result has a decorative icon");
+      return results.allInnerTexts();
     };
     const ready = () => page.locator("#new-sketch:enabled").waitFor({ state: "attached" });
     const settings = page.getByRole("dialog", { name: "Settings" });
@@ -336,13 +340,34 @@ export async function testShortcuts(browser, url) {
     await canvas.press("u");
     await parameters.getByRole("button", { name: "Cancel", exact: true }).click();
     await switchTo("Mesh");
-    assert.deepEqual(await searchCommands("revolve"), []);
+    assert.deepEqual(await searchCommands("new sk"), ["New sketch"]);
     await page.keyboard.press("Escape");
+    assert.deepEqual(await searchCommands("revolve"), ["Revolve — Solid", "Revolve — Surface"]);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await searchCommands("extrude"), ["Extrude — Solid", "Extrude — Surface"]);
+    await page.locator("#ribbon-search").screenshot({ path: "/private/tmp/pamatcad-command-search-extrude.png" });
+    await page.keyboard.press("Enter");
+    await page.locator("#extrude-mode").waitFor();
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "mesh");
+    await cancelTool();
+    await searchCommands("extrude");
+    await results.last().click();
+    await page.locator('[data-extrude-type="oneSide"]').waitFor();
+    assert.ok(await page.locator("#extrude-mode").isHidden());
+    assert.equal(await page.locator("#workbench").getAttribute("value"), "mesh");
+    await cancelTool();
     assert.equal(await send(canvas, "KeyU", "г"), false, "Shared tools only apply to Solid and Sketch");
     await canvas.press("k");
     await page.locator("#mesh-file").waitFor({ state: "attached" });
     await cancelTool();
+    await switchTo("Surface");
+    assert.deepEqual(await searchCommands("extrude"), ["Extrude — Surface", "Extrude — Solid"]);
+    await page.keyboard.press("Escape");
     await switchTo("3D");
+    assert.deepEqual(await searchCommands("extrude"), ["Extrude — Solid", "Extrude — Surface"]);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await searchCommands("machines"), []);
+    await page.keyboard.press("Escape");
     assert.equal(await send(canvas, "KeyK", "л"), false, "Cut with Pins needs a body");
     // Trigger the shortcut synchronously while CAM is still loading its setups.
     await page.locator("#workbench").click();
@@ -354,6 +379,16 @@ export async function testShortcuts(browser, url) {
     }), true);
     await page.locator('#cam-panel[aria-label="Machines"]').waitFor();
     await page.getByRole("button", { name: "Close CAM window" }).click();
+    await canvas.focus();
+    assert.deepEqual(await searchCommands("machines"), ["Machines"]);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await searchCommands("extrude"), []);
+    await page.keyboard.press("Escape");
+    await switchTo("Sketch");
+    assert.deepEqual(await searchCommands("extrude"), []);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await searchCommands("new sk"), ["New sketch"]);
+    await page.keyboard.press("Escape");
     await switchTo("Solid");
     await page.addScriptTag({ path: "tests/editor/rectangle.js" });
     await canvas.press("s");
@@ -426,6 +461,8 @@ export async function testShortcuts(browser, url) {
       "Circle — Center and diameter", "Circle — Two points and radius", "Circle — Three points",
       "Circle — Two tangents and radius", "Circle — Three tangents",
     ]);
+    assert.equal(new Set(await results.locator("svg").evaluateAll(icons => icons.map(icon => icon.innerHTML))).size, 5);
+    await popup.screenshot({ path: "/private/tmp/pamatcad-command-search-circle.png" });
     await page.keyboard.press("Escape");
     assert.equal(await commandSearch.isVisible(), false);
     assert.equal(await canvas.evaluate(element => document.activeElement === element), true);

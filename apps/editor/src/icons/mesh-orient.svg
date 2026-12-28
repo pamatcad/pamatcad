@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Orient</title>
+  <g stroke="#456579" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3 9 14 4 25 9 14 15Z" fill="#c6d9f0"/>
+    <path d="M3 9 14 15 14 27 3 21Z" fill="#9eb3d1"/>
+    <path d="M14 15 25 9 25 21 14 27Z" fill="#7998be"/>
+    <path d="M3 21 14 15 25 21M14 4V15" fill="none"/>
+    <path d="M14 16V2M14 16 29 24M14 16 2 23" stroke="#cf7025" stroke-width="2"/>
+    <path d="M12 5 14 2 16 5M25 25 29 24 28 20" fill="none" stroke="#cf7025" stroke-width="2"/>
+  </g>
+</svg>

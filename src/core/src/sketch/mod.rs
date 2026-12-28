@@ -3,6 +3,7 @@ mod display;
 mod persistence;
 pub(crate) use persistence::SavedSketch;
 mod edit;
+mod fitting;
 mod offsets;
 mod patterns;
 pub mod primitives;

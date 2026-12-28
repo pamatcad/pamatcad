@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Points to Parallel Plane</title>
+  <g stroke="#456579" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M1 22 18 13 31 19 14 29Z" fill="#92bbcf"/>
+    <path d="M1 11 18 2 31 8 14 18Z" fill="#ffdb83" stroke="#996422"/>
+    <path d="M6 13V24M25 11V22" stroke-dasharray="2 2"/>
+    <circle cx="15" cy="10" r="3" fill="#e4572e" stroke="white"/>
+  </g>
+</svg>

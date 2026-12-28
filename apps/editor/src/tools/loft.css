@@ -43,3 +43,8 @@
 .loft-pin:active:enabled { cursor: grabbing; }
 .loft-pin:disabled { opacity: 1; cursor: default; border-style: double; border-width: 4px; color: var(--sketch-annotation); border-color: currentColor; }
 .loft-hint { margin: 8px 0; color: var(--foreground-muted); font-size: 12px; line-height: 18px; }
+
+#loft-pick-point[aria-pressed="true"] { outline: 1px solid var(--accent-border); outline-offset: -1px; }
+#loft-strength-row { margin-top: 8px; }
+.loft-actions:has(#loft-pick-point:not([hidden])) { flex-wrap: wrap; }
+#tool-panel .loft-actions:has(#loft-pick-point:not([hidden])) button { padding-inline: 5px; }

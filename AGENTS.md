@@ -21,3 +21,4 @@
 10. Keep edits narrowly scoped. Ask before rewording user-authored material unless rewriting it is the task.
 11. Ask before adding any new top-level repository folders.
 12. Each modeling tool owns its public command and timeline operation. Share geometry and implementation below that boundary. Never route one tool through another tool’s command.
+13. Use parallel execution for independent CPU-intensive work whenever safe and beneficial. Follow the shared core thread policy. In native OCCT code use `pamat::parallel_enabled()` and the shared OCCT pool, respect `PAMATCAD_THREADS`, avoid nested pools and preserve serial fallback, deterministic results and engine-thread callbacks. Benchmark against serial execution.

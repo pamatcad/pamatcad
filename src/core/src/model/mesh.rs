@@ -15,6 +15,7 @@ pub(crate) fn invalid(message: impl ToString) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message.to_string())
 }
 pub(crate) mod regions;
+mod sections;
 
 const MAX_BYTES: usize = 512 * 1024 * 1024;
 type Point = [f64; 3];
@@ -606,12 +607,30 @@ impl PlacedMesh {
             regions: self.regions.as_ref().map(|g| g.placed(self.matrix)),
             positions: vec![],
             normals: vec![],
-            triangles: vec![],
+            triangles: g.triangles.as_flattened().to_vec(),
             faces: vec![],
             edge_points: vec![],
             edges: vec![],
             vertices: vec![],
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if g.points.len() >= 16_384 {
+            let len = 3 * g.points.len();
+            proxy.positions.reserve_exact(len);
+            proxy.normals.reserve_exact(len);
+            // Both buffers have space for three floats per vertex. The pool
+            // joins before returning and only success initializes every entry.
+            unsafe {
+                if pamat_mesh_proxy(
+                    g.points.as_ptr(), g.points.len(), g.triangles.as_ptr(), g.triangles.len(),
+                    self.matrix.as_ptr(), proxy.positions.as_mut_ptr(), proxy.normals.as_mut_ptr(),
+                ) {
+                    proxy.positions.set_len(len);
+                    proxy.normals.set_len(len);
+                    return proxy;
+                }
+            }
+        }
         let positions: Vec<_> = g
             .points
             .iter()
@@ -632,9 +651,9 @@ impl PlacedMesh {
                     normals[i as usize][j] += n[j];
                 }
             }
-            proxy.triangles.extend(tri);
         }
-        proxy.positions = positions.into_iter().flatten().map(|v| v as f32).collect();
+        proxy.positions.extend(positions.into_iter().flatten().map(|v| v as f32));
+        proxy.normals.reserve_exact(3 * normals.len());
         for n in normals {
             let length = n.iter().map(|v| v * v).sum::<f64>().sqrt();
             proxy.normals.extend(if length > 0. {
@@ -648,6 +667,16 @@ impl PlacedMesh {
 }
 
 unsafe extern "C" {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pamat_mesh_proxy(
+        points: *const Point,
+        vertices: usize,
+        triangles: *const [u32; 3],
+        count: usize,
+        matrix: *const [f64; 4],
+        positions: *mut f32,
+        normals: *mut f32,
+    ) -> bool;
     fn pamatcad_simplify(
         points: *mut f64,
         vertices: usize,
@@ -666,7 +695,38 @@ unsafe extern "C" {
 }
 
 impl PlacedMesh {
-    pub fn simplify(&self, input: &MeshSimplify) -> Result<(MeshAsset, [MeshDiagnostics; 2])> {
+    /// Keep the placement a similarity so later mesh axes, fitting tolerances and
+    /// simplification stay in the original mesh frame. Only bake unequal factors.
+    pub(crate) fn scaled_asset(&self, scale: PlacementMatrix) -> Result<Option<Arc<MeshAsset>>> {
+        use super::placement::compose;
+        if (0..3).all(|i| (0..3).all(|j| scale[i][j] == if i == j { scale[0][0] } else { 0. })) {
+            return Ok(None);
+        }
+        let source = self.geometry();
+        let mut placed = compose(scale, self.matrix);
+        for (i, row) in placed.iter_mut().enumerate() {
+            row[3] -= self.matrix[i][3];
+        }
+        // Invert the linear part of the old placement (rotation times uniform scale).
+        let squared = self.matrix.iter().map(|row| row[0] * row[0]).sum::<f64>();
+        let inverse = std::array::from_fn(|i| [
+            self.matrix[0][i] / squared, self.matrix[1][i] / squared, self.matrix[2][i] / squared, 0.,
+        ]);
+        let local = compose(inverse, placed);
+        let mut body = IndexedBody {
+            name: source.name.clone(),
+            points: source.points.iter().map(|&p| vector(local, p, true)).collect(),
+            triangles: source.triangles.clone(),
+            inherited: None,
+        };
+        body.validate()?;
+        if let Some(regions) = &self.regions {
+            body.inherited = Some(Arc::new(body.scaled_regions(regions)?));
+        }
+        Ok(Some(Arc::new(MeshAsset { bodies: vec![body] })))
+    }
+
+    pub fn simplify(&self, input: &mut MeshSimplify, scene: &super::Scene) -> Result<(MeshAsset, [MeshDiagnostics; 2])> {
         let source = self.geometry();
         let count = source.triangles.len();
         let minimum = 100.max(count.div_ceil(100));
@@ -678,7 +738,8 @@ impl PlacedMesh {
                 "Target polygons must be between {minimum} and {count}"
             )));
         }
-        if !(input.feature_angle > 0. && input.feature_angle <= 180.) {
+        let angle = input.feature_angle.resolve_in_scene(scene, scene.data.units.angle)?;
+        if !(angle > 0. && angle <= 180.) {
             return Err(invalid(
                 "Feature angle must be greater than 0 and at most 180 degrees",
             ));
@@ -691,7 +752,9 @@ impl PlacedMesh {
             .map(|row| row[0].powi(2))
             .sum::<f64>()
             .sqrt();
-        let tolerance = input.tolerance_mm.map(|mm| mm / scale);
+        let tolerance = input.tolerance_mm.as_mut()
+            .map(|f| f.resolve_in_scene(scene, scene.data.units.length)).transpose()?
+            .map(|mm| mm / scale);
         if tolerance.is_some_and(|t| !(t as f32).is_finite() || t as f32 <= 0.) {
             return Err(invalid("Deviation tolerance must be positive"));
         }
@@ -711,7 +774,7 @@ impl PlacedMesh {
                 input.mode == MeshSimplifyMode::Uniform,
                 input.preserve_boundaries,
                 if input.preserve_sharp_edges {
-                    input.feature_angle
+                    angle
                 } else {
                     0.
                 },

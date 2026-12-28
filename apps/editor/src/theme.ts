@@ -371,6 +371,11 @@ export class EditorTheme {
 
 export const editorTheme = new EditorTheme();
 
+export function updateSelectChevron(svg: string, foreground: string) {
+  const arrow = svg.replace("currentColor", foreground).replace("<path", '<path transform="rotate(90 16 16)"');
+  document.documentElement.style.setProperty("--select-chevron", `url("data:image/svg+xml,${encodeURIComponent(arrow)}")`);
+}
+
 // SVGs also ship as standalone documentation and Navigator assets. Translate
 // their authored paints for themed controls, leaving paths and IDs intact.
 const iconPaints: Record<string, RibbonRole> = {};
@@ -390,20 +395,21 @@ registerPaints(machinePaints, {
   machineOutline: "304958 ad8054", machineBed: "edc990 ffcd84", machineSpindle: "f3a746", machineAxis: "008488",
 });
 registerPaints(iconPaints, {
-  iconTop: "e4e8ea d5dedf e1e6e8 dce8ed e0edf3 d5e6e9 d2e7ed d0e7e8 edf7f6 d2e4ea",
-  iconFront: "ced3d5 abbabf cad2d5 c6d1d5 adc8d2 b9ccd5 adcad4 aed0d4 b9c9cd c4dbe3",
-  iconSide: "aebec3 8fa2a8 aebbc0 94abb6 8bb1bf 789baa 6c8998 6392a6 627887 52778a 82a8b8",
-  iconOutline: "65727b 62727c 60727d 536571 62717b 456579 49697c 81909b 71878a 304958 405e70 87969e",
-  iconHighlight: "c0d8cc d1eadc a9cdb9 d0e3d6 cfe4dc b0d1bf 81b49a 78ad91 a7cbb7",
-  iconShade: "80ae97 86b79d 89b49f",
+  background: "fff",
+  iconTop: "dbeaf3 e4e8ea d5dedf e1e6e8 dce8ed e0edf3 d5e6e9 d2e7ed d0e7e8 edf7f6 d2e4ea",
+  iconFront: "9eb3d1 ced3d5 abbabf cad2d5 c6d1d5 adc8d2 b9ccd5 adcad4 aed0d4 b9c9cd c4dbe3",
+  iconSide: "7998be aebec3 8fa2a8 aebbc0 94abb6 8bb1bf 789baa 6c8998 6392a6 627887 52778a 82a8b8",
+  iconOutline: "486679 65727b 62727c 60727d 536571 62717b 456579 49697c 81909b 71878a 304958 405e70 87969e",
+  iconHighlight: "82c5df c6e7fa c0d8cc d1eadc a9cdb9 d0e3d6 cfe4dc b0d1bf 81b49a 78ad91 a7cbb7",
+  iconShade: "65c78c 73bd96 80ae97 86b79d 89b49f",
   iconSketchFill: "c5ddf0 dceaf2 e5eef4",
   navigatorAxisX: "a4555d", navigatorAxisY: "557b62",
-  iconEdge: "487561 416653 59796d 416c56 218578 008488 267283 128575 1c7586 259182 16a34a",
-  iconHandle: "d78a42 dcb58c f3a746 eab16d ffcd84 edc990 ffdb83 ffa849",
-  iconHandleEdge: "815a36 784b2d d55e00 ad8054 996422 e4572e",
-  iconSketch: "6588a3", iconMesh: "9caed8 9ebfcc 81a6b6 94b7c7 91b2c5",
-  iconFacet: "d2dcf5 cfdee3 cee0e6",
-  iconMeshEdge: "394977", text: "39434b",
+  iconEdge: "207eb7 315c8d 487561 416653 59796d 416c56 218578 008488 267283 128575 1c7586 259182 16a34a",
+  iconHandle: "efbb8c efb562 ffb24c fcb557 ffc76c e28c78 d78a42 dcb58c f3a746 eab16d ffcd84 edc990 ffdb83 ffa849",
+  iconHandleEdge: "984b3c b94a38 c59878 cf7025 d87124 815a36 784b2d d55e00 ad8054 996422 e4572e",
+  iconSketch: "6588a3", iconMesh: "92bbcf a2c3dd b3c9e5 9caed8 9ebfcc 81a6b6 94b7c7 91b2c5",
+  iconFacet: "e1e9ee c6d9f0 d2dcf5 cfdee3 cee0e6",
+  iconMeshEdge: "719eb8 95acba 394977", text: "39434b",
 });
 registerPaints(illustrationPaints, {
   popup: "fff ffffff f2f6f7 f1f6fa",

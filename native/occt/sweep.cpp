@@ -1,4 +1,6 @@
-#include "bridge_internal.hxx"
+#include "sweep.hxx"
+#include <BRepBuilderAPI_FindPlane.hxx>
+#include <Geom_Plane.hxx>
 #include "sweep_validation.hxx"
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -53,11 +55,6 @@
 #include <algorithm>
 #include <array>
 
-struct SweepOptions {
-    int orientation,transition,correction,contact,correspondence,reverse,guide_reverse;
-    double frame[12],rotation,end_scale;
-    int separated_coil; // 0 ordinary Sweep, 1 ideal clearance, 2 inconclusive rectangle
-};
 namespace {
 constexpr double tolerance=1e-7;
 class SweepPhase {
@@ -334,6 +331,174 @@ void simplify_sweep(PamatShape& result,bool joinWall) {
     result.named_faces=std::move(candidate.named_faces);
     result.verified_volume=after;
 }
+
+void sweep_references(const SweepOptions& o, const TopoDS_Wire& spine, bool closed,
+    const PamatShape* const* guides, size_t guide_count, const PamatShape* const* supports,
+    const size_t* support_slots, size_t support_count, TopoDS_Wire& guide, TopoDS_Compound& support) {
+    if(closed && std::abs(o.end_scale-1.)>1e-10)throw std::invalid_argument("A closed Sweep path requires matching start and end size (100%)");
+    if(o.orientation==5){std::vector<TopoDS_Vertex> unused;double size;bool loop;guide=path(guides,guide_count,o.guide_reverse,nullptr,0,unused,size,loop);}
+    BRep_Builder builder;builder.MakeCompound(support);
+    if(o.orientation==4){
+        for(size_t i=0;i<support_count;++i)builder.Add(support,face(supports[i],support_slots[i]));
+        for(BRepTools_WireExplorer it(spine);it.More();it.Next()){
+            auto edge=it.Current();bool found=false;
+            for(TopExp_Explorer fs(support,TopAbs_FACE);fs.More()&&!found;fs.Next()){
+                auto f=TopoDS::Face(fs.Current());double a,b;
+                if(BRep_Tool::CurveOnSurface(edge,f,a,b).IsNull())ShapeFix_Edge().FixAddPCurve(edge,f,false,tolerance);
+                if(BRep_Tool::CurveOnSurface(edge,f,a,b).IsNull())continue;
+                BRepLib_CheckCurveOnSurface check(edge,f);check.Perform();
+                if(check.IsDone() && check.MaxDistance()<=tolerance*10)found=true;
+                else builder.UpdateEdge(edge,occ::handle<Geom2d_Curve>(),f,tolerance);
+            }
+            if(!found)throw std::invalid_argument("Every Sweep path edge must lie on a selected support face");
+        }
+    }
+}
+
+gp_Trsf section_placement(const SweepOptions& o, const TopoDS_Wire& spine,
+    const std::vector<TopoDS_Vertex>& stations, size_t profile_count, size_t i,
+    const gp_Pnt& origin, const gp_Dir& normal, const TopoDS_Wire& outer,
+    bool align_line = false, double percentage = 0.) {
+    gp_Pnt point;gp_Trsf move;
+    if(profile_count>1){
+        point=BRep_Tool::Pnt(stations[i]);
+        // Explicit sections retain their in-plane offset at the requested station.
+        move.SetTranslation(gp_Vec(normal)*gp_Vec(origin,point).Dot(gp_Vec(normal)));
+    }else point=origin;
+    gp_Dir tangent;
+    if(align_line || (profile_count==1 && std::abs(o.rotation)>1e-12)){
+        // Use the same automatic attachment as OCCT, including profiles at the
+        // far end or inside a closed path. Rotation must use that attachment.
+        occ::handle<BRepFill_LocationLaw> location=new BRepFill_Edge3DLaw(spine,
+            new GeomFill_CurveAndTrihedron(new GeomFill_CorrectedFrenet()));
+        double fraction=percentage/100.;
+        double start,end;location->CurvilinearBounds(location->NbLaw(),start,end);
+        double distance=fraction*end;
+        if(profile_count==1) {
+            BRepFill_SectionPlacement placement(location,outer);
+            distance=std::clamp(placement.AbscissaOnPath(),0.,end);
+        }
+        int index;double parameter;location->Parameter(distance,index,parameter);
+        gp_Mat matrix;gp_Vec position;location->Law(index)->D0(parameter,matrix,position);
+        if(profile_count==1) {
+            point=gp_Pnt(position.XYZ());
+            point.Translate(gp_Vec(normal)*gp_Vec(point,origin).Dot(gp_Vec(normal)));
+        }
+        if(align_line) tangent=gp_Dir(matrix.Column(3));
+    }
+    gp_Trsf rotate;rotate.SetRotation(gp_Ax1(point,normal),o.rotation);rotate.Multiply(move);
+    if(align_line && !normal.IsParallel(tangent, Precision::Angular())) {
+        gp_Trsf correction;
+        correction.SetRotation(gp_Ax1(point,normal.Crossed(tangent)),normal.Angle(tangent));
+        rotate.PreMultiply(correction);
+    }
+    return rotate;
+}
+
+double build_pipe(BRepOffsetAPI_MakePipeShell& sweep, const SweepOptions& o, int segments,
+    const TopoDS_Wire& guide, const TopoDS_Compound& support, double length,
+    const std::vector<std::vector<TopoDS_Wire>>& loops, size_t boundary,
+    const std::vector<TopoDS_Vertex>& stations, const std::vector<bool>& aligned = {}) {
+    const auto correct = [&](size_t i) { return o.correction && (aligned.empty() || !aligned[i]); };
+    const auto profile_count = loops.size();
+    sweep.SetMaxSegments(segments);
+    sweep.SetTolerance(tolerance,tolerance,1e-6);
+    switch(o.orientation){
+        case 0:sweep.SetMode(false);break;case 1:sweep.SetMode(true);break;
+        case 2:sweep.SetMode(gp_Ax2(gp_Pnt(o.frame[0],o.frame[1],o.frame[2]),gp_Dir(o.frame[9],o.frame[10],o.frame[11]),gp_Dir(o.frame[3],o.frame[4],o.frame[5])));break;
+        case 3:sweep.SetMode(gp_Dir(o.frame[9],o.frame[10],o.frame[11]));break;
+        case 4:if(!sweep.SetMode(support))throw std::invalid_argument("Could not orient Sweep on the support faces");break;
+        case 5:sweep.SetMode(guide,o.correspondence!=0,static_cast<BRepFill_TypeOfContact>(o.contact));break;
+        case 6:sweep.SetDiscreteMode();break;
+        default:throw std::invalid_argument("Unknown Sweep orientation");
+    }
+    sweep.SetTransitionMode(o.transition==1?BRepBuilderAPI_RightCorner:o.transition==2?BRepBuilderAPI_RoundCorner:BRepBuilderAPI_Transformed);
+    if(std::abs(o.end_scale-1.)>1e-12){
+        occ::handle<Law_Linear> law=new Law_Linear();law->Set(0.,1.,length,o.end_scale);
+        sweep.SetLaw(loops[0][boundary],law,false,correct(0));
+    }else if(profile_count==1)sweep.Add(loops[0][boundary],false,correct(0));
+    else for(size_t i=0;i<loops.size();++i)sweep.Add(loops[i][boundary],stations[i],false,correct(i));
+    try {
+        const SweepPhase phase("build");
+        sweep.Build();
+    }
+    catch(const Standard_NoSuchObject&){
+        throw std::invalid_argument("Sweep could not build consistent topology; check the profile placement and tight bends");
+    }
+    if(!sweep.IsDone())throw std::invalid_argument("Sweep failed: incompatible path, section or guide contact");
+    const double deviation=sweep.ErrorOnSurface();
+    if(!std::isfinite(deviation))throw std::invalid_argument("Sweep approximation exceeds tolerance; change the profile or guide contact");
+    return deviation;
+}
+}
+
+std::vector<TopoDS_Shape> sweep_sheets(
+    SweepOptions o, const PamatShape* const* edges, size_t spine_count, size_t guide_count,
+    const PamatShape* const* supports, const size_t* slots, size_t support_count,
+    const std::vector<TopoDS_Shape>& profiles, const double* percentages, const double* frames) {
+    std::vector<TopoDS_Vertex> stations;
+    double length;
+    bool closed;
+    // Keep smooth fit splines intact for sheet validation and draft face identity.
+    // The station cuts are still located at exact arc lengths.
+    auto spine = path(edges, spine_count, o.reverse, percentages, profiles.size(), stations, length, closed,
+                      nullptr, nullptr, GeomAbs_C0);
+    std::vector<bool> aligned;
+    TopoDS_Wire guide;
+    TopoDS_Compound support;
+    sweep_references(o, spine, closed, edges + spine_count, guide_count, supports, slots, support_count, guide, support);
+    std::vector<std::vector<TopoDS_Wire>> loops;
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        const auto& profile = profiles[i];
+        const auto* f = frames + 9 * i;
+        gp_Ax2 plane;
+        if (gp_Vec(f[6], f[7], f[8]).SquareMagnitude() > 0.) {
+            plane = gp_Ax2(gp_Pnt(f[0], f[1], f[2]), gp_Dir(f[6], f[7], f[8]), gp_Dir(f[3], f[4], f[5]));
+        } else {
+            BRepBuilderAPI_FindPlane found(profile, tolerance);
+            if (found.Found()) plane = found.Plane()->Pln().Position().Ax2();
+            else {
+                // A line has no unique plane. Rotate it around the directed path tangent.
+                BRepTools_WireExplorer it(spine);
+                BRepAdaptor_Curve c(it.Current());
+                gp_Pnt origin;
+                gp_Vec tangent;
+                const bool reverse = it.Current().Orientation() == TopAbs_REVERSED;
+                c.D1(reverse ? c.LastParameter() : c.FirstParameter(), origin, tangent);
+                if (reverse) tangent.Reverse();
+                BRepTools_WireExplorer start(TopoDS::Wire(profile));
+                plane = gp_Ax2(BRep_Tool::Pnt(start.CurrentVertex()), gp_Dir(tangent));
+            }
+        }
+        if (!i && o.orientation == 2 && !o.frame[9] && !o.frame[10] && !o.frame[11]) {
+            plane.Location().Coord(o.frame[0], o.frame[1], o.frame[2]);
+            plane.XDirection().Coord(o.frame[3], o.frame[4], o.frame[5]);
+            plane.Direction().Coord(o.frame[9], o.frame[10], o.frame[11]);
+        }
+        auto wires = profile.ShapeType() == TopAbs_FACE ? boundaries(TopoDS::Face(profile))
+            : std::vector<TopoDS_Wire>{TopoDS::Wire(profile)};
+        if (i && (wires.size() != loops.front().size() ||
+                  BRep_Tool::IsClosed(wires.front()) != BRep_Tool::IsClosed(loops.front().front())))
+            throw std::invalid_argument("Sweep sections must match in closure and number of holes");
+        if (o.contact == 2 && wires.size() != 1)
+            throw std::invalid_argument("Guide contact on border requires one boundary");
+        // OCCT correction needs a unique profile plane. A collinear chain has
+        // none, so align it explicitly using its sketch plane and path frame.
+        const bool line = profile.ShapeType() == TopAbs_WIRE && !BRepBuilderAPI_FindPlane(profile, tolerance).Found();
+        aligned.push_back(line);
+        const auto transform = section_placement(o, spine, stations, profiles.size(), i,
+            plane.Location(), plane.Direction(), wires.front(), line && o.correction, percentages[i]);
+        for (auto& wire : wires)
+            wire = TopoDS::Wire(BRepBuilderAPI_Transform(wire, transform, true).Shape());
+        loops.push_back(std::move(wires));
+    }
+    std::vector<TopoDS_Shape> sheets;
+    for (size_t boundary = 0; boundary < loops.front().size(); ++boundary) {
+        BRepOffsetAPI_MakePipeShell sweep(spine);
+        build_pipe(sweep, o, 100, guide, support, length, loops, boundary, stations, aligned);
+        sheets.push_back(sweep.Shape());
+    }
+    return sheets;
 }
 extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots,const double* percentages,size_t profile_count,
     const PamatShape* const* curves,const char* const* curve_keys,size_t curve_count,const PamatShape* const* guides,size_t guide_count,
@@ -349,25 +514,9 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
         // can have abrupt changes in the derivative of the moving frame.
         const auto continuity=segments==100 ? GeomAbs_C1 : GeomAbs_C2;
         auto spine=path(curves,curve_count,o.reverse,percentages,profile_count,stations,length,closed,curve_keys,&spine_parts,continuity);
-        if(closed && std::abs(o.end_scale-1.)>1e-10)throw std::invalid_argument("A closed Sweep path requires matching start and end size (100%)");
         TopoDS_Wire guide;
-        if(o.orientation==5){std::vector<TopoDS_Vertex> unused;double size;bool loop;guide=path(guides,guide_count,o.guide_reverse,nullptr,0,unused,size,loop);}
-        TopoDS_Compound support;BRep_Builder builder;builder.MakeCompound(support);
-        if(o.orientation==4){
-            for(size_t i=0;i<support_count;++i)builder.Add(support,face(supports[i],support_slots[i]));
-            for(BRepTools_WireExplorer it(spine);it.More();it.Next()){
-                auto edge=it.Current();bool found=false;
-                for(TopExp_Explorer fs(support,TopAbs_FACE);fs.More()&&!found;fs.Next()){
-                    auto f=TopoDS::Face(fs.Current());double a,b;
-                    if(BRep_Tool::CurveOnSurface(edge,f,a,b).IsNull())ShapeFix_Edge().FixAddPCurve(edge,f,false,tolerance);
-                    if(BRep_Tool::CurveOnSurface(edge,f,a,b).IsNull())continue;
-                    BRepLib_CheckCurveOnSurface check(edge,f);check.Perform();
-                    if(check.IsDone() && check.MaxDistance()<=tolerance*10)found=true;
-                    else builder.UpdateEdge(edge,occ::handle<Geom2d_Curve>(),f,tolerance);
-                }
-                if(!found)throw std::invalid_argument("Every Sweep path edge must lie on a selected support face");
-            }
-        }
+        TopoDS_Compound support;
+        sweep_references(o, spine, closed, guides, guide_count, supports, support_slots, support_count, guide, support);
         std::vector<std::vector<TopoDS_Wire>> loops;
         std::vector<TopoDS_Edge> original_edges;
         for(size_t i=0;i<profile_count;++i){
@@ -375,24 +524,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
             if(surface.GetType()!=GeomAbs_Plane)throw std::invalid_argument("Sweep sections must be planar");
             validate(f);
             auto plane=surface.Plane();auto origin=plane.Location();auto normal=plane.Axis().Direction();
-            gp_Pnt point;gp_Trsf move;
-            if(profile_count>1){
-                point=BRep_Tool::Pnt(stations[i]);
-                // Explicit sections retain their in-plane offset at the requested station.
-                move.SetTranslation(gp_Vec(normal)*gp_Vec(origin,point).Dot(gp_Vec(normal)));
-            }else if(std::abs(o.rotation)>1e-12){
-                // Use the same automatic attachment as OCCT, including profiles at the
-                // far end or inside a closed path. Rotation must use that attachment.
-                occ::handle<BRepFill_LocationLaw> location=new BRepFill_Edge3DLaw(spine,
-                    new GeomFill_CurveAndTrihedron(new GeomFill_CorrectedFrenet()));
-                BRepFill_SectionPlacement placement(location,BRepTools::OuterWire(f));
-                double start,end;location->CurvilinearBounds(location->NbLaw(),start,end);
-                int index;double parameter;location->Parameter(std::clamp(placement.AbscissaOnPath(),0.,end),index,parameter);
-                gp_Mat matrix;gp_Vec position;location->Law(index)->D0(parameter,matrix,position);
-                point=gp_Pnt(position.XYZ());
-                point.Translate(gp_Vec(normal)*gp_Vec(point,origin).Dot(gp_Vec(normal)));
-            }else point=origin;
-            gp_Trsf rotate;rotate.SetRotation(gp_Ax1(point,normal),o.rotation);rotate.Multiply(move);
+            const auto rotate = section_placement(o, spine, stations, profile_count, i, origin, normal, BRepTools::OuterWire(f));
             BRepBuilderAPI_Transform transform(f,rotate,true);f=TopoDS::Face(transform.Shape());
             loops.push_back(boundaries(f));
             if(i && loops[i].size()!=loops[0].size())throw std::invalid_argument("Sweep sections must have the same number of holes");
@@ -439,33 +571,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
         bool trimmed=false;
         for(size_t boundary=0;boundary<loops[0].size();++boundary){
             BRepOffsetAPI_MakePipeShell sweep(spine);
-            sweep.SetMaxSegments(segments);
-            sweep.SetTolerance(tolerance,tolerance,1e-6);
-            switch(o.orientation){
-                case 0:sweep.SetMode(false);break;case 1:sweep.SetMode(true);break;
-                case 2:sweep.SetMode(gp_Ax2(gp_Pnt(o.frame[0],o.frame[1],o.frame[2]),gp_Dir(o.frame[9],o.frame[10],o.frame[11]),gp_Dir(o.frame[3],o.frame[4],o.frame[5])));break;
-                case 3:sweep.SetMode(gp_Dir(o.frame[9],o.frame[10],o.frame[11]));break;
-                case 4:if(!sweep.SetMode(support))throw std::invalid_argument("Could not orient Sweep on the support faces");break;
-                case 5:sweep.SetMode(guide,o.correspondence!=0,static_cast<BRepFill_TypeOfContact>(o.contact));break;
-                case 6:sweep.SetDiscreteMode();break;
-                default:throw std::invalid_argument("Unknown Sweep orientation");
-            }
-            sweep.SetTransitionMode(o.transition==1?BRepBuilderAPI_RightCorner:o.transition==2?BRepBuilderAPI_RoundCorner:BRepBuilderAPI_Transformed);
-            if(std::abs(o.end_scale-1.)>1e-12){
-                occ::handle<Law_Linear> law=new Law_Linear();law->Set(0.,1.,length,o.end_scale);
-                sweep.SetLaw(loops[0][boundary],law,false,o.correction!=0);
-            }else if(profile_count==1)sweep.Add(loops[0][boundary],false,o.correction!=0);
-            else for(size_t i=0;i<loops.size();++i)sweep.Add(loops[i][boundary],stations[i],false,o.correction!=0);
-            try {
-                const SweepPhase phase("build");
-                sweep.Build();
-            }
-            catch(const Standard_NoSuchObject&){
-                throw std::invalid_argument("Sweep could not build consistent topology; check the profile placement and tight bends");
-            }
-            if(!sweep.IsDone())throw std::invalid_argument("Sweep failed: incompatible path, section or guide contact");
-            const double deviation=sweep.ErrorOnSurface();
-            if(!std::isfinite(deviation))throw std::invalid_argument("Sweep approximation exceeds tolerance; change the profile or guide contact");
+            const auto deviation = build_pipe(sweep, o, segments, guide, support, length, loops, boundary, stations);
             if(deviation>tolerance*10)return false;
             if(!sweep.MakeSolid())throw std::invalid_argument("Sweep sections did not enclose a solid");
             auto swept=solid(sweep.Shape());BRepLib::OrientClosedSolid(swept);
@@ -554,7 +660,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                             throw std::invalid_argument("Sweep overlap cleanup could not classify material consistently");
                     }
                 }
-                TopoDS_Compound material;builder.MakeCompound(material);
+                BRep_Builder builder;TopoDS_Compound material;builder.MakeCompound(material);
                 for(int i=1;i<=cells.Extent();++i){
                     if(winding[i]==unknown)throw std::invalid_argument("Sweep overlap cleanup could not classify an enclosed cell");
                     if(winding[i]>0)builder.Add(material,cells(i));

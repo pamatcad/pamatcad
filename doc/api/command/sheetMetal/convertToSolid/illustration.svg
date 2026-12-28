@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
+     fill="none" stroke="#405c65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title desc">
+  <title id="title">Convert to Solid</title>
+  <desc id="desc">Keep the folded shape for solid modeling. This ends sheet metal editing and flat pattern export.</desc>
+  <g transform="translate(4 24) scale(6.5)" stroke-width=".48">
+    <path fill="#a5b8c2" d="M2 16Q2 18 4 19L16 25 30 18V16L16 23 4 17Z"/>
+    <path fill="#e1e9ed" d="M5 17.5L19 10.5 30 16 16 23Z"/>
+    <path d="M16 23V25"/>
+    <path fill="#87b69a" stroke="#487561" d="M2 8L4 9V15Q4 17 5 17.5V19.5L4 19Q2 18 2 16Z"/>
+    <path fill="#b9dac6" stroke="#487561" d="M2 8L16 1 18 2 4 9Z"/>
+    <path fill="#b9dac6" stroke="#487561" d="M4 9L18 2V8Q18 10 19 10.5L5 17.5Q4 17 4 15Z"/>
+  </g>
+  <path stroke="#70858c" stroke-width="4" d="M233 128H279M268 117L279 128 268 139"/>
+  <g transform="translate(300 24) scale(6.5)" stroke-width=".48">
+    <path fill="#a5b8c2" d="M2 16Q2 18 4 19L16 25 30 18V16L16 23 4 17Z"/>
+    <path fill="#e1e9ed" d="M5 17.5L19 10.5 30 16 16 23Z"/>
+    <path d="M16 23V25"/>
+    <path fill="#a5b8c2" stroke="#405c65" d="M2 8L4 9V15Q4 17 5 17.5V19.5L4 19Q2 18 2 16Z"/>
+    <path fill="#e1e9ed" stroke="#405c65" d="M2 8L16 1 18 2 4 9Z"/>
+    <path fill="#c5d3d9" stroke="#405c65" d="M4 9L18 2V8Q18 10 19 10.5L5 17.5Q4 17 4 15Z"/>
+  </g>
+</svg>

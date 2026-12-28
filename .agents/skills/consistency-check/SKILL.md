@@ -13,6 +13,10 @@ Check list
 - UI
   - no custom dialogs or styles are used unless explicitly defined
   - value inputs (length, angle) are consistent throughout all commands, including style, formula parsing, and autocomplete
+  - checkboxes and radio buttons use the same style throughout the app
+  - paddings around and between sections are consistent
+  - controls are aligned accordingly (e.g. numeric controls adn their labels are aligned in the same way, have similar classes and styles)
+  - tool sections have similar design and behaviour
   - dialog and menu styles (rounding, shadows, fonts) are consistent
   - selectors should be consistent - e.g. sketch selectors, body selectors, reference selectors etc;
   - handles (dragging or rotation) are shared between commands

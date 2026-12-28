@@ -49,44 +49,20 @@ impl ModelingCommand for Sweep {
             ConstructionCurve::Sketch { curve } => format!("sketch/{}/{}",curve.sketch_id,curve.id),
             ConstructionCurve::Edge { edge, .. } => format!("edge/{}/{}",edge.body_id,edge.edge_id),
         }).collect::<Vec<_>>();
-        let rotation = self.parameters.placement.rotation.resolve_in_scene(scene, scene.data.units.angle)?;
-        let mut options = SweepOptions { orientation: 0, transition: match self.parameters.transition { SweepTransition::Transformed=>0, SweepTransition::Miter=>1, SweepTransition::Round=>2 },
-            correction: (self.parameters.placement.alignment == SweepAlignment::NormalToPath) as i32, contact: 0, correspondence: 1,
-            reverse: self.path.reverse as i32, guide_reverse: 0, frame: [0.;12], rotation: rotation.to_radians(), end_scale: 1.,
-            separated_coil: 0 };
-        if options.transition == 2 && options.correction == 0 { return Err(invalid("Round corners require perpendicular profile alignment")); }
-        let mut frame = first;
-        let mut guide = vec![];
-        let mut supports = vec![];
-        match &mut self.parameters.orientation {
-            SweepOrientation::CorrectedFrenet => {}, SweepOrientation::Frenet => options.orientation=1,
-            SweepOrientation::FixedFrame{frame: reference} => { options.orientation=2; if let Some(r)=reference { frame=scene.support_frame(r)?; } },
-            SweepOrientation::FixedBinormal{axis} => {options.orientation=3; frame.normal=axis.resolve(scene)?.direction;},
-            SweepOrientation::SupportSurface{faces} => { options.orientation=4; if faces.is_empty(){return Err(invalid("Select supporting faces"));}
-                for f in faces {let (body,slot)=scene.resolve_face(f)?;supports.push((&body.shape,slot));} },
-            SweepOrientation::Guide{path,contact,correspondence} => { options.orientation=5; options.guide_reverse=path.reverse as i32;
-                options.contact=match contact {SweepContact::None=>0,SweepContact::Contact=>1,SweepContact::Border=>2};
-                options.correspondence=matches!(correspondence,SweepCorrespondence::Length) as i32;
-                guide=path.curves.iter_mut().map(|c|scene.construction_curve(c)).collect::<Result<Vec<_>>>()?;
-                if matches!(self.parameters.section,SweepSection::Scale{..}) {return Err(invalid("Guide orientation cannot use independent percentage scaling"));} },
-            SweepOrientation::Discrete => options.orientation=6,
-        }
-        options.frame[..3].copy_from_slice(&frame.origin); options.frame[3..6].copy_from_slice(&frame.u);
-        options.frame[6..9].copy_from_slice(&frame.v); options.frame[9..].copy_from_slice(&frame.normal);
+        let scaling = matches!(self.parameters.section, SweepSection::Scale { .. });
+        let (mut options, guide, supports) = sweep_options(scene, first, self.path.reverse,
+            &mut self.parameters.orientation, &mut self.parameters.placement, self.parameters.transition, scaling)?;
         let mut extra = vec![];
         let mut percentages = vec![0.];
         match &mut self.parameters.section {
             SweepSection::Constant => {},
             SweepSection::Scale{end_percent} => {
-                options.end_scale=end_percent.resolve_in_scene(scene,ScalarUnit::Scalar)?/100.;
-                if !options.end_scale.is_finite() || options.end_scale<=0. {return Err(invalid("End size must be a positive percentage"));}
+                options.end_scale = end_scale(scene, end_percent)?;
             },
             SweepSection::Sections{sections} => {
                 if initial.len()!=1 || sections.is_empty() {return Err(invalid("Multiple sections require one initial profile and a final section"));}
                 if options.contact==2 {return Err(invalid("Guide contact on border requires a single section"));}
-                for station in sections { let p=station.percentage.resolve_in_scene(scene,ScalarUnit::Scalar)?;
-                    if !p.is_finite() || p<=*percentages.last().unwrap() || p>100. {return Err(invalid("Section positions must increase from above 0 to 100 percent"));}
-                    percentages.push(p); extra.push(resolve_profile(scene,&station.profile)?);
+                for station in sections { add_station(scene, &mut percentages, &mut station.percentage)?; extra.push(resolve_profile(scene,&station.profile)?);
                 }
                 if (percentages.last().unwrap()-100.).abs()>1e-9 {return Err(invalid("The final section must be at 100 percent"));}
             }
@@ -118,4 +94,52 @@ impl ModelingCommand for Sweep {
         }
         Ok(changes)
     }
+}
+
+
+pub(crate) fn sweep_options<'a>(
+    scene: &'a Scene, first: Frame, reverse: bool, orientation: &mut SweepOrientation,
+    placement: &mut SweepPlacement, transition: SweepTransition, scaling: bool,
+) -> Result<(SweepOptions, Vec<Shape>, Vec<(&'a Shape, usize)>)> {
+    let rotation = placement.rotation.resolve_in_scene(scene, scene.data.units.angle)?;
+    let mut options = SweepOptions { orientation: 0, transition: match transition { SweepTransition::Transformed=>0, SweepTransition::Miter=>1, SweepTransition::Round=>2 },
+        correction: (placement.alignment == SweepAlignment::NormalToPath) as i32, contact: 0, correspondence: 1,
+        reverse: reverse as i32, guide_reverse: 0, frame: [0.;12], rotation: rotation.to_radians(), end_scale: 1.,
+        separated_coil: 0 };
+    if options.transition == 2 && options.correction == 0 { return Err(invalid("Round corners require perpendicular profile alignment")); }
+    let mut frame = first;
+    let mut guide = vec![];
+    let mut supports = vec![];
+    match orientation {
+        SweepOrientation::CorrectedFrenet => {}, SweepOrientation::Frenet => options.orientation=1,
+        SweepOrientation::FixedFrame{frame: reference} => { options.orientation=2; if let Some(r)=reference { frame=scene.support_frame(r)?; } },
+        SweepOrientation::FixedBinormal{axis} => {options.orientation=3; frame.normal=axis.resolve(scene)?.direction;},
+        SweepOrientation::SupportSurface{faces} => { options.orientation=4; if faces.is_empty(){return Err(invalid("Select supporting faces"));}
+            for f in faces {let (body,slot)=scene.resolve_face(f)?;supports.push((&body.shape,slot));} },
+        SweepOrientation::Guide{path,contact,correspondence} => { options.orientation=5; options.guide_reverse=path.reverse as i32;
+            options.contact=match contact {SweepContact::None=>0,SweepContact::Contact=>1,SweepContact::Border=>2};
+            options.correspondence=matches!(correspondence,SweepCorrespondence::Length) as i32;
+            guide=path.curves.iter_mut().map(|c|scene.construction_curve(c)).collect::<Result<Vec<_>>>()?;
+            if scaling {return Err(invalid("Guide orientation cannot use independent percentage scaling"));} },
+        SweepOrientation::Discrete => options.orientation=6,
+    }
+    options.frame[..3].copy_from_slice(&frame.origin); options.frame[3..6].copy_from_slice(&frame.u);
+    options.frame[6..9].copy_from_slice(&frame.v); options.frame[9..].copy_from_slice(&frame.normal);
+    if options.orientation == 5 && guide.is_empty() { return Err(invalid("Select the guide path")); }
+    Ok((options, guide, supports))
+}
+
+pub(crate) fn end_scale(scene: &Scene, formula: &mut Formula<ScalarUnit>) -> Result<f64> {
+    let factor = formula.resolve_in_scene(scene, ScalarUnit::Scalar)? / 100.;
+    if !factor.is_finite() || factor <= 0. { return Err(invalid("End size must be a positive percentage")); }
+    Ok(factor)
+}
+
+pub(crate) fn add_station(scene: &Scene, percentages: &mut Vec<f64>, formula: &mut Formula<ScalarUnit>) -> Result<()> {
+    let p = formula.resolve_in_scene(scene, ScalarUnit::Scalar)?;
+    if !p.is_finite() || p <= *percentages.last().unwrap() || p > 100. {
+        return Err(invalid("Section positions must increase from above 0 to 100 percent"));
+    }
+    percentages.push(p);
+    Ok(())
 }

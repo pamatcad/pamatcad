@@ -48,7 +48,7 @@ export class ExportTool {
   private readonly warning?: HTMLElement;
   private hasSolid = true;
 
-  constructor(panel: HTMLElement, kind: ExportKind, private readonly contextTargets: ExportTarget[] | undefined,
+  constructor(panel: HTMLElement, scene: Scene, kind: ExportKind, private readonly contextTargets: ExportTarget[] | undefined,
     private readonly selected: () => ExportTarget[], private readonly hidden: () => string[], changed: () => void) {
     const field = <T extends HTMLElement>(name: string) => panel.querySelector<T>("#export-" + name)!;
     this.scope = field("scope");
@@ -80,7 +80,7 @@ export class ExportTool {
     };
     if (kind === "mesh") {
       panel.querySelector<HTMLElement>(".mesh-precision")!.hidden = false;
-      this.precision = new MeshPrecision(panel, "export", update);
+      this.precision = new MeshPrecision(panel, scene, "export", update);
     }
     this.scope.onchange = this.format.onchange = this.schema.onchange = this.encoding.onchange = update;
     update();

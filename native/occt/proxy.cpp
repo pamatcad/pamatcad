@@ -1,4 +1,6 @@
-#include "bridge_internal.hxx"
+#include "parallel.hxx"
+#include <array>
+#include <cmath>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
@@ -11,6 +13,7 @@
 #include <BinTools_Curve2dSet.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <Poly_PolygonOnTriangulation.hxx>
+#include <algorithm>
 #include <iterator>
 #include <unordered_map>
 #include <sstream>
@@ -21,6 +24,67 @@
 #include <TopoDS.hxx>
 #include <TopTools_ListOfShape.hxx>
 
+#ifndef __EMSCRIPTEN__
+// Match PlacedMesh::proxy: transform in double precision and accumulate
+// area-weighted normals in source order. Bound the scratch space per batch.
+extern "C"
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+bool pamat_mesh_proxy(const double (*points)[3], size_t vertices,
+                                 const uint32_t (*faces)[3], size_t count,
+                                 const double (*matrix)[4], float* xyz, float* normals) noexcept {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    try {
+        if (!pamat::parallel_enabled()) return false;
+        using Triple = std::array<double,3>;
+        std::vector<Triple> positions(vertices), sums(vertices);
+        pamat::parallel_ranges(vertices,8192,[&](size_t begin,size_t end) {
+            for (size_t i=begin;i<end;++i) {
+                const auto p=points[i];
+                for (int j=0;j<3;++j) {
+                    const auto m=matrix[j];
+                    positions[i][j]=p[0]*m[0]+p[1]*m[1]+p[2]*m[2]+m[3];
+                    xyz[3*i+j]=float(positions[i][j]);
+                }
+            }
+        });
+        std::vector<Triple> area(std::min<size_t>(count,65536));
+        for (size_t first=0;first<count;first+=area.size()) {
+            const size_t n=std::min(count-first,area.size());
+            pamat::parallel_ranges(n,4096,[&](size_t begin,size_t end) {
+                for (size_t i=begin;i<end;++i) {
+                    const auto t=faces[first+i];
+                    const auto& a=positions.at(t[0]);
+                    const auto& b=positions.at(t[1]);
+                    const auto& c=positions.at(t[2]);
+                    for (int j=0;j<3;++j) {
+                        const int u=(j+1)%3,v=(j+2)%3;
+                        area[i][j]=(b[u]-a[u])*(c[v]-a[v])-(b[v]-a[v])*(c[u]-a[u]);
+                    }
+                }
+            });
+            for (size_t i=0;i<n;++i)
+                for (auto v:faces[first+i])
+                    for (int j=0;j<3;++j) sums[v][j]+=area[i][j];
+        }
+        pamat::parallel_ranges(vertices,8192,[&](size_t begin,size_t end) {
+            for (size_t i=begin;i<end;++i) {
+                const auto& n=sums[i];
+                const double length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+                for (int j=0;j<3;++j) normals[3*i+j]=length>0 ? float(n[j]/length) : 0.f;
+            }
+        });
+        return true;
+    } catch (...) {
+        // The caller can still build this display with the serial implementation.
+        return false;
+    }
+}
+#endif
+
 template<typename Point>
 static void append_xyz(std::vector<float>& target, const Point& point) {
     for (int axis = 1; axis <= 3; ++axis)
@@ -28,6 +92,28 @@ static void append_xyz(std::vector<float>& target, const Point& point) {
 }
 
 namespace {
+// The deflection sampler can accept a whole S-bend when its end tangents
+// nearly agree. Check both sides of the midpoint against the finite chord.
+void refine_spline_chord(const BRepAdaptor_Curve& curve, double u, const gp_Pnt& a,
+                         double v, const gp_Pnt& b, double tolerance2,
+                         std::vector<float>& xyz, int depth = 0) {
+    const double mid = u + (v - u) * .5;
+    if (mid == u || mid == v || depth >= 24) return;
+    const gp_Vec chord(a, b);
+    const double length2 = chord.SquareMagnitude();
+    const auto middle = curve.Value(mid);
+    const auto outside = [&](const gp_Pnt& p) {
+        const gp_Vec delta(a, p);
+        const double t = length2 > 0. ? std::clamp(delta.Dot(chord) / length2, 0., 1.) : 0.;
+        return (delta - chord * t).SquareMagnitude() > tolerance2;
+    };
+    if (!outside(middle) && !outside(curve.Value(u + (mid - u) * .5)) &&
+        !outside(curve.Value(mid + (v - mid) * .5))) return;
+    refine_spline_chord(curve, u, a, mid, middle, tolerance2, xyz, depth + 1);
+    append_xyz(xyz, middle);
+    refine_spline_chord(curve, mid, middle, v, b, tolerance2, xyz, depth + 1);
+}
+
 struct ProxyMeshCache {
     size_t bytes = 0;
     int coil_level = -1;
@@ -319,10 +405,17 @@ extern "C" int pamat_proxy(const PamatShape* shape, void* cache_handle, size_t c
             GCPnts_QuasiUniformDeflection line(curve, deflection);
             if (!line.IsDone() || line.NbPoints() < 2) throw std::runtime_error("Could not sample proxy edge");
             const bool closed = BRep_Tool::IsClosed(edge);
-            const int count = line.NbPoints() - (closed ? 1 : 0);
+            const bool spline = curve.GetType() == GeomAbs_BSplineCurve || curve.GetType() == GeomAbs_BezierCurve;
             std::vector<float> xyz;
-            for (int j = 1; j <= count; ++j) append_xyz(xyz, line.Value(j));
-            edge_sink(context, i - 1, count, xyz.data(), closed);
+            xyz.reserve(3 * line.NbPoints());
+            for (int j = 1; j < line.NbPoints(); ++j) {
+                append_xyz(xyz, line.Value(j));
+                if (spline)
+                    refine_spline_chord(curve, line.Parameter(j), line.Value(j), line.Parameter(j + 1),
+                                        line.Value(j + 1), deflection * deflection, xyz);
+            }
+            if (!closed) append_xyz(xyz, line.Value(line.NbPoints()));
+            edge_sink(context, i - 1, xyz.size() / 3, xyz.data(), closed);
         }
         if (profiling)
             std::fprintf(stderr, "Display mesh: %zu matched, %zu seeded, %zu reused of %d faces, fallback %d, cache %zu bytes\n",

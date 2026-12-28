@@ -251,10 +251,10 @@ export async function testRevolvePicking(browser,url) {
     await run(`const f=await scene.features.get(${JSON.stringify(savedFace.feature)});await core.solid.extrude(f.operation.inputs.profile,{...f.operation.parameters,length1:2.5},{editFeature:f.id});return "Updated selected face";`);
     assert.ok(await page.evaluate(key=>window.revolveViewport.selection.some(i=>i.kind==="face"&&i.ref.faceKey===key)&&window.revolveViewport.bodies.children.some(b=>b.geometry.groups.some(g=>g.materialIndex===1)),savedFace.cap.faceKey),"A semantic face stays selected and highlighted after its body revision changes");
     await page.locator("#extrude").click();await ready();
-    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+ · Body 1/);
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+, Body 1/);
     await page.locator("#cancel").click();await idle();
     await page.locator(".timeline-feature").last().click({button:"right"});await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
-    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+ · Body 1/);
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face \d+, Body 1/);
     await page.locator("#length").fill("3");await ready();await page.locator("#apply").click();await idle();
     const editedVolume=await run('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;');
     assert.ok(Math.abs(editedVolume-800)<1e-6,"A restored face-profile extrusion remains editable");

@@ -23,6 +23,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Receives the replayed timeline type (None for cached steps), one-based step and total.
+pub type OpenProgress = Box<dyn Fn(Option<&str>, usize, usize) + Send>;
+
 #[derive(Default)]
 pub struct Engine {
     materials: materials::PersonalLibrary,
@@ -141,11 +144,24 @@ impl Engine {
     }
 
     pub fn execute_for(&mut self, session: u64, request: Request) -> Result<Response> {
-        self.execute_with_history(session, request)
+        self.execute_with_progress(session, request, None)
+    }
+
+    pub fn execute_with_progress(&mut self, session: u64, request: Request, progress: Option<OpenProgress>) -> Result<Response> {
+        // The editor and background exports can own separate engines in the
+        // same process. Resize the shared OCCT pool only between operations.
+        static POOL: std::sync::RwLock<()> = std::sync::RwLock::new(());
+        if let Request::Performance(query) = request {
+            let _idle = POOL.write().unwrap_or_else(|e| e.into_inner());
+            return crate::kernel::performance(query).map(Response::Performance);
+        }
+        let _active = POOL.read().unwrap_or_else(|e| e.into_inner());
+        self.execute_with_history(session, request, progress)
     }
 
     fn dispatch(&mut self, session: u64, request: Request) -> Result<Response> {
         match request {
+            Request::Performance(_) => unreachable!("Handled before document history"),
             Request::CamState(i) => self.cam_state(&i.scene_id).map(Response::CamState),
             Request::CamSetup(i) => self.cam_setup(i).map(Response::CamSetup),
             Request::CamContour(i) => self.cam_step(i,CamKind::Contour).map(Response::CamContour),
@@ -159,7 +175,15 @@ impl Engine {
             Request::SceneHistoryStatus(_) | Request::SceneUndo(_) | Request::SceneRedo(_)
             | Request::SketchGestureBegin(_) | Request::SketchGestureFinish(_) | Request::SketchGestureCancel(_) => unreachable!(),
             Request::SceneSave(input) => self.save_archive(input).map(Response::SceneSave),
-            Request::SceneOpen(input) => self.open_archive(input).map(Response::SceneOpen),
+            Request::SceneOpen(_) => unreachable!("Handled before document history"),
+            Request::SheetRules(input) => {
+                self.scene(&input.scene_id)?;
+                Ok(Response::SheetRules(crate::sheet_metal::rules()?))
+            }
+            Request::SheetFlatPattern(body) => Ok(Response::SheetFlatPattern(
+                crate::sheet_metal::flat(self.scene(&body.scene_id)?, &body)?)),
+            Request::SheetExportDxf(input) => Ok(Response::SheetExportDxf(
+                crate::sheet_metal::export(self.scene(&input.body.scene_id)?, input)?)),
             Request::SceneExport(input) => Ok(Response::SceneExport(
                 self.scene(&input.scene_id)?
                     .export(&input)?,
@@ -230,9 +254,12 @@ impl Engine {
             Request::ParametersChange(input) => self.change_parameters(input).map(Response::ParametersChange),
             Request::SceneEvaluateFormula(input) => {
                 let units = self.scene(&input.scene_id)?.data.units;
-                let result = self
-                    .formula_scene(&input.scene_id)?
-                    .evaluate_formula(&input.expression, units.unit(input.expected_dimension), input.sketch.as_ref())?;
+                let unit = input.unit.unwrap_or_else(|| units.unit(input.expected_dimension));
+                if unit.dimension() != input.expected_dimension {
+                    return Err(CoreError::new(ErrorCode::InvalidParameter, "Formula unit has the wrong dimension"));
+                }
+                let result = self.formula_scene(&input.scene_id)?
+                    .evaluate_formula(&input.expression, unit, input.sketch.as_ref())?;
                 Ok(Response::SceneEvaluateFormula(result))
             }
             Request::SceneClose(query) => {
@@ -373,6 +400,7 @@ impl Engine {
                     .clone();
                 Ok(Response::SketchTextUpdate(text))
             }
+            Request::SketchFitGeometry(input) => self.fit_geometry(session, input).map(Response::SketchFitGeometry),
             Request::SketchPatternAdd(input) => {
                 let units=self.scene(&input.sketch.scene_id)?.data.units;
                 let external=self.external_dimensions(&input.sketch)?;
@@ -548,6 +576,27 @@ impl Engine {
             Request::SolidShell(input) => self.execute_modeling(session,input).map(Response::SolidShell),
             Request::SolidOffsetFace(input) => self.execute_modeling(session,input).map(Response::SolidOffsetFace),
             Request::SolidBoolean(input) => self.execute_modeling(session,input).map(Response::SolidBoolean),
+            Request::MeshFitFlatSurface(input) => self.execute_modeling(session,input).map(Response::MeshFitFlatSurface),
+            Request::MeshFitCurvedSurface(mut input) => {
+                let draft = match &mut input.command {
+                    CurvedSurfaceInputs::Guides(fit) => {
+                        if fit.draft.is_some() && (input.preview != Some(true) ||
+                            !matches!(fit.method, Some(MeshFitMethod::CurveNetwork))) {
+                            return Err(CoreError::new(ErrorCode::InvalidParameter, "Draft updates require a Curve network preview"));
+                        }
+                        fit.draft.take()
+                    }
+                    CurvedSurfaceInputs::Legacy(_) if input.edit_feature.is_some() => None,
+                    CurvedSurfaceInputs::Legacy(_) => return Err(CoreError::new(ErrorCode::InvalidParameter,
+                        "New curved surfaces require guide lines. Point-only inputs can only edit an existing point fit")),
+                };
+                self.execute_modeling_with_draft(session,input,draft).map(Response::MeshFitCurvedSurface)
+            }
+            Request::BaseFlange(input) => self.execute_modeling(session,input).map(Response::BaseFlange),
+            Request::EdgeFlange(input) => self.execute_modeling(session,input).map(Response::EdgeFlange),
+            Request::Bend(input) => self.execute_modeling(session,input).map(Response::Bend),
+            Request::ConvertToSolid(input) => self.execute_modeling(session,input).map(Response::ConvertToSolid),
+            Request::Cutout(input) => self.execute_modeling(session,input).map(Response::Cutout),
             Request::SurfacePatch(input) => self.execute_modeling(session,input).map(Response::SurfacePatch),
             Request::SurfaceExtrude(input) => self.execute_modeling(session,input).map(Response::SurfaceExtrude),
             Request::SurfaceSweep(input) => self.execute_modeling(session,input).map(Response::SurfaceSweep),
@@ -573,8 +622,11 @@ impl Engine {
             Request::MeshImport(input) => self.import_mesh(session,input).map(Response::MeshImport),
             Request::MeshMove(input) => self.execute_modeling(session,input).map(Response::MeshMove),
             Request::MeshPointsToPlane(input) => self.execute_modeling(session,input).map(Response::MeshPointsToPlane),
+            Request::MeshPointsToPerpendicularPlane(input) => self.execute_modeling(session,input).map(Response::MeshPointsToPerpendicularPlane),
+            Request::MeshPointsToParallelPlane(input) => self.execute_modeling(session,input).map(Response::MeshPointsToParallelPlane),
             Request::MeshParallelPlanes(input) if input.preview != Some(true) && input.command.planes.len() < 2 =>
                 Err(CoreError::new(ErrorCode::InvalidParameter, "Add at least two planes")),
+            Request::MeshCrossSections(input) => self.execute_modeling(session,input).map(Response::MeshCrossSections),
             Request::MeshParallelPlanes(input) => self.execute_modeling(session,input).map(Response::MeshParallelPlanes),
             Request::MeshRegions(input) => self.execute_modeling(session,input).map(Response::MeshRegions),
             Request::MeshGenerateRegions(input) => self.execute_modeling(session,input).map(Response::MeshGenerateRegions),
@@ -587,6 +639,9 @@ impl Engine {
             Request::MeshRefitRegions(input) => self.execute_modeling(session,input).map(Response::MeshRefitRegions),
             Request::MeshRemoveRegions(input) => self.execute_modeling(session,input).map(Response::MeshRemoveRegions),
             Request::MeshSimplify(input) => self.execute_modeling(session,input).map(Response::MeshSimplify),
+            Request::MeshOrient(input) => self.execute_modeling(session,input).map(Response::MeshOrient),
+            Request::MeshCalibrate(input) => self.execute_modeling(session,input).map(Response::MeshCalibrate),
+            Request::MeshScale(input) => self.execute_modeling(session,input).map(Response::MeshScale),
             Request::CutWithPins(input) => self.execute_modeling(session,input).map(Response::CutWithPins),
             Request::MembraneSlot(input) => self.execute_modeling(session,input).map(Response::MembraneSlot),
             Request::BranchedSlot(input) => self.execute_modeling(session,input).map(Response::BranchedSlot),

@@ -1,6 +1,6 @@
 import type { ToolInput } from "../tool-window";
 import type { BodyProxy, MeshSimplify, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
-import { unitScale } from "../formula-input";
+import { FormulaInput } from "../formula-input";
 import { GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
 
@@ -15,6 +15,9 @@ export class MeshSimplifyTool {
   private task?: Promise<void>;
   private timer?: number;
   private mode: HTMLSelectElement;
+  private angle: FormulaInput;
+  private featureAngle: MeshSimplify["featureAngle"] = 45;
+  private tolerance: FormulaInput;
   private target: HTMLInputElement;
   private slider: HTMLInputElement;
   private error: HTMLElement;
@@ -24,23 +27,23 @@ export class MeshSimplifyTool {
 
   constructor(private panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks) {
-    this.selector = new GeometrySelector(panel, "mesh", () => callbacks.changed(), () => this.choose(),
-      () => this.body?.meshName);
+    this.selector = new GeometrySelector(panel, "mesh", () => callbacks.changed(), () => this.choose());
     this.input = name => panel.querySelector<HTMLInputElement>("#simplify-" + name)!;
     this.mode = panel.querySelector("#simplify-mode")!;
     this.error = panel.querySelector("#simplify-error")!;
     this.target = this.input("target");
     this.slider = this.input("slider");
-    panel.querySelector("#simplify-angle-label")!.textContent = "Feature angle (" + scene.units.angle + ")";
-    panel.querySelector("#simplify-tolerance-label")!.textContent = "Tolerance (" + scene.units.length + ")";
-    this.input("angle").value = String(45 / unitScale[scene.units.angle]);
-    this.input("tolerance").value = String(0.1 / unitScale[scene.units.length]);
+    this.angle = new FormulaInput(panel.querySelector("#simplify-angle")!, "angle", scene, () => this.change(true));
+    this.tolerance = new FormulaInput(panel.querySelector("#simplify-tolerance")!, "length", scene, () => this.change(true));
+    this.angle.load(this.featureAngle);
+    this.tolerance.load(0.1);
     for (const section of panel.querySelectorAll("details")) {
       section.ontoggle = () => {
         if (section.open && this.active) section.scrollIntoView({ block: "nearest" });
       };
     }
     panel.querySelector(".simplify-fields")!.addEventListener("input", event => {
+      if (event.target instanceof HTMLTextAreaElement) return;
       if (event.target === this.slider) this.target.value = this.slider.value;
       if (event.target === this.target) this.slider.value = this.target.value;
       this.change(true);
@@ -73,10 +76,10 @@ export class MeshSimplifyTool {
     this.mode.value = input.mode;
     this.input("boundary").checked = input.preserveBoundaries;
     this.input("sharp").checked = input.preserveSharpEdges;
-    this.input("angle").value = String(input.featureAngle / unitScale[this.scene.units.angle]);
+    this.featureAngle = input.featureAngle;
+    this.angle.load(this.featureAngle);
     this.input("limit").checked = input.toleranceMm !== undefined;
-    if (input.toleranceMm !== undefined)
-      this.input("tolerance").value = String(input.toleranceMm / unitScale[this.scene.units.length]);
+    this.tolerance.load(input.toleranceMm ?? 0.1);
     this.input("optimize").checked = !!input.optimizePositions;
     this.input("prune").checked = !!input.removeFragments;
     this.choose(this.bodies.get(input.body.id), input.targetPolygons);
@@ -101,8 +104,8 @@ export class MeshSimplifyTool {
     this.version++;
     this.command = undefined;
     this.error.textContent = "";
-    this.input("angle").parentElement!.hidden = !this.input("sharp").checked;
-    this.input("tolerance").parentElement!.hidden = !this.input("limit").checked;
+    this.angle.input.parentElement!.hidden = !this.input("sharp").checked;
+    this.tolerance.input.parentElement!.hidden = !this.input("limit").checked;
     for (const cell of this.panel.querySelectorAll("tbody td")) cell.textContent = "—";
     clearTimeout(this.timer);
     this.callbacks.changed();
@@ -126,16 +129,19 @@ export class MeshSimplifyTool {
       if (!Number.isInteger(this.target.valueAsNumber) || !this.target.validity.valid)
         throw Error(`Enter a whole number between ${this.target.min} and ${this.target.max}`);
       const sharp = this.input("sharp").checked;
-      const angle = this.input("angle").valueAsNumber * unitScale[this.scene.units.angle];
+      const angle = sharp ? await this.angle.evaluate() : 45;
       if (sharp && !(angle > 0 && angle <= 180)) throw Error("Enter a feature angle between 0 and 180 degrees");
       const limit = this.input("limit").checked;
-      const tolerance = this.input("tolerance").valueAsNumber * unitScale[this.scene.units.length];
-      if (limit && !(tolerance > 0)) throw Error("Enter a positive tolerance");
+      const tolerance = limit ? await this.tolerance.evaluate() : undefined;
+      if (!current()) return;
+      if (tolerance !== undefined && !(tolerance > 0)) throw Error("Enter a positive tolerance");
+      if (sharp) this.featureAngle = this.angle.expression as MeshSimplify["featureAngle"];
       const command: MeshSimplify = {
         body: this.body.body, targetPolygons: this.target.valueAsNumber,
         mode: this.mode.value === "uniform" ? "uniform" : "adaptive",
         preserveBoundaries: this.input("boundary").checked, preserveSharpEdges: sharp,
-        featureAngle: angle > 0 && angle <= 180 ? angle : 45, toleranceMm: limit ? tolerance : undefined,
+        featureAngle: this.featureAngle,
+        toleranceMm: limit ? this.tolerance.expression as MeshSimplify["toleranceMm"] : undefined,
         optimizePositions: this.input("optimize").checked, removeFragments: this.input("prune").checked,
       };
       const result = await this.transport.request("mesh.simplify", { ...command, preview: true, editFeature: this.editFeature });

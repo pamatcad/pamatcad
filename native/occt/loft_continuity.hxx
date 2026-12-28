@@ -152,7 +152,7 @@ public:
 
 TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sections,size_t band,
     size_t panel,const int* joints,const int* modes,const std::array<std::vector<Surface>,2>& walls,
-    const std::vector<Span>& seams,const std::vector<bool>& guided) {
+    const std::vector<Span>& seams,const std::vector<bool>& guided,const double* strengths) {
     const size_t count=rings.size(),n=seams.size(),next=(panel+1)%n;
     const std::array<size_t,2> corners{panel,next};
     std::array<int,2> mode{band==1?modes[0]:0,band+1==count?modes[1]:0};
@@ -226,7 +226,7 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
             jet.p=position(band-1+end,k);
             const auto frame=frames(end,k,true);
             gp_XYZ d=raw(band-1+end,k),acc(0,0,0);
-            double speed=chord;
+            double speed=chord*(strengths?strengths[band-1+end]:1.);
             if(guided[corner]){
                 const Span& rail=seams[corner];
                 gp_Pnt p;gp_Vec v,a;
@@ -275,7 +275,13 @@ TopoDS_Face continuousPanel(const RingSet& rings,const std::vector<Section>& sec
                 double w=k?u:1-u;
                 const auto& v=vertex[k][end].d;
                 d+=(v.Normalized()-raw(s,k).Normalized())*w;
-                speed+=w*(v.Modulus()-(position(band,k)-position(band-1,k)).Modulus());
+                if(guided[corners[k]])
+                    speed+=w*(v.Modulus()-(position(band,k)-position(band-1,k)).Modulus());
+            }
+            // Fade influence at a rail so its prescribed derivatives stay exact.
+            if(strengths){
+                double free=guided[panel] ? (guided[next]?4*u*(1-u):u) : (guided[next]?1-u:1.);
+                speed*=1.+free*(strengths[s]-1.);
             }
             jets[end].d=direction(end,u,d,frame[end],false)*speed;
         }

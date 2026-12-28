@@ -23,6 +23,8 @@ mod shell;
 pub use shell::*;
 mod boolean;
 pub use boolean::*;
+mod sheet_metal;
+pub use sheet_metal::*;
 mod surface;
 pub use surface::*;
 mod split_body;
@@ -410,6 +412,8 @@ pub struct EvaluateFormula {
     pub expression: Formula<FormulaUnit>,
     pub expected_dimension: FormulaDimension,
     #[ts(optional)]
+    pub unit: Option<FormulaUnit>,
+    #[ts(optional)]
     pub sketch: Option<SketchRef>,
 }
 
@@ -760,6 +764,12 @@ pub enum Operation {
     MeshTessellate { inputs: MeshTessellate },
     #[serde(rename="meshPointsToPlane")]
     MeshPointsToPlane { inputs: MeshPointsToPlane, resolved: Option<PlaneFrame>, display: Option<PlaneDisplay> },
+    #[serde(rename="meshPointsToPerpendicularPlane")]
+    MeshPointsToPerpendicularPlane { inputs: MeshPointsToPerpendicularPlane, resolved: Option<PlaneFrame>, display: Option<PlaneDisplay> },
+    #[serde(rename="meshPointsToParallelPlane")]
+    MeshPointsToParallelPlane { inputs: MeshPointsToParallelPlane, resolved: Option<PlaneFrame>, display: Option<PlaneDisplay> },
+    #[serde(rename="meshCrossSections")]
+    MeshCrossSections { inputs: MeshCrossSections, resolved: Vec<FittedPlane> },
     #[serde(rename="meshParallelPlanes")]
     MeshParallelPlanes { inputs: MeshParallelPlanes, resolved: Vec<FittedPlane> },
     #[serde(rename="meshGenerateRegions")]
@@ -782,6 +792,18 @@ pub enum Operation {
     MeshRemoveRegions { inputs: MeshRemoveRegions },
     #[serde(rename="meshRegions")]
     MeshRegions { inputs: MeshRegions },
+    #[serde(rename="meshScale")]
+    MeshScale {
+        inputs: MeshScale,
+        resolved: Option<PlacementMatrix>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        guide: Option<MeshScaleGuide>,
+    },
+    #[serde(rename="meshCalibrate")]
+    MeshCalibrate { inputs: MeshCalibrate, resolved: Option<PlacementMatrix> },
+    #[serde(rename="meshOrient")]
+    MeshOrient { inputs: MeshOrient, resolved: Option<PlacementMatrix>, planes: Vec<FittedPlane> },
     #[serde(rename="meshSimplify")]
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Move {
@@ -810,6 +832,20 @@ pub enum Operation {
     Shell { inputs: Box<Shell> },
     #[serde(rename = "offsetFace")]
     OffsetFace { inputs: Box<OffsetFace> },
+    #[serde(rename="meshFitFlatSurface")]
+    MeshFitFlatSurface { inputs: Box<MeshFitFlatSurface> },
+    #[serde(rename="meshFitCurvedSurface")]
+    MeshFitCurvedSurface { inputs: Box<CurvedSurfaceInputs> },
+    #[serde(rename="baseFlange")]
+    BaseFlange { inputs: Box<BaseFlange> },
+    #[serde(rename="edgeFlange")]
+    EdgeFlange { inputs: Box<EdgeFlange> },
+    #[serde(rename="bend")]
+    Bend { inputs: Box<Bend> },
+    #[serde(rename="convertToSolid")]
+    ConvertToSolid { inputs: Box<ConvertToSolid> },
+    #[serde(rename="cutout")]
+    Cutout { inputs: Box<Cutout> },
     #[serde(rename="surfacePatch")]
     SurfacePatch { inputs: Box<SurfacePatch> },
     #[serde(rename="surfaceExtrude")]
@@ -896,6 +932,9 @@ impl Operation {
     }
 
     pub(crate) fn can_edit_as(&self, replacement: &Self) -> bool {
+        if let (Self::MeshFitCurvedSurface { inputs: a }, Self::MeshFitCurvedSurface { inputs: b }) = (self, replacement) {
+            return std::mem::discriminant(a.as_ref()) == std::mem::discriminant(b.as_ref());
+        }
         // An older combined entry can be edited with its corresponding dedicated tool.
         if let Self::MeshRegions { inputs } = self {
             return match replacement {
@@ -951,10 +990,22 @@ pub struct Feature {
 pub struct FeaturePreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub fit_draft: Option<GuideDraft>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_point_error_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fit_diagnostics: Option<FitDiagnostics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub control_net: Option<SurfaceNetInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub extend_handle: Option<AxisGeometry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub extend_edges: Option<Vec<usize>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub helical_guide: Option<HelicalGuide>,
@@ -1067,6 +1118,9 @@ pub enum TimelineEntry {
     #[serde(rename="meshImport")] MeshImport {id:String},
     #[serde(rename="meshMove")] MeshMove {id:String},
     #[serde(rename="meshPointsToPlane")] MeshPointsToPlane {id:String},
+    #[serde(rename="meshPointsToPerpendicularPlane")] MeshPointsToPerpendicularPlane {id:String},
+    #[serde(rename="meshPointsToParallelPlane")] MeshPointsToParallelPlane {id:String},
+    #[serde(rename="meshCrossSections")] MeshCrossSections {id:String},
     #[serde(rename="meshParallelPlanes")] MeshParallelPlanes {id:String},
     #[serde(rename="meshGenerateRegions")] MeshGenerateRegions {id:String},
     #[serde(rename="meshRegenerateRegions")] MeshRegenerateRegions {id:String},
@@ -1079,6 +1133,9 @@ pub enum TimelineEntry {
     #[serde(rename="meshRemoveRegions")] MeshRemoveRegions {id:String},
     #[serde(rename="meshRegions")] MeshRegions {id:String},
     #[serde(rename="meshSimplify")] MeshSimplify {id:String},
+    #[serde(rename="meshOrient")] MeshOrient {id:String},
+    #[serde(rename="meshCalibrate")] MeshCalibrate {id:String},
+    #[serde(rename="meshScale")] MeshScale {id:String},
     #[serde(rename="cutWithPins")] CutWithPins {id:String},
     #[serde(rename="membraneSlot")] MembraneSlot {id:String},
     #[serde(rename="branchedSlot")] BranchedSlot {id:String},
@@ -1098,6 +1155,20 @@ pub enum TimelineEntry {
     Shell { id: String },
     #[serde(rename = "offsetFace")]
     OffsetFace { id: String },
+    #[serde(rename="meshFitFlatSurface")]
+    MeshFitFlatSurface { id: String },
+    #[serde(rename="meshFitCurvedSurface")]
+    MeshFitCurvedSurface { id: String },
+    #[serde(rename="baseFlange")]
+    BaseFlange { id: String },
+    #[serde(rename="edgeFlange")]
+    EdgeFlange { id: String },
+    #[serde(rename="bend")]
+    Bend { id: String },
+    #[serde(rename="convertToSolid")]
+    ConvertToSolid { id: String },
+    #[serde(rename="cutout")]
+    Cutout { id: String },
     #[serde(rename="surfacePatch")]
     SurfacePatch { id: String },
     #[serde(rename="surfaceExtrude")]
@@ -1137,7 +1208,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshParallelPlanes {id} | Self::MeshRegions {id}
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshPointsToPerpendicularPlane {id} | Self::MeshPointsToParallelPlane {id} | Self::MeshCrossSections {id} | Self::MeshParallelPlanes {id} | Self::MeshRegions {id}
             | Self::MeshGenerateRegions {id}
             | Self::MeshRegenerateRegions {id}
             | Self::MeshCombineRegions {id}
@@ -1146,7 +1217,7 @@ impl TimelineEntry {
             | Self::MeshReassignTriangles {id}
             | Self::MeshAssignSurface {id}
             | Self::MeshRefitRegions {id}
-            | Self::MeshRemoveRegions {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+            | Self::MeshRemoveRegions {id} | Self::MeshScale {id} | Self::MeshCalibrate {id} | Self::MeshOrient {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::MeshFitFlatSurface {id} | Self::MeshFitCurvedSurface {id} | Self::BaseFlange {id} | Self::EdgeFlange {id} | Self::Bend {id} | Self::Cutout {id} | Self::ConvertToSolid {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -1157,6 +1228,9 @@ impl Feature {
             Operation::MeshImport { .. } => TimelineEntry::MeshImport { id:self.id.clone() },
             Operation::MeshMove { .. } => TimelineEntry::MeshMove { id:self.id.clone() },
             Operation::MeshPointsToPlane { .. } => TimelineEntry::MeshPointsToPlane { id:self.id.clone() },
+            Operation::MeshPointsToPerpendicularPlane { .. } => TimelineEntry::MeshPointsToPerpendicularPlane { id:self.id.clone() },
+            Operation::MeshPointsToParallelPlane { .. } => TimelineEntry::MeshPointsToParallelPlane { id:self.id.clone() },
+            Operation::MeshCrossSections { .. } => TimelineEntry::MeshCrossSections { id:self.id.clone() },
             Operation::MeshParallelPlanes { .. } => TimelineEntry::MeshParallelPlanes { id:self.id.clone() },
             Operation::MeshGenerateRegions { .. } => TimelineEntry::MeshGenerateRegions { id:self.id.clone() },
             Operation::MeshRegenerateRegions { .. } => TimelineEntry::MeshRegenerateRegions { id:self.id.clone() },
@@ -1169,6 +1243,9 @@ impl Feature {
             Operation::MeshRemoveRegions { .. } => TimelineEntry::MeshRemoveRegions { id:self.id.clone() },
             Operation::MeshRegions { .. } => TimelineEntry::MeshRegions { id:self.id.clone() },
             Operation::MeshSimplify { .. } => TimelineEntry::MeshSimplify { id:self.id.clone() },
+            Operation::MeshOrient { .. } => TimelineEntry::MeshOrient { id:self.id.clone() },
+            Operation::MeshCalibrate { .. } => TimelineEntry::MeshCalibrate { id:self.id.clone() },
+            Operation::MeshScale { .. } => TimelineEntry::MeshScale { id:self.id.clone() },
             Operation::CutWithPins { .. } => TimelineEntry::CutWithPins { id:self.id.clone() },
             Operation::MembraneSlot { .. } => TimelineEntry::MembraneSlot { id:self.id.clone() },
             Operation::BranchedSlot { .. } => TimelineEntry::BranchedSlot { id:self.id.clone() },
@@ -1187,6 +1264,13 @@ impl Feature {
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
             Operation::IntersectSketch { .. } => TimelineEntry::IntersectSketch { id: self.id.clone() },
             Operation::Boolean { .. } => TimelineEntry::Boolean { id: self.id.clone() },
+            Operation::MeshFitFlatSurface {..} => TimelineEntry::MeshFitFlatSurface { id: self.id.clone() },
+            Operation::MeshFitCurvedSurface {..} => TimelineEntry::MeshFitCurvedSurface { id: self.id.clone() },
+            Operation::BaseFlange {..} => TimelineEntry::BaseFlange { id: self.id.clone() },
+            Operation::EdgeFlange {..} => TimelineEntry::EdgeFlange { id: self.id.clone() },
+            Operation::Bend {..} => TimelineEntry::Bend { id: self.id.clone() },
+            Operation::ConvertToSolid {..} => TimelineEntry::ConvertToSolid { id: self.id.clone() },
+            Operation::Cutout {..} => TimelineEntry::Cutout { id: self.id.clone() },
             Operation::SurfacePatch {..} => TimelineEntry::SurfacePatch { id: self.id.clone() },
             Operation::SurfaceExtrude {..} => TimelineEntry::SurfaceExtrude { id: self.id.clone() },
             Operation::SurfaceSweep {..} => TimelineEntry::SurfaceSweep { id: self.id.clone() },
@@ -1503,8 +1587,8 @@ pub enum ExportScope {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExportMeshQuality {
-    pub surface_deviation_mm: f64,
-    pub angular_deviation_degrees: f64,
+    pub surface_deviation_mm: Formula<LengthUnit>,
+    pub angular_deviation_degrees: Formula<AngleUnit>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -1648,7 +1732,33 @@ pub struct RemoveObjects {
     pub targets: Vec<RemoveTarget>,
 }
 
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceRequest {
+    #[ts(optional)]
+    pub settings: Option<ThreadSettings>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThreadSettings {
+    pub multithreading: bool,
+    pub spare_threads: u32,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadStatus {
+    pub settings: ThreadSettings,
+    pub logical_cpus: u32,
+    pub ceiling: u32,
+    pub threads: u32,
+}
+
 api! {
+    Performance(PerformanceRequest) -> ThreadStatus = "core.performance",
     CamState(SceneQuery) -> CamState = "cam.state",
     CamSetup(CamSaveSetup) -> CamState = "cam.setup",
     CamContour(CamSaveStep) -> CamState = "cam.contour",
@@ -1676,6 +1786,9 @@ api! {
     ParametersList(SceneQuery) -> ParameterTable = "scene.parameters.list",
     ParametersChange(ParameterChanges) -> ParameterTable = "scene.parameters.change",
     SceneEvaluateFormula(EvaluateFormula) -> EvaluatedFormula<FormulaUnit> = "scene.evaluateFormula",
+    SheetRules(SceneQuery) -> Vec<SheetRule> = "sheetMetal.rules.list",
+    SheetFlatPattern(BodyRef) -> FlatPattern = "sheetMetal.flatPattern",
+    SheetExportDxf(SheetExport) -> EncodedFile = "sheetMetal.exportDxf",
     SceneExport(ExportScene) -> EncodedFile = "scene.export",
     SceneMeasure(MeasureScene) -> Measurement = "scene.measure",
     SceneCapture(CaptureScene) -> EncodedFile = "scene.capture",
@@ -1684,6 +1797,7 @@ api! {
     PrimitiveAdd(AddPrimitive) -> PrimitiveData = "sketch.primitives.add",
     SketchTextUpdate(UpdateSketchText) -> SketchText = "sketch.texts.update",
     SketchTextExplode(ExplodeSketchText) -> GeometryData = "sketch.texts.explode",
+    SketchFitGeometry(FitGeometry) -> FitGeometryResult = "sketch.fitGeometry",
     SketchPatternAdd(AddSketchPattern) -> SketchPattern = "sketch.patterns.add",
     SketchPatternUpdate(UpdateSketchPattern) -> SketchPattern = "sketch.patterns.update",
     SketchComplete(SketchQuery) -> SketchData = "sketch.complete",
@@ -1731,6 +1845,13 @@ api! {
     SolidShell(ModelingRequest<Shell>) -> ShellResult = "solid.shell",
     SolidOffsetFace(ModelingRequest<OffsetFace>) -> OffsetFaceResult = "solid.offsetFace",
     SolidBoolean(ModelingRequest<SolidBoolean>) -> FeatureResult = "solid.boolean",
+    MeshFitFlatSurface(ModelingRequest<MeshFitFlatSurface>) -> FeatureResult = "mesh.fitFlatSurface",
+    MeshFitCurvedSurface(ModelingRequest<CurvedSurfaceInputs>) -> FeatureResult = "mesh.fitCurvedSurface",
+    BaseFlange(ModelingRequest<BaseFlange>) -> FeatureResult = "sheetMetal.baseFlange",
+    EdgeFlange(ModelingRequest<EdgeFlange>) -> FeatureResult = "sheetMetal.edgeFlange",
+    Bend(ModelingRequest<Bend>) -> FeatureResult = "sheetMetal.bend",
+    ConvertToSolid(ModelingRequest<ConvertToSolid>) -> FeatureResult = "sheetMetal.convertToSolid",
+    Cutout(ModelingRequest<Cutout>) -> FeatureResult = "sheetMetal.cutout",
     SurfacePatch(ModelingRequest<SurfacePatch>) -> FeatureResult = "surface.patch",
     SurfaceExtrude(ModelingRequest<SurfaceExtrude>) -> FeatureResult = "surface.extrude",
     SurfaceSweep(ModelingRequest<SurfaceSweep>) -> FeatureResult = "surface.sweep",
@@ -1753,6 +1874,9 @@ api! {
     MeshImport(ModelingRequest<MeshImport>) -> FeatureResult = "mesh.import",
     MeshMove(ModelingRequest<MeshMove>) -> FeatureResult = "mesh.move",
     MeshPointsToPlane(ModelingRequest<MeshPointsToPlane>) -> FeatureResult = "mesh.pointsToPlane",
+    MeshPointsToPerpendicularPlane(ModelingRequest<MeshPointsToPerpendicularPlane>) -> FeatureResult = "mesh.pointsToPerpendicularPlane",
+    MeshPointsToParallelPlane(ModelingRequest<MeshPointsToParallelPlane>) -> FeatureResult = "mesh.pointsToParallelPlane",
+    MeshCrossSections(ModelingRequest<MeshCrossSections>) -> FeatureResult = "mesh.crossSections",
     MeshParallelPlanes(ModelingRequest<MeshParallelPlanes>) -> FeatureResult = "mesh.parallelPlanes",
     MeshGenerateRegions(ModelingRequest<MeshGenerateRegions>) -> FeatureResult = "mesh.generateRegions",
     MeshRegenerateRegions(ModelingRequest<MeshRegenerateRegions>) -> FeatureResult = "mesh.regenerateRegions",
@@ -1765,6 +1889,9 @@ api! {
     MeshRemoveRegions(ModelingRequest<MeshRemoveRegions>) -> FeatureResult = "mesh.removeRegions",
     MeshRegions(ModelingRequest<MeshRegions>) -> FeatureResult = "mesh.regions",
     MeshSimplify(ModelingRequest<MeshSimplify>) -> FeatureResult = "mesh.simplify",
+    MeshOrient(ModelingRequest<MeshOrient>) -> FeatureResult = "mesh.orient",
+    MeshCalibrate(ModelingRequest<MeshCalibrate>) -> FeatureResult = "mesh.calibrate",
+    MeshScale(ModelingRequest<MeshScale>) -> FeatureResult = "mesh.scale",
     CutWithPins(ModelingRequest<CutWithPins>) -> FeatureResult = "body.cutWithPins",
     MembraneSlot(ModelingRequest<MembraneSlot>) -> FeatureResult = "support.membraneSlot",
     BranchedSlot(ModelingRequest<BranchedSlot>) -> FeatureResult = "support.branchedSlot",
@@ -1845,6 +1972,9 @@ pub fn typescript() -> String {
         SolidMaterial::decl(),
         MaterialCollection::decl(),
         MaterialSection::decl(),
+        ThreadSettings::decl(),
+        PerformanceRequest::decl(),
+        ThreadStatus::decl(),
         MaterialQuery::decl(),
         MaterialLibrary::decl(),
         MaterialChange::decl(),
@@ -1882,10 +2012,37 @@ pub fn typescript() -> String {
         BodyKind::decl(),
         SurfaceGrid::decl(),
         SurfaceNet::decl(),
+        SurfaceFalloff::decl(),
+        SurfaceSoftSelection::decl(),
+        SurfaceSmoothing::decl(),
         SurfacePoleChange::decl(),
+        MeshBoundaryEdge::decl(),
+        MeshBoundaryPoint::decl(),
+        MeshSurfaceGuide::decl(),
+        MeshFitFlatSurface::decl(),
+        MeshFitCurvedSurface::decl(),
+        MeshGuideNode::decl(),
+        MeshFitMethod::decl(),
+        MeshFitOffsetMode::decl(),
+        GuideDraftRequest::decl(),
+        GuidePanel::decl(),
+        GuideSpan::decl(),
+        GuideDraft::decl(),
+        LegacyCurvedSurface::decl(),
+        CurvedSurfaceInputs::decl(),
+        BaseFlange::decl(),
+        EdgeFlange::decl(),
+        Bend::decl(),
+        ConvertToSolid::decl(),
+        Cutout::decl(),
+        FlangePlacement::decl(), FlangeReference::decl(), SheetRule::decl(), RuleOverrides::decl(), SheetEdge::decl(), FlatPattern::decl(), FlatBend::decl(), SheetExport::decl(), SheetDirection::decl(), SheetRelief::decl(),
+        PatchIssue::decl(),
+        PatchCondition::decl(),
         SurfacePatch::decl(),
         SurfaceExtrude::decl(),
         SurfaceRevolve::decl(),
+        SurfaceSweepProfile::decl(), SurfaceSweepStation::decl(),
+        SurfaceSweepSection::decl(), SurfaceSweepParameters::decl(),
         SurfaceSweep::decl(),
         SurfaceLoftSection::decl(),
         SurfaceLoft::decl(),
@@ -1893,10 +2050,14 @@ pub fn typescript() -> String {
         SurfaceUnstitch::decl(),
         SurfaceMoveFaces::decl(),
         SurfaceDeleteFaces::decl(),
+        SurfaceNormalsMode::decl(),
         SurfaceReverseNormals::decl(),
+        SurfaceTrimCutter::decl(),
+        SurfaceTrimMode::decl(),
         SurfaceTrim::decl(),
         SurfaceCutByPlane::decl(),
         SurfaceExtendMode::decl(),
+        SurfaceExtendTarget::decl(),
         SurfaceExtend::decl(),
         SurfaceEditControlPoints::decl(),
         SurfaceImport::decl(),
@@ -1908,7 +2069,7 @@ pub fn typescript() -> String {
         [ChamferEdge::decl(), ChamferEdgeScope::decl(), ChamferInputs::decl(), ChamferParameters::decl(), Chamfer::decl()].join("\nexport "),
         [MeshImport::decl(), MeshMove::decl(), MeshSimplifyMode::decl(), MeshRegions::decl(),
          MeshGenerateRegions::decl(), MeshRegenerateRegions::decl(), MeshCombineRegions::decl(), MeshSplitRegion::decl(), MeshCreateRegion::decl(), MeshReassignTriangles::decl(), MeshAssignSurface::decl(), MeshRefitRegions::decl(), MeshRemoveRegions::decl(),
-         RegionAction::decl(), RegionMethod::decl(), MeshRecognition::decl(), RegionSurface::decl(), MeshRegionData::decl(), MeshRegion::decl(), RegionCircle::decl(), MeshSurfaceKind::decl(), RegionOrigin::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), FittedPlane::decl(), MeshSimplify::decl(), SupportOutput::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), SupportCutoffPlane::decl(), CutSurface::decl(), PinStyle::decl(), PinMeshPreview::decl(), CutWithPins::decl(), MembraneSlot::decl(), BranchedSlot::decl(), BranchDirection::decl(), MembraneBottom::decl(), BranchedBottom::decl(), MembraneSide::decl(), BranchedSide::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
+         RegionAction::decl(), RegionMethod::decl(), MeshRecognition::decl(), RegionSurface::decl(), MeshRegionData::decl(), MeshRegion::decl(), RegionCircle::decl(), MeshSurfaceKind::decl(), RegionOrigin::decl(), MeshDiagnostics::decl(), MeshPointsToPlane::decl(), MeshPointsToPerpendicularPlane::decl(), MeshPointsToParallelPlane::decl(), MeshPlaneSamples::decl(), MeshParallelPlanes::decl(), MeshCrossSections::decl(), SectionMode::decl(), FittedPlane::decl(), MeshScaleMultiplier::decl(), MeshScaleCoordinates::decl(), MeshScaleGuide::decl(), MeshScale::decl(), MeshDistance::decl(), MeshCalibrate::decl(), MeshOrient::decl(), MeshSimplify::decl(), SupportOutput::decl(), SupportSeparation::decl(), SupportSurfaces::decl(), SupportCutoffPlane::decl(), CutSurface::decl(), PinStyle::decl(), PinMeshPreview::decl(), CutWithPins::decl(), MembraneSlot::decl(), BranchedSlot::decl(), BranchDirection::decl(), MembraneBottom::decl(), BranchedBottom::decl(), MembraneSide::decl(), BranchedSide::decl(), MeshTessellate::decl(), MeshFormat::decl(), ImportSolidFormat::decl(), ImportSolidInputs::decl(), ImportSolid::decl()].join("\nexport "),
         SolidPatternSources::decl(), SolidPatternDirection::decl(), SolidPatternLayout::decl(), SolidPattern::decl(),
         Loft::decl(), LoftEnd::decl(), LoftContinuity::decl(), LoftSection::decl(), LoftConnection::decl(),
         helical::helical_declarations().join("\nexport "),
@@ -1929,6 +2090,7 @@ pub fn typescript() -> String {
         ExtrudeInputs::decl(),
         Operation::decl(),
         Feature::decl(),
+        FitDiagnostics::decl(),
         FeaturePreview::decl(),
         FeatureResult::decl(),
         TimelineEntry::decl(),

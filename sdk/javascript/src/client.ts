@@ -54,15 +54,19 @@ function extrudeFaces(transport: Transport, feature: string, twoSided: boolean, 
 }
 
 export class Core {
+  readonly performance;
   readonly materials;
   readonly scene;
   readonly body;
   readonly support;
   readonly mesh;
+  readonly sheetMetal;
   readonly surface;
   readonly solid;
 
   constructor(private readonly transport: Transport) {
+    this.performance = (settings?: import("./generated/protocol.js").ThreadSettings) =>
+      transport.request("core.performance", settings ? {settings} : {});
     this.materials = {
       collections: () => transport.request("materials.collections", {}),
       edit: (changes: MaterialChange[], options: Partial<Pick<MaterialEdits,"preview"|"revision">> = {}) =>
@@ -132,6 +136,11 @@ export class Core {
       return transport.request("solid.pattern", { ...command, ...execution });
     }
     type Execution = {preview?:boolean;editFeature?:string};
+    function fitCurvedSurface(command: import("./generated/protocol.js").MeshFitCurvedSurface, execution?: Execution): Promise<Feature | FeaturePreview>;
+    function fitCurvedSurface(command: import("./generated/protocol.js").LegacyCurvedSurface, execution: Execution & {editFeature:string}): Promise<Feature | FeaturePreview>;
+    function fitCurvedSurface(command: import("./generated/protocol.js").CurvedSurfaceInputs, execution?: Execution) {
+      return transport.request("mesh.fitCurvedSurface", {...command, ...execution});
+    }
     type MoveOptions = Omit<SolidMove, "sceneId" | "bodies">;
     function move(sceneId:string,bodies:SolidMove["bodies"],options:MoveOptions,execution?:Execution & {preview?:false}):Promise<Feature>;
     function move(sceneId:string,bodies:SolidMove["bodies"],options:MoveOptions,execution:Execution & {preview:true}):Promise<FeaturePreview>;
@@ -192,6 +201,9 @@ export class Core {
       import:(source:import("./generated/protocol.js").MeshImport, execution?:Execution)=>transport.request("mesh.import",{...source,...execution}),
       move:(command:import("./generated/protocol.js").MeshMove,execution?:Execution)=>transport.request("mesh.move",{...command,...execution}),
       pointsToPlane:(command:import("./generated/protocol.js").MeshPointsToPlane,execution?:Execution)=>transport.request("mesh.pointsToPlane",{...command,...execution}),
+      pointsToPerpendicularPlane:(command:import("./generated/protocol.js").MeshPointsToPerpendicularPlane,execution?:Execution)=>transport.request("mesh.pointsToPerpendicularPlane",{...command,...execution}),
+      pointsToParallelPlane:(command:import("./generated/protocol.js").MeshPointsToParallelPlane,execution?:Execution)=>transport.request("mesh.pointsToParallelPlane",{...command,...execution}),
+      crossSections:(command:import("./generated/protocol.js").MeshCrossSections,execution?:Execution)=>transport.request("mesh.crossSections",{...command,...execution}),
       parallelPlanes:(command:import("./generated/protocol.js").MeshParallelPlanes,execution?:Execution)=>transport.request("mesh.parallelPlanes",{...command,...execution}),
       regions:(command:import("./generated/protocol.js").MeshRegions,execution?:Execution)=>transport.request("mesh.regions",{...command,...execution}),
       generateRegions: (input: import("./generated/protocol.js").MeshGenerateRegions, execution?: Execution) =>
@@ -213,6 +225,11 @@ export class Core {
       removeRegions: (input: import("./generated/protocol.js").MeshRemoveRegions, execution?: Execution) =>
         transport.request("mesh.removeRegions", {...input, ...execution}),
       simplify:(command:import("./generated/protocol.js").MeshSimplify,execution?:Execution)=>transport.request("mesh.simplify",{...command,...execution}),
+      orient:(command:import("./generated/protocol.js").MeshOrient,execution?:Execution)=>transport.request("mesh.orient",{...command,...execution}),
+      calibrate:(command:import("./generated/protocol.js").MeshCalibrate,execution?:Execution)=>transport.request("mesh.calibrate",{...command,...execution}),
+      fitFlatSurface: (command: import("./generated/protocol.js").MeshFitFlatSurface, execution?: Execution) => transport.request("mesh.fitFlatSurface", {...command, ...execution}),
+      fitCurvedSurface,
+      scale:(command:import("./generated/protocol.js").MeshScale,execution?:Execution)=>transport.request("mesh.scale",{...command,...execution}),
       tessellate:(command:import("./generated/protocol.js").MeshTessellate,execution?:Execution)=>transport.request("mesh.tessellate",{...command,...execution}),
     };
     function coil(input: import("./generated/protocol.js").Coil, execution?: {preview?:false; editFeature?:string}): Promise<Feature>;
@@ -226,6 +243,16 @@ export class Core {
       return transport.request("solid.thread",{...input,...execution});
     }
     const threadCatalog=()=>transport.request("solid.thread.catalog",{});
+    this.sheetMetal = {
+      rules: {list: (scene: import("./generated/protocol.js").SceneQuery) => transport.request("sheetMetal.rules.list", scene)},
+      flatPattern: (body: import("./generated/protocol.js").BodyRef) => transport.request("sheetMetal.flatPattern", body),
+      exportDxf: (options: import("./generated/protocol.js").SheetExport) => transport.request("sheetMetal.exportDxf", options),
+      baseFlange: (command: import("./generated/protocol.js").BaseFlange, execution?: Execution) => transport.request("sheetMetal.baseFlange", {...command,...execution}),
+      edgeFlange: (command: import("./generated/protocol.js").EdgeFlange, execution?: Execution) => transport.request("sheetMetal.edgeFlange", {...command,...execution}),
+      bend: (command: import("./generated/protocol.js").Bend, execution?: Execution) => transport.request("sheetMetal.bend", {...command,...execution}),
+      cutout: (command: import("./generated/protocol.js").Cutout, execution?: Execution) => transport.request("sheetMetal.cutout", {...command,...execution}),
+      convertToSolid: (command: import("./generated/protocol.js").ConvertToSolid, execution?: Execution) => transport.request("sheetMetal.convertToSolid", {...command,...execution}),
+    };
     this.surface = {
       patch: (command: import("./generated/protocol.js").SurfacePatch, execution?: Execution) => transport.request("surface.patch", {...command,...execution}),
       extrude: (command: import("./generated/protocol.js").SurfaceExtrude, execution?: Execution) => transport.request("surface.extrude", {...command,...execution}),

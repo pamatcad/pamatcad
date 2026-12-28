@@ -176,9 +176,9 @@ impl SavedScene {
                 .features
                 .iter()
                 .map(|(id, f)| {
-                    // A round trip through text BREP can change a subdivision
-                    // at a tolerance boundary. Preserve the exact vertex indices.
+                    // Preserve exact mesh indices across checkpoints and reopen.
                     let tessellation = if let Operation::MeshTessellate { inputs: MeshTessellate { output, .. } }
+                        | Operation::MeshSimplify { inputs: MeshSimplify { output, .. }, .. }
                         | Operation::CutWithPins { inputs: CutWithPins { mesh_asset: output @ Some(_), .. }, .. }
                         | Operation::MembraneSlot { inputs: MembraneSlot { output: SupportOutput::Mesh, mesh_asset: output, .. }, .. }
                         | Operation::BranchedSlot { inputs: BranchedSlot { output: SupportOutput::Mesh, mesh_asset: output, .. }, .. }
@@ -277,6 +277,7 @@ impl SavedScene {
             .map(|(id, mut f)| {
                 let cached = match &mut f.data.operation {
                     Operation::MeshTessellate { inputs } => Some((&mut inputs.output, inputs.bodies.len())),
+                    Operation::MeshSimplify { inputs, .. } => Some((&mut inputs.output, 1)),
                     Operation::CutWithPins { inputs, .. } if !f.data.affected_meshes.is_empty() => Some((&mut inputs.mesh_asset, 1 + f.data.new_meshes.len())),
                     Operation::MembraneSlot { inputs, .. } if inputs.output == SupportOutput::Mesh => Some((&mut inputs.mesh_asset, 1)),
                     Operation::BranchedSlot { inputs, .. } if inputs.output == SupportOutput::Mesh => Some((&mut inputs.mesh_asset, 1)),
@@ -354,7 +355,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                     return Err(invalid("Invalid committed sketch identity"));
                 }
             }
-            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+            TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                 | TimelineEntry::MeshGenerateRegions {id}
                 | TimelineEntry::MeshRegenerateRegions {id}
                 | TimelineEntry::MeshCombineRegions {id}
@@ -363,7 +364,7 @@ fn validate_scene(scene: &Scene) -> Result<()> {
                 | TimelineEntry::MeshReassignTriangles {id}
                 | TimelineEntry::MeshAssignSurface {id}
                 | TimelineEntry::MeshRefitRegions {id}
-                | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
+                | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale {id} | TimelineEntry::MeshCalibrate {id} | TimelineEntry::MeshOrient {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshPointsToPerpendicularPlane {id} | TimelineEntry::MeshPointsToParallelPlane {id} | TimelineEntry::MeshCrossSections {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
                 let Some(f) = scene.features.get(id) else { continue };
                 if f.data.id != *id || serde_json::to_value(entry).map_err(invalid)? != serde_json::to_value(f.data.timeline_entry()).map_err(invalid)? {
                     return Err(invalid("Invalid feature identity"));
@@ -378,6 +379,9 @@ fn remap(value: &mut serde_json::Value, old: &str, new: &str) {
     match value {
         serde_json::Value::Object(map) => {
             // Migrate saved operations and timeline entries only. Live requests use the new names.
+            if map.get("type").and_then(|v| v.as_str()) == Some("meshFitCurvedSurface2") {
+                map.insert("type".into(), "meshFitCurvedSurface".into());
+            }
             let region_type = match map.get("type").and_then(|v| v.as_str()) {
                 Some("meshFaceGroups") => Some("meshRegions"),
                 Some("meshGenerateFaceGroups") => Some("meshGenerateRegions"),
@@ -574,7 +578,7 @@ impl Engine {
             name: scene.data.name.clone(),
         })
     }
-    pub(super) fn open_archive(&mut self, input: OpenScene) -> Result<OpenedArchive> {
+    pub(super) fn open_archive(&mut self, input: OpenScene, progress: Option<super::OpenProgress>) -> Result<OpenedArchive> {
         if input.base64.len() as u64 > MAX_ARCHIVE * 4 / 3 + 8 {
             return Err(invalid("Document archive is too large"));
         }
@@ -726,7 +730,7 @@ impl Engine {
                             scene.sketches.insert(id.clone(), sketch.clone());
                         }
                     }
-                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -735,7 +739,7 @@ impl Engine {
                         | TimelineEntry::MeshReassignTriangles {id}
                         | TimelineEntry::MeshAssignSurface {id}
                         | TimelineEntry::MeshRefitRegions {id}
-                        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
+                        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale {id} | TimelineEntry::MeshCalibrate {id} | TimelineEntry::MeshOrient {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id} | TimelineEntry::IntersectSketch { id } | TimelineEntry::MeshPointsToPlane {id} | TimelineEntry::MeshPointsToPerpendicularPlane {id} | TimelineEntry::MeshPointsToParallelPlane {id} | TimelineEntry::MeshCrossSections {id} | TimelineEntry::MeshParallelPlanes {id} | TimelineEntry::Construction { id, .. } => {
                         if let Some(feature) = document.features.get(id) {
                             scene.features.insert(id.clone(), Rc::new(StoredFeature {
                                 intersection: None,
@@ -785,6 +789,7 @@ impl Engine {
             });
         let archive_profile = std::env::var_os("PAMATCAD_ARCHIVE_PROFILE")
             .map(|_| std::time::Instant::now());
+        let total = staged.timelines[&id].branches.values().map(|branch| branch.cursor).sum::<usize>();
         let mut restored = false;
         let needs_fillet_references = staged.timelines[&id].operations.values().any(|operation|
             matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
@@ -806,6 +811,7 @@ impl Engine {
                 // Saved checkpoints repeat unchanged sketch definitions. Reuse an
                 // evaluation only when the entire remapped definition matches.
                 let mut sketches = BTreeMap::new();
+                let mut step = 0;
                 let decoded: Result<BTreeMap<String, Vec<Scene>>> = evaluation
                     .branches
                     .into_iter()
@@ -815,6 +821,13 @@ impl Engine {
                         let branch = &staged.timelines[&id].branches[&key];
                         let mut scenes: Vec<Scene> = Vec::new();
                         for saved in states.into_iter().take(limit + 1) {
+                            // Each branch starts with an empty checkpoint.
+                            if !scenes.is_empty() {
+                                step += 1;
+                                if let Some(report) = &progress {
+                                    report(None, step, total);
+                                }
+                            }
                             let restored = saved.restore(&document.scene, &staged, &files, &references,
                                 &document.face_definitions, &mut shapes, &mut meshes, &mut sketches).and_then(|mut scene| {
                                 for (feature_id, feature) in &mut scene.features {
@@ -827,17 +840,15 @@ impl Engine {
                                         Rc::make_mut(feature).intersection = geometry;
                                     }
                                     Rc::make_mut(feature).data.operation.restore_regions(scenes.last(), feature_id)?;
-                                    // Simplify once at the feature, then share its immutable result with later checkpoints.
-                                    if let Operation::MeshSimplify { inputs, .. } = &mut Rc::make_mut(feature).data.operation {
-                                        let before = scenes.last().ok_or_else(|| invalid("Missing mesh input"))?;
-                                        inputs.output = match before.features.get(feature_id).map(|f| &f.data.operation) {
-                                            Some(Operation::MeshSimplify { inputs, .. }) => inputs.output.clone(),
-                                            _ => {
-                                                let mesh = before.mesh_bodies().remove(&inputs.body.id)
-                                                    .ok_or_else(|| invalid("Missing mesh input"))?;
-                                                Some(std::sync::Arc::new(mesh.simplify(inputs)?.0))
-                                            }
-                                        };
+                                    if let Operation::MeshScale { inputs, resolved: Some(matrix), .. } = &mut Rc::make_mut(feature).data.operation {
+                                        if matches!(inputs.multiplier, MeshScaleMultiplier::Independent { .. }) {
+                                            let before = scenes.last().ok_or_else(|| invalid("Missing scale input"))?;
+                                            inputs.output = match before.features.get(feature_id).map(|f| &f.data.operation) {
+                                                Some(Operation::MeshScale { inputs, .. }) => inputs.output.clone(),
+                                                _ => before.mesh_bodies().remove(&inputs.body.id)
+                                                    .ok_or_else(|| invalid("Missing scale input"))?.scaled_asset(*matrix)?,
+                                            };
+                                        }
                                     }
                                     if let Operation::MeshImport{inputs,..}=&mut Rc::make_mut(feature).data.operation {
                                         inputs.source=inputs.asset.as_ref().and_then(|key|mesh_sources.get(key)).cloned().flatten();
@@ -989,10 +1000,21 @@ impl Engine {
                 &id,
                 &mut staged.timelines.get_mut(&id).unwrap().parameters,
             )?;
+            let mut step = 0;
+            let mut replay_step = |entry: &TimelineEntry| {
+                step += 1;
+                if let Some(report) = &progress {
+                    // Use the protocol's type tag, including its multiword command names.
+                    let value = serde_json::to_value(entry).unwrap_or_default();
+                    report(Some(value["type"].as_str().unwrap_or("")), step, total);
+                }
+            };
             for key in document.branches.keys() {
                 let definitions = staged.branch_definitions(&id, key)?;
                 let cursor = staged.timelines[&id].branches[key].cursor;
-                let (mut rebuilt, mut report) = staged.evaluate_timeline(&id, key, &definitions, cursor, Some(0), None)?;
+                let (mut rebuilt, mut report) = staged.evaluate_timeline_with_progress(
+                    &id, key, &definitions, cursor, Some(0), None, &mut replay_step,
+                )?;
                 // Preserve known diagnostics beyond a deliberately saved historical cursor.
                 report.diagnostics.extend(document.branches[key].diagnostics.iter().filter(|d|
                     definitions.timeline.iter().position(|e| e.id() == d.feature).is_some_and(|i| i >= cursor)
@@ -1074,7 +1096,7 @@ fn validate_definitions(definitions: &BTreeMap<String, FaceDefinition>) -> Resul
 // Reconstruct names from validated saved BREP/history without recomputing shapes.
 // This also verifies fast-load bindings against their actual generating slots.
 fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
-    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet{id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+    let Some(TimelineEntry::Extrude{id} | TimelineEntry::Revolve{id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet{id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
         | TimelineEntry::MeshGenerateRegions {id}
         | TimelineEntry::MeshRegenerateRegions {id}
         | TimelineEntry::MeshCombineRegions {id}
@@ -1083,7 +1105,7 @@ fn named_boundary(before: &Scene, after: &Scene) -> Result<FaceTopology> {
         | TimelineEntry::MeshReassignTriangles {id}
         | TimelineEntry::MeshAssignSurface {id}
         | TimelineEntry::MeshRefitRegions {id}
-        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
+        | TimelineEntry::MeshRemoveRegions {id} | TimelineEntry::MeshScale {id} | TimelineEntry::MeshCalibrate {id} | TimelineEntry::MeshOrient {id} | TimelineEntry::MeshSimplify {id} | TimelineEntry::CutWithPins {id} | TimelineEntry::MembraneSlot {id} | TimelineEntry::BranchedSlot {id} | TimelineEntry::MembraneBottom {id} | TimelineEntry::BranchedBottom {id} | TimelineEntry::MembraneSide {id} | TimelineEntry::BranchedSide {id} | TimelineEntry::MeshTessellate {id} | TimelineEntry::Remove {id,..} | TimelineEntry::ImportSolid {id}) = after.timeline.last() else {
         return Ok(before.face_topology.clone());
     };
     let Some(stored) = after.features.get(id) else { return Ok(before.face_topology.clone()) };

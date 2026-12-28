@@ -1,6 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 512 256">
-<title>Extend</title><desc>Continue a sheet past a free edge.</desc>
-<g transform="translate(12 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 13Q12 5 21 6L25 22Q14 21 6 29Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M17 7L21 23" stroke="#526d80" stroke-width="1.2"/></g>
-<path stroke="#607886" stroke-width="5" d="M232 128h48l-15-15m15 15-15 15"/>
-<g transform="translate(287 22) scale(6.6)"><path class="icon-surface-fill icon-solid-edge" d="M2 13Q12 5 21 6L25 22Q14 21 6 29Z" fill="#b9d1da" fill-rule="evenodd" stroke="#486679" stroke-width="1.3"/><path class="icon-solid-edge" d="M17 7L21 23" stroke="#526d80" stroke-width="1.2"/><path class="icon-handle-edge" d="M22 6L27 5L31 21L26 22M14 15L28 12L24 10M28 12L26 16" stroke="#a6602c" stroke-width="1.9"/></g>
+  <title>Extend</title>
+  <desc>Extend connected edges of a folded sheet to a sloping target face.</desc>
+  <g stroke-width="5">
+    <g transform="translate(12 0)">
+      <path class="icon-surface-fill icon-solid-edge" fill="#b9d1da" stroke="#486679" d="M22 111l100 43 71-32v67l-71 33-100-43Z"/>
+      <path class="icon-solid-edge" stroke="#486679" d="M122 154v68"/>
+      <path class="icon-handle-edge" stroke="#a6602c" stroke-width="7" d="M22 111l100 43 71-32"/>
+      <path class="icon-handle-edge" stroke="#a6602c" d="M68 110V64M56 77l12-13 12 13M157 116V72m-12 13 12-13 12 13"/>
+    </g>
+    <path stroke="#607886" d="M232 128h48l-15-15m15 15-15 15"/>
+    <g transform="translate(287 0)">
+      <path class="icon-surface-fill icon-solid-edge" fill="#b9d1da" stroke="#486679" d="M22 111l100 43 71-32v67l-71 33-100-43Z"/>
+      <path class="icon-solid-edge" stroke="#486679" d="M122 154v68"/>
+      <path class="icon-handle-edge" stroke="#a6602c" fill="#e7ae76" fill-opacity=".4" d="M22 111V54l100 58 71-22v32l-71 32Z"/>
+      <path class="icon-handle-edge" stroke="#a6602c" d="M122 154v-42"/>
+      <path class="icon-surface-fill icon-solid-edge" stroke="#486679" fill="#b9d1da" fill-opacity=".6" stroke-width="4" d="M3 51l92-28 117 68-92 28Z"/>
+      <path class="icon-handle-edge" stroke="#a6602c" stroke-width="7" d="M22 54l100 58 71-22"/>
+    </g>
+  </g>
 </svg>
