@@ -596,7 +596,7 @@ impl Engine {
                     for body in &feature.removed_solids { writers.remove(&body.id); }
                     for body in outputs { writers.insert(body.id, id.clone()); }
                 }
-                TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} => {
+                TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} => {
                     let Some(stored)=scene.features.get(id) else { continue };
                     let feature=&stored.data;
                     let value=serde_json::to_value(&feature.operation).unwrap();
@@ -738,13 +738,22 @@ impl Engine {
                         writers.insert(body.id.clone(),id.clone());
                     }
                 }
-                TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } => {
+                TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } => {
                     let Some(stored) = scene.features.get(id) else { continue };
                     let feature = &stored.data;
                     let (kind, definition, source) = match &feature.operation {
                         Operation::Pattern { parameters, .. } => {
                             construction_inputs(&mut graph,&serde_json::to_value(&parameters.layout).unwrap(),id,"layout",&writers,&scene.face_topology,input_faces);
                             ("pattern", serde_json::to_value(parameters), Some(&parameters.source))
+                        }
+                        Operation::Align { inputs, .. } => {
+                            let definition = serde_json::to_value(inputs);
+                            construction_inputs(&mut graph, definition.as_ref().unwrap(), id, "inputs", &writers, &scene.face_topology, input_faces);
+                            for instance in inputs.instance_references() {
+                                let source = placements.get(instance).unwrap_or(instance);
+                                edge(&mut graph,source,id,"part","inputs",instance);
+                            }
+                            ("align", definition, None)
                         }
                         Operation::Move { inputs, .. } => {
                             for body in &inputs.bodies {
@@ -796,7 +805,7 @@ impl Engine {
                             | Operation::MeshReassignTriangles {..}
                             | Operation::MeshAssignSurface {..}
                             | Operation::MeshRefitRegions {..}
-                            | Operation::MeshRemoveRegions {..} | Operation::MeshScale {..} | Operation::MeshCalibrate {..} | Operation::MeshOrient {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshPointsToPerpendicularPlane{..} | Operation::MeshPointsToParallelPlane{..} | Operation::MeshCrossSections{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
+                            | Operation::MeshRemoveRegions {..} | Operation::MeshScale {..} | Operation::MeshCalibrate {..} | Operation::MeshOrient {..} | Operation::MeshSimplify {..} | Operation::CutWithPins {..} | Operation::MembraneSlot {..} | Operation::BranchedSlot {..} | Operation::MembraneBottom {..} | Operation::BranchedBottom {..} | Operation::MembraneSide {..} | Operation::BranchedSide {..} | Operation::MeshTessellate {..} | Operation::Part{..} | Operation::ImportSolid{..} | Operation::Pattern{..} | Operation::Align{..} | Operation::Move{..} | Operation::Mirror{..} | Operation::IntersectSketch{..} | Operation::MeshPointsToPlane{..} | Operation::MeshPointsToPerpendicularPlane{..} | Operation::MeshPointsToParallelPlane{..} | Operation::MeshCrossSections{..} | Operation::MeshParallelPlanes{..} | Operation::Construction{..} | Operation::Fillet{..} | Operation::Shell {..} | Operation::OffsetFace{..} | Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::Unfold {..} | Operation::Refold {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceMoveFaces {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..} | Operation::SplitBody{..} | Operation::Boolean{..} | Operation::Chamfer{..} => unreachable!(),
                         Operation::Extrude {inputs,parameters,..} => (inputs.profile.clone(), &inputs.targets, parameters.mode, matches!(parameters.extent1,Some(ExtrudeExtent::ThroughAll)) || matches!(parameters.extent2,Some(ExtrudeExtent::ThroughAll))),
                         Operation::Loft { inputs, .. } => {
                             for (i, section) in inputs.sections.iter().enumerate() {
@@ -844,10 +853,6 @@ impl Engine {
                             (inputs.profile.clone(), &inputs.targets, parameters.mode, false)
                         },
                         Operation::Revolve {inputs,parameters,..} => {
-                            let regions = match &inputs.profile {
-                                RevolveProfiles::Sketch(r) => scene.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
-                                RevolveProfiles::Region(r) => vec![r.clone()], RevolveProfiles::Regions(rs) => rs.clone(),
-                            };
                             if let Some(sketch)=inputs.profile.sketch_id() { edge(&mut graph,sketch,id,"profile","inputs.profile",sketch); }
                             match &inputs.axis {
                                 RevolveAxis::Global{axis} => {
@@ -872,7 +877,7 @@ impl Engine {
                                     if let Some(angle)=angle2 {formula_inputs(&mut graph,angle,id,"parameters.extent.angle2");}
                                 }
                             }
-                            (Profiles::Multiple(regions),&inputs.targets,parameters.mode,false)
+                            (inputs.profile.profiles(scene),&inputs.targets,parameters.mode,false)
                         }
                     };
                     graph.nodes.push(DependencyNode {
@@ -1014,21 +1019,33 @@ impl Engine {
             for (writer,target,reference) in links {edge(&mut graph,&writer,&target,"part","placement",&reference);}
             if let Some(feature)=scene.features.get(entry.id()) {
                 if let Some(owner)=&feature.data.owner_part {edge(&mut graph,owner,entry.id(),"part","owner",owner);}
-                if let Operation::Part {inputs}=&feature.data.operation {
-                    match &inputs.action {
-                        PartAction::Place {instances,copy,..}|PartAction::MoveSketches {sketches:instances,copy,..}=>{
-                            for source in instances {
-                                let key=if *copy {format!("{}/{source}",entry.id())} else {source.clone()};
-                                if *copy {
-                                    graph.nodes.push(DependencyNode {id:key.clone(),kind:"placement".into(),label:key.clone(),feature:Some(entry.id().into()),definition_version:entry.id().into(),outputs:vec![],diagnostics:vec![]});
-                                    edge(&mut graph,entry.id(),&key,"part","copy",entry.id());
-                                }
-                                placements.insert(key,entry.id().into());
-                            }
+                let placed = match &feature.data.operation {
+                    Operation::Align { inputs, .. } => match &inputs.objects {
+                        AlignObjects::Instances { instances } => Some((instances, inputs.copy)),
+                        _ => None,
+                    },
+                    Operation::Part { inputs } => match &inputs.action {
+                        PartAction::Place {instances,copy,..}|PartAction::MoveSketches {sketches:instances,copy,..} => Some((instances,*copy)),
+                        PartAction::Ground {instance,..} => {
+                            placements.insert(instance.clone(),entry.id().into());
+                            None
                         }
-                        PartAction::Ground {instance,..}=>{placements.insert(instance.clone(),entry.id().into());}
-                        PartAction::Transfer {objects,..}|PartAction::Create {objects,..}=>for object in objects {placements.insert(object.clone(),entry.id().into());},
-                        _=>{}
+                        PartAction::Transfer {objects,..}|PartAction::Create {objects,..} => {
+                            for object in objects {placements.insert(object.clone(),entry.id().into());}
+                            None
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((instances,copy))=placed {
+                    for source in instances {
+                        let key=if copy {format!("{}/{source}",entry.id())} else {source.clone()};
+                        if copy {
+                            graph.nodes.push(DependencyNode {id:key.clone(),kind:"placement".into(),label:key.clone(),feature:Some(entry.id().into()),definition_version:entry.id().into(),outputs:vec![],diagnostics:vec![]});
+                            edge(&mut graph,entry.id(),&key,"part","copy",entry.id());
+                        }
+                        placements.insert(key,entry.id().into());
                     }
                 }
             } else if let Some(owner)=scene.sketches.get(entry.id()).and_then(|s|s.data.owner_part.as_ref()) {
@@ -1117,7 +1134,7 @@ pub(super) fn evaluation_key(
     let id = entry.id();
     let definition = match entry {
         TimelineEntry::Sketch { id } => scene.sketches.get(id).map_or(Value::Null, |sketch| serde_json::to_value(sketch.state()).unwrap()),
-        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+        TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
             | TimelineEntry::MeshGenerateRegions {id}
             | TimelineEntry::MeshRegenerateRegions {id}
             | TimelineEntry::MeshCombineRegions {id}

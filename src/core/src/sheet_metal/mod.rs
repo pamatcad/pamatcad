@@ -1,5 +1,5 @@
 use crate::{
-    engine::modeling::{BodyUpdate, ModelingCommand, ProposedChanges},
+    engine::modeling::{BodyUpdate, ModelingCommand, PreviewData, ProposedChanges},
     error::{CoreError, ErrorCode, Result},
     kernel::{PrismOptions, PrismSide, Shape, SheetChange},
     model::{Body, Scene},
@@ -7,7 +7,9 @@ use crate::{
     sketch::Boundary,
 };
 mod dxf;
+mod unfold;
 pub(crate) use dxf::export;
+use unfold::Development;
 
 fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidParameter, message)
@@ -52,7 +54,8 @@ fn rule(input: &mut BaseFlange, scene: &Scene) -> Result<SheetRule> {
     }
     if r.id.trim().is_empty()
         || r.name.trim().is_empty()
-        || r.corner_extension_factor.is_some_and(|v| !v.is_finite() || v < 0.)
+        || r.corner_extension_factor
+            .is_some_and(|v| !v.is_finite() || v < 0.)
         || !(0.0..=1.0).contains(&r.k_factor)
         || [r.thickness, r.radius, r.relief_width, r.relief_depth]
             .iter()
@@ -101,12 +104,16 @@ fn local(frame: PlaneFrame, p: Point) -> [f64; 2] {
     [dot(v, frame.u), dot(v, frame.v)]
 }
 
-struct Sheet {
+#[derive(Clone)]
+pub(crate) struct Sheet {
     rule: SheetRule,
     frame: PlaneFrame,
     folded: Shape,
     blank: Shape,
     bends: Vec<FlatBend>,
+    base: Shape,
+    steps: Vec<(SheetChange, Option<Shape>)>,
+    open: Option<Development>,
 }
 
 fn profile<'a>(scene: &'a Scene, r: &RegionRef) -> Result<(&'a Shape, PlaneFrame)> {
@@ -147,6 +154,9 @@ impl Sheet {
         Ok(Self {
             rule: r,
             frame,
+            base: folded.clone(),
+            steps: vec![],
+            open: None,
             blank: folded.clone(),
             folded,
             bends: vec![],
@@ -155,6 +165,8 @@ impl Sheet {
 
     fn pattern(&self) -> Result<FlatPattern> {
         let mut pattern = FlatPattern {
+            panels: vec![],
+            unfold_id: self.open.as_ref().map(|d| d.id.clone()),
             normal: self.frame.normal,
             circular_outline: false,
             edges: vec![],
@@ -201,6 +213,19 @@ impl Sheet {
         }
         for region in &input.profiles {
             let (tool, frame) = profile(scene, region)?;
+            let placed = self
+                .open
+                .as_ref()
+                .filter(|d| d.pose != crate::model::placement::IDENTITY)
+                .map(|d| tool.transformed(&crate::model::placement::inverse(d.pose)))
+                .transpose()?;
+            let tool = placed.as_ref().unwrap_or(tool);
+            let frame = self.open.as_ref().map_or(frame, |d| {
+                crate::model::placement::placed_frame(
+                    crate::model::placement::inverse(d.pose),
+                    frame,
+                )
+            });
             let t = self.rule.thickness;
             if dot(frame.normal, self.frame.normal).abs() < 1. - 1e-9
                 || dot(sub(frame.origin, self.frame.origin), self.frame.normal).abs()
@@ -214,7 +239,17 @@ impl Sheet {
             data.normal = self.frame.normal;
             data.thickness = t;
             let before = self.folded.volume()? - self.blank.volume()?;
-            self.folded = self.folded.sheet_change(Some(tool), &data)?;
+            if let Some(open) = &mut self.open {
+                self.blank = self.blank.sheet_change(Some(tool), &data)?;
+                self.folded = self.folded.sheet_change(Some(tool), &data)?;
+                if (self.folded.volume()? - self.blank.volume()? - before).abs() > 1e-6 {
+                    return Err(invalid("Unfold all bends crossed by this cut"));
+                }
+                data.flat = 1.;
+                open.cuts.push((data, tool.clone()));
+                continue;
+            }
+            self.apply_change(Some(tool), &data)?;
             self.blank = self.blank.sheet_change(Some(tool), &data)?;
             if (self.folded.volume()? - self.blank.volume()? - before).abs() > 1e-6 {
                 return Err(invalid("Cutout crosses a bend or a second panel"));
@@ -224,9 +259,19 @@ impl Sheet {
     }
 
     fn change(&mut self, scene: &Scene, operation: &mut Operation) -> Result<()> {
+        if self.open.is_some()
+            && !matches!(
+                operation,
+                Operation::Refold { .. } | Operation::Cutout { .. }
+            )
+        {
+            return Err(invalid("Refold this sheet before adding another bend"));
+        }
         match operation {
+            Operation::Unfold { inputs } => self.unfold(inputs),
+            Operation::Refold { inputs } => self.refold(inputs),
             Operation::EdgeFlange { inputs } => self.extend(scene, inputs),
-            Operation::Bend { inputs } => self.fold(scene, inputs),
+            Operation::Bend { inputs } => self.fold_lines(scene, inputs),
             Operation::Cutout { inputs } => self.cut(scene, inputs),
             _ => Err(invalid("A later solid edit prevents unfolding this sheet")),
         }
@@ -248,6 +293,8 @@ pub(crate) fn active_sheet(scene: &Scene, body: &BodyRef) -> bool {
                     | Operation::EdgeFlange { .. }
                     | Operation::Bend { .. }
                     | Operation::Cutout { .. }
+                    | Operation::Unfold { .. }
+                    | Operation::Refold { .. }
             );
         }
     }
@@ -274,6 +321,11 @@ fn model(scene: &Scene, body: &BodyRef) -> Result<Sheet> {
                 .as_mut()
                 .ok_or_else(|| invalid("Missing sheet base"))?
                 .change(scene, &mut feature.operation.clone())?;
+            if let Some(open) = sheet.as_mut().and_then(|s| s.open.as_mut()) {
+                if open.id.is_empty() {
+                    open.id = feature.id.clone();
+                }
+            }
         }
     }
     sheet.ok_or_else(|| invalid("Select a sheet metal body"))
@@ -285,6 +337,7 @@ pub(crate) fn flat(scene: &Scene, body: &BodyRef) -> Result<FlatPattern> {
     }
     let sheet = model(scene, body)?;
     let mut pattern = sheet.pattern()?;
+    pattern.panels = sheet.panel_frames();
     pattern.edges = sheet.free_edges(&pattern);
     Ok(pattern)
 }
@@ -346,6 +399,7 @@ macro_rules! sheet_command {
     ($name:ident) => {
         impl ModelingCommand for $name {
             const REUSE_PREVIEW: bool = true;
+            const SHEET_INPUT: bool = true;
             fn scene_id(&self) -> Result<&str> {
                 Ok(&self.body.scene_id)
             }
@@ -355,16 +409,61 @@ macro_rules! sheet_command {
                 }
             }
             fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
-                let mut sheet = model(scene, &self.body)?;
-                let body = &scene.bodies[&self.body.id];
+                self.evaluate_preview(scene, &mut PreviewData::default())
+            }
+            fn evaluate_preview(
+                self,
+                scene: &Scene,
+                data: &mut PreviewData,
+            ) -> Result<ProposedChanges> {
+                let body = scene
+                    .bodies
+                    .get(&self.body.id)
+                    .filter(|b| b.reference == self.body)
+                    .ok_or_else(|| invalid("Select a sheet body"))?;
+                let mut sheet = if let Some(cache) = &mut data.sheet {
+                    match &cache.input {
+                        Some((id, revision, input))
+                            if *id == self.body && *revision == body.revision =>
+                        {
+                            input.clone()
+                        }
+                        _ => {
+                            let input = model(scene, &self.body)?;
+                            cache.input = Some((self.body.clone(), body.revision, input.clone()));
+                            input
+                        }
+                    }
+                } else {
+                    model(scene, &self.body)?
+                };
                 let mut operation = self.operation();
                 sheet.change(scene, &mut operation)?;
+                if let Operation::Bend { inputs } = &operation {
+                    if let Some(bend) = sheet.bends.last() {
+                        let a = sheet.frame.point(bend.start);
+                        let b = sheet.frame.point(bend.end);
+                        let u = cross(unit(sub(b, a))?, sheet.frame.normal);
+                        let v = scale(sheet.frame.normal, bend.angle.signum());
+                        let offset = match inputs.position {
+                            Some(BendPosition::Start) => -bend.allowance / 2.,
+                            Some(BendPosition::End) => bend.allowance / 2.,
+                            _ => 0.,
+                        };
+                        data.bend_handle = Some(PlaneFrame {
+                            origin: add(scale(add(a, b), 0.5), scale(u, offset)),
+                            u,
+                            v,
+                            normal: cross(u, v),
+                        });
+                    }
+                }
                 let update = BodyUpdate {
                     body: Body {
                         reference: body.reference.clone(),
                         created_at: body.created_at,
                         revision: 0,
-                        shape: sheet.folded,
+                        shape: sheet.display_shape()?,
                     },
                     material_changed: true,
                 };
@@ -383,5 +482,7 @@ macro_rules! sheet_command {
 sheet_command!(EdgeFlange);
 sheet_command!(Bend);
 sheet_command!(Cutout);
+sheet_command!(Unfold);
+sheet_command!(Refold);
 
 mod bends;

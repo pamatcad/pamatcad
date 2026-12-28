@@ -806,6 +806,17 @@ pub enum Operation {
     MeshOrient { inputs: MeshOrient, resolved: Option<PlacementMatrix>, planes: Vec<FittedPlane> },
     #[serde(rename="meshSimplify")]
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
+    Align {
+        inputs: Box<SolidAlign>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        resolved: Option<PlacementMatrix>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        guide: Option<AlignGuide>,
+        #[serde(default, rename = "outputKeys")] #[ts(rename = "outputKeys")] output_keys: Vec<String>,
+        #[serde(default, rename = "faceOrigins")] #[ts(rename = "faceOrigins")] face_origins: Vec<String>,
+    },
     Move {
         inputs: SolidMove,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -846,6 +857,10 @@ pub enum Operation {
     ConvertToSolid { inputs: Box<ConvertToSolid> },
     #[serde(rename="cutout")]
     Cutout { inputs: Box<Cutout> },
+    #[serde(rename="unfold")]
+    Unfold { inputs: Box<Unfold> },
+    #[serde(rename="refold")]
+    Refold { inputs: Box<Refold> },
     #[serde(rename="surfacePatch")]
     SurfacePatch { inputs: Box<SurfacePatch> },
     #[serde(rename="surfaceExtrude")]
@@ -919,14 +934,14 @@ pub enum Operation {
 impl Operation {
     pub(crate) fn copy_keys(&self) -> Option<&[String]> {
         match self {
-            Self::Pattern { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
+            Self::Pattern { output_keys, .. } | Self::Align { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
             _ => None,
         }
     }
 
     pub(crate) fn copy_keys_mut(&mut self) -> Option<&mut Vec<String>> {
         match self {
-            Self::Pattern { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
+            Self::Pattern { output_keys, .. } | Self::Align { output_keys, .. } | Self::Move { output_keys, .. } | Self::Mirror { output_keys, .. } => Some(output_keys),
             _ => None,
         }
     }
@@ -1000,6 +1015,9 @@ pub struct FeaturePreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub control_net: Option<SurfaceNetInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bend_handle: Option<PlaneFrame>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub extend_handle: Option<AxisGeometry>,
@@ -1110,6 +1128,7 @@ pub enum TimelineEntry {
     #[serde(rename = "intersectSketch")]
     IntersectSketch { id: String },
     Remove { id: String, target: RemoveTarget },
+    Align { id: String },
     Move { id: String },
     Mirror { id: String },
     Part { id: String },
@@ -1169,6 +1188,10 @@ pub enum TimelineEntry {
     ConvertToSolid { id: String },
     #[serde(rename="cutout")]
     Cutout { id: String },
+    #[serde(rename="unfold")]
+    Unfold { id: String },
+    #[serde(rename="refold")]
+    Refold { id: String },
     #[serde(rename="surfacePatch")]
     SurfacePatch { id: String },
     #[serde(rename="surfaceExtrude")]
@@ -1217,7 +1240,7 @@ impl TimelineEntry {
             | Self::MeshReassignTriangles {id}
             | Self::MeshAssignSurface {id}
             | Self::MeshRefitRegions {id}
-            | Self::MeshRemoveRegions {id} | Self::MeshScale {id} | Self::MeshCalibrate {id} | Self::MeshOrient {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::MeshFitFlatSurface {id} | Self::MeshFitCurvedSurface {id} | Self::BaseFlange {id} | Self::EdgeFlange {id} | Self::Bend {id} | Self::Cutout {id} | Self::ConvertToSolid {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+            | Self::MeshRemoveRegions {id} | Self::MeshScale {id} | Self::MeshCalibrate {id} | Self::MeshOrient {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Align {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::MeshFitFlatSurface {id} | Self::MeshFitCurvedSurface {id} | Self::BaseFlange {id} | Self::EdgeFlange {id} | Self::Bend {id} | Self::Cutout {id} | Self::Unfold {id} | Self::Refold {id} | Self::ConvertToSolid {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -1255,6 +1278,7 @@ impl Feature {
             Operation::BranchedSide { .. } => TimelineEntry::BranchedSide { id:self.id.clone() },
             Operation::MeshTessellate { .. } => TimelineEntry::MeshTessellate { id:self.id.clone() },
             Operation::ImportSolid { .. } => TimelineEntry::ImportSolid { id: self.id.clone() },
+            Operation::Align { .. } => TimelineEntry::Align { id: self.id.clone() },
             Operation::Move { .. } => TimelineEntry::Move { id: self.id.clone() },
             Operation::Mirror { .. } => TimelineEntry::Mirror { id: self.id.clone() },
             Operation::Pattern { .. } => TimelineEntry::Pattern { id: self.id.clone() },
@@ -1271,6 +1295,8 @@ impl Feature {
             Operation::Bend {..} => TimelineEntry::Bend { id: self.id.clone() },
             Operation::ConvertToSolid {..} => TimelineEntry::ConvertToSolid { id: self.id.clone() },
             Operation::Cutout {..} => TimelineEntry::Cutout { id: self.id.clone() },
+            Operation::Unfold {..} => TimelineEntry::Unfold { id: self.id.clone() },
+            Operation::Refold {..} => TimelineEntry::Refold { id: self.id.clone() },
             Operation::SurfacePatch {..} => TimelineEntry::SurfacePatch { id: self.id.clone() },
             Operation::SurfaceExtrude {..} => TimelineEntry::SurfaceExtrude { id: self.id.clone() },
             Operation::SurfaceSweep {..} => TimelineEntry::SurfaceSweep { id: self.id.clone() },
@@ -1838,6 +1864,7 @@ api! {
     RelatedFeatures(RelatedQuery) -> RelatedFeatures = "scene.features.related",
     SceneLog(LogQuery) -> LogPage = "scene.log.read",
     TimelineList(SceneQuery) -> Vec<TimelineEntry> = "scene.timeline.list",
+    SolidAlign(ModelingRequest<SolidAlign>) -> FeatureResult = "solid.align",
     SolidMove(ModelingRequest<SolidMove>) -> FeatureResult = "solid.move",
     SolidMirror(ModelingRequest<SolidMirror>) -> FeatureResult = "solid.mirror",
     SolidPattern(ModelingRequest<SolidPattern>) -> FeatureResult = "solid.pattern",
@@ -1852,6 +1879,8 @@ api! {
     Bend(ModelingRequest<Bend>) -> FeatureResult = "sheetMetal.bend",
     ConvertToSolid(ModelingRequest<ConvertToSolid>) -> FeatureResult = "sheetMetal.convertToSolid",
     Cutout(ModelingRequest<Cutout>) -> FeatureResult = "sheetMetal.cutout",
+    Unfold(ModelingRequest<Unfold>) -> FeatureResult = "sheetMetal.unfold",
+    Refold(ModelingRequest<Refold>) -> FeatureResult = "sheetMetal.refold",
     SurfacePatch(ModelingRequest<SurfacePatch>) -> FeatureResult = "surface.patch",
     SurfaceExtrude(ModelingRequest<SurfaceExtrude>) -> FeatureResult = "surface.extrude",
     SurfaceSweep(ModelingRequest<SurfaceSweep>) -> FeatureResult = "surface.sweep",
@@ -2006,7 +2035,7 @@ pub fn typescript() -> String {
         ShellWall::decl(),
         Shell::decl(),
         OffsetFace::decl(),
-        RemoveTarget::decl(), RemoveObjects::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
+        RemoveTarget::decl(), RemoveObjects::decl(), SolidAlign::decl(), AlignObjects::decl(), AlignMode::decl(), AlignGeometry::decl(), AlignReference::decl(), AlignSnap::decl(), AlignGuide::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         BooleanMode::decl(),
         SolidBoolean::decl(),
         BodyKind::decl(),
@@ -2032,14 +2061,18 @@ pub fn typescript() -> String {
         CurvedSurfaceInputs::decl(),
         BaseFlange::decl(),
         EdgeFlange::decl(),
-        Bend::decl(),
+        BendPosition::decl(), BendRelief::decl(), Bend::decl(),
         ConvertToSolid::decl(),
+        BendOverride::decl(),
+        BendExtent::decl(),
         Cutout::decl(),
+        Unfold::decl(),
+        Refold::decl(),
         FlangePlacement::decl(), FlangeReference::decl(), SheetRule::decl(), RuleOverrides::decl(), SheetEdge::decl(), FlatPattern::decl(), FlatBend::decl(), SheetExport::decl(), SheetDirection::decl(), SheetRelief::decl(),
         PatchIssue::decl(),
         PatchCondition::decl(),
         SurfacePatch::decl(),
-        SurfaceExtrude::decl(),
+        ExtrudeNormalSource::decl(), SurfaceExtrude::decl(),
         SurfaceRevolve::decl(),
         SurfaceSweepProfile::decl(), SurfaceSweepStation::decl(),
         SurfaceSweepSection::decl(), SurfaceSweepParameters::decl(),

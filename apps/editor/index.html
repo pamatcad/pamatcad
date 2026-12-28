@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="pamatcad-notices" content="on" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PamatCAD · Untitled</title>
     <link rel="icon" type="image/x-icon" sizes="48x48" href="./src-tauri/icons/icon.ico" />
@@ -95,6 +96,7 @@
               <button id="splitBody" aria-label="Split Body" data-tooltip="Split Body" data-tooltip-command="solid.splitBody" disabled><img alt="" /><span class="ribbon-command-label">Split Body</span></button>
               <button id="boolean" aria-label="Boolean" data-tooltip="Boolean" data-tooltip-command="solid.boolean" disabled><img alt="" /><span class="ribbon-command-label">Boolean</span></button>
               <button id="pattern-move" data-solid-pattern="move" data-tooltip-command="solid.move" aria-label="Move" data-tooltip="Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Move</span></button>
+              <button id="align" data-tooltip-command="solid.align" aria-label="Align" data-tooltip="Align" disabled><img src="./src/icons/solid-align.svg" alt="" /><span class="ribbon-command-label">Align</span></button>
               <button id="pattern-mirror" data-solid-pattern="mirror" data-tooltip-command="solid.mirror" aria-label="Mirror" data-tooltip="Mirror" disabled><img src="./src/icons/solid-mirror.svg" alt="" /><span class="ribbon-command-label">Mirror</span></button>
               <button id="pattern-rectangular" data-solid-pattern="rectangular" aria-label="Rectangular Pattern" data-tooltip="Rectangular Pattern" disabled><img src="./src/icons/solid-rectangular-pattern.svg" alt="" /><span class="ribbon-command-label">Rectangular Pattern</span></button>
               <button id="pattern-circular" data-solid-pattern="circular" aria-label="Circular Pattern" data-tooltip="Circular Pattern" disabled><img src="./src/icons/solid-circular-pattern.svg" alt="" /><span class="ribbon-command-label">Circular Pattern</span></button>
@@ -113,10 +115,12 @@
             <button id="sheet-edgeFlange" data-sheet="edgeFlange" data-tooltip-command="sheetMetal.edgeFlange" data-tooltip="Edge Flange" aria-label="Edge Flange" disabled><img src="./src/icons/sheet-edgeFlange.svg" alt=""/><span class="ribbon-command-label">Edge Flange</span></button>
             <button id="sheet-bend" data-sheet="bend" data-tooltip-command="sheetMetal.bend" data-tooltip="Bend" aria-label="Bend" disabled><img src="./src/icons/sheet-bend.svg" alt=""/><span class="ribbon-command-label">Bend</span></button>
           </div><span>Create</span></div>
-          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Edit">
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Modify">
             <button id="sheet-cutout" data-sheet="cutout" data-tooltip-command="sheetMetal.cutout" data-tooltip="Cutout" aria-label="Cutout" disabled><img src="./src/icons/sheet-cutout.svg" alt=""/><span class="ribbon-command-label">Cutout</span></button>
+            <button id="sheet-unfold" data-sheet="unfold" data-tooltip-command="sheetMetal.unfold" data-tooltip="Unfold" aria-label="Unfold" disabled><img src="./src/icons/sheet-unfold.svg" alt=""/><span class="ribbon-command-label">Unfold</span></button>
+            <button id="sheet-refold" data-sheet="refold" data-tooltip-command="sheetMetal.refold" data-tooltip="Refold" aria-label="Refold" disabled><img src="./src/icons/sheet-refold.svg" alt=""/><span class="ribbon-command-label">Refold</span></button>
             <button id="sheet-convertToSolid" data-sheet="convertToSolid" data-tooltip-command="sheetMetal.convertToSolid" data-tooltip="Convert to Solid" aria-label="Convert to Solid" disabled><img src="./src/icons/sheet-convertToSolid.svg" alt=""/><span class="ribbon-command-label">Convert to Solid</span></button>
-          </div><span>Edit</span></div>
+          </div><span>Modify</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Flat Pattern">
             <button id="sheet-flatPattern" data-sheet="flatPattern" data-tooltip-command="sheetMetal.flatPattern" data-tooltip="Flat Pattern" aria-label="Flat Pattern" disabled><img src="./src/icons/sheet-flatPattern.svg" alt=""/><span class="ribbon-command-label">Flat Pattern</span></button>
             <button id="sheet-exportDxf" data-sheet="exportDxf" data-tooltip-command="sheetMetal.exportDxf" data-tooltip="Export DXF" aria-label="Export DXF" disabled><img src="./src/icons/sheet-exportDxf.svg" alt=""/><span class="ribbon-command-label">Export DXF</span></button>
@@ -381,6 +385,34 @@
 <section class="extrude-section"><h3>Objects</h3><div id="part-members"></div><p id="part-hint">Select bodies, sketches or construction geometry.</p></section>
 </div>
 <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">OK</button></div>
+</template>
+<template id="align-fields">
+<h2 class="extrude-heading" tabindex="0"><img src="./src/icons/solid-align.svg" width="24" height="24" alt="" />Align</h2>
+<div class="tool-fields extrude-fields">
+<section class="extrude-section">
+<label class="extrude-row"><span>Objects</span><select id="align-type"><option value="bodies">Bodies</option><option value="instances">Components</option></select></label>
+<div id="align-moving"></div>
+<small id="align-owner"></small>
+</section>
+<section class="extrude-section">
+<div id="align-from"></div>
+<div id="align-to"></div>
+<label class="extrude-row"><span>Mode</span><select id="align-mode"><option value="auto">Automatic</option><option value="pointToPoint">Point to point</option><option value="pointAndDirection">Point and direction</option><option value="axisToAxis">Axis to axis</option><option value="planeToPlane">Plane to plane</option></select></label>
+</section>
+<section class="extrude-section">
+<div id="align-rotationAxis"></div>
+<div id="align-turn">
+<label class="extrude-row"><span>Rotation</span><textarea rows="1" id="align-angle">0</textarea></label>
+<div class="align-buttons"><button type="button" id="align-minus">−90°</button><button type="button" id="align-plus">+90°</button><button type="button" id="align-flip" aria-pressed="false">Flip</button></div>
+</div>
+<label class="extrude-row" id="align-offset-row"><span>Offset</span><textarea rows="1" id="align-offset">0</textarea></label>
+<label class="extrude-row" id="align-directions-row"><input type="checkbox" id="align-directions" /><span>Reference directions</span></label>
+<div id="align-sourceDirection"></div>
+<div id="align-targetDirection"></div>
+<label class="extrude-row"><input type="checkbox" id="align-copy" /><span>Create copy</span></label>
+</section>
+</div>
+<div class="actions"><p id="align-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
 </template>
 <template id="pattern-fields">
 <h2 class="extrude-heading" tabindex="0">Solid Pattern</h2>
@@ -1250,7 +1282,7 @@
             <button id="clear-profiles" class="extrude-clear" data-tooltip="Clear profiles" aria-label="Clear profiles" type="button">×</button>
           </div>
           <label class="extrude-row" hidden><span>Direction</span><select id="surface-direction" aria-label="Direction" data-tooltip="Extrusion direction">
-            <option value="normal">Sketch normal</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
+            <option value="normal">Profile normal</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
           </select></label>
           <label class="extrude-row" hidden><span>Section order</span><select id="surface-profileDirection" aria-label="Section order" data-tooltip="Orientation of open curves for taper">
             <option>Forward</option><option>Reverse</option>

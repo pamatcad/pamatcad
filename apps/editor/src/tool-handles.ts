@@ -729,7 +729,8 @@ export class ToolHandles {
           }
           if (supplied.kind === "plane" && element instanceof HTMLButtonElement) {
             element.dataset.handle = supplied.id;
-            element.onpointerdown = event => this.start(event,supplied);
+            // Only two-coordinate points drag. Capturing a pivot click sends it to the canvas.
+            element.onpointerdown = supplied.value2 !== undefined ? event => this.start(event, supplied) : null;
           }
           element.style.left = p.x+"px";
           element.style.top = p.y+"px";

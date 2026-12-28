@@ -299,3 +299,38 @@ test("sweep validation budget aborts inside OCCT and resets for subsequent model
   const b=await circle(scene,1),recovery=await core.solid.sweep(b.profile,await path(scene));
   near(await volume(await scene.bodies.get(recovery.newSolids[0]!.id)),20*Math.PI);
 });
+
+test("Solid Sweep drafts are temporary tools and only checked results can be applied",async t=>{
+  const {core,scene}=await startCore(t,"Sweep tool");
+  const {profile}=await circle(scene,2),spine=await path(scene);
+  const before=await scene.timeline.list();
+  // @ts-expect-error Both the SDK and the engine must reject drafts outside preview.
+  await assert.rejects(core.solid.sweep(profile,spine,{}, {draft:true}),/requires preview/);
+  const draft=await core.solid.sweep(profile,spine,{mode:"cut"},{preview:true,draft:true});
+  const proxy=await scene.getProxyFor(draft.newSolids[0]!,{preview:true,revision:draft.revision});
+  assert.ok(proxy.triangles.length);
+  assert.deepEqual(await scene.timeline.list(),before);
+  await assert.rejects(core.solid.sweep(profile,spine,{mode:"cut"}),/target|body/i);
+  assert.deepEqual(await scene.timeline.list(),before);
+  const checked=await core.solid.sweep(profile,spine,{}, {preview:true});
+  near(checked.newSolidProperties[0]!.volume.value,80*Math.PI);
+  const final=await core.solid.sweep(profile,spine);
+  near(await volume(await scene.bodies.get(final.newSolids[0]!.id)),80*Math.PI);
+});
+
+test("Solid Sweep intersection diagnostics identify faces of the provisional tool",async t=>{
+  const {core,scene}=await startCore(t,"Sweep faulty faces");
+  const {profile,spine}=await reportedSweep(scene,"roundedPolygon");
+  const draft=await core.solid.sweep(profile,spine,{}, {preview:true,draft:true});
+  const proxy=await scene.getProxyFor(draft.newSolids[0]!,{preview:true,revision:draft.revision});
+  await assert.rejects(core.solid.sweep(profile,spine,{}, {preview:true}),error=>{
+    const faces=(error as import("@pamatcad/sdk").CoreError).details?.sweepFaces;
+    assert.ok(faces?.length);
+    for(const [index,slot] of faces){
+      assert.equal(index,0);
+      assert.ok(proxy.faces.some(f=>"faceId" in f.face && f.face.faceId===slot));
+    }
+    return true;
+  });
+  assert.deepEqual(await scene.bodies.all(),[]);
+});

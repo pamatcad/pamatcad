@@ -1,4 +1,9 @@
-#include "bridge_internal.hxx"
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <BRepFill.hxx>
+#include "parallel.hxx"
 #include <TopoDS_Wire.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -30,9 +35,10 @@
 #include <TopoDS.hxx>
 
 namespace {
-TopoDS_Shape combine(const TopoDS_Shape& part, const TopoDS_Shape& tool, bool add) {
+TopoDS_Shape combine(const TopoDS_Shape& part, const TopoDS_Shape& tool, BOPAlgo_Operation operation) {
     std::unique_ptr<BRepAlgoAPI_BooleanOperation> op;
-    if (add) op = std::make_unique<BRepAlgoAPI_Fuse>();
+    if (operation==BOPAlgo_COMMON) op = std::make_unique<BRepAlgoAPI_Common>();
+    else if (operation==BOPAlgo_FUSE) op = std::make_unique<BRepAlgoAPI_Fuse>();
     else op = std::make_unique<BRepAlgoAPI_Cut>();
     op->SetNonDestructive(true);
     op->SetArguments({part});
@@ -79,9 +85,9 @@ TopoDS_Shape flange(gp_Pnt p, gp_Vec span, gp_Vec out, gp_Vec up,
 // A bend is a strip between four curves: two radii at each end.
 // Quadratic rational spans describe exact circular arcs. The same axial
 // control points trim both skins and the corresponding developed strip.
-TopoDS_Shape miter_bend(gp_Pnt p, gp_Vec span, gp_Vec out, gp_Vec up,
+TopoDS_Shape variable_bend(gp_Pnt p, gp_Vec span, gp_Vec out, gp_Vec up,
                        double r, double t, double angle, double allowance,
-                       const double* start, const double* end, bool flat) {
+                       const double* start, const double* end, bool flat, const double* fold_shift = nullptr) {
     constexpr int spans = 8, count = 2*spans+1;
     const auto center = p.Translated(up*(r+t/2));
     const auto axis = span.Normalized();
@@ -123,8 +129,12 @@ TopoDS_Shape miter_bend(gp_Pnt p, gp_Vec span, gp_Vec out, gp_Vec up,
         const auto origin = flat ? center.Translated(out*(allowance*fraction)) : center;
         for (int skin=0; skin<2; ++skin) {
             const auto base = origin.Translated(radial*(r+skin*t));
-            rails[skin][i] = base.Translated(-axis*reach(start,i));
-            rails[skin+2][i] = base.Translated(span+axis*reach(end,i));
+            // The sketch line is the developed centerline. Opposite tangents
+            // shift by equal and opposite distances on each straight edge.
+            const double a0 = fold_shift ? fold_shift[0]*(2*fraction-1) : reach(start,i);
+            const double a1 = fold_shift ? fold_shift[1]*(2*fraction-1) : reach(end,i);
+            rails[skin][i] = base.Translated(-axis*a0);
+            rails[skin+2][i] = base.Translated(span+axis*a1);
         }
     }
     if (flat) {
@@ -165,9 +175,9 @@ TopoDS_Shape miter_bend(gp_Pnt p, gp_Vec span, gp_Vec out, gp_Vec up,
     }
     sew.Perform();
     if (sew.NbFreeEdges() || sew.NbMultipleEdges() || sew.SewedShape().ShapeType()!=TopAbs_SHELL)
-        throw std::invalid_argument("Could not join mitered bend faces");
+        throw std::invalid_argument("Could not join bend faces");
     auto solid = BRepBuilderAPI_MakeSolid(TopoDS::Shell(sew.SewedShape())).Solid();
-    if (!BRepLib::OrientClosedSolid(solid)) throw std::invalid_argument("Open mitered bend");
+    if (!BRepLib::OrientClosedSolid(solid)) throw std::invalid_argument("Open bend");
     return solid;
 }
 
@@ -185,12 +195,112 @@ struct SheetChange {
     double origin[3], span[3], outward[3], normal[3];
     double thickness, radius, angle, leg, allowance, flat, fold;
     double trim, left, right, relief_width, relief_depth, round, trim_start, trim_end;
-    double miter_start[4], miter_end[4], corner_extension, miter_stage;
+    double miter_start[4], miter_end[4], corner_extension, miter_stage, fold_shift[2], partial[2];
 };
-static_assert(sizeof(SheetChange)==37*sizeof(double));
+static_assert(sizeof(SheetChange)==41*sizeof(double));
+
+// Map the trimmed profile to two coaxial cylinders. Axial distance and
+// developed arc length are affine in UV, including rational sketch curves.
+static TopoDS_Shape wrapped_profile(const TopoDS_Face& face,gp_Pnt p,gp_Vec out,gp_Vec up,
+                                    double r,double t,double radiansPerLength) {
+    const auto axis=out.Crossed(up);
+    gp_Ax3 frame(p.Translated(up*(r+t/2)),axis,-up);
+    const double extra=std::min(r,t)*0.01;
+    occ::handle<Geom_CylindricalSurface> skins[2]={
+        new Geom_CylindricalSurface(frame,r-extra),
+        new Geom_CylindricalSurface(frame,r+t+extra)};
+    BRepBuilderAPI_Sewing sew(1.e-5);
+    BRepBuilderAPI_MakeWire rims[2];
+    for(BRepTools_WireExplorer e(BRepTools::OuterWire(face));e.More();e.Next()){
+        double a,b;
+        auto curve=BRep_Tool::Curve(e.Current(),a,b);
+        auto spline=GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(curve,a,b));
+        if(spline->IsPeriodic())spline->SetNotPeriodic();
+        if(e.Current().Orientation()==TopAbs_REVERSED)spline->Reverse();
+        NCollection_Array1<gp_Pnt2d> poles(1,spline->NbPoles());
+        NCollection_Array1<double> weights(1,spline->NbPoles());
+        for(int i=1;i<=poles.Upper();++i){
+            gp_Vec delta(p,spline->Pole(i));
+            poles(i)=gp_Pnt2d(delta.Dot(out)*radiansPerLength,delta.Dot(axis));
+            weights(i)=spline->Weight(i);
+        }
+        occ::handle<Geom2d_BSplineCurve> path=new Geom2d_BSplineCurve(poles,weights,
+            spline->Knots(),spline->Multiplicities(),spline->Degree());
+        TopoDS_Edge edges[2];
+        for(int j=0;j<2;++j){
+            edges[j]=BRepBuilderAPI_MakeEdge(path,skins[j]).Edge();
+            if(!BRepLib::BuildCurve3d(edges[j],1.e-7))throw std::invalid_argument("Cannot wrap cut boundary");
+            rims[j].Add(edges[j]);
+        }
+        sew.Add(BRepFill::Face(edges[0],edges[1]));
+    }
+    for(int j=0;j<2;++j)sew.Add(BRepBuilderAPI_MakeFace(skins[j],rims[j].Wire(),true).Face());
+    sew.Perform();
+    if(sew.NbFreeEdges() || sew.NbMultipleEdges() || sew.SewedShape().ShapeType()!=TopAbs_SHELL)
+        throw std::invalid_argument("Cannot close refolded cutout");
+    auto solid=BRepBuilderAPI_MakeSolid(TopoDS::Shell(sew.SewedShape())).Solid();
+    if(!BRepLib::OrientClosedSolid(solid))throw std::invalid_argument("Open refolded cutout");
+    validated_volume(solid);
+    return solid;
+}
+
+static TopoDS_Shape cut_developed(TopoDS_Shape part,TopoDS_Shape profile,gp_Vec normal,double t,
+                                const SheetChange* panels,size_t count) {
+    const double extra=t*0.01;
+    auto prism=[&](const TopoDS_Shape& face){
+        return BRepPrimAPI_MakePrism(translate(face,-normal*(t/2+extra)),normal*(t+2*extra)).Shape();
+    };
+    Bnd_Box bounds;
+    BRepBndLib::Add(profile,bounds);
+    BRepBndLib::Add(part,bounds);
+    const auto reach=std::sqrt(bounds.SquareExtent())*3;
+    for(size_t i=0;i<count && TopExp_Explorer(profile,TopAbs_FACE).More();++i){
+        const auto& d=panels[i];
+        gp_Pnt p(d.origin[0],d.origin[1],d.origin[2]);
+        gp_Vec span(d.span[0],d.span[1],d.span[2]),out(d.outward[0],d.outward[1],d.outward[2]),up(d.normal[0],d.normal[1],d.normal[2]);
+        const auto along=span.Normalized();
+        const auto left=d.partial[0]?0.:d.fold?reach:std::max({0.,d.miter_start[0],d.miter_start[1],d.miter_start[2]});
+        const auto right=d.partial[1]?0.:d.fold?reach:std::max({0.,d.miter_end[0],d.miter_end[1],d.miter_end[2]});
+        auto region=[&](double start,double length){
+            return block(p.Translated(-along*left+out*start-up*t),span+along*(left+right),out*length,up*(2*t));
+        };
+        auto carry=[&](TopoDS_Shape shape){
+            for(size_t j=i+1;j<count;++j){
+                const auto& parent=panels[j];
+                if(!parent.fold)continue;
+                gp_Pnt base(parent.origin[0],parent.origin[1],parent.origin[2]);
+                gp_Vec u(parent.outward[0],parent.outward[1],parent.outward[2]);
+                if(out.Dot(u)<1.-1.e-8 || gp_Vec(base,p).Dot(u)<=parent.allowance)continue;
+                gp_Vec v(parent.normal[0],parent.normal[1],parent.normal[2]);
+                gp_Trsf turn;
+                turn.SetRotation(gp_Ax1(base.Translated(v*(parent.radius+t/2)),u.Crossed(v)),parent.angle);
+                shape=BRepBuilderAPI_Transform(translate(shape,-u*parent.allowance),turn,true).Shape();
+            }
+            return shape;
+        };
+        const auto zone=region(0,d.allowance);
+        const auto strip=combine(profile,zone,BOPAlgo_COMMON);
+        for(TopExp_Explorer f(strip,TopAbs_FACE);f.More();f.Next()){
+            const auto face=TopoDS::Face(f.Current());
+            for(TopExp_Explorer w(face,TopAbs_WIRE);w.More();w.Next())
+                if(!w.Current().IsSame(BRepTools::OuterWire(face)))throw std::invalid_argument("Nested contours inside a bend");
+            part=combine(part,carry(wrapped_profile(face,p,out,up,d.radius,t,d.angle/d.allowance)),BOPAlgo_CUT);
+        }
+        auto moving=combine(profile,region(d.allowance,reach),BOPAlgo_COMMON);
+        if(TopExp_Explorer(moving,TopAbs_FACE).More()){
+            gp_Trsf turn;
+            turn.SetRotation(gp_Ax1(p.Translated(up*(d.radius+t/2)),out.Crossed(up)),d.angle);
+            auto cutter=BRepBuilderAPI_Transform(translate(prism(moving),-out*d.allowance),turn,true).Shape();
+            part=combine(part,carry(cutter),BOPAlgo_CUT);
+        }
+        profile=combine(profile,region(0,reach+d.allowance),BOPAlgo_CUT);
+    }
+    if(TopExp_Explorer(profile,TopAbs_FACE).More())part=combine(part,prism(profile),BOPAlgo_CUT);
+    return part;
+}
 
 extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* tool,
-    const SheetChange* data, PamatShape** output, char* error, size_t size) {
+    const SheetChange* data,const SheetChange* bends,size_t bendCount, PamatShape** output, char* error, size_t size) {
     return checked([&]{
         gp_Pnt p(data->origin[0],data->origin[1],data->origin[2]);
         gp_Vec span(data->span[0],data->span[1],data->span[2]), out(data->outward[0],data->outward[1],data->outward[2]), up(data->normal[0],data->normal[1],data->normal[2]);
@@ -198,12 +308,47 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
         const bool flat=data->flat!=0, fold=data->fold!=0;
         auto part=input->value;
         const double eps=1.e-6;
-        if(tool) {
+        const auto width=data->relief_width, depth=data->relief_depth;
+        if (fold && width>eps) {
+            // The slot runs outside the narrower tab, from its shoulder to
+            // the specified depth beyond the stationary tangent.
+            const auto along=span.Normalized();
+            for (int i=0;i<2;++i) {
+                if (!(i ? data->trim_end : data->trim_start)) continue;
+                const auto across=along*(i ? width : -width);
+                const auto rEnd=data->round ? width/2 : 0.;
+                const auto origin=p.Translated(span*i-up*t-out*(depth-rEnd));
+                auto slot=block(origin,across,out*(allowance+depth-rEnd+(data->partial[i]?0.:eps)),up*(2*t));
+                if (rEnd>0.) {
+                    auto tip=BRepPrimAPI_MakeCylinder(gp_Ax2(origin.Translated(across/2),up),rEnd,t*2).Shape();
+                    slot=combine(slot,tip,BOPAlgo_FUSE);
+                }
+                const double length=(i ? data->trim_end : data->trim_start)+depth;
+                const double expected=(length*width-(2-M_PI/2)*rEnd*rEnd)*t;
+                const auto removed=combine(part,slot,BOPAlgo_COMMON);
+                if (std::abs(positive_volume(removed)-expected)>std::max(1.e-6,expected*1.e-8))
+                    throw std::invalid_argument("Relief reaches another boundary or opening");
+                if (data->partial[i]) {
+                    Bnd_Box box;
+                    BRepBndLib::Add(part,box);
+                    const auto reach=std::sqrt(box.SquareExtent())*2;
+                    slot=block(origin,across,out*reach,up*(2*t));
+                    if (rEnd>0.) {
+                        auto tip=BRepPrimAPI_MakeCylinder(gp_Ax2(origin.Translated(across/2),up),rEnd,t*2).Shape();
+                        slot=combine(slot,tip,BOPAlgo_FUSE);
+                    }
+                }
+                part=combine(part,slot,BOPAlgo_CUT);
+            }
+        }
+        if(tool && bendCount) {
+            part=cut_developed(part,translate(tool->value,up*leg),up,t,bends,bendCount);
+        } else if(tool) {
             auto cutter=BRepPrimAPI_MakePrism(translate(tool->value,up*(data->leg-t/2-eps)),up*(t+2*eps)).Shape();
             const auto before=positive_volume(part);
-            part=combine(part,cutter,false);
+            part=combine(part,cutter,BOPAlgo_CUT);
             if(before-positive_volume(part)<eps*eps) throw std::invalid_argument("Cutout misses sheet");
-        } else if (fold) {
+        } else if (fold && !flat) {
             Bnd_Box bounds;
             BRepBndLib::Add(part,bounds);
             const auto reach=std::sqrt(bounds.SquareExtent())*2+allowance;
@@ -211,20 +356,47 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
             auto half=[&](gp_Pnt at, gp_Vec dir) {
                 return block(at.Translated(-axis-up*reach),axis*2,dir*reach,up*(2*reach));
             };
-            auto moving=combine(part,half(p.Translated(out*allowance),-out),false);
-            part=combine(part,half(p,out),false);
+            // Isolate the strip as well as both panels. Comparing total volumes
+            // would include integration error from unrelated trimmed spline faces.
+            // Stop the strip at each relieved edge so the fixed shoulders
+            // survive. The moving panel still extends across the full stock.
+            const auto first=data->trim_start ? gp_Vec(0,0,0) : -axis;
+            const auto last=data->trim_end ? span : axis;
+            const auto strip=block(p.Translated(first-up*reach),last-first,out*allowance,up*(2*reach));
+            const auto far=p.Translated(out*allowance);
+            const bool shoulders=data->trim_start || data->trim_end;
+            const bool partial=data->partial[0] || data->partial[1];
+            auto tab=block(far.Translated(first-up*reach),last-first,out*reach,up*(2*reach));
+            const TopoDS_Shape cutters[] = {
+                partial ? tab : half(shoulders ? far : p,out),partial ? tab : half(far,-out),strip
+            };
+            TopoDS_Shape panels[3];
+            pamat::parallel_ranges(3,1,[&](size_t begin,size_t end) {
+                for (size_t i=begin;i<end;++i)
+                    panels[i]=combine(part,cutters[i],(i==0 || (i==1 && !partial)) ? BOPAlgo_CUT : BOPAlgo_COMMON);
+            });
+            const double expected=span.Magnitude()*allowance*t;
+            if (std::abs(positive_volume(panels[2])-expected)>std::max(1.e-6,expected*1.e-8))
+                throw std::invalid_argument("The bend strip must contain continuous material");
+            part=shoulders ? combine(panels[0],strip,BOPAlgo_CUT) : panels[0];
+            const auto& moving=panels[1];
             auto center=p.Translated(up*(r+t/2));
             gp_Trsf rotate;
             rotate.SetRotation(gp_Ax1(center,out.Crossed(up)),angle);
-            auto expected=positive_volume(part)+positive_volume(moving);
             auto wall=BRepBuilderAPI_Transform(translate(moving,-out*allowance),rotate,true).Shape();
-            auto bend=flange(p,span,out,up,r,t,angle,0.);
-            expected+=validated_volume(bend);
-            part=combine(combine(part,bend,true),wall,true);
-            if(std::abs(positive_volume(part)-expected)>std::max(1.e-6,expected*1.e-8))
-                throw std::invalid_argument("Bend collides with existing material");
-        } else {
-            const double trim=data->trim, left=data->left, right=data->right, width=data->relief_width, depth=data->relief_depth;
+            const auto shift=data->fold_shift;
+            auto bend=std::max(std::abs(shift[0]),std::abs(shift[1])) < 1.e-9
+                ? flange(p,span,out,up,r,t,angle,0.)
+                : variable_bend(p,span,out,up,r,t,angle,allowance,nullptr,nullptr,false,shift);
+            validated_volume(bend);
+            for (const auto& addition : {bend,wall}) {
+                const auto overlap=combine(part,addition,BOPAlgo_COMMON);
+                if (TopExp_Explorer(overlap,TopAbs_SOLID).More())
+                    throw std::invalid_argument("Bend collides with existing material");
+                part=combine(part,addition,BOPAlgo_FUSE);
+            }
+        } else if (!fold) {
+            const double trim=data->trim, left=data->left, right=data->right;
             auto axis=span.Normalized();
             const bool preparing = data->miter_stage == 1;
             const bool building = data->miter_stage == 2;
@@ -241,15 +413,15 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
                     BRepBuilderAPI_MakePolygon strip(first, last, b.Translated(axis*h+out*trim),
                         a.Translated(-axis*l+out*trim), true);
                     auto cutter = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(strip.Wire()),up*(2*t)).Shape();
-                    part = combine(part,cutter,false);
+                    part = combine(part,cutter,BOPAlgo_CUT);
                 }
                 // The oriented outer contour visits each shared vertex once as a start.
                 if (data->trim_start && data->corner_extension > eps) {
                     auto cutter = BRepPrimAPI_MakeCylinder(gp_Ax2(first,up),data->corner_extension,2*t).Shape();
-                    part = combine(part,cutter,false);
+                    part = combine(part,cutter,BOPAlgo_CUT);
                 }
             } else if (!building && trim>eps) {
-                part=combine(part,block(p.Translated(-axis*eps-up*t),span+axis*(2*eps),out*(trim+eps),up*(2*t)),false);
+                part=combine(part,block(p.Translated(-axis*eps-up*t),span+axis*(2*eps),out*(trim+eps),up*(2*t)),BOPAlgo_CUT);
             }
             if(!building && width>eps) {
                 auto relief=[&](gp_Pnt start){
@@ -257,9 +429,9 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
                     auto slot=block(origin,axis*width,out*(trim+depth+eps),up*(2*t));
                     if(data->round!=0) {
                         auto cylinder=BRepPrimAPI_MakeCylinder(gp_Ax2(origin.Translated(axis*(width/2)),up),width/2,t*2).Shape();
-                        slot=combine(slot,cylinder,true);
+                        slot=combine(slot,cylinder,BOPAlgo_FUSE);
                     }
-                    part=combine(part,slot,false);
+                    part=combine(part,slot,BOPAlgo_CUT);
                 };
                 if(left>eps && !(preparing && data->trim_start)) relief(p.Translated(-axis*width));
                 if(right>eps && !(preparing && data->trim_end)) relief(p.Translated(span));
@@ -267,7 +439,7 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
             if (!preparing) {
                 TopoDS_Shape addition;
                 if (building) {
-                    addition = miter_bend(p,span,out,up,r,t,angle,allowance,
+                    addition = variable_bend(p,span,out,up,r,t,angle,allowance,
                                           data->miter_start,data->miter_end,flat);
                     // Carry the same mitered leg outline into the developed blank.
                     const auto radial = flat ? -up : out*std::sin(angle)-up*std::cos(angle);
@@ -281,27 +453,21 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
                         tip.Translated(span+axis*data->miter_end[2]),
                         tip.Translated(-axis*data->miter_start[2]), true);
                     auto solid = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wall.Wire()),radial*t).Shape();
-                    addition = single_solid(combine(addition,solid,true),"Mitered flange");
+                    addition = single_solid(combine(addition,solid,BOPAlgo_FUSE),"Mitered flange");
                 }
                 if (building) {
                     // Integrating trimmed spline faces before and after the fuse
                     // can give different volumes even for a face-only contact.
                     validated_volume(addition);
-                    BRepAlgoAPI_Common overlap;
-                    overlap.SetNonDestructive(true);
-                    overlap.SetArguments({part});
-                    overlap.SetTools({addition});
-                    overlap.Build();
-                    if (!overlap.IsDone() || overlap.HasErrors())
-                        throw std::invalid_argument("Could not check miter clearance");
-                    if (TopExp_Explorer(overlap.Shape(),TopAbs_SOLID).More())
+                    const auto overlap=combine(part,addition,BOPAlgo_COMMON);
+                    if (TopExp_Explorer(overlap,TopAbs_SOLID).More())
                         throw std::invalid_argument("Flange overlaps existing material");
-                    part=combine(part,addition,true);
+                    part=combine(part,addition,BOPAlgo_FUSE);
                 } else {
                     addition = flat ? block(p.Translated(-up*(t/2)),span,out*(allowance+leg),up*t)
                                     : flange(p,span,out,up,r,t,angle,leg);
                     auto expected=positive_volume(part)+validated_volume(addition);
-                    part=combine(part,addition,true);
+                    part=combine(part,addition,BOPAlgo_FUSE);
                     if(std::abs(positive_volume(part)-expected)>std::max(1.e-6,expected*1.e-8))
                         throw std::invalid_argument("Flange overlaps existing material");
                 }

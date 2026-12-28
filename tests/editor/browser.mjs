@@ -12,7 +12,9 @@ import { testFloatingRibbon } from "./ribbon.mjs";
 import { testEditorTheme } from "./theme.mjs";
 import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
+import { testNotices } from "./notices.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
+import {testAlign} from "./align.mjs";
 import {testParts} from "./parts.mjs";
 import { testSolidPatterns } from "./solid-pattern.mjs";
 import { testLoftEditor } from "./loft.mjs";
@@ -73,7 +75,9 @@ try {
     executablePath: process.env.CHROME_BIN,
     args: ["--enable-unsafe-swiftshader"],
   });
-  if (process.env.PAMATCAD_EDITOR_TEST === "diagnostics") {
+  if (process.env.PAMATCAD_EDITOR_TEST === "notices") {
+    await testNotices(browser);
+  } else if (process.env.PAMATCAD_EDITOR_TEST === "diagnostics") {
     const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
     await page.goto("http://127.0.0.1:" + server.address().port);
     await page.addScriptTag({ path: "tests/performance/diagnostics.js" });
@@ -83,6 +87,7 @@ try {
   else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="sections") await testCrossSections(browser,"http://127.0.0.1:"+server.address().port);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
+  else if(process.env.PAMATCAD_EDITOR_TEST === "align")await testAlign(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
   } else if(process.env.PAMATCAD_EDITOR_TEST === "loft"){
@@ -343,6 +348,7 @@ try {
   await testSolidPatterns(browser,"http://127.0.0.1:"+server.address().port);
   await testLoftEditor(browser);
   await testEditorTheme(browser);
+  await testAlign(browser);
   await testParts(browser);
   await testSceneBrowser(browser, "http://127.0.0.1:" + server.address().port);
   await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);
@@ -373,6 +379,7 @@ try {
   await testScreenshots(browser, "http://127.0.0.1:" + server.address().port);
   await testSketchEditor(browser, "http://127.0.0.1:" + server.address().port);
   }
+  if (!process.env.PAMATCAD_EDITOR_TEST) await testNotices(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testPersistence(browser, "http://127.0.0.1:" + server.address().port);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMeasure(browser);
   if (!process.env.PAMATCAD_EDITOR_TEST) await testMaterialLighting(browser);

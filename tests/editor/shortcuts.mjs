@@ -195,7 +195,7 @@ export async function testShortcuts(browser, url) {
     await page.setViewportSize({ width: 760, height: 530 });
     await open("Solid", "Sketch");
     assert.deepEqual(await settings.locator("#settings-shortcuts summary").allTextContents(),
-      ["Global", "Solid", "Surface", "Sketch", "Solid, Surface & Sketch", "Mesh", "3D", "CAM"]);
+      ["Global", "Solid", "Surface", "Sketch", "Solid, Surface, Sketch & Sheet Metal", "Mesh", "3D", "Sheet Metal", "CAM"]);
     assert.equal(await shortcut("Close document").textContent(), primary + " + W");
     assert.equal(await shortcut("Redo").textContent(), primary + " + Shift + Z");
     const workspaceRows = settings.locator('#settings-shortcuts fieldset:not([aria-label="Global"]) .shortcut-row');
@@ -273,7 +273,7 @@ export async function testShortcuts(browser, url) {
     await send(shortcut("Open"), "KeyB", "и", { ctrlKey: true });
     assert.equal(await shortcut("Open").textContent(), primary + " + B");
     await shortcut("Clear Sweep").click();
-    await expand("Solid, Surface & Sketch");
+    await expand("Solid, Surface, Sketch & Sheet Metal");
     await shortcut("Parameters").click();
     await page.keyboard.press("r");
     await settings.getByText("Conflicts with Solid → Revolve").waitFor();
@@ -282,13 +282,13 @@ export async function testShortcuts(browser, url) {
     await settings.getByText("Conflicts with Sketch → Circle").waitFor();
     await shortcut("Parameters").click();
     await page.keyboard.press("m");
-    await settings.getByText("Conflicts with Solid, Surface & Sketch → Parameters", { exact: true }).waitFor();
+    await settings.getByText("Conflicts with Solid, Surface, Sketch & Sheet Metal → Parameters", { exact: true }).waitFor();
     await settings.getByText("Overrides Global → Measure").waitFor();
     await shortcut("Parameters").click();
     await page.keyboard.press("u");
     await shortcut("New Part").click();
     await page.keyboard.press("u");
-    await settings.getByText("Conflicts with Solid, Surface & Sketch → Parameters").waitFor();
+    await settings.getByText("Conflicts with Solid, Surface, Sketch & Sheet Metal → Parameters").waitFor();
     for (const [section, label] of [["Solid", "New Part"], ["Sketch", "Arc"],
       ["Mesh", "Import Mesh"], ["3D", "Cut with Pins"], ["CAM", "Machines"]]) {
       if (section !== "Solid") await expand(section);

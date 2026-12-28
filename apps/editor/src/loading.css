@@ -3,7 +3,7 @@ body[data-loading] {
   overflow: hidden;
   background: var(--background);
 }
-body[data-loading] > :not(#loading-screen) {
+body[data-loading] > :not(#loading-screen, .release-notices) {
   visibility: hidden;
 }
 #loading-screen {

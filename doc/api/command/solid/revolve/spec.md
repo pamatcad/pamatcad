@@ -4,11 +4,11 @@ Revolve
 
 # Short Description
 
-Rotate closed sketch profiles around a straight axis to create or modify solids.
+Rotate closed profiles around a straight axis to create or modify solids.
 
 # Description
 
-Select a completed sketch or closed regions from one sketch, then select a scene construction axis, a legacy global X/Y/Z axis, a straight sketch line (including construction geometry), or a straight body edge. The axis must lie in the profile plane. Profile geometry may touch or lie along the axis, but may not cross it. Construction geometry does not form a profile. Intersecting sketch curves may divide a profile into valid selectable regions; validation uses their trimmed boundaries. Self-crossing source curves and closed source contours contributing to the selection, and overlapping revolved profile volumes, are rejected rather than repaired or merged. Unrelated unselected contours do not invalidate the selected region.
+Select a completed sketch, closed regions from one sketch, or distinct coplanar faces including their holes, then select a scene construction axis, a legacy global X/Y/Z axis, a straight sketch line (including construction geometry), or a straight body edge. The axis must lie in the profile plane. Profile geometry may touch or lie along the axis, but may not cross it. Construction geometry does not form a profile. Intersecting sketch curves may divide a profile into valid selectable regions; validation uses their trimmed boundaries. Self-crossing source curves and closed source contours contributing to the selection, and overlapping revolved profile volumes, are rejected rather than repaired or merged. Unrelated unselected contours do not invalidate the selected region.
 
 Choose **Full circle**, **To object**, or **Partial**. Full circle always rotates 360° and has no angle settings. To object accepts a body or an individual bounded face and stops at first contact in the chosen direction within one revolution; the reverse-direction icon reverses that direction. It fails if the object cannot be reached or the profile already touches/intersects it at the start. Multiple profiles use one shared stopping angle: the first contact of any profile.
 
@@ -56,6 +56,8 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 
 # Test cases
 
+- Revolve one or more coplanar faces including an annulus. Check cap queries, volume, editing, dependencies, CLI replay and reload. Reject duplicates, curved faces and different planes.
+
 - Revolve a rectangle with a split straight side about an in-plane construction axis. Check volume, the merged cylindrical wall and its face identity after replay. Exercise construction axis selection from the viewport and from preselection.
 
 - Edit a revolve of rectangle (2,0)–(5,10) about Y using two-sided formulas `turn` / `turn * 2`, and repeat with both formulas negated. After Apply, change `turn` from 30° to 20°: retain both parameter dependency edges and update volume from 52.5π to 35π. Recalculate and repeated replay must retain 35π.
@@ -81,5 +83,7 @@ See Topology. Face selectors use `startCap`, `endCap1`, `endCap2`, `sideFaces1`,
 - Revolve an ellipse centered at (5,0) with semiaxes 2 and 1 about Y; expect volume 20π². Revolve simple closed fit and control splines, retain their swept faces, and verify positive volume and repeatable recomputation.
 
 # History
+
+Added planar face profiles.
 
 Initial Revolve implementation.

@@ -146,7 +146,7 @@ export function appendCurveSamples(
 }
 
 // The Extrude panel owns starts, sides, formula controls and handles. Surface
-// profiles supply curves and a display frame, never solid regions or caps.
+// profiles supply boundary curves and a display frame.
 export class SurfaceExtrudeProfile {
   private bound = new Map<string, ConstructionCurve>();
   private custom?: XYZ;
@@ -158,10 +158,7 @@ export class SurfaceExtrudeProfile {
     private sketches: Map<string, SketchProxy>,
     private bodies: Map<string, BodyProxy>
   ) {
-    panel.querySelector<HTMLElement>("#extrude-profiles-heading")!.textContent = "Curves";
-    panel.querySelector<HTMLElement>("#pick-profiles .extrude-pick-label")!.textContent = "Select curves…";
-    panel.querySelector("#pick-profiles")!.setAttribute("aria-label", "Select curves");
-    panel.querySelector("#clear-profiles")!.setAttribute("aria-label", "Clear curves");
+    panel.querySelector<HTMLElement>("#pick-profiles .extrude-pick-label")!.textContent = "Select curves, regions or faces…";
     panel.querySelector("#extrude-result-heading")!.parentElement!.hidden = true;
     panel.querySelector<HTMLInputElement>("#extrude-mode")!.value = "newBody";
     this.axis = panel.querySelector("#surface-direction")!;
@@ -169,7 +166,7 @@ export class SurfaceExtrudeProfile {
     this.axis.parentElement!.hidden = this.order.parentElement!.hidden = false;
   }
   load(input: SurfaceExtrude) {
-    this.order.value = input.profile.reverse ? "Reverse" : "Forward";
+    this.order.value = input.profile?.reverse ? "Reverse" : "Forward";
     if (input.direction) {
       const index = basis.findIndex((v) => v.every((n, i) => n === input.direction![i]));
       if (index < 0) {
@@ -178,7 +175,7 @@ export class SurfaceExtrudeProfile {
         this.axis.value = "custom";
       } else this.axis.value = axes[index];
     }
-    return input.profile.curves.map((c) => {
+    return (input.profile?.curves ?? []).map((c) => {
       const item = selectionForCurve(c);
       this.bound.set(selectionKey(item), c);
       return item;
@@ -191,11 +188,9 @@ export class SurfaceExtrudeProfile {
     }
     return surfaceLabel(item, this.bodies);
   }
-  build(items: SelectionItem[], points: number[][], segments?: number[]) {
+  build(items: SelectionItem[], points: number[][], segments: number[] | undefined, frame?: PlaneFrame) {
     const direction = this.axis.value === "custom" ? this.custom : basis[axes.findIndex((a) => a === this.axis.value)];
-    let frame: PlaneFrame | undefined;
     const curves = items.map((item) => {
-      if (item.kind === "sketchCurve") frame ??= this.sketches.get(item.ref.sketchId)?.frame;
       appendCurveSamples(item, this.scene, this.sketches, this.bodies, segments, points);
       return this.bound.get(selectionKey(item)) ?? curveOf(item, this.scene.id);
     });
@@ -206,7 +201,7 @@ export class SurfaceExtrudeProfile {
       frame = {normal: n.toArray(), u: u.toArray(), v: n.clone().cross(u).toArray(), origin: points[0] as XYZ};
     }
     if (!frame) throw Error("Choose a direction for the selected edges.");
-    return {frame, profile: {curves, reverse: this.order.value === "Reverse" || undefined}, direction};
+    return {frame, profile: curves.length ? {curves, reverse: this.order.value === "Reverse" || undefined} : undefined, direction};
   }
 }
 

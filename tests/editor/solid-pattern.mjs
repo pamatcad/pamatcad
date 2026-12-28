@@ -119,7 +119,8 @@ export async function testSolidPatterns(browser, url) {
     await drag("pattern-end",60,0);
     assert.notEqual(parseFloat(await page.locator("#pattern-end").inputValue()),-250);
     await page.locator("#pattern-count").fill("1"); await ready();
-    assert.ok(await grip("pattern-start").isVisible()); assert.equal(await grip("pattern-end").count(),0);
+    await grip("pattern-end").waitFor({state:"detached"});
+    await grip("pattern-start").waitFor({state:"visible"});
     assert.ok(await page.locator("#pattern-end").isDisabled());
     await page.locator("#clear-axis").click(); await page.waitForFunction(()=>!document.querySelector(".revolve-origin"));
     assert.ok(await page.locator("#apply").isDisabled());

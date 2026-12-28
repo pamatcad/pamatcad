@@ -121,6 +121,9 @@ test("saved public revolve commands replay with stable references and geometry",
   const branch=await scene.timeline.branches.create({after:f.id,name:"Alternate"});await scene.timeline.branches.activate("main");
   await scene.parameters.update(p.id,{name:"rotation",formula:"120"});await scene.timeline.recompute({scope:"selected",branches:[branch.id]});
   await scene.features.get(f.id);await scene.dependencies();await(await scene.bodies.get(f.newSolids[0]!.id)).properties();
+  const faceSource=await core.solid.extrude(profile,{length1:2});
+  const face=await faceSource.faces.startCap({profile}).only();
+  await core.solid.revolve(face,y,{extent:{type:"partial",angle1:45}});
   const dir=await mkdtemp(join(tmpdir(),"pamatcad-revolve-replay-"));t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,"revolve.jsonl");await writeFile(file,commands.map(c=>JSON.stringify(c)).join("\n"));
   const replay=await startCore(t,"revolve-replay"), target=await WebSocketTransport.connect(replay.url);t.after(()=>target.close());
@@ -150,4 +153,35 @@ test("construction-axis references survive timeline seek, feature edits and bran
     const saved=await scene.features.get(feature.id);assert.equal(saved.operation.type,"revolve");
     if(saved.operation.type==="revolve") assert.deepEqual(saved.operation.inputs.axis,axis);
   }
+});
+
+test("Solid Revolve uses coplanar trimmed faces and retains holes through edit and reload",async t=>{
+  const {core,scene}=await startCore(t,"Revolve planar faces");
+  const ring=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  for(const diameter of [4,2])await ring.primitives.add("circle",{center:[5,0],diameter});
+  await ring.complete();
+  const profile=(await scene.sketches.getProxy(ring.id)).regions!.find(r=>r.holes.length===1)!.region;
+  const base=await core.solid.extrude(profile,{length1:2});
+  const face=await base.faces.startCap({profile}).only();
+  const other=await base.faces.endCap1({profile}).only();
+  const rect=await rectangle(scene,[9,0],[10,1]);
+  const second=await core.solid.extrude(rect.profile,{length1:2});
+  const flat=await second.faces.startCap({profile:rect.profile}).only();
+  const preview=await core.solid.revolve([face,flat],y,{}, {preview:true});
+  assert.equal(preview.newSolids.length,2);
+  near(preview.newSolidProperties[0]!.volume.value,30*Math.PI**2);
+  near(preview.newSolidProperties[1]!.volume.value,19*Math.PI);
+  await assert.rejects(core.solid.revolve([face,face],y),/coplanar/);
+  await assert.rejects(core.solid.revolve([face,other],y),/coplanar/);
+  const feature=await core.solid.revolve(face,y,{extent:{type:"partial",angle1:90}});
+  const body=await scene.bodies.get(feature.newSolids[0]!.id);
+  near((await body.faces.properties(await feature.faces.endCap1({profile:face}).only())).areaMm2,3*Math.PI);
+  await core.solid.revolve([face],y,{extent:{type:"partial",angle1:180}},{editFeature:feature.id});
+  near(await volume(body),15*Math.PI**2);
+  assert.ok((await scene.dependencies()).edges.some(e=>e.source===base.id && e.target===feature.id));
+  const {scene:copy}=await core.scene.open((await scene.save()).file.base64);
+  try {
+    assert.ok((await copy.timeline.replay({branch:"main",after:null})).success);
+    near(await volume(await copy.bodies.get(body.id)),15*Math.PI**2);
+  } finally {await copy.close();}
 });

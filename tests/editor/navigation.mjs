@@ -268,6 +268,11 @@ export async function testNavigation(page) {
       await reset(mode);
       await page.evaluate(view => window.navigationCheck.viewport.restoreView(view), zoomed.view);
       cameraUnchanged(zoomed.view, (await read()).view);
+      // The cube's picking camera follows the restored view on the next render.
+      await page.waitForFunction(() => {
+        const { viewport } = window.navigationCheck;
+        return viewport.gizmoCamera.quaternion.equals(viewport.camera.quaternion);
+      });
       await page.mouse.click(cx, cy);
       const snapped = await read();
       near(snapped.view.up, [0,0,1]);

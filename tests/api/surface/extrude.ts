@@ -198,3 +198,30 @@ test("Surface Extrude resolves contact per chain, rejects incomplete groups and 
   assert.deepEqual(await scene.timeline.list(), before);
   assert.deepEqual(await scene.bodies.all(), bodies);
 });
+
+test("Surface Extrude mixes curves, regions and planar faces with inner rims",async t=>{
+  const {scene,core}=await startCore(t,"Mixed extrusion");
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  for(const diameter of [6,2])await sketch.primitives.add("circle",{center:[0,0],diameter});
+  await sketch.complete();
+  const ring=(await scene.sketches.getProxy(sketch.id)).regions!.find(r=>r.holes.length===1)!.region;
+  const base=await core.solid.extrude(ring,{length1:3});
+  const face=await base.faces.endCap1({profile:ring}).only();
+  const region=await rectangle(scene,[10,0],[12,2]);
+  const input={sceneId:scene.id,faces:[face],regions:[region.profile],profile:await lines(scene,[[20,0,22,0]]),
+    normalFrom:"face" as const,parameters:{length1:5}};
+  const before=await scene.timeline.list();
+  assert.equal((await core.surface.extrude(input,{preview:true})).newSurfaces?.length,4);
+  await assert.rejects(core.surface.extrude({...input,faces:[face,face]}),/Duplicate/);
+  const feature=await core.surface.extrude(input);
+  const sheets=created(feature,4);
+  assert.equal((await scene.timeline.list()).length,before.length+1);
+  const areas=await Promise.all(sheets.map(async b=>(await core.surface.properties(b)).areaMm2));
+  near(areas.reduce((a,b)=>a+b,0),50+40*Math.PI);
+  assert.ok("id" in feature);
+  const edited=created(await core.surface.extrude({...input,parameters:{length1:7}},{editFeature:feature.id}),4);
+  assert.ok((await scene.timeline.replay({branch:"main",after:null})).success);
+  await levels(scene,edited[2]!,3,10);
+  await levels(scene,edited[3]!,3,10);
+  await assert.rejects(core.surface.extrude({...input,faces:[(await scene.getProxyFor(edited[2]!)).faces[0]!.face]}),/plan/i);
+});

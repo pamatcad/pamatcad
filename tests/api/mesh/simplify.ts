@@ -64,7 +64,6 @@ test("Simplify Mesh preserves identity, placement and the import through preview
   assert.equal(Object.keys(archive).filter(k => k.startsWith("imports/")).length, 1);
   const meshes = Object.keys(archive).filter(path => path.startsWith("meshes/"));
   assert.equal(meshes.length, 2, "Each Simplify result is stored once across checkpoints");
-  await scene.close();
   for (const state of ["cached", "missing mesh", "full replay"]) {
     if (state === "missing mesh") delete archive[meshes[0]!];
     if (state === "full replay") delete archive["scene.json"];

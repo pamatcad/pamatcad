@@ -105,7 +105,7 @@ export class ExtrudeTool {
   get profiles() { return this.inputs.profiles; }
   get pending() { return this.previewPending || this.selecting > 0; }
   get filter(): SelectionFilter {
-    if (this.slot === "profiles") return this.surface ? "curves" : "profiles";
+    if (this.slot === "profiles") return this.surface ? "surfaceProfiles" : "profiles";
     if (this.slot === "start") return "faces";
     if (this.slot === "limit1" || this.slot === "limit2") return this.value("limit-kind" + this.slot.at(-1)) === "face" ? "faces" : "bodies";
     return "bodies";
@@ -121,7 +121,7 @@ export class ExtrudeTool {
     const op = feature.operation;
     this.editFeature = feature.id;
     let p: ExtrudeParameters;
-    const face = async (ref: FaceRef): Promise<SelectionItem> => {
+    const face = async (ref: FaceRef, profile = false): Promise<SelectionItem> => {
       const body = new Body(this.transport, {sceneId: this.scene.id, id: ref.bodyId});
       let canonical = "origin" in ref ? await body.faces.query({origin: ref.origin}).only() : ref;
       const proxy = "faceKey" in ref ? [...this.bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey))) : this.bodies.get(ref.bodyId);
@@ -129,11 +129,15 @@ export class ExtrudeTool {
       if ("faceKey" in ref) canonical = proxy.faces.find(f => f.faceKeys.includes(ref.faceKey))!.face;
       const item: SelectionItem = {kind: "face", ref: canonical, revision: proxy.revision};
       this.savedFaces.set(selectionKey(item), ref);
-      if (!this.surface) this.faces.set(selectionKey(item), await body.faces.properties(ref));
+      if (!this.surface || profile) this.faces.set(selectionKey(item), await body.faces.properties(ref));
       return item;
     };
     if (op.type === "surfaceExtrude" && this.surface) {
-      this.inputs.profiles = this.surface.load(op.inputs);
+      const curves = this.surface.load(op.inputs);
+      const regions = (op.inputs.regions ?? []).map(ref => ({kind:"region" as const, ref}));
+      const faces = await Promise.all((op.inputs.faces ?? []).map(ref => face(ref, true)));
+      this.inputs.profiles = op.inputs.normalFrom === "face" ? [...faces, ...curves, ...regions]
+        : op.inputs.normalFrom === "region" ? [...regions, ...curves, ...faces] : [...curves, ...regions, ...faces];
       p = op.inputs.parameters ?? { length1: op.inputs.distance, taperAngle1: op.inputs.taper };
     } else if (op.type === "extrude" && !this.surface) {
       const { inputs } = op;
@@ -186,7 +190,7 @@ export class ExtrudeTool {
         items = this.surface ? (sketch?.curves ?? []).filter(c => !c.construction).map(c => ({kind:"sketchCurve", ref:c.entity}))
           : (sketch?.regions ?? []).map(({ region }) => ({ kind: "region", ref: region }));
       }
-      if (!this.surface && item?.kind === "face") {
+      if ((!this.surface || slot === "profiles") && item?.kind === "face") {
         const key = selectionKey(item);
         if (!this.faces.has(key)) this.faces.set(key, await new Body(this.transport, { sceneId: this.scene.id, id: item.ref.bodyId }).faces.properties(item.ref));
         if (slot === "profiles" && !this.faces.get(key)?.frame) throw new Error("Select a planar face for the profile.");
@@ -227,6 +231,10 @@ export class ExtrudeTool {
   private updateForm() {
     const type = this.value("extrude-type"), start = this.value("extrude-start"), mode = this.value("extrude-mode");
     const show = (id: string, visible: boolean) => { this.panel.querySelector<HTMLElement>("#" + id)!.hidden = !visible; };
+    if (this.surface) {
+      this.field("surface-profileDirection").parentElement!.hidden =
+        this.profiles.length > 0 && !this.profiles.some(item => accepts("curves", item));
+    }
     show("offset-field", start === "offset");
     show("start-selection", start === "object");
     show("side2", type === "twoSides");
@@ -268,7 +276,7 @@ export class ExtrudeTool {
       }
     }
     this.panel.querySelector<HTMLElement>("#selection-hint")!.textContent = {
-      profiles: this.surface ? "Select curves or edges. Click a selected curve to remove it." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",
+      profiles: this.surface ? "Select curves, regions or planar faces. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",
       start: "Select a starting face.", limit1: `Select the limiting ${this.value("limit-kind1")} for side 1.`,
       limit2: `Select the limiting ${this.value("limit-kind2")} for side 2.`, targets: "Select target bodies. Shift-click adds or removes.",
     }[this.slot];
@@ -299,44 +307,50 @@ export class ExtrudeTool {
     const points: number[][] = [];
     // Reuse the same boundary while dragging. Only the start plane moves.
     const segments = this.outline?.profiles === selected ? undefined : [] as number[];
-    if (this.surface) {
-      sheet = this.surface.build(selected, points, segments);
-      this.frame = sheet.frame;
-    } else if (selected[0].kind === "region") {
-      const regions = selected.map((item) => (item as Extract<SelectionItem, { kind: "region" }>).ref);
-      profile = regions;
-      const proxy = this.sketches.get(regions[0].sketchId)!;
-      this.frame = proxy.frame;
-      for (const region of regions) {
-        const selected = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].find(r => r.region.id === region.id);
-        if (!selected) throw new Error("The selected sketch profile is unavailable; select a replacement.");
-        points.push(...selected.boundary);
-        if (segments) for (const loop of [selected.boundary, ...selected.holes]) {
-          for (let i=0; i<loop.length; i++) segments.push(...loop[i], ...loop[(i+1)%loop.length]);
-        }
+    const regions = selected.filter(item => item.kind === "region").map(item => item.ref);
+    const faces = selected.filter(item => item.kind === "face");
+    const refs = faces.map(item => this.savedFaces.get(selectionKey(item)) ?? item.ref);
+    const curves = selected.filter(item => accepts("curves", item));
+    let frame: PlaneFrame | undefined;
+    for (const item of selected) {
+      if (item.kind === "sketchCurve" || item.kind === "region") frame = this.sketches.get(item.ref.sketchId)?.frame;
+      if (item.kind === "face") frame = this.faces.get(selectionKey(item))?.frame;
+      if (frame) break;
+    }
+    for (const region of regions) {
+      const proxy = this.sketches.get(region.sketchId)!;
+      const selected = [...(proxy.regions ?? []), ...(proxy.retainedRegions ?? [])].find(r => r.region.id === region.id);
+      if (!selected) throw new Error("The selected sketch profile is unavailable; select a replacement.");
+      points.push(...selected.boundary);
+      if (segments) for (const loop of [selected.boundary, ...selected.holes]) {
+        for (let i=0; i<loop.length; i++) segments.push(...loop[i], ...loop[(i+1)%loop.length]);
       }
-    } else {
-      const faces = selected as Extract<SelectionItem, { kind: "face" }>[];
-      profile = faces.map((item) => this.savedFaces.get(selectionKey(item)) ?? item.ref);
-      this.frame = this.faces.get(selectionKey(faces[0]))!.frame!;
-      for (const item of faces) {
-        const proxy = this.bodies.get(item.ref.bodyId)!;
-        const range = proxy.faces.find((f) => selectionKey({ kind: "face", ref: f.face, revision: proxy.revision }) === selectionKey(item))!;
-        if (segments) {
-          const edges = new Set(range.edgeIds);
-          for (const edge of proxy.edges) if (edges.has(edge.edge.edgeId)) {
-            for (let i=0; i<edge.pointCount-(edge.closed ? 0 : 1); i++) {
-              const a = (edge.firstPoint+i)*3, b = (edge.firstPoint+(i+1)%edge.pointCount)*3;
-              const p = proxy.edgePoints;
-              segments.push(p[a],p[a+1],p[a+2],p[b],p[b+1],p[b+2]);
-            }
+    }
+    for (const item of faces) {
+      const proxy = this.bodies.get(item.ref.bodyId)!;
+      const range = proxy.faces.find((f) => selectionKey({ kind: "face", ref: f.face, revision: proxy.revision }) === selectionKey(item))!;
+      if (segments) {
+        const edges = new Set(range.edgeIds);
+        for (const edge of proxy.edges) if (edges.has(edge.edge.edgeId)) {
+          for (let i=0; i<edge.pointCount-(edge.closed ? 0 : 1); i++) {
+            const a = (edge.firstPoint+i)*3, b = (edge.firstPoint+(i+1)%edge.pointCount)*3;
+            const p = proxy.edgePoints;
+            segments.push(p[a],p[a+1],p[a+2],p[b],p[b+1],p[b+2]);
           }
         }
-        for (let i = range.firstTriangle * 3; i < (range.firstTriangle + range.triangleCount) * 3; i++) {
-          const index = proxy.triangles[i] * 3;
-          points.push(Array.from(proxy.positions.subarray(index, index + 3)));
-        }
       }
+      for (let i = range.firstTriangle * 3; i < (range.firstTriangle + range.triangleCount) * 3; i++) {
+        const index = proxy.triangles[i] * 3;
+        points.push(Array.from(proxy.positions.subarray(index, index + 3)));
+      }
+    }
+    if (this.surface) {
+      sheet = this.surface.build(curves, points, segments, frame);
+      this.frame = sheet.frame;
+    } else {
+      if (!frame) throw new Error("Select an available planar profile.");
+      this.frame = frame;
+      profile = regions.length ? regions : refs;
     }
     if (segments) this.outline = {profiles:selected,segments};
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -386,8 +400,11 @@ export class ExtrudeTool {
     const results = await Promise.allSettled(fields.map((id) => this.formulas.get(id)!.evaluate()));
     const invalid = results.find((r) => r.status === "rejected");
     if (invalid?.status === "rejected") throw invalid.reason;
+    const first = selected.find(item => item.kind === "face" || item.kind === "region" || item.kind === "sketchCurve");
     if (sheet) return {
       sceneId: this.scene.id, profile: sheet.profile, direction: sheet.direction, parameters,
+      normalFrom: first?.kind === "face" ? "face" : first?.kind === "region" ? "region" : undefined,
+      regions: regions.length ? regions : undefined, faces: refs.length ? refs : undefined,
       ...(this.editFeature ? {editFeature: this.editFeature} : {})
     };
     if (!profile) throw Error("Select an extrusion profile.");

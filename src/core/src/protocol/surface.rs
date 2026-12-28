@@ -173,10 +173,26 @@ pub struct SurfacePatch {
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtrudeNormalSource { Face, Region }
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SurfaceExtrude {
     pub scene_id: String,
-    pub profile: ConstructionPath,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub normal_from: Option<ExtrudeNormalSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<ConstructionPath>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub regions: Vec<RegionRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub faces: Vec<FaceRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parameters: Option<ExtrudeParameters>,
@@ -258,6 +274,9 @@ pub struct SurfaceSweep {
     pub draft: Option<bool>,
     pub scene_id: String,
     pub profile: SurfaceSweepProfile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub additional_profiles: Vec<ProfileRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parameters: Option<SurfaceSweepParameters>,

@@ -198,16 +198,43 @@ export async function testLoftEditor(browser) {
       await page.getByRole("button",{name:"Loft 2 timeline feature",exact:true}).click({button:"right"});
       await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
     };
+    const idle=()=>page.waitForFunction(()=>document.querySelector("#progress").hidden);
+    const screenPoint=point=>page.evaluate(point=>{
+      const v=window.loftViewport;v.camera.updateMatrixWorld();
+      const p=v.camera.position.clone().set(...point).project(v.camera);
+      const r=document.querySelector("#model-canvas").getBoundingClientRect();
+      return [r.x+(1+p.x)*r.width/2,r.y+(1-p.y)*r.height/2];
+    },point);
+    const clickAt=async(point,shift=false)=>{
+      const [x,y]=await screenPoint(point);
+      if(shift)await page.keyboard.down("Shift");
+      await page.mouse.move(x,y);await page.mouse.click(x,y);
+      if(shift)await page.keyboard.up("Shift");
+      await idle();
+    };
     await editBlend();
-    assert.equal(await continuity(1).inputValue(),"saved");
-    assert.equal(await page.locator("#pick-start").count(),0);
+    assert.equal(await continuity(1).inputValue(),"tangent");
+    const walls=page.locator("#pick-loft-walls-0");
+    assert.match(await walls.textContent(),/Face/i);
+    await continuity(1).selectOption("curvature");await ready();
+    assert.match(await walls.textContent(),/Face/i);
+    await page.locator("#apply").click();
+    await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    await editBlend();
+    assert.equal(await continuity(1).inputValue(),"curvature");
+    await page.locator("#clear-loft-walls-0").click();
+    await page.waitForFunction(()=>document.querySelector("#loft-error").textContent.includes("adjoining walls"));
+    assert.ok(await page.locator("#apply").isDisabled());
+    await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[50,-70,12],target:[50,0,12],span:44,zoom:1,up:[0,0,1]}));
+    await clickAt([50,-10,4]);await ready();
+    assert.match(await walls.textContent(),/Face/i);
     await continuity(1).selectOption("g2");await ready();
+    assert.equal(await walls.count(),0);
     await page.locator("#apply").click();
     await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
     await editBlend();
     assert.equal(await continuity(1).inputValue(),"g2");
     await page.locator("#cancel").click();
-    const idle=()=>page.waitForFunction(()=>document.querySelector("#progress").hidden);
     const freshSurface=async source=>{
       await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden && !document.querySelector("#menu-new").disabled && document.querySelector("#progress").hidden);
       await page.evaluate(()=>document.querySelector("#menu-new").click());
@@ -222,19 +249,6 @@ export async function testLoftEditor(browser) {
       await page.waitForFunction(()=>!document.querySelector("#js").disabled && document.querySelector("#console-output").lastElementChild?.textContent.includes("surface scene ready"));
       await page.locator("#toggle-output").click();await idle();
       await page.evaluate(()=>window.loftViewport.restoreView({mode:"orthographic",position:[4,-62,43],target:[4,0,12],span:55,zoom:1,up:[0,0,1]}));
-    };
-    const screenPoint=point=>page.evaluate(point=>{
-      const v=window.loftViewport;v.camera.updateMatrixWorld();
-      const p=v.camera.position.clone().set(...point).project(v.camera);
-      const r=document.querySelector("#model-canvas").getBoundingClientRect();
-      return [r.x+(1+p.x)*r.width/2,r.y+(1-p.y)*r.height/2];
-    },point);
-    const clickAt=async(point,shift=false)=>{
-      const [x,y]=await screenPoint(point);
-      if(shift)await page.keyboard.down("Shift");
-      await page.mouse.move(x,y);await page.mouse.click(x,y);
-      if(shift)await page.keyboard.up("Shift");
-      await idle();
     };
     const editLast=async()=>{
       await page.locator(".timeline-feature").last().click({button:"right"});

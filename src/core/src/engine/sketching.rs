@@ -331,6 +331,17 @@ impl Engine {
                     if let SweepSection::Sections { sections } = &parameters.section { for section in sections { if let ProfileRef::Region(r) = &section.profile { sketch.retain_profile(r); } } }
                 },
                 Operation::Extrude { inputs, .. } => for region in inputs.profile.regions() { sketch.retain_profile(region); },
+                Operation::SurfaceExtrude { inputs } => for region in &inputs.regions { sketch.retain_profile(region); },
+                Operation::SurfaceSweep { inputs } => {
+                    let mut retain = |p: &SurfaceSweepProfile| {
+                        if let SurfaceSweepProfile::Profile(ProfileRef::Region(r)) = p { sketch.retain_profile(r); }
+                    };
+                    retain(&inputs.profile);
+                    if let Some(SurfaceSweepSection::Sections { sections }) = inputs.parameters.as_ref().and_then(|p| p.section.as_ref()) {
+                        for section in sections { retain(&section.profile); }
+                    }
+                    for p in &inputs.additional_profiles { if let ProfileRef::Region(r) = p { sketch.retain_profile(r); } }
+                }
                 Operation::SurfaceRevolve { inputs, .. } => for region in &inputs.regions { sketch.retain_profile(region); },
                 Operation::Revolve { inputs, .. } => match &inputs.profile {
                     RevolveProfiles::Region(region) => sketch.retain_profile(region),
@@ -1028,7 +1039,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -1047,7 +1058,7 @@ impl Engine {
                             }
                             _ => {
                                 let base = rebuilt.scene(scene_id)?;
-                                let changes = if matches!(previous.operation,Operation::Part {..} | Operation::Remove {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
+                                let changes = if matches!(previous.operation,Operation::Align {..} | Operation::Part {..} | Operation::Remove {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
                                 rebuilt.modeling_evaluations += 1;
                                 changes
                             }
@@ -1129,6 +1140,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::BranchedSide { inputs,.. } => inputs.scene_id(),
             Operation::MeshTessellate { inputs,.. } => inputs.scene_id(),
             Operation::ImportSolid { inputs } => inputs.scene_id(),
+            Operation::Align { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Move { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Mirror { inputs, .. } => Ok(&inputs.scene_id),
             Operation::Pattern { parameters, .. } => Ok(&parameters.scene_id),
@@ -1142,6 +1154,8 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Bend { inputs } => inputs.scene_id(),
             Operation::ConvertToSolid { inputs } => inputs.scene_id(),
             Operation::Cutout { inputs } => inputs.scene_id(),
+            Operation::Unfold { inputs } => inputs.scene_id(),
+            Operation::Refold { inputs } => inputs.scene_id(),
             Operation::SurfacePatch { inputs } => inputs.scene_id(),
             Operation::SurfaceExtrude { inputs } => inputs.scene_id(),
             Operation::SurfaceSweep { inputs } => inputs.scene_id(),
@@ -1215,6 +1229,7 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::BranchedSide { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshTessellate { inputs,.. } => inputs.evaluate(scene),
             Operation::ImportSolid { inputs } => inputs.evaluate(scene),
+            Operation::Align { inputs, .. } => inputs.evaluate(scene),
             Operation::Move { inputs, .. } => inputs.evaluate(scene),
             Operation::Mirror { inputs, .. } => inputs.evaluate(scene),
             Operation::Pattern { parameters, .. } => (*parameters).evaluate(scene),
@@ -1228,6 +1243,8 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Bend { inputs } => inputs.evaluate(scene),
             Operation::ConvertToSolid { inputs } => inputs.evaluate(scene),
             Operation::Cutout { inputs } => inputs.evaluate(scene),
+            Operation::Unfold { inputs } => inputs.evaluate(scene),
+            Operation::Refold { inputs } => inputs.evaluate(scene),
             Operation::SurfacePatch { inputs } => inputs.evaluate(scene),
             Operation::SurfaceExtrude { inputs } => inputs.evaluate(scene),
             Operation::SurfaceSweep { inputs } => inputs.evaluate(scene),
@@ -1266,7 +1283,7 @@ impl super::modeling::ModelingCommand for Operation {
                 Ok(changes)
             }
             Operation::Helix {inputs,..} => inputs.evaluate(scene), Operation::Coil {inputs} => inputs.evaluate(scene), Operation::Thread{inputs,..}=>inputs.evaluate(scene),
-            Operation::Sweep { inputs, parameters, .. } => Sweep { profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
+            Operation::Sweep { inputs, parameters, .. } => Sweep { draft: None, profile: inputs.profile, path: inputs.path, targets: inputs.targets, parameters }.evaluate(scene),
             Operation::Revolve { inputs, parameters, .. } => Revolve { profile:inputs.profile, axis:inputs.axis, targets:inputs.targets, parameters }.evaluate(scene),
             Operation::Extrude {
                 inputs, parameters, ..

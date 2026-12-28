@@ -142,6 +142,7 @@ export class SweepTool {
       const input=op.inputs;
       if("curves" in input.profile)this.loadPath("profiles",input.profile);
       else this.inputs.profiles=this.profileItems(input.profile);
+      for(const ref of input.additionalProfiles??[])this.inputs.profiles.push(...this.profileItems(ref));
       if(input.parameters)p=input.parameters;
       else {
         const scale=input.scale??1;
@@ -186,7 +187,7 @@ export class SweepTool {
       if(this.surface && (slot==="profiles" || slot.startsWith("section-")))
         this.field<HTMLButtonElement>(slot+"-reverse").disabled=!this.inputs[slot].some(item=>accepts("curves",item));
     }
-    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":this.surface?"Select connected curves, a sketch region or a planar face. Shift-click adds curves.":"Select closed sketch regions or planar faces.";
+    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":this.surface?(section==="sections"?"Choose one connected curve chain, sketch region or planar face per section.":"Select curves, regions or planar faces. Shift-click to add or remove profiles."):"Select closed sketch regions or planar faces.";
   }
   private change(live = false) {
     this.version++;
@@ -197,9 +198,9 @@ export class SweepTool {
     if (!live) this.callbacks.changed();
     if (!this.pending) this.previewTask = this.preview(live);
   }
-  private path(slot:string):ConstructionPath {
+  private path(slot:string,items=this.inputs[slot]):ConstructionPath {
     const saved=this.savedPaths.get(slot);
-    const curves:ConstructionCurve[]=saved?saved.curves:this.inputs[slot].map(i=>{if(i.kind==="helix")return{type:"helix",helix:{sceneId:this.scene.id,id:i.id}};if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
+    const curves:ConstructionCurve[]=saved?saved.curves:items.map(i=>{if(i.kind==="helix")return{type:"helix",helix:{sceneId:this.scene.id,id:i.id}};if(i.kind==="sketchCurve")return{type:"sketch",curve:i.ref};if(i.kind==="edge")return{type:"edge",edge:i.ref};throw new Error("Select path curves.");});
     if(!curves.length)throw new Error(`Select the ${slot} path.`);
     return{curves,reverse:this.field(slot+"-reverse").getAttribute("aria-pressed")==="true"};
   }
@@ -236,16 +237,20 @@ export class SweepTool {
     const transition=this.value("sweep-transition") as "transformed"|"miter"|"round";
     const edit=this.editFeature?{editFeature:this.editFeature}:{};
     if(this.surface){
-      const profile=this.surfaceProfile("profiles");
+      const curves=this.inputs.profiles.filter(item=>accepts("curves",item));
+      const additionalProfiles=this.inputs.profiles.filter(item=>item.kind==="region" || item.kind==="face").map(item=>item.ref);
+      const profile=sectionType==="sections" ? this.surfaceProfile("profiles")
+        : curves.length ? this.path("profiles",curves) : additionalProfiles.shift()!;
+      if(sectionType==="sections")additionalProfiles.length=0;
       let section:SurfaceSweepSection={type:"constant"};
       if(sectionType==="scale")section={type:"scale",endPercent:this.formulas.get("end-percent")!.expression as Formula<ScalarUnit>};
       if(sectionType==="sections")section={type:"sections",sections:this.stations.map(slot=>({
         profile:this.surfaceProfile(slot),percentage:this.formulas.get(slot)!.expression as Formula<ScalarUnit>
       }))};
-      const base={sceneId:this.scene.id,profile,path,...edit};
+      const base={sceneId:this.scene.id,profile,path,...(additionalProfiles.length?{additionalProfiles}:{}),...edit};
       // Keep untouched legacy features on the original placement law.
       const legacy=this.legacy?.input;
-      if(legacy && "curves" in profile && placement.alignment==="preserve" && placement.rotation===0 &&
+      if(legacy && !additionalProfiles.length && "curves" in profile && placement.alignment==="preserve" && placement.rotation===0 &&
           transition==="transformed" && orientation.type===(legacy.guide?"guide":legacy.fixed?"fixedFrame":"correctedFrenet") &&
           (orientation.type!=="fixedFrame" || !orientation.frame) &&
           (orientation.type!=="guide" || (orientation.contact==="none" && orientation.correspondence==="length"))){
@@ -342,8 +347,11 @@ export class SweepTool {
     }
     this.callbacks.handles(handles);
   }
-  private async surfacePreview(request:SurfaceRequest,current:()=>boolean) {
-    const draft=await this.transport.request("surface.sweep",{...request,preview:true,draft:true});
+  private async sweepPreview(request:Request,current:()=>boolean) {
+    const run=(draft?:true)=>"sceneId" in request
+      ? this.transport.request("surface.sweep",{...request,preview:true,draft})
+      : this.transport.request("solid.sweep",{...request,preview:true,draft});
+    const draft=await run(true);
     if(!current() || !("revision" in draft))return;
     const bodies=[...draft.newSolids,...draft.affectedSolids,...(draft.newSurfaces??[]),...(draft.affectedSurfaces??[])];
     const proxies=await Promise.all(bodies.map(body=>this.scene.getProxyFor(body,{preview:true,revision:draft.revision})));
@@ -355,7 +363,7 @@ export class SweepTool {
     await new Promise(resolve=>setTimeout(resolve,65));
     if(!current())return;
     try {
-      return await this.transport.request("surface.sweep",{...request,preview:true});
+      return await run();
     } catch(error) {
       if(!current())return;
       if(!(error instanceof CoreError))throw error;
@@ -383,8 +391,7 @@ export class SweepTool {
       const request=await this.build();if(version!==this.version||!this.active||this.disposed)return;
       this.updateHandles(request);
       const current=()=>version===this.version && this.active && !this.disposed;
-      const result="sceneId" in request ? await this.surfacePreview(request,current)
-        : await this.transport.request("solid.sweep",{...request,preview:true});
+      const result=await this.sweepPreview(request,current);
       if(!result || !current())return;
       if(!("revision"in result)||result.operation.type!==(this.surface?"surfaceSweep":"sweep"))throw new Error("Expected a Sweep preview");
       if(version!==this.version||!this.active||this.disposed)return;

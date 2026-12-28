@@ -12,6 +12,8 @@ Choose **Solid → Create → Loft**. Pick regions or faces in order. Select a p
 
 Set continuity on each profile row. **G0 · Position** passes through the profile and permits a crease. **G1 · Tangent** matches tangent planes through an interior profile. **G2 · Curvature** also matches curvature. At either end, G1 follows the profile normal and G2 matches a straight extension with zero lengthwise curvature. Both neighboring spans take part in an interior blend, so a turn can begin before that profile.
 
+To continue an adjoining wall, choose **G1 Tangent to wall** or **G2 Curvature to wall** at either end. Pick the walls around the entire rim. Click a wall again to remove it.
+
 Use **Add point** for a sharp first or last section. On a G1 or G2 profile, drag a tangent arrow or enter **Influence (%)**. The arrows on both sides of an interior profile share one value.
 
 Choose **Add rail**, then pick the connected curves for that rail. Add a separate rail for each guide. Shift-click removes a curve from the active rail. When manual connections conflict with guides, **Use rail intersections** restores automatic matching on all profiles.
@@ -38,7 +40,7 @@ For two automatically matched profiles, a circle follows the perimeter fractions
 
 Use `{point: ConstructionPointInput}` for a sharp end without continuity, offsets or connection overrides. Vertex references use the [same fallback as Surface Loft](../../surface/loft/spec.md#topology-and-references). A regular G1 or G2 row accepts `strength`, a positive scalar percentage or formula, default 100. It changes tangent length while preserving continuity and rail intersections.
 
-Each regular section accepts optional `continuity` of `g0` (default), `g1`, or `g2`. Earlier files retain their `smooth`, `start`, and `end` conditions. Editing a **Saved wall** row to G0, G1, or G2 replaces its face reference. A selected rail must satisfy the end condition where it meets the profile.
+Each regular section accepts optional `continuity` of `g0` (default), `g1`, or `g2`. Earlier files retain their `smooth`, `start`, and `end` conditions. Wall modes store `start` or `end` with type `tangent` or `curvature` and a `faces` list. Switching to profile continuity removes the wall reference. A selected rail must satisfy the end condition where it meets the profile.
 
 `mode` supports New body, Auto, Join, Cut and Intersect. The API defaults to New body. The editor initially selects Auto. Boolean modes accept an optional list of target bodies.
 
@@ -55,6 +57,8 @@ In the default ruled mode, unguided seams connect corresponding points with stra
 Invalid profiles, plane order, disconnected or ambiguous rails, conflicting connections, impossible Boolean modes and self-intersecting geometry produce a diagnostic. A failed request publishes no geometry or timeline change.
 
 # Test cases
+
+- Select and clear wall supports at an end, change G1 to G2, edit influence, reopen and switch to profile continuity. Check incomplete wall sets and point ends.
 
 - Check a cone and reversed cone with a guide, a double tip, a square pyramid, face ancestry after editing, and Join on a planar face. Reject tip-only, interior and conflicting tip inputs, invalid solids and rails missing a point. Check G1/G2 influence at 50%, 100% and 150%, named formulas, saved wall conditions, linked arrows, dragging, Apply, edit, save and replay.
 
@@ -73,5 +77,7 @@ Invalid profiles, plane order, disconnected or ambiguous rails, conflicting conn
 - Pick a region in the editor viewport, pick subsequent sections, change a connection using its handle, reorder and restore the profiles, add and remove a guide, apply, edit, pick a rail in the viewport, resolve a conflict, and cancel.
 
 # History
+
+Added editable wall pickers for both solid ends.
 
 Implemented in the native and WebAssembly engines, JavaScript SDK, and editor.

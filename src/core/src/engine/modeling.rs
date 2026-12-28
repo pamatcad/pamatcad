@@ -22,6 +22,7 @@ pub(super) struct PreviewOverlay {
     coil: Option<CoilPreview>,
     sweep_draft: bool,
     guides: Option<GuidePreview>,
+    sheet: Option<SheetPreview>,
 }
 
 // Only the preceding preview of this tool/session can supply retained panels.
@@ -65,11 +66,24 @@ struct ReusablePreview {
     changes: ProposedChanges,
 }
 
+// One immutable pre-operation sheet, owned by this session's current overlay.
+// Body and revision are checked against the scoped scene before cloning.
+pub(crate) struct SheetPreview {
+    revision: u64,
+    branch: String,
+    cursor: usize,
+    edit: Option<String>,
+    owner: Option<String>,
+    pub input: Option<(BodyRef, u64, crate::sheet_metal::Sheet)>,
+}
+
 #[derive(Default)]
 pub(crate) struct PreviewData {
+    pub sheet: Option<SheetPreview>,
     pub guides: Option<GuidePreview>,
     pub max_point_error_mm: Option<f64>,
     pub fit_diagnostics: Option<FitDiagnostics>,
+    pub bend_handle: Option<crate::protocol::PlaneFrame>,
     pub extend_handle: Option<AxisGeometry>,
     pub extend_edges: Option<Vec<usize>>,
     pub pin_split: Option<PinMeshSplit>,
@@ -79,7 +93,9 @@ pub(crate) struct PreviewData {
 pub(crate) trait ModelingCommand: Clone + serde::Serialize + serde::de::DeserializeOwned {
     const PART_SCOPED: bool = true;
     const REUSE_PREVIEW: bool = false;
+    const SHEET_INPUT: bool = false;
     fn provisional(&self) -> bool { false }
+    fn check_owner(&self, _scene: &Scene, _owner: Option<&str>) -> Result<()> { Ok(()) }
     fn scene_id(&self) -> Result<&str>;
     fn bind_references(self, scene: &Scene) -> Result<Self> { scene.bind_faces(self) }
     fn operation(self) -> Operation;
@@ -107,7 +123,7 @@ pub(crate) struct ProposedChanges {
 
 impl ProposedChanges {
     fn check_sheet_edits(&self,scene:&Scene)->Result<()> {
-        if matches!(self.operation, Operation::ConvertToSolid{..} | Operation::BaseFlange{..} | Operation::EdgeFlange{..} | Operation::Bend{..} | Operation::Cutout{..}) {
+        if matches!(self.operation, Operation::ConvertToSolid{..} | Operation::BaseFlange{..} | Operation::EdgeFlange{..} | Operation::Bend{..} | Operation::Cutout{..} | Operation::Unfold{..} | Operation::Refold{..}) {
             return Ok(())
         }
         for item in self.updated.iter().filter(|change|change.material_changed) {
@@ -127,7 +143,7 @@ impl ProposedChanges {
     }
 
     fn preview(self, scene: &Scene, revision: String, data: PreviewData) -> Result<(FeaturePreview, PreviewOverlay)> {
-        let PreviewData { mut guides, max_point_error_mm, fit_diagnostics, pin_split, helical_guide, extend_handle, extend_edges } = data;
+        let PreviewData { sheet, mut guides, max_point_error_mm, fit_diagnostics, pin_split, helical_guide, bend_handle, extend_handle, extend_edges } = data;
         let mut pin_split = pin_split.filter(|_| matches!(self.operation, Operation::CutWithPins { .. }));
         let affected_solids = self.affected(true);
         let affected_surfaces = self.affected(false);
@@ -213,6 +229,7 @@ impl ProposedChanges {
             max_point_error_mm,
             fit_diagnostics,
             control_net,
+            bend_handle,
             extend_handle,
             extend_edges,
             helical_guide,
@@ -229,7 +246,7 @@ impl ProposedChanges {
             affected_solids,
             removed_solids, new_surfaces, affected_surfaces, removed_surfaces,
         };
-        Ok((result, PreviewOverlay { revision, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None, coil: None, sweep_draft: false, guides }))
+        Ok((result, PreviewOverlay { revision, sheet, pin_split, mesh_asset, meshes:meshes.into_iter().collect(), shapes, face_keys, reusable: None, coil: None, sweep_draft: false, guides }))
     }
 }
 
@@ -349,6 +366,7 @@ impl Engine {
         let owner = if let Some(feature) = editing {feature.data.owner_part.clone()} else {self.active_parts.get(&(session,scene_id.clone())).cloned()};
         let base = input.as_ref().unwrap_or(self.scene(&scene_id)?);
         let scope = if !C::PART_SCOPED {std::borrow::Cow::Borrowed(base)} else {base.in_part(owner.as_deref())?};
+        request.command.check_owner(&scope, owner.as_deref())?;
         let command = request.command.bind_references(&scope)?;
         let scoped = match scope {
             std::borrow::Cow::Owned(scene) => Some(scene),
@@ -363,7 +381,20 @@ impl Engine {
         }
         let provisional = command_is_draft || draft.as_ref().is_some_and(|d| !d.validate);
         if preview {
-            let previous = self.previews.remove(&(session, scene_id.clone()));
+            let mut previous = self.previews.remove(&(session, scene_id.clone()));
+            if C::SHEET_INPUT {
+                if let Some(doc) = self.timelines.get(&scene_id) {
+                    let cursor = self.evaluation_cursor(&scene_id, &doc.active);
+                    let cached = previous.as_mut().and_then(|p| p.sheet.take());
+                    data.sheet = Some(cached.filter(|s| {
+                        s.revision == doc.revision && s.branch == doc.active && s.cursor == cursor
+                            && s.edit == request.edit_feature && s.owner == owner
+                    }).unwrap_or_else(|| SheetPreview {
+                        revision: doc.revision, branch: doc.active.clone(), cursor,
+                        edit: request.edit_feature.clone(), owner: owner.clone(), input: None,
+                    }));
+                }
+            }
             if let Some(draft) = draft {
                 let scope = (self.timelines.get(&scene_id).map_or(0, |doc| doc.revision),
                              request.edit_feature.clone(), owner.clone());

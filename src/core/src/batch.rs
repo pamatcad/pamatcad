@@ -41,6 +41,8 @@ fn preview(response: &Response) -> Option<&FeaturePreview> {
         | Bend(r)
         | ConvertToSolid(r)
         | Cutout(r)
+        | Unfold(r)
+        | Refold(r)
         | SurfacePatch(r)
         | SurfaceExtrude(r)
         | SurfaceSweep(r)

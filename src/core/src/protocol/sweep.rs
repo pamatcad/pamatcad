@@ -74,6 +74,7 @@ pub struct SweepInputs {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Sweep {
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] pub draft: Option<bool>,
     pub profile: Profiles,
     pub path: ConstructionPath,
     pub parameters: Box<SweepParameters>,

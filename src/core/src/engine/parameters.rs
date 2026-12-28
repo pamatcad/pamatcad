@@ -251,12 +251,21 @@ fn rewrite_operation(
         },
         Operation::EdgeFlange { inputs } => {
             rewrite_formula(&mut inputs.length,None,old,next);
+            if let Some(k)=&mut inputs.k_factor { rewrite_formula(k,None,old,next); }
+            for k in inputs.edge_k_factors.iter_mut().flatten().flatten() {rewrite_formula(k,None,old,next);}
             rewrite_formula(&mut inputs.angle,None,old,next);
             for f in [&mut inputs.radius,&mut inputs.gap,&mut inputs.start_offset,&mut inputs.end_offset].into_iter().flatten() {
                 rewrite_formula(f,None,old,next);
             }
         },
         Operation::Bend { inputs } => {
+            if let Some(k)=&mut inputs.k_factor {rewrite_formula(k,None,old,next);}
+            for f in [&mut inputs.relief_width,&mut inputs.relief_depth,&mut inputs.start_offset,&mut inputs.end_offset].into_iter().flatten(){rewrite_formula(f,None,old,next);}
+            for item in inputs.overrides.iter_mut().flatten() {
+                if let Some(f)=&mut item.k_factor {rewrite_formula(f,None,old,next);}
+                if let Some(f)=&mut item.angle {rewrite_formula(f,None,old,next);}
+                if let Some(f)=&mut item.radius {rewrite_formula(f,None,old,next);}
+            }
             rewrite_formula(&mut inputs.angle,None,old,next);
             if let Some(r) = &mut inputs.radius { rewrite_formula(r,None,old,next); }
         },
@@ -296,7 +305,7 @@ fn rewrite_operation(
         },
         _=>{}
     }
-    if matches!(operation, Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
+    if matches!(operation, Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::Unfold {..} | Operation::Refold {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
     if matches!(operation, Operation::Remove { .. }) { return; }
     if let Operation::Part {inputs}=operation {
         if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
@@ -333,6 +342,11 @@ fn rewrite_operation(
     if let Operation::MeshImport{inputs,..}=operation {
         for f in inputs.translation.iter_mut().flatten(){rewrite_formula(f,None,old,next);}
         for f in inputs.rotation.iter_mut().flatten(){rewrite_formula(f,None,old,next);}
+    }
+    if let Operation::Align { inputs, .. } = operation {
+        if let Some(f) = &mut inputs.offset { rewrite_formula(f, None, old, next); }
+        if let Some(f) = &mut inputs.rotation { rewrite_formula(f, None, old, next); }
+        return;
     }
     if let Some((translation,rotation))=match operation {
         Operation::Move{inputs,..}=>Some((&mut inputs.translation,&mut inputs.rotation)),

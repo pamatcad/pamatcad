@@ -1925,3 +1925,35 @@ test("Extend Natural follows the cylinder arc while Tangent adds a flat strip", 
   near(faces.find((f) => f.surface === "plane")!.areaMm2, 100);
   near(faces.find((f) => f.surface === "cylinder")!.areaMm2, 100 * Math.PI);
 });
+
+test("Surface Sweep batches disconnected chains, regions and faces in a single feature",async t=>{
+  const {core,scene}=await startCore(t,"Sweep batch");
+  const {xy,xz}=scene.construction.builtin.planes;
+  const section=await scene.sketches.create(xy);
+  const a=await section.primitives.add("line",{from:[-6,0],to:[-4,0]});
+  const b=await section.primitives.add("line",{from:[-3,0],to:[-1,0]});
+  await section.complete();
+  const spine=await scene.sketches.create(xz);
+  const line=await spine.primitives.add("line",{from:[0,0],to:[0,10]});
+  await spine.complete();
+  const region=await circle(scene,1,[3,0]), source=await rectangle(scene,[6,0],[8,2]);
+  const base=await core.solid.extrude(source.profile,{length1:3});
+  const face=await base.faces.startCap({profile:source.profile}).only();
+  const input={sceneId:scene.id,profile:path(...a.curves,...b.curves),additionalProfiles:[region.profile,face],
+    path:path(...line.curves),parameters:{section:{type:"constant" as const}}};
+  const before=await scene.timeline.list();
+  const curvesOnly={sceneId:scene.id,profile:input.profile,path:input.path};
+  assert.equal((await core.surface.sweep(curvesOnly,{preview:true})).newSurfaces?.length,2);
+  await assert.rejects(core.surface.sweep({...input,parameters:{section:{type:"sections",sections:[
+    {profile:region.profile,percentage:100}]}}}),/one profile/);
+  const result=committed(await core.surface.sweep(input));
+  assert.equal(result.newSurfaces?.length,4);
+  const areas=await Promise.all(result.newSurfaces!.map(async body=>(await core.surface.properties(body)).areaMm2));
+  near(areas.reduce((a,b)=>a+b,0),120+20*Math.PI,1e-4);
+  const edit={...input,parameters:{section:{type:"scale" as const,endPercent:75}}};
+  const preview=await core.surface.sweep({...edit,draft:true},{preview:true,editFeature:result.id});
+  assert.equal(preview.newSurfaces?.length,4);
+  assert.equal((await core.surface.sweep(edit,{editFeature:result.id})).newSurfaces?.length,4);
+  assert.equal((await scene.timeline.list()).length,before.length+1);
+  await saved(core,scene);
+});

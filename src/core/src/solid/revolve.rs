@@ -213,6 +213,19 @@ impl RevolveParameters {
     }
 }
 
+impl RevolveProfiles {
+    pub(crate) fn profiles(&self, scene: &Scene) -> Profiles {
+        match self {
+            Self::Face(f) => Profiles::Face(f.clone()),
+            Self::Faces(fs) => Profiles::Faces(fs.clone()),
+            Self::Region(r) => Profiles::Single(r.clone()),
+            Self::Regions(rs) => Profiles::Multiple(rs.clone()),
+            Self::Sketch(r) => Profiles::Multiple(scene.sketches.get(&r.id)
+                .map(|s| s.regions.iter().map(|r| r.reference.clone()).collect()).unwrap_or_default()),
+        }
+    }
+}
+
 impl ModelingCommand for Revolve {
     fn scene_id(&self) -> Result<&str> {
         self.profile
@@ -237,56 +250,71 @@ impl ModelingCommand for Revolve {
         if self.scene_id()? != scene.data.id {
             return Err(invalid("Revolve profile belongs to another scene"));
         }
-        let sketch = scene
-            .sketches
-            .get(
-                self.profile
-                    .sketch_id()
-                    .ok_or_else(|| invalid("Select a revolve profile"))?,
-            )
-            .ok_or_else(|| invalid("Revolve sketch is missing"))?;
-        if !sketch.data.completed {
-            return Err(invalid("Complete the sketch before revolving"));
-        }
-        let regions = match &self.profile {
-            RevolveProfiles::Sketch(_) => sketch
-                .regions
-                .iter()
-                .map(|r| r.reference.clone())
-                .collect::<Vec<_>>(),
-            RevolveProfiles::Region(r) => vec![r.clone()],
-            RevolveProfiles::Regions(rs) => rs.clone(),
-        };
-        if regions.is_empty() {
-            return Err(invalid("Select at least one closed revolve profile"));
-        }
-        let mut seen = BTreeSet::new();
-        let mut sources = BTreeSet::new();
-        let mut profiles = vec![];
-        for region in &regions {
-            if region.scene_id != scene.data.id
-                || region.sketch_id != sketch.data.id
-                || !seen.insert(&region.id)
-            {
-                return Err(invalid("Select distinct revolve regions from one sketch"));
+        let input = self.profile.profiles(scene);
+        let mut profiles = Vec::new();
+        let mut faces = Vec::new();
+        let frame = if self.profile.sketch_id().is_some() {
+            let sketch = scene
+                .sketches
+                .get(
+                    self.profile
+                        .sketch_id()
+                        .ok_or_else(|| invalid("Select a revolve profile"))?,
+                )
+                .ok_or_else(|| invalid("Revolve sketch is missing"))?;
+            if !sketch.data.completed {
+                return Err(invalid("Complete the sketch before revolving"));
             }
-            let Boundary::Profile(profile) = sketch.profile(region)?;
-            sources.extend(profile.edges.iter().cloned());
-            profiles.push(profile.shape.as_ref());
-        }
-        crate::kernel::sketch::validate_revolve_curves(
-            sketch,
-            &sources.into_iter().collect::<Vec<_>>(),
-            &profiles,
-        )?;
+            let regions = input.regions();
+            if regions.is_empty() {
+                return Err(invalid("Select at least one closed revolve profile"));
+            }
+            let mut seen = BTreeSet::new();
+            let mut sources = BTreeSet::new();
+            for region in regions {
+                if region.scene_id != scene.data.id
+                    || region.sketch_id != sketch.data.id
+                    || !seen.insert(&region.id)
+                {
+                    return Err(invalid("Select distinct revolve regions from one sketch"));
+                }
+                let Boundary::Profile(profile) = sketch.profile(region)?;
+                sources.extend(profile.edges.iter().cloned());
+                profiles.push(profile.shape.as_ref());
+            }
+            crate::kernel::sketch::validate_revolve_curves(
+                sketch,
+                &sources.into_iter().collect::<Vec<_>>(),
+                &profiles,
+            )?;
+            sketch.frame
+        } else {
+            let selected = match &input {
+                Profiles::Face(face) => std::slice::from_ref(face),
+                Profiles::Faces(faces) => faces.as_slice(),
+                _ => return Err(invalid("Select a revolve profile")),
+            };
+            let mut plane: Option<Frame> = None;
+            let mut seen = BTreeSet::new();
+            for face in selected {
+                let (body, slot) = scene.resolve_face(face)?;
+                let frame = body.shape.face_frame(slot)?;
+                if !seen.insert((&body.reference.id, slot)) || !plane.get_or_insert(frame).coplanar_with(frame) {
+                    return Err(invalid("Select distinct coplanar faces"));
+                }
+                faces.push(body.shape.planar_profile(slot)?);
+            }
+            profiles.extend(faces.iter());
+            plane.ok_or_else(|| invalid("Select a revolve profile"))?
+        };
         let mut axis = self.axis.resolve(scene)?;
-        let offset = std::array::from_fn(|i| axis.origin[i] - sketch.frame.origin[i]);
-        if dot(axis.direction, sketch.frame.normal).abs() > 1e-9
-            || dot(offset, sketch.frame.normal).abs() > 1e-7
+        let offset = std::array::from_fn(|i| axis.origin[i] - frame.origin[i]);
+        if dot(axis.direction, frame.normal).abs() > 1e-9
+            || dot(offset, frame.normal).abs() > 1e-7
         {
-            return Err(invalid("Revolve axis must lie in the sketch plane"));
+            return Err(invalid(if faces.is_empty() { "Revolve axis must lie in the sketch plane" } else { "Revolve axis must lie in the profile plane" }));
         }
-        let n = sketch.frame.normal;
+        let n = frame.normal;
         let d = axis.direction;
         let radial = [
             n[1] * d[2] - n[2] * d[1],
@@ -300,7 +328,7 @@ impl ModelingCommand for Revolve {
                 Frame {
                     origin: axis.origin,
                     normal: radial,
-                    ..sketch.frame
+                    ..frame
                 },
             )?;
             if lo < -1e-7 && hi > 1e-7 {

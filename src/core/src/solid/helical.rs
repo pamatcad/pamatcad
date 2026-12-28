@@ -416,6 +416,8 @@ impl ModelingCommand for Coil {
             &[],
             &[],
             &options,
+            false,
+            0,
         )?;
         let mode = input.mode.unwrap_or(ExtrudeMode::NewBody);
         if mode == ExtrudeMode::NewBody && input.targets.is_some() {

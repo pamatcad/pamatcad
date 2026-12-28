@@ -437,13 +437,17 @@ impl ModelingCommand for SolidMove {
         if let Operation::Move { resolved, .. } = &mut operation {
             *resolved = Some(matrix);
         }
-        let placement = CopyTransform::Matrix(matrix);
-        if copy {
-            let source = SolidPatternSources::Bodies { bodies };
-            evaluate_copies(scene, &source, &[("transform".into(), placement)], operation)
-        } else {
-            move_bodies(scene, &bodies, &placement, operation)
-        }
+        place_bodies(scene, bodies, matrix, copy, operation)
+    }
+}
+
+pub(super) fn place_bodies(scene: &Scene, bodies: Vec<BodyRef>, matrix: PlacementMatrix, copy: bool, operation: Operation) -> Result<ProposedChanges> {
+    let placement = CopyTransform::Matrix(matrix);
+    if copy {
+        let source = SolidPatternSources::Bodies { bodies };
+        evaluate_copies(scene, &source, &[("transform".into(), placement)], operation)
+    } else {
+        move_bodies(scene, &bodies, &placement, operation)
     }
 }
 
@@ -745,6 +749,7 @@ fn evaluate_copies(scene: &Scene, source: &SolidPatternSources, placements: &[Pl
     }
     let (keys, origins) = match &mut changes.operation {
         Operation::Pattern { output_keys, face_origins, .. }
+        | Operation::Align { output_keys, face_origins, .. }
         | Operation::Move { output_keys, face_origins, .. }
         | Operation::Mirror { output_keys, face_origins, .. } => (output_keys, face_origins),
         _ => unreachable!(),

@@ -83,10 +83,38 @@ fn show_main_window(app: tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[tauri::command]
+async fn notice_platform() -> Option<(&'static str, &'static str, Option<String>)> {
+    if cfg!(any(debug_assertions, feature = "editor-smoke"))
+        || std::env::var_os("PAMATCAD_MCP_BOOTSTRAP").is_some()
+    {
+        return None;
+    }
+    let package = if cfg!(target_os = "linux") {
+        tauri::async_runtime::spawn_blocking(|| {
+            let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+            let dir = exe.parent()?;
+            let resources = if dir == std::path::Path::new("/usr/bin") {
+                std::path::Path::new("/usr/lib/PamatCAD")
+            } else {
+                dir
+            };
+            let value = std::fs::read_to_string(resources.join("platform")).ok()?;
+            let format = value.trim();
+            matches!(format, "deb" | "rpm" | "tar").then(|| format.to_owned())
+        }).await.ok().flatten()
+    } else {
+        None
+    };
+    Some((std::env::consts::OS, std::env::consts::ARCH, package))
+}
+
+#[tauri::command]
 fn open_project(url: &str) -> Result<(), String> {
     if !matches!(url,
         "https://pamatcad.com/"
         | "https://github.com/pamatcad/pamatcad"
+        | "https://github.com/pamatcad/pamatcad/releases"
+        | "https://github.com/pamatcad/pamatcad/security/advisories"
         | "https://github.com/pamatcad/pamatcad/blob/main/LICENSE"
         | "https://github.com/pamatcad/pamatcad/blob/main/THIRD_PARTY_NOTICES.md"
     ) {
@@ -450,7 +478,7 @@ fn main() {
             diagnostics::benchmark_ping, diagnostics::benchmark_core,
             #[cfg(feature = "transport-probes")] diagnostics::benchmark_socket,
             #[cfg(all(feature = "transport-probes", windows))] diagnostics::benchmark_messages,
-            cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, execute_batch, save_cam_file, export_geometry, export_sheet_dxf, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
+            notice_platform, cli_install, confirm_discard, exit_editor, list_fonts, load_font, execute, execute_batch, save_cam_file, export_geometry, export_sheet_dxf, export_web, start_editor_mcp, editor_mcp_reply, close_output, memory_footprint, show_main_window, open_project, save_screenshot, document_choose_file, choose_solid_import, document_storage, update_file_menu, close_test_state, request_editor_close, click_pop_out, finish_smoke])
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let fixture = include_str!("../../../../tests/editor/rectangle.js");
@@ -514,6 +542,7 @@ fn main() {
         close_output,
         memory_footprint,
         show_main_window,
+        notice_platform,
         open_project,
         save_screenshot,
         document_choose_file,

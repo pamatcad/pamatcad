@@ -18,6 +18,8 @@ extern "C" {
         error: *mut c_char,
         size: usize,
     ) -> i32;
+    fn pamat_planar_profile(body: *const c_void, slot: usize, output: *mut *mut c_void,
+                            error: *mut c_char, size: usize) -> i32;
     fn pamat_revolve_boundary(
         body: *const c_void,
         slot: usize,
@@ -102,6 +104,14 @@ impl Shape {
         NonNull::new(output)
             .map(Self::from_raw)
             .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Revolve returned no shape"))
+    }
+    pub(crate) fn planar_profile(&self, slot: usize) -> Result<Self> {
+        let mut output = std::ptr::null_mut();
+        let mut error = [0; 1024];
+        let status = unsafe { pamat_planar_profile(self.raw.as_ptr(), slot, &mut output, error.as_mut_ptr(), error.len()) };
+        if status != 0 { return Err(extrusion_failure(status, &error)); }
+        NonNull::new(output).map(Self::from_raw)
+            .ok_or_else(|| CoreError::new(ErrorCode::KernelFailure, "Missing planar profile"))
     }
     pub(crate) fn revolve_boundary(&self, slot: Option<usize>) -> Result<Vec<Shape>> {
         extern "C" fn receive(ctx: *mut c_void, raw: *mut c_void) {

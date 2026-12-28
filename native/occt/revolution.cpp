@@ -70,6 +70,14 @@ TopoDS_Shape sweep(const TopoDS_Shape& section, const gp_Ax1& axis, double angle
     return op.Shape();
 }
 }
+extern "C" int pamat_planar_profile(const PamatShape* body, size_t slot, PamatShape** output,
+                                     char* error, size_t error_size) {
+    return checked([&] {
+        auto result = std::make_unique<PamatShape>();
+        result->value = TopoDS::Face(limit_shape(body, slot));
+        *output = result.release();
+    }, error, error_size);
+}
 // Supply the actual trimmed edges for both limit detection and surface creation.
 extern "C" int pamat_revolve_boundary(const PamatShape* body, size_t slot,
     void (*sink)(void*, PamatShape*), void* context, char* error, size_t error_size) {

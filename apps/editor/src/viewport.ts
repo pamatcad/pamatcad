@@ -743,7 +743,7 @@ export class Viewport {
     observer.observe(host);
     this.home();
     const clearHover = () => { this.hoverPointer = undefined; this.setHover(); this.render(); };
-    host.addEventListener("pointerdown", clearHover, true);
+    host.addEventListener("pointerdown", e=>{if(!this.align||e.button!==0)clearHover()}, true);
     host.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointercancel", clearHover);
@@ -906,6 +906,7 @@ export class Viewport {
     return e.clientX >= right - gizmoSize && e.clientX <= right && e.clientY >= top && e.clientY < top + gizmoSize;
   }
   onPickPart?: (path:string,additive:boolean)=>void;
+  align?: import("./tools/align").AlignTool;
   private pointedPart?:string;
   private pick(e: PointerEvent): SelectionItem | undefined {
     this.pointedPart=undefined;
@@ -984,6 +985,40 @@ export class Viewport {
         this.occurrenceVisible(body) && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
+    if (this.filter === "align" && this.align) {
+      // Keep the occurrence path alongside the definition-local reference.
+      const hits=this.ray.intersectObjects(bodies.filter(b=>b instanceof SolidDisplay&&b.proxy.kind==="solid"&&!b.userData.partPath?.includes("|preview/")),true);
+      const nearest=hits[0]?.distance??Infinity;
+      const edge=hits.find(h=>h.object instanceof T.Line&&h.object.userData.edge&&h.distance<=nearest+tolerance);
+      const hit=edge??hits[0];
+      const pick=(item?:SelectionItem)=>this.align!.hover(e,item);
+      if(hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay && hit.object.userData.edge)
+        return pick({kind:"edge",ref:hit.object.userData.edge,partPath:hit.object.parent.userData.partPath});
+      const sources=[...this.constructionPoints.children,...this.sourcePoints.children,...this.sketchCurves.children,...this.axes.children];
+      const source=this.ray.intersectObjects(sources.filter(o=>o.visible&&!o.userData.partPath?.includes("|preview/")),false)
+        .find(h=>h.distance<=nearest+tolerance || h.object.userData.overlay);
+      if(source){
+        const {item,axis,entity,partPath}=source.object.userData;
+        if(item)return pick({...item,partPath});
+        if(axis)return pick({kind:"axis",ref:axis,partPath});
+        if(entity)return pick({kind:"sketchCurve",ref:entity,partPath});
+      }
+      if(hit?.object instanceof SolidDisplay&&hit.faceIndex!=null){
+        const {proxy,userData}=hit.object;
+        const triangle=hit.faceIndex,face=proxy.faces.find(f=>triangle>=f.firstTriangle&&triangle<f.firstTriangle+f.triangleCount);
+        if(face)return pick({kind:"face",ref:face.face,revision:proxy.revision,partPath:userData.partPath});
+      }
+      const plane=this.ray.intersectObjects(this.construction.children.filter(p=>p.visible),false)[0]?.object;
+      return pick(plane?{kind:"plane",id:plane.userData.plane,partPath:plane.userData.partPath}:undefined);
+    }
+    if (this.filter === "bendLine") {
+      // The sketch may be on either skin, including the hidden side of the sheet.
+      const curve = this.ray.intersectObjects(this.sketchCurves.children.filter(n =>
+        n.visible && n instanceof T.Line && n.geometry.getAttribute("position").count === 2 &&
+        !n.userData.contextOnly && !this.isTemporarilyRevealed(n.userData.sketch)), false)[0];
+      if (curve) return {kind:"sketchCurve",ref:curve.object.userData.entity};
+      return;
+    }
     if(this.filter==="parts" || this.filter==="all" && this.occurrences.length) {
       const candidates = [...bodies, ...this.sketches.children, ...this.sketchCurves.children,
         ...this.helices.children, ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
@@ -1135,7 +1170,7 @@ export class Viewport {
   private setHover(item?: SelectionItem) {
     if (!this.hoverPointer) this.sketchDisplay.hoverGeometry(undefined, this.theme.colors.highlight);
     if (item && (!accepts(this.filter, item) || !["face", "edge", "body", "plane", "axis", "sketchCurve", "region", "point", "sketchPoint", "vertex"].includes(item.kind))) item = undefined;
-    if ((this.hover && selectionKey(this.hover)) === (item && selectionKey(item))) return;
+    if (this.hover?.partPath===item?.partPath && (this.hover && selectionKey(this.hover)) === (item && selectionKey(item))) return;
     const previous = this.hover;
     this.hover = item;
     this.highlightAxes();
@@ -1185,7 +1220,8 @@ export class Viewport {
       const material = line.material as T.LineBasicMaterial;
       let stroke = line.children.find(child => child instanceof LineSegments2) as LineSegments2 | undefined;
       const construction = material instanceof T.LineDashedMaterial;
-      if ((construction || selected || hovered) && !stroke) {
+      const bendLine = this.filter === "bendLine" && line.geometry.getAttribute("position").count === 2;
+      if ((construction || selected || hovered || bendLine) && !stroke) {
         const points = line.geometry.getAttribute("position"), positions: number[] = [];
         for (let i = 1; i < points.count; i++) positions.push(points.getX(i-1), points.getY(i-1), points.getZ(i-1), points.getX(i), points.getY(i), points.getZ(i));
         if (positions.length) {
@@ -1202,7 +1238,9 @@ export class Viewport {
       }
       material.color.set(this.theme.colors.sketchEdge);
       if (stroke) {
-        stroke.visible = construction || !!(selected || hovered);
+        stroke.visible = construction || bendLine || !!(selected || hovered);
+        stroke.material.depthTest = !bendLine;
+        stroke.renderOrder = bendLine ? 5 : 1;
         if (construction) stroke.material.linewidth = selected || hovered ? 2 : 1;
         stroke.material.color.copy(material.color).lerp(new T.Color(this.theme.colors.highlight), selected ? 1 : hovered ? .5 : 0);
       }
@@ -1967,7 +2005,12 @@ export class Viewport {
     solid.showRegions(this.regionDisplay, this.regionPreview?.id === solid.proxy.body.id ? this.regionPreview.data : solid.proxy.regions);
     solid.userData.measureSelection = this.filter === "measure";
     solid.userData.sketchContext = this.sketchMode;
-    if (this.partSelected(solid)) {
+    if(this.align) {
+      const path=solid.userData.partPath;
+      const selected=selection.filter(p=>p.partPath===path);
+      if(this.partSelected(solid))selected.push({kind:"body",id:solid.proxy.body.id});
+      solid.highlight(selected,hover?.partPath===path?hover:undefined);
+    } else if (this.partSelected(solid)) {
       solid.highlight([{kind:"body",id:solid.proxy.body.id}],hover);
     } else {
       const picks = this.filter === "shellFaces" ? selection.filter(item => item.kind === "face") : selection;
@@ -2361,6 +2404,7 @@ export class Viewport {
       this.handles.group.visible = handlesVisible;
     }
     if (!includeUi) return;
+    this.align?.drawMarkers(!!this.hoverPointer);
     this.measureOverlay.update(point => this.projectToClient(point));
     this.gizmoCamera.quaternion.copy(this.camera.quaternion);
     this.gizmoCamera.position.set(0, 0, 5).applyQuaternion(this.camera.quaternion);

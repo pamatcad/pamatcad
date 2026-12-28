@@ -4,7 +4,7 @@ Cutout
 
 # Short Description
 
-Select closed sketch regions to cut through the base panel. Keep cuts clear of bends.
+Select closed sketch regions to cut through the base panel. Unfold bends before cutting across them.
 
 # Description
 
@@ -22,6 +22,8 @@ Select one sheet and at least one sketch profile parallel to its base, within th
 
 ## Parameters
 
+While unfolded, a through cut can span developed bends and adjacent panels. Refold carries the cut into the folded sheet.
+
 Cut through the base thickness. Profiles may cut the outer boundary or produce internal loops. Reject a miss, a split or a change that removes different volumes from the folded and developed panels.
 
 ## Preview, results and effects
@@ -37,6 +39,8 @@ The same profile cuts the panel and its blank. Preserve circular holes for expor
 Invalid selections and dimensions return INVALID_PARAMETER. Solid validation failures return KERNEL_FAILURE. A failure publishes no geometry.
 
 ## Test cases
+
+Cut a slot across a developed bend and check the refolded sheet.
 
 A circular hole of radius 3 mm in 2 mm stock removes 18π mm³. For 1 mm sheet extruded in the negative direction the same hole removes 9π mm³. Cut an 8 mm square from a circular blank and preserve the inner and outer layers.
 

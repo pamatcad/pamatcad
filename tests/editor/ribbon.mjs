@@ -162,6 +162,19 @@ export async function testFloatingRibbon(browser, url) {
           await page.locator("#sheet-baseFlange").click();
           await tool.getByRole("button",{name:"Apply"}).click();
           await tool.waitFor({state:"detached",timeout:5000});
+          await page.locator("#sheet-bend").click();
+          await tool.locator("#pick-bend-line").waitFor();
+          assert.ok(await tool.locator("#clear-bend-line").isDisabled());
+          assert.ok(await tool.locator("#apply").isDisabled());
+          assert.equal(await tool.getByLabel("Line position").inputValue(),"1");
+          assert.equal(await tool.getByLabel("Stationary side").inputValue(),"0");
+          await tool.getByText("Bend relief",{exact:true}).click();
+          await tool.getByLabel("Type",{exact:true}).selectOption({label:"Round"});
+          await tool.getByLabel("Width",{exact:true}).waitFor();
+          await tool.getByLabel("Type",{exact:true}).selectOption({label:"Tear"});
+          assert.ok(await tool.getByLabel("Width",{exact:true}).isHidden());
+          await page.keyboard.press("Escape");
+          await tool.waitFor({state:"detached"});
           await page.locator("#sheet-edgeFlange").click();
           await tool.locator("#pick-edges").waitFor();
           assert.equal(await tool.locator("select[multiple]").count(),0);
@@ -237,6 +250,17 @@ export async function testFloatingRibbon(browser, url) {
           assert.match(await tool.locator("#flange-length").inputValue(),/25/);
           await tool.locator("#cancel").click();
           await tool.waitFor({state:"detached"});
+          for(const name of ["unfold","refold"]){
+            await page.locator("#sheet-"+name).click();
+            await ready.waitFor({timeout:15000});
+            if(name==="unfold"){
+              await tool.locator("#pick-stationary").waitFor();
+              assert.ok(await tool.getByLabel("All bends").isChecked());
+            }
+            await tool.locator("#apply").click();
+            await tool.waitFor({state:"detached",timeout:15000});
+            await page.locator('.timeline-feature[data-icon="'+name+'"]').waitFor();
+          }
           await page.locator("#sheet-flatPattern").click();
           await tool.locator("svg path").first().waitFor();
           assert.ok((await tool.innerText()).includes("allowance"));

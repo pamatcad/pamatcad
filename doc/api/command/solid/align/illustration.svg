@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <title>Align the midpoint of the green edge with the midpoint of the blue edge</title>
+  <g stroke="#526879" stroke-width="2">
+    <path d="M37 67 113 29 207 76 131 114Z" fill="#dbe9e4"/>
+    <path d="M37 67 131 114V159L37 112Z" fill="#b5cec3"/>
+    <path d="M131 114 207 76V121L131 159Z" fill="#99b8ad"/>
+    <path d="M305 132 381 94 475 141 399 179Z" fill="#e1e9ed"/>
+    <path d="M305 132 399 179V224L305 177Z" fill="#c5d3d9"/>
+    <path d="M399 179 475 141V186L399 224Z" fill="#a5b8c2"/>
+  </g>
+  <g stroke-width="4">
+    <path d="M131 159 207 121" stroke="#477560"/>
+    <path d="M305 132 381 94" stroke="#416693"/>
+    <path d="M182 138 327 115" stroke="#78512d" stroke-dasharray="6 8" stroke-width="2"/>
+    <path d="M301 107 323 116 305 130" stroke="#a56c36"/>
+    <path d="M169 129 180 140 169 151 158 140Z" fill="#477560" stroke="white"/>
+    <path d="M343 102 354 113 343 124 332 113Z" fill="#416693" stroke="white"/>
+  </g>
+</svg>

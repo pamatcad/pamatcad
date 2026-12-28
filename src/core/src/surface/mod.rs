@@ -563,19 +563,56 @@ surface_command!(SurfacePatch, i, s, b, src, {
         _ => return Err(invalid("Choose one boundary or control grid")),
     }
 });
+// Keep the exact trimmed loops as separate paths, including interior boundaries.
+fn profile_boundaries(scene: &Scene, b: &mut SheetBuilder, curves: &mut Option<ConstructionPath>,
+                      regions: &[RegionRef], faces: &[FaceRef], planar: bool) -> Result<Option<[f64; 3]>> {
+    let mut normal = None;
+    if let Some(chain) = curves {
+        path(scene, b, chain)?;
+        normal = chain.curves.iter().find_map(|c| match c {
+            ConstructionCurve::Sketch { curve } => scene.sketches.get(&curve.sketch_id).map(|k| k.frame.normal),
+            _ => None,
+        });
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for region in regions {
+        let sketch = scene.sketches.get(&region.sketch_id)
+            .filter(|s| s.data.completed && region.scene_id == scene.data.id)
+            .ok_or_else(|| invalid("Select a region in a completed sketch"))?;
+        if !seen.insert((&region.sketch_id, &region.id)) { return Err(invalid("Duplicate profile region")); }
+        normal.get_or_insert(sketch.frame.normal);
+        let crate::sketch::Boundary::Profile(profile) = sketch.profile(region)?;
+        let edges = profile.shape.revolve_boundary(None)?;
+        b.paths.push(edges.len() as i32);
+        b.edges.extend(edges);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for face in faces {
+        let (body, slot) = scene.resolve_face(face)?;
+        if !seen.insert((&body.reference.id, slot)) { return Err(invalid("Duplicate profile face")); }
+        if planar { normal.get_or_insert(body.shape.face_frame(slot)?.normal); }
+        let edges = body.shape.revolve_boundary(Some(slot))?;
+        b.paths.push(edges.len() as i32);
+        b.edges.extend(edges);
+    }
+    Ok(normal)
+}
+
 surface_command!(SurfaceExtrude, i, s, b, src, {
-    path(s, &mut b, &mut i.profile)?;
-    let dir = i
-        .direction
-        .or_else(|| {
-            i.profile.curves.iter().find_map(|c| match c {
-                ConstructionCurve::Sketch { curve } => {
-                    s.sketches.get(&curve.sketch_id).map(|k| k.frame.normal)
-                }
-                _ => None,
-            })
-        })
-        .ok_or_else(|| invalid("Set an extrusion direction"))?;
+    let normal = profile_boundaries(s, &mut b, &mut i.profile, &i.regions, &i.faces, true)?;
+    if b.edges.is_empty() { return Err(invalid("Select an extrusion profile")); }
+    let normal = match i.normal_from {
+        Some(ExtrudeNormalSource::Face) => {
+            let (body, slot) = s.resolve_face(i.faces.first().ok_or_else(|| invalid("Missing profile face"))?)?;
+            Some(body.shape.face_frame(slot)?.normal)
+        }
+        Some(ExtrudeNormalSource::Region) => {
+            let region = i.regions.first().ok_or_else(|| invalid("Missing profile region"))?;
+            Some(s.sketches[&region.sketch_id].frame.normal)
+        }
+        None => normal,
+    };
+    let dir = i.direction.or(normal).ok_or_else(|| invalid("Set an extrusion direction"))?;
     if i.parameters.is_some() && (i.distance.is_some() || i.taper.is_some()) {
         return Err(invalid("Use parameters or the legacy distance and taper fields"));
     }
@@ -626,23 +663,7 @@ impl ModelingCommand for SurfaceRevolve {
     fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
         let mut input = self.bind_references(scene)?;
         let mut b = SheetBuilder::default();
-        if let Some(profile) = &mut input.profile {
-            path(scene, &mut b, profile)?;
-        }
-        for region in &input.regions {
-            let sketch = scene.sketches.get(&region.sketch_id)
-                .ok_or_else(|| invalid("Revolve sketch is missing"))?;
-            let crate::sketch::Boundary::Profile(profile) = sketch.profile(region)?;
-            let edges = profile.shape.revolve_boundary(None)?;
-            b.paths.push(edges.len() as i32);
-            b.edges.extend(edges);
-        }
-        for face in &input.faces {
-            let (body, slot) = scene.resolve_face(face)?;
-            let edges = body.shape.revolve_boundary(Some(slot))?;
-            b.paths.push(edges.len() as i32);
-            b.edges.extend(edges);
-        }
+        profile_boundaries(scene, &mut b, &mut input.profile, &input.regions, &input.faces, false)?;
         if b.edges.is_empty() {
             return Err(invalid("Select curves, sketch regions or faces to revolve"));
         }
@@ -682,7 +703,7 @@ impl SurfaceSweep {
         let mut i = self.bind_references(s)?;
         i.draft = None;
         let mut b = SheetBuilder::default();
-        if i.parameters.is_none() && matches!(i.profile, SurfaceSweepProfile::Curves(_)) {
+        if i.parameters.is_none() && i.additional_profiles.is_empty() && matches!(i.profile, SurfaceSweepProfile::Curves(_)) {
             let SurfaceSweepProfile::Curves(profile) = &mut i.profile else { unreachable!() };
             path(s, &mut b, profile)?;
             path(s, &mut b, &mut i.path)?;
@@ -707,9 +728,11 @@ impl SurfaceSweep {
             // Paths 0 and 1 are spine and guide. Each subsequent path is a
             // profile, with a zero count for a face from the bodies array.
             b.paths.push(0);
+            let mut extra = i.additional_profiles.iter().cloned().map(SurfaceSweepProfile::Profile).collect::<Vec<_>>();
             let mut profiles = vec![&mut i.profile];
             b.params.push(0.);
             if let Some(SurfaceSweepSection::Sections { sections }) = &mut p.section {
+                if !extra.is_empty() { return Err(invalid("Choose one profile per section")); }
                 if sections.is_empty() { return Err(invalid("Select a final section at 100 percent")); }
                 for station in sections {
                     add_station(s, &mut b.params, &mut station.percentage)?;
@@ -719,6 +742,11 @@ impl SurfaceSweep {
                     return Err(invalid("The final section must be at 100 percent"));
                 }
             }
+            // Parallel profiles all start at station zero. Later stations are strictly increasing.
+            let batch = !extra.is_empty();
+            b.params.extend(extra.iter().map(|_| 0.));
+            profiles.extend(extra.iter_mut());
+            let mut seen = std::collections::BTreeSet::new();
             for profile in profiles {
                 let frame = match profile {
                     SurfaceSweepProfile::Curves(chain) => {
@@ -731,6 +759,9 @@ impl SurfaceSweep {
                         }
                     }
                     SurfaceSweepProfile::Profile(reference) => {
+                        if batch && !seen.insert(serde_json::to_string(reference).unwrap()) {
+                            return Err(invalid("Select distinct Sweep profiles"));
+                        }
                         let (shape, slot, frame) = resolve_profile(s, reference)?;
                         b.paths.push(0);
                         b.bodies.push(shape);
@@ -748,7 +779,7 @@ impl SurfaceSweep {
             if matches!(p.orientation, SweepOrientation::FixedFrame { frame: None }) {
                 options.frame = [0.; 12]; // use the first section plane in OCCT
             }
-            if options.contact == 2 && b.paths.len() > 3 {
+            if options.contact == 2 && !batch && b.paths.len() > 3 {
                 return Err(invalid("Guide contact on border requires a single section"));
             }
             if let Some(SurfaceSweepSection::Scale { end_percent }) = &mut p.section {

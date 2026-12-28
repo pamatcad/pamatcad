@@ -294,6 +294,28 @@ export async function testRevolvePicking(browser,url) {
     },"/@fs"+resolve("sdk/javascript/dist/index.js"));
     assert.deepEqual(parity.results[0],parity.results[1]);
     assert.deepEqual(parity.results[0],{multi:"2 bodies selected",toggled:[parity.second],cleared:0,replaced:[parity.second],label:"Body 2",rejected:[parity.second],empty:0});
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await run(`
+      const s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await s.primitives.add("rectangle",{from:[2,0],to:[8,10]});await s.complete();
+      await core.solid.extrude(await s.regions.only(),{length1:5});
+      return true;`);
+    await page.locator("#toggle-output").click();
+    await page.evaluate(()=>window.revolveViewport.restoreView({mode:"orthographic",position:[5,5,60],target:[5,5,2],span:32,zoom:1,up:[0,1,0]}));
+    await page.locator("#revolve").click();await idle();
+    await pick([5,5,5]);await idle();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face/);
+    await page.locator("#revolve-mode").selectOption("newBody");
+    await page.locator('[data-revolve-extent="partial"]').click();
+    await page.locator("#pick-axis").click();await pick([2,5,5]);await ready();
+    await page.locator('[data-handle="revolve-angle-1"]').waitFor({state:"visible"});
+    await page.locator("#apply").click();await idle();
+    await page.locator(".timeline-feature").last().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face/);
+    await page.locator("#cancel").click();await idle();
+    await page.locator("#toggle-output").click();
+    console.log("Solid Revolve picks a planar face and restores its axis and angle handle");
     // Pick both a loose sketch line and a tapered face. The straight lateral
     // edge is a degree-one Bezier in the kernel, with only one supporting face.
     await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
@@ -351,6 +373,33 @@ export async function testRevolvePicking(browser,url) {
     await page.locator("#apply").click();await idle();
     assert.equal(await run('return (await scene.features.get((await scene.timeline.list()).at(-1).id)).operation.resolvedAngle;'),90);
     console.log("Surface Revolve picks mixed curves and faces, uses a tapered edge and reopens both angles for editing");
+    await page.evaluate(()=>document.querySelector("#menu-new").click());await idle();
+    await run(`
+      const xy=scene.construction.builtin.planes.xy;
+      const s=await scene.sketches.create(xy);
+      await s.primitives.add("rectangle",{from:[2,0],to:[8,10]});await s.complete();
+      await core.solid.extrude(await s.regions.only(),{length1:5});
+      const t=await scene.sketches.create(xy);
+      await t.primitives.add("rectangle",{from:[12,0],to:[18,10]});await t.complete();
+      return true;`);
+    await page.locator("#toggle-output").click();
+    if(await page.locator("#surfaceExtrude").isHidden()){
+      await page.locator("#workbench").click();
+      await page.locator('#workbench-menu button[value="surface"]').click();
+    }
+    await page.evaluate(()=>window.revolveViewport.restoreView({mode:"orthographic",position:[10,5,60],target:[10,5,2],span:42,zoom:1,up:[0,1,0]}));
+    await page.locator("#surfaceExtrude").click();await idle();
+    await pick([5,5,5]);await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/Face/);
+    await pick([15,5,0]);await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/2 items selected/);
+    await page.locator('[data-handle="length"]').waitFor({state:"visible"});
+    await page.locator("#apply").click();await idle();
+    await page.locator(".timeline-feature").last().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click();await ready();
+    assert.match(await page.locator("#pick-profiles").textContent(),/2 items selected/);
+    await page.locator("#cancel").click();await idle();
+    console.log("Surface Extrude accepts a face and sketch region together through Apply and edit");
     console.log("Revolve viewport: visible/hidden/editing curves, real axis/face picks, shared angles through 360°, construction-axis selection/visibility/history, single symmetric handle, and Extrude selector parity passed");
   }catch(error){await page.screenshot({path:"/private/tmp/pamat-revolve-picking-failure.png"});throw error;}finally{await page.evaluate(()=>window.restoreRevolvePicking?.()).catch(()=>{});await context.close();await server?.close();}
 }

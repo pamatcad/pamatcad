@@ -107,6 +107,46 @@ export async function testSweepEditor(browser) {
     await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
     assert.equal(await page.locator(".timeline-feature").count(),5);
     assert.deepEqual(errors,[]);console.log("Surface Sweep restores sections and edits rotation without Boolean controls");
+
+    await page.evaluate(()=>document.querySelector("#menu-new").click());
+    await page.waitForFunction(()=>document.querySelector("#progress").hidden && !document.querySelector(".timeline-feature"));
+    if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
+    await page.locator("#js").fill(`
+      const {xy,xz}=scene.construction.builtin.planes;
+      const lines=await scene.sketches.create(xy);
+      const a=await lines.primitives.add("line",{from:[-6,0],to:[-4,0]});
+      const b=await lines.primitives.add("line",{from:[-3,0],to:[-1,0]});
+      await lines.complete();
+      const island=await scene.sketches.create(xy);
+      await island.primitives.add("rectangle",{from:[2,-1],to:[4,1]});
+      await island.complete();
+      const spine=await scene.sketches.create(xz);
+      const line=await spine.primitives.add("line",{from:[0,0],to:[0,10]});
+      await spine.complete();
+      const path=(...items)=>({curves:items.map(item=>({type:"sketch",curve:item.curves[0]}))});
+      await core.surface.sweep({sceneId:scene.id,profile:path(a,b),additionalProfiles:[await island.regions.only()],
+        path:path(line),parameters:{section:{type:"scale",endPercent:75}}});
+    `);
+    await page.locator("#js").press("Enter");
+    await page.waitForFunction(()=>!document.querySelector("#js").disabled && document.querySelectorAll(".timeline-feature").length===4);
+    await page.locator("#toggle-output").click();
+    for(const rotation of [0,-5]){
+      await page.locator(".timeline-feature").last().click({button:"right"});
+      await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
+      await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled);
+      assert.match(await page.locator("#pick-profiles").textContent(),/3 items selected/);
+      assert.equal(await page.evaluate(()=>window.sweepViewport.preview.children.length),3);
+      assert.equal(parseFloat(await page.locator("#end-percent").inputValue()),75);
+      assert.equal(parseFloat(await page.locator("#rotation").inputValue()),rotation);
+      if(rotation===0){
+        await page.locator('[data-handle="sweep-rotation"]').press("ArrowLeft");
+        await page.waitForFunction(()=>parseFloat(document.querySelector("#rotation").value)===-5 && !document.querySelector("#apply").disabled);
+        await page.locator("#apply").click();
+      }else await page.locator("#cancel").click();
+      await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+      assert.equal(await page.locator(".timeline-feature").count(),4);
+    }
+    assert.deepEqual(errors,[]);console.log("Surface Sweep retains disconnected curves, a region and rotation in one feature");
     await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
     if(await page.locator("#output-dock").isHidden())await page.locator("#toggle-output").click();
     await page.locator("#js").fill(`

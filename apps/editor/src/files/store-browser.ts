@@ -61,7 +61,6 @@ export function initStoreBrowser(host:HTMLElement, storage:DocumentStorage, acti
   host.append(tabs,error,content,footer,location);
   let selected=options.mode==="save"?"local":options.mode==="home"?"recents":"autosave", directory:StorageDirectory|undefined, root:StorageFolder|undefined, folder=options.folder;
   const desktop=import.meta.env.MODE==="desktop";
-  host.classList.toggle("store-desktop",desktop);
   let showHidden=false, fileMode=readUiSetting<string>("store-file-mode","3d"), filterValue="", sortValue="name";
   let generation=0, thumbnailGeneration=0, disposed=false, working=false;
   const menu=document.createElement("div");menu.className="store-context-menu";menu.role="menu";menu.popover="auto";host.append(menu);

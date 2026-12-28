@@ -56,6 +56,17 @@ impl Shape {
         tangent: bool,
         line: bool,
     ) -> Result<([f64; 6], [f64; 3], f64)> {
+        Self::sample_path(curves, reverse, percentage, tangent, line, false)
+    }
+
+    pub(crate) fn sample_path(
+        curves: &[Shape],
+        reverse: bool,
+        percentage: f64,
+        tangent: bool,
+        line: bool,
+        natural: bool,
+    ) -> Result<([f64; 6], [f64; 3], f64)> {
         extern "C" {
             fn pamat_construction_path(
                 curves: *const *const c_void,
@@ -64,6 +75,7 @@ impl Shape {
                 percentage: f64,
                 tangent: bool,
                 line: bool,
+                natural: bool,
                 pose: *mut f64,
                 start: *mut f64,
                 length: *mut f64,
@@ -87,6 +99,7 @@ impl Shape {
                 percentage,
                 tangent,
                 line,
+                natural,
                 pose.as_mut_ptr(),
                 start.as_mut_ptr(),
                 &mut length,

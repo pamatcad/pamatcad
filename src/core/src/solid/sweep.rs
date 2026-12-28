@@ -31,9 +31,20 @@ pub(crate) fn resolve_profile(scene: &Scene, profile: &ProfileRef) -> Result<(Sh
 impl ModelingCommand for Sweep {
     const REUSE_PREVIEW: bool = true;
 
+    fn provisional(&self) -> bool { self.draft == Some(true) }
     fn scene_id(&self) -> Result<&str> { profile_scene(&self.profile) }
     fn operation(self) -> Operation { Operation::Sweep { inputs: SweepInputs { profile: self.profile, path: self.path, targets: self.targets }, parameters: self.parameters, resolved_mode: None } }
-    fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+    fn evaluate(self, scene: &Scene) -> Result<ProposedChanges> {
+        self.build_sweep(scene, false)
+    }
+    fn evaluate_preview(self, scene: &Scene, _: &mut crate::engine::modeling::PreviewData) -> Result<ProposedChanges> {
+        let draft = self.provisional();
+        self.build_sweep(scene, draft)
+    }
+}
+
+impl Sweep {
+    fn build_sweep(mut self, scene: &Scene, draft: bool) -> Result<ProposedChanges> {
         self = scene.bind_faces(self)?;
         let initial_refs = profiles(&self.profile);
         if initial_refs.is_empty() { return Err(invalid("Select a closed Sweep profile")); }
@@ -68,9 +79,15 @@ impl ModelingCommand for Sweep {
             }
         }
         let mut shapes=vec![];
-        for (shape,slot,_) in &initial {
+        for (index, (shape,slot,_)) in initial.iter().enumerate() {
             let mut profiles=vec![(shape,*slot)]; profiles.extend(extra.iter().map(|(s,i,_)|(s,*i)));
-            shapes.push(Shape::sweep(&profiles,&percentages,&curves,&curve_keys,&guide,&supports,&options)?);
+            shapes.push(Shape::sweep(&profiles,&percentages,&curves,&curve_keys,&guide,&supports,&options, draft, index)?);
+        }
+        if draft {
+            return Ok(ProposedChanges {
+                intersection: None, pattern_tools: vec![], created: shapes, updated: vec![],
+                removed: vec![], operation: self.operation(),
+            });
         }
         for i in 0..shapes.len(){for j in 0..i {shapes[i].reject_revolve_overlap(&shapes[j])?;}}
         let mode=self.parameters.mode.unwrap_or(ExtrudeMode::NewBody);

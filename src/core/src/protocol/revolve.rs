@@ -7,10 +7,14 @@ pub enum RevolveProfiles {
     Sketch(SketchRef),
     Region(RegionRef),
     Regions(Vec<RegionRef>),
+    Face(FaceRef),
+    Faces(Vec<FaceRef>),
 }
 impl RevolveProfiles {
     pub(crate) fn scene_id(&self) -> Option<&str> {
         match self {
+            Self::Face(f) => Some(f.scene_id()),
+            Self::Faces(fs) => fs.first().map(FaceRef::scene_id),
             Self::Sketch(s) => Some(&s.scene_id),
             Self::Region(r) => Some(&r.scene_id),
             Self::Regions(rs) => rs.first().map(|r| r.scene_id.as_str()),
@@ -18,6 +22,7 @@ impl RevolveProfiles {
     }
     pub(crate) fn sketch_id(&self) -> Option<&str> {
         match self {
+            Self::Face(_) | Self::Faces(_) => None,
             Self::Sketch(s) => Some(&s.id),
             Self::Region(r) => Some(&r.sketch_id),
             Self::Regions(rs) => rs.first().map(|r| r.sketch_id.as_str()),

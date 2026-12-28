@@ -45,12 +45,12 @@ async function start() {
   screen.hidden = true;
   delete document.body.dataset.loading;
   if (import.meta.env.MODE === "desktop") {
-    void import("./cli-install").then(({ initCliInstall }) => initCliInstall())
+    await import("./cli-install").then(({ initCliInstall }) => initCliInstall())
       .catch(error => console.error("Could not check the pamatcad command", error));
   }
 }
 
-void start().catch((error: unknown) => {
+const ready = start().catch((error: unknown) => {
   screen.setAttribute("aria-busy", "false");
   message.textContent = "PamatCAD could not start";
   progress.hidden = true;
@@ -58,3 +58,7 @@ void start().catch((error: unknown) => {
   errorMessage.hidden = reload.hidden = false;
   reload.focus();
 });
+
+if (import.meta.env.PROD && !navigator.webdriver && !document.getElementById("browser-unsupported")) {
+  void import("./notices").then(({ checkNotices }) => checkNotices(ready)).catch(() => {});
+}

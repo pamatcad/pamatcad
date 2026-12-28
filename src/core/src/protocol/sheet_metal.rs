@@ -64,6 +64,12 @@ pub struct BaseFlange {
 pub struct EdgeFlange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub k_factor: Option<Formula<ScalarUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edge_k_factors: Option<Vec<Option<Formula<ScalarUnit>>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub placement: Option<FlangePlacement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -109,7 +115,77 @@ pub struct SheetEdge {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BendPosition {
+    Start,
+    Center,
+    End,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BendRelief {
+    None,
+    Rectangular,
+    Round,
+    Tear,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BendExtent {
+    Full,
+    Segment,
+    Offsets,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BendOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub k_factor: Option<Formula<ScalarUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub angle: Option<Formula<AngleUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub radius: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reverse: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stationary_right: Option<bool>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bend {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub k_factor: Option<Formula<ScalarUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub additional_lines: Option<Vec<LineRef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub manual_order: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overrides: Option<Vec<BendOverride>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub extent: Option<BendExtent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub start_offset: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub end_offset: Option<Formula<LengthUnit>>,
     pub body: BodyRef,
     pub line: LineRef,
     pub angle: Formula<AngleUnit>,
@@ -122,6 +198,39 @@ pub struct Bend {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stationary_right: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<BendPosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relief: Option<BendRelief>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relief_width: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relief_depth: Option<Formula<LengthUnit>>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Unfold {
+    pub body: BodyRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bends: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stationary_panel: Option<u32>,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Refold {
+    pub body: BodyRef,
+    pub unfold_id: String,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -143,6 +252,11 @@ pub struct ConvertToSolid {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FlatPattern {
+    pub panels: Vec<PlaneFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unfold_id: Option<String>,
+
     pub normal: [f64; 3],
     pub circular_outline: bool,
     pub edges: Vec<SheetEdge>,

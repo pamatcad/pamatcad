@@ -138,9 +138,13 @@ async function testPersistenceEditor() {
       await wait(()=>document.querySelector('.store-folders')?.textContent.includes('.hidden'),"Hidden folder menu toggle");
       const groups=[...document.querySelector('.store-folder-browser').children].map(el=>el.className);
       check(groups[0].includes('store-models')&&groups[1]==='store-folders'&&groups[2].includes('store-other-files'),"3D files, folders, other files order");
-      const sort=document.querySelector('[aria-label="Sort files"]'),reference=document.createElement('select');reference.style.all='revert';reference.innerHTML='<option>Name A–Z</option>';document.body.append(reference);
-      const style=getComputedStyle(sort),nativeStyle=getComputedStyle(reference);
-      check(style.padding===nativeStyle.padding&&style.minHeight===nativeStyle.minHeight&&style.borderTopWidth===nativeStyle.borderTopWidth,"Sort uses native sizing and borders");reference.remove();
+      if(matchMedia("(forced-colors: none)").matches){
+        const sort=find("document-home-panel").querySelector('[aria-label="Sort files"]');
+        const filter=sort.closest(".store-toolbar").querySelector(".store-filter");
+        const style=getComputedStyle(sort);
+        check(style.appearance==="none" && style.backgroundImage!=="none","Sort uses the shared dropdown chevron");
+        check(sort.offsetHeight===filter.offsetHeight,"Sort matches the filter height");
+      }
       const capture=document.querySelector('[data-action="screenshot-app"]');capture.click();
       await wait(()=>!capture.disabled,"Native browser screenshot");
       await invoke({type:"delete",id:local.id+"/.hidden",folder:true});

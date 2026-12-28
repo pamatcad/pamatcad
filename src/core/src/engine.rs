@@ -564,6 +564,7 @@ impl Engine {
             Request::RegionOnly(input) => Ok(Response::RegionOnly(
                 self.sketch(&input.sketch)?.only_region()?,
             )),
+            Request::SolidAlign(input) => self.execute_modeling(session, input).map(Response::SolidAlign),
             Request::SolidMove(input) => self.execute_modeling(session, input).map(Response::SolidMove),
             Request::SolidMirror(input) => self.execute_modeling(session, input).map(Response::SolidMirror),
             Request::SolidPattern(input) => {
@@ -597,6 +598,8 @@ impl Engine {
             Request::Bend(input) => self.execute_modeling(session,input).map(Response::Bend),
             Request::ConvertToSolid(input) => self.execute_modeling(session,input).map(Response::ConvertToSolid),
             Request::Cutout(input) => self.execute_modeling(session,input).map(Response::Cutout),
+            Request::Unfold(input) => self.execute_modeling(session,input).map(Response::Unfold),
+            Request::Refold(input) => self.execute_modeling(session,input).map(Response::Refold),
             Request::SurfacePatch(input) => self.execute_modeling(session,input).map(Response::SurfacePatch),
             Request::SurfaceExtrude(input) => self.execute_modeling(session,input).map(Response::SurfaceExtrude),
             Request::SurfaceSweep(input) => self.execute_modeling(session,input).map(Response::SurfaceSweep),

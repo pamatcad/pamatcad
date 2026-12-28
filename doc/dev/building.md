@@ -56,6 +56,14 @@ For reproducible web releases use Emscripten 7.0.5. The build uses the active co
 
 Open the URL printed by Vite. To deploy the production build, serve `build/web/` over HTTP(S), including the `wasm/` folder. The browser runs the kernel in a worker. Changes to editor code reload during development. Rebuild the WASM module after changing the kernel. `PAMATCAD_BUILD_JOBS` sets the number of OCCT compile jobs for the first build.
 
+### Release notices
+
+Production editors check `https://notices.pamatcad.com/` on launch at most once per 24 hours per browser profile and origin, including failed attempts. To disable external notice checks on a self-hosted web editor, set `<meta name="pamatcad-notices" content="off">` in its `index.html`. Exported viewers never check.
+
+The editor verifies the original JSON bytes against `apps/editor/src/notice-public.pem` before matching locally. Keep this ML-DSA-65 public key in sync with the publisher when preparing a release. Linux packages include a `platform` file beside `viewer-runtime.zip` containing `deb`, `rpm` or `tar`.
+
+Run `PAMATCAD_EDITOR_TEST=notices npm run test:editor:web` to check platform groups, version bounds, expiry, language fallback, simultaneous launches, opt-out, dismissal, repeat delivery, invalid signatures and rollback protection with local signed fixtures.
+
 ### Configurable webpages
 
 `npm run build:viewer` builds the SDK, WASM and [website viewer](web-export.md). The web build includes this step and shares the editor's WASM files. Local desktop builds embed `build/viewer-runtime.zip` when available. Native development builds can still compile without it.

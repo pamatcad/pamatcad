@@ -73,5 +73,3 @@
 .store-browser .store-action-button, .store-browser .store-toolbar > button { padding: 6px 12px; border: 1px solid var(--field-border); border-radius: 4px; background: var(--field-background); color: var(--foreground); }
 .store-browser .store-action-button:hover, .store-browser .store-toolbar > button:hover { background: var(--hover-background); }
 .store-browser .store-toolbar > .store-toolbar-menu, .store-browser .store-toolbar > .store-up { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
-.store-browser.store-desktop select { all: revert; appearance: auto; -webkit-appearance: menulist; font: menu; }
-.store-browser.store-desktop select:focus-visible { background-color: revert !important; outline: auto; }

@@ -92,6 +92,17 @@ impl Scene {
                         parts.owners.insert(entry.id().into(), owner.clone());
                     }
                 } else if let Some(feature) = self.features.get(entry.id()) {
+                    if let Operation::Align { inputs, resolved: Some(matrix), .. } = &feature.data.operation {
+                        if let AlignObjects::Instances { instances } = &inputs.objects {
+                            for source in instances {
+                                if let Some(item) = parts.instances.get(source) {
+                                    let related = parts.related_features.entry(item.part.clone()).or_default();
+                                    if related.last().map(String::as_str) != Some(entry.id()) { related.push(entry.id().into()); }
+                                }
+                            }
+                            parts.place_instances(entry.id(), instances, *matrix, inputs.copy);
+                        }
+                    }
                     if let Some(owner) = &feature.data.owner_part {
                         parts
                             .related_features
@@ -178,19 +189,7 @@ impl Scene {
                     resolved: Some(matrix),
                     ..
                 } => {
-                    for source in instances {
-                        if let Some(item) = parts.instances.get(source) {
-                            let mut placed = item.clone();
-                            placed.placement = compose(*matrix, placed.placement);
-                            let key = if *copy {
-                                placed.grounded = false;
-                                format!("{id}/{source}")
-                            } else {
-                                source.clone()
-                            };
-                            parts.instances.insert(key, placed);
-                        }
-                    }
+                    parts.place_instances(id, instances, *matrix, *copy);
                 }
                 PartAction::Place { .. } => {}
                 PartAction::Rename { part, name } => {
@@ -236,7 +235,23 @@ impl Scene {
 }
 
 impl Parts {
-    fn world(&self, owner: Option<&String>, path: Option<&Vec<String>>) -> Result<PlacementMatrix> {
+    fn place_instances(&mut self, id: &str, instances: &[String], matrix: PlacementMatrix, copy: bool) {
+        for source in instances {
+            if let Some(item) = self.instances.get(source) {
+                let mut placed = item.clone();
+                placed.placement = compose(matrix, placed.placement);
+                let key = if copy {
+                    placed.grounded = false;
+                    format!("{id}/{source}")
+                } else {
+                    source.clone()
+                };
+                self.instances.insert(key, placed);
+            }
+        }
+    }
+
+    pub(crate) fn world(&self, owner: Option<&String>, path: Option<&Vec<String>>) -> Result<PlacementMatrix> {
         let invalid = || {
             CoreError::new(
                 ErrorCode::InvalidParameter,

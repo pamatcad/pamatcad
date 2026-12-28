@@ -17,11 +17,7 @@ impl Scene {
             Operation::Sweep { inputs, .. } if operation == "sweep" => (inputs.profile.clone(), false),
             Operation::Extrude {inputs,parameters,..} if operation == "extrude" => (inputs.profile.clone(),parameters.extrusion_type()!=ExtrudeType::OneSide),
             Operation::Revolve {inputs,parameters,..} if operation == "revolve" => {
-                let regions=match &inputs.profile {
-                    RevolveProfiles::Sketch(r)=>self.sketches.get(&r.id).map(|s|s.regions.iter().map(|r|r.reference.clone()).collect()).unwrap_or_default(),
-                    RevolveProfiles::Region(r)=>vec![r.clone()],RevolveProfiles::Regions(rs)=>rs.clone(),
-                };
-                (Profiles::Multiple(regions),matches!(parameters.extent,RevolveExtent::Partial{sides:ExtrudeType::TwoSides|ExtrudeType::Symmetric,..}))
+                (inputs.profile.profiles(self),matches!(parameters.extent,RevolveExtent::Partial{sides:ExtrudeType::TwoSides|ExtrudeType::Symmetric,..}))
             },
             _=>return Err(CoreError::new(ErrorCode::InvalidParameter,"Face selector does not match the feature type")),
         };

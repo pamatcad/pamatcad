@@ -21,7 +21,7 @@ export class LoftTool {
   private targets: SelectionItem[] = [];
   private index = -1;
   private railIndex = -1;
-  private savedWalls = new Map<string, LoftEnd>();
+  private walls = new Map<string, Extract<LoftEnd, {faces: unknown}>>();
   private strength: FormulaInput;
   private strengthRow?: Section;
   private slot: "points" | "profiles" | "curves" | "bodies" | "faces" = "profiles";
@@ -65,7 +65,7 @@ export class LoftTool {
     this.button("loft-up").onclick = () => this.move(-1);
     this.button("loft-down").onclick = () => this.move(1);
     this.button("loft-remove-profile").onclick = () => {
-      this.savedWalls.delete(selectionKey(this.profileItem(this.sections[this.index])));
+      this.walls.delete(selectionKey(this.profileItem(this.sections[this.index])));
       this.sections.splice(this.index, 1); this.index = Math.min(this.index, this.sections.length-1); this.change();
     };
     this.button("loft-auto").onclick = () => {
@@ -107,6 +107,10 @@ export class LoftTool {
     if(this.slot==="bodies")return this.targets;
     if(this.slot==="curves")return this.rails[this.railIndex]?.curves.map(selectionForCurve)??[];
     const section=this.sections[this.index];
+    if(this.slot==="faces" && section && !this.surface) {
+      const wall=this.walls.get(selectionKey(this.profileItem(section)));
+      return wall?.faces.map(ref=>({kind:"face" as const,ref,revision:this.bodies.get(ref.bodyId)?.revision??""}))??[];
+    }
     if(this.slot==="faces" && section && "curves" in section && section.curves[this.supportEdge])
       return [selectionForCurve(section.curves[this.supportEdge])];
     return !section?[]:"curves" in section?section.curves.map(selectionForCurve):[this.profileItem(section)];
@@ -139,12 +143,12 @@ export class LoftTool {
     const {inputs} = feature.operation;
     this.editFeature=feature.id;
     this.sections=structuredClone(inputs.sections);this.rails=structuredClone(inputs.rails??[]);
-    this.savedWalls.clear();
+    this.walls.clear();
     this.sections.forEach((section, i) => {
       if ("point" in section || section.continuity) return;
       const end = i === 0 ? inputs.start : i === this.sections.length-1 ? inputs.end : undefined;
       if (end?.type === "tangent" || end?.type === "curvature") {
-        this.savedWalls.set(selectionKey(this.profileItem(section)), end);
+        this.walls.set(selectionKey(this.profileItem(section)), end);
         section.continuity = end.type === "tangent" ? "g1" : "g2";
       } else if (end?.type === "normal" || (inputs.smooth && i > 0 && i < this.sections.length-1)) {
         section.continuity = "g1";
@@ -159,7 +163,15 @@ export class LoftTool {
     if(this.disposed || !item || !accepts(this.filter,item))return;
     if(this.slot==="faces") {
       const row=this.sections[this.index];
-      if(item.kind!=="face" || !row || !("curves" in row))return;
+      if(item.kind!=="face" || !row)return;
+      if(!this.surface){
+        const wall=this.walls.get(selectionKey(this.profileItem(row)));
+        if(!wall)return;
+        wall.faces=changeSelection(this.selection,item,true).filter(i=>i.kind==="face").map(i=>i.ref);
+        this.change();
+        return;
+      }
+      if(!("curves" in row))return;
       const curve=row.curves[this.supportEdge], picked=item, ref=picked.ref;
       if(curve?.type!=="edge")return;
       const face=this.bodies.get(curve.edge.bodyId)?.faces.find(f=>
@@ -291,10 +303,27 @@ export class LoftTool {
       for(const [text,value] of [["G0 · Position","g0"],["G1 · Tangent","g1"],["G2 · Curvature","g2"]]){
         select.add(new Option(text,value));
       }
-      const saved=endpoint && this.savedWalls.get(key);
-      if(saved)select.add(new Option((saved.type==="tangent"?"G1":"G2")+" · Saved wall","saved"));
-      select.value=saved?"saved":section.continuity??"g0";
+      const wall=endpoint ? this.walls.get(key) : undefined;
+      if(endpoint && !this.surface){
+        select.add(new Option("G1 Tangent to wall","tangent"));
+        select.add(new Option("G2 Curvature to wall","curvature"));
+        select.title="Match the profile normal or select adjoining walls for tangent or curvature continuity.";
+      }
+      select.value=wall?.type ?? section.continuity ?? "g0";
       row.append(button,select);
+      if(wall){
+        const container=document.createElement("div"), slot="loft-walls-"+i;
+        GeometrySelector.populate(container,slot,"Walls for profile "+(i+1),"Select walls for profile "+(i+1));
+        row.append(container.querySelector(".extrude-pick-group")!);
+        const activate=()=>{this.index=i;this.slot="faces";};
+        const selector=new GeometrySelector(row,slot,()=>{activate();this.refresh();},()=>{
+          wall.faces=[];activate();this.change();
+        },item=>surfaceLabel(item,this.bodies));
+        const active=this.index===i && this.slot==="faces";
+        pickingSupport ||= active;
+        selector.update(wall.faces.map(ref=>({kind:"face",ref,revision:this.bodies.get(ref.bodyId)?.revision??""})),
+          active,this.sketches,this.bodies,undefined,"Select adjoining walls…");
+      }
       let missing=-1;
       if(endpoint && "curves" in section) {
         for(const [j,curve] of section.curves.entries()) {
@@ -326,7 +355,14 @@ export class LoftTool {
         }
       }
       select.onchange=()=>{
-        this.savedWalls.delete(key);
+        if(select.value==="tangent" || select.value==="curvature"){
+          this.walls.set(key,{type:select.value,faces:wall?.faces??[]});
+          section.continuity=select.value==="tangent"?"g1":"g2";
+          this.index=i;this.slot="faces";
+          this.change();
+          return;
+        }
+        this.walls.delete(key);
         section.continuity=select.value as LoftContinuity;
         if(select.value==="g0")delete section.strength;
         this.slot="profiles";this.index=i;
@@ -352,7 +388,7 @@ export class LoftTool {
     this.button("loft-reverse").setAttribute("aria-pressed",String(!!section && "curves" in section && !!section.reverse));
     this.button("loft-auto").disabled=!(section?.points?.length || section?.offset!==undefined);
     this.button("loft-pick-profile").setAttribute("aria-pressed",String(this.slot==="profiles"));
-    this.field("selection-hint").textContent=this.slot==="points"?"Pick a sketch point, construction point or vertex for a sharp end.":this.slot==="faces" ? "Pick the adjoining face to follow at the highlighted edge." : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Shift-click to add or remove curves in a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
+    this.field("selection-hint").textContent=this.slot==="points"?"Pick a sketch point, construction point or vertex for a sharp end.":this.slot==="faces" ? (this.surface?"Pick the adjoining face to follow at the highlighted edge.":"Select the walls adjoining the entire profile. Click again to remove a wall.") : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Shift-click to add or remove curves in a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
   }
   private showConnections() {
     if(this.cancelDrag)return;
@@ -527,8 +563,12 @@ export class LoftTool {
     const conditions: Pick<Loft,"start"|"end">={};
     for (const end of ["start","end"] as const) {
       const section=sections[end==="start"?0:sections.length-1];
-      const saved=this.savedWalls.get(selectionKey(this.profileItem(section)));
-      if(saved && "profile" in section){conditions[end]=saved;delete section.continuity;}
+      const saved=this.walls.get(selectionKey(this.profileItem(section)));
+      if(saved && "profile" in section){
+        if(!saved.faces.length)throw Error("Select the adjoining walls for the "+end+" profile.");
+        conditions[end]=saved;
+        delete section.continuity;
+      }
     }
     return {...conditions,sections,rails:structuredClone(this.rails),mode,targets,editFeature:this.editFeature};
   }

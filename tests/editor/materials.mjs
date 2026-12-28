@@ -52,7 +52,8 @@ export async function testMaterials(browser,url) {
     await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-dark"));
     assert.ok(await manager.evaluate(el=>el.querySelector(".add-collection").getBoundingClientRect().bottom<=el.querySelector("footer").getBoundingClientRect().top));
     await button(manager,"Steel").click();
-    assert.equal(await manager.locator(".material-list button").count(),5);
+    assert.deepEqual((await manager.locator(".material-list button").allTextContents()).sort(),
+      ["AISI 1018", "AISI 1045", "AISI 4140", "Mild steel", "S235", "S355"]);
     await button(manager,"Common materials").click();
     assert.ok(await manager.locator(".material-list h4").count()>1);
     await button(manager,"Collapse Common materials").click();

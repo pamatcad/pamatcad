@@ -39,6 +39,7 @@ export class RevolveTool {
 
   constructor(readonly panel: HTMLElement, private scene: Scene, private transport: Transport,
     private sketches: Map<string, SketchProxy>, private bodies: Map<string, BodyProxy>, private callbacks: Callbacks, private surface = false) {
+    if (!surface) panel.querySelector("#pick-profiles .extrude-pick-label")!.textContent = "Select regions or planar faces…";
     if (surface) {
       this.field("revolve-mode").value = "newBody";
       this.field("revolve-mode").closest<HTMLElement>("section")!.hidden = true;
@@ -88,7 +89,7 @@ export class RevolveTool {
   get profiles() { return this.inputs.profiles; }
   get pending() { return this.previewPending; }
   get ready() { return !this.pending && this.validVersion === this.version && !!this.request; }
-  get filter(): SelectionFilter { return this.slot === "profiles" ? (this.surface ? "surfaceProfiles" : "regions") : this.slot === "axis" ? "axis" : this.slot === "limit" ? this.value("limit-kind") === "body" ? "bodies" : "faces" : "bodies"; }
+  get filter(): SelectionFilter { return this.slot === "profiles" ? (this.surface ? "surfaceProfiles" : "profiles") : this.slot === "axis" ? "axis" : this.slot === "limit" ? this.value("limit-kind") === "body" ? "bodies" : "faces" : "bodies"; }
 
   async seed(selection: SelectionItem[]) {
     for (const item of selection) await this.select(item, true, true);
@@ -107,9 +108,12 @@ export class RevolveTool {
       additive ||= !!item;
     } else if (this.slot === "profiles") {
       if (item?.kind === "sketch") items = (this.sketches.get(item.id)?.regions ?? []).map(({ region }) => ({kind: "region", ref: region}));
-      else if (item?.kind === "region") items = [item];
+      else if (item?.kind === "region" || item?.kind === "face") items = [item];
       else if (item) return;
       const current = additive ? this.inputs.profiles : [];
+      if (current.length && items.some(i => i.kind !== current[0].kind)) {
+        this.callbacks.status("Select either sketch regions or coplanar faces."); return;
+      }
       if (current[0]?.kind === "region" && items.some(i => i.kind === "region" && i.ref.sketchId !== (current[0] as Extract<SelectionItem, {kind: "region"}>).ref.sketchId)) {
         this.callbacks.status("Select regions from one sketch."); return;
       }
@@ -137,7 +141,7 @@ export class RevolveTool {
       const {inputs} = op;
       parameters = op.parameters;
       const profiles = Array.isArray(inputs.profile) ? inputs.profile : [inputs.profile];
-      for (const profile of profiles) await this.select("sketchId" in profile ? { kind: "region", ref: profile } : { kind: "sketch", id: profile.id }, true, true);
+      for (const profile of profiles) await this.select("bodyId" in profile ? this.faceItem(profile) : "sketchId" in profile ? { kind: "region", ref: profile } : { kind: "sketch", id: profile.id }, true, true);
       this.inputs.targets = (inputs.targets ?? []).map(b => ({kind: "body", id: b.id}));
       this.field("target-scope").value = inputs.targets ? "selected" : "all";
     } else throw new Error("Expected a Revolve feature");
@@ -189,7 +193,7 @@ export class RevolveTool {
     for (const [slot, selector] of this.selectors) selector.update(this.inputs[slot], slot === this.slot, this.sketches, this.bodies,
       slot === "axis" && this.savedAxis?.type === "global" ? this.savedAxis.axis.toUpperCase() + " axis" : undefined,
       slot === "limit" ? this.value("limit-kind") === "body" ? "Select a body…" : "Select a face…" : undefined);
-    this.panel.querySelector("#selection-hint")!.textContent = {profiles: this.surface ? "Select curves, sketch regions or faces. Click again to remove a selection." : "Select sketch regions. Shift-click adds or removes.",axis: this.surface ? "Select an axis, straight sketch line or straight edge." : "Select a construction axis, straight sketch/construction line or body edge.",limit: "Select the bounded face or body to touch.",targets: "Select Boolean target bodies. Shift-click adds or removes."}[this.slot];
+    this.panel.querySelector("#selection-hint")!.textContent = {profiles: this.surface ? "Select curves, sketch regions or faces. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",axis: this.surface ? "Select an axis, straight sketch line or straight edge." : "Select a construction axis, straight sketch/construction line or body edge.",limit: "Select the bounded face or body to touch.",targets: "Select Boolean target bodies. Shift-click adds or removes."}[this.slot];
   }
   private change(live = false) {
     this.version++; if (!this.handleInput) this.interaction++;
@@ -243,7 +247,8 @@ export class RevolveTool {
       targets = this.inputs.targets.filter(i => i.kind === "body").map(i => ({sceneId: this.scene.id, id: i.id}));
       if (!targets.length) throw new Error("Select target bodies or choose All bodies.");
     }
-    return {profile,axis,parameters:{extent,mode},...(targets ? {targets} : {}),...(this.editFeature ? {editFeature:this.editFeature} : {})};
+    const faces = this.inputs.profiles.filter(i => i.kind === "face").map(i => i.ref);
+    return {profile:faces.length ? faces : profile,axis,parameters:{extent,mode},...(targets ? {targets} : {}),...(this.editFeature ? {editFeature:this.editFeature} : {})};
   }
   private layoutFrame = 0;
   private scheduleHandles() {

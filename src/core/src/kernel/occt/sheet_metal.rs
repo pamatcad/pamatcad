@@ -4,7 +4,7 @@ use crate::protocol::FlatPattern;
 // Keep this layout in sync with SheetChange in native/occt/sheet_metal.cpp.
 // Distances use mm, angles use radians. The first four fields form the local frame.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct SheetChange {
     pub origin: [f64; 3],
     pub span: [f64; 3],
@@ -30,15 +30,38 @@ pub(crate) struct SheetChange {
     pub miter_end: [f64; 4],
     pub corner_extension: f64,
     pub miter_stage: f64,
+    // Outward extension at each end from centerline to moving tangent.
+    pub fold_shift: [f64; 2],
+    pub partial: [f64; 2],
 }
 
 impl Shape {
     pub(crate) fn sheet_change(&self, tool: Option<&Shape>, data: &SheetChange) -> Result<Shape> {
+        self.sheet_operation(tool, data, &[])
+    }
+
+    pub(crate) fn sheet_cut(
+        &self,
+        tool: &Shape,
+        data: &SheetChange,
+        panels: &[SheetChange],
+    ) -> Result<Shape> {
+        self.sheet_operation(Some(tool), data, panels)
+    }
+
+    fn sheet_operation(
+        &self,
+        tool: Option<&Shape>,
+        data: &SheetChange,
+        panels: &[SheetChange],
+    ) -> Result<Shape> {
         unsafe extern "C" {
             fn pamat_sheet_change(
                 input: *const c_void,
                 tool: *const c_void,
                 data: *const SheetChange,
+                panels: *const SheetChange,
+                count: usize,
                 output: *mut *mut c_void,
                 error: *mut c_char,
                 size: usize,
@@ -51,6 +74,8 @@ impl Shape {
                 self.raw.as_ptr(),
                 tool.map_or(std::ptr::null(), |s| s.raw.as_ptr()),
                 data,
+                panels.as_ptr(),
+                panels.len(),
                 &mut output,
                 error.as_mut_ptr(),
                 error.len(),

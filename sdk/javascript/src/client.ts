@@ -11,7 +11,7 @@ import type { FilletEdge, FilletParameters, FilletFeature, FilletPreview } from 
 import type { Shell, ShellFeature, ShellPreview } from "./generated/protocol.js";
 import type { OffsetFace, OffsetFaceFeature, OffsetFacePreview } from "./generated/protocol.js";
 import type { Feature, FeaturePreview, SplitBody, SolidBoolean } from "./generated/protocol.js";
-import type { SolidMove, SolidMirror, SolidPatternSources } from "./generated/protocol.js";
+import type { SolidAlign, SolidMove, SolidMirror, SolidPatternSources } from "./generated/protocol.js";
 import type { ImportSolid } from "./generated/protocol.js";
 import type { ChamferEdge, ChamferEdgeScope, ChamferParameters, ChamferFeature, ChamferPreview } from "./generated/protocol.js";
 import { WebSocketTransport } from "./transports/websocket.js";
@@ -116,8 +116,8 @@ export class Core {
       return transport.request("solid.loft", {...command, ...execution});
     }
     function sweep(profile: Profiles, path: ConstructionPath, options?: SweepOptions, execution?: {preview?:false;editFeature?:string}): Promise<SweepFeature>;
-    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions, execution: {preview:true;editFeature?:string}): Promise<SweepPreview>;
-    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions = {}, execution?: {preview?:boolean;editFeature?:string}) {
+    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions, execution: {preview:true;draft?:boolean;editFeature?:string}): Promise<SweepPreview>;
+    function sweep(profile: Profiles, path: ConstructionPath, options: SweepOptions = {}, execution?: {preview?:boolean;draft?:boolean;editFeature?:string}) {
       const {targets,...parameters}=options;
       return transport.request("solid.sweep",{profile,path,parameters,...execution,targets:targets?.map(({sceneId,id})=>({sceneId,id}))}).then(result=>{
         if (!("id" in result)) return result;
@@ -140,6 +140,11 @@ export class Core {
     function fitCurvedSurface(command: import("./generated/protocol.js").LegacyCurvedSurface, execution: Execution & {editFeature:string}): Promise<Feature | FeaturePreview>;
     function fitCurvedSurface(command: import("./generated/protocol.js").CurvedSurfaceInputs, execution?: Execution) {
       return transport.request("mesh.fitCurvedSurface", {...command, ...execution});
+    }
+    function align(command:SolidAlign, execution?:Execution & {preview?:false}):Promise<Feature>;
+    function align(command:SolidAlign, execution:Execution & {preview:true}):Promise<FeaturePreview>;
+    function align(command:SolidAlign, execution?:Execution) {
+      return transport.request("solid.align", { ...command, ...execution });
     }
     type MoveOptions = Omit<SolidMove, "sceneId" | "bodies">;
     function move(sceneId:string,bodies:SolidMove["bodies"],options:MoveOptions,execution?:Execution & {preview?:false}):Promise<Feature>;
@@ -251,6 +256,8 @@ export class Core {
       edgeFlange: (command: import("./generated/protocol.js").EdgeFlange, execution?: Execution) => transport.request("sheetMetal.edgeFlange", {...command,...execution}),
       bend: (command: import("./generated/protocol.js").Bend, execution?: Execution) => transport.request("sheetMetal.bend", {...command,...execution}),
       cutout: (command: import("./generated/protocol.js").Cutout, execution?: Execution) => transport.request("sheetMetal.cutout", {...command,...execution}),
+      unfold: (command: import("./generated/protocol.js").Unfold, execution?: Execution) => transport.request("sheetMetal.unfold", {...command,...execution}),
+      refold: (command: import("./generated/protocol.js").Refold, execution?: Execution) => transport.request("sheetMetal.refold", {...command,...execution}),
       convertToSolid: (command: import("./generated/protocol.js").ConvertToSolid, execution?: Execution) => transport.request("sheetMetal.convertToSolid", {...command,...execution}),
     };
     this.surface = {
@@ -272,7 +279,7 @@ export class Core {
       controlNet: (face: import("./generated/protocol.js").FaceRef) => transport.request("surface.controlNet", {face}),
       properties: (body: import("./generated/protocol.js").BodyRef) => transport.request("surface.properties", {body}),
     };
-    this.solid = { coil, thread, threadCatalog, import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, mirror };
+    this.solid = { coil, thread, threadCatalog, import: importSolid, shell, offsetFace, splitBody, boolean, extrude, revolve, fillet, chamfer, sweep, loft, pattern, move, align, mirror };
   }
 
   static async connect(url: string): Promise<Core> {

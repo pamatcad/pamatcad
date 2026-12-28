@@ -56,7 +56,7 @@ export function partOccurrences(parts: Parts): PartOccurrence[] {
   return result;
 }
 
-export function previewOccurrences(parts: Parts, action: Extract<PartAction, { type: "place" }>) {
+export function previewOccurrences(parts: Parts, action: Pick<Extract<PartAction, { type: "place" }>, "instances" | "resolved" | "copy">) {
   const instances = { ...parts.instances };
   if (action.resolved) {
     const transform = matrix(action.resolved);

@@ -53,6 +53,7 @@ import helixIcon from "./icons/helix.svg?raw";
 import coilIcon from "./icons/coil.svg?raw";
 import threadIcon from "./icons/thread.svg?raw";
 import sweepIcon from "./icons/sweep.svg?raw";
+import { AlignTool } from "./tools/align";
 import { SolidPatternTool, patternSources, type MoveDisplay } from "./tools/solid-pattern";
 import { LoftTool } from "./tools/loft";
 import loftIcon from "./icons/loft.svg?raw";
@@ -139,7 +140,7 @@ type EditorDocument = {
   proxies: Map<string, BodyProxy>;
   materials?: Map<string,SolidMaterial>;
   selection: SelectionItem[];
-  solidTool?: SurfaceTool | CutWithPinsTool | SlotSupportTool | NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshCrossSectionsTool | MeshPointsToPlaneTool | MeshRegionsTool | MeshTransformTool | MeshFitSurfaceTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
+  solidTool?: AlignTool | SurfaceTool | CutWithPinsTool | SlotSupportTool | NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshCrossSectionsTool | MeshPointsToPlaneTool | MeshRegionsTool | MeshTransformTool | MeshFitSurfaceTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab; activePartPath?:string};
   sketchTool?: SketchTool;
   exportTool?: ExportTool;
@@ -149,7 +150,7 @@ type EditorDocument = {
   hiddenObjects: Set<string>;
   autoHiddenOriginals?: Set<string>;
   shownOriginals?: Set<string>;
-  tool?: SurfaceKind | "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
+  tool?: SurfaceKind | "align" | "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -230,7 +231,7 @@ const transport = editorTransport((method, params) => {
 }, count => {
   pendingRequests = count;
   updateWaitingCursor();
-}, {interactive: () => !!(activeDocument?.sketchTool || activeDocument?.solidTool)});
+}, {interactive: () => !!(activeDocument?.sketchTool || activeDocument?.solidTool || sheetPick)});
 const core = new Core(transport);
 
 function updateWaitingCursor() {
@@ -266,6 +267,8 @@ function controls() {
     button(id).setAttribute("aria-pressed", String(pattern === "meshImport"));
   }
   button("pattern-meshMove").setAttribute("aria-pressed", String(pattern === "meshMove"));
+  button("align").disabled=button("extrude").disabled || !doc || (![...doc.proxies.values()].some(p=>p.kind==="solid") && !doc.occurrences?.length);
+  button("align").setAttribute("aria-pressed",String(doc?.tool==="align"));
   const hasPatternSources = !!doc && (doc.proxies.size > 0 || doc.entries.slice(0,doc.timelineStatus?.cursor).some(e=>patternSources.has(e.type)));
   for (const command of document.querySelectorAll<HTMLButtonElement>("[data-solid-pattern]")) {
     const kind=command.dataset.solidPattern;
@@ -430,7 +433,8 @@ function drawViewportSelection() {
   const highlight = doc?.timelineHighlight;
   const visibleHighlight = doc && !doc.tool && highlight && highlight.id === doc.timelineSelected
     ? highlight.items : [];
-  viewport.selectedPartPaths = doc?.solidTool instanceof SolidPatternTool ? doc.solidTool.pickedPartPaths :
+  viewport.align=doc?.solidTool instanceof AlignTool ? doc.solidTool : undefined;
+  viewport.selectedPartPaths = doc?.solidTool instanceof SolidPatternTool || doc?.solidTool instanceof AlignTool ? doc.solidTool.pickedPartPaths :
     doc && (!doc.tool || doc.tool === "export") && !doc.timelineSelected && doc.objectTab === "Parts"
       ? doc.navigatorSelection?.filter(key => key.startsWith("|") && !key.includes("#"))
         ?? (doc.selectedPartPath ? [doc.selectedPartPath] : []) : [];
@@ -630,7 +634,9 @@ function treeNodes(): TreeNode[] {
         const child=leaf(object,doc.timelineStatus?.metadata[object]?.name??construction?.name??(body>=0?"Body "+(body+1):"Sketch "+(sketch+1)),kind);
         const key = item.path + "#" + object;
         node.children!.push({...child, id: key,
-          selected: doc.navigatorSelection?.includes(key) ?? child.selected});
+          selected: doc.solidTool instanceof AlignTool
+            ? doc.solidTool.selection.some(p=>p.partPath===item.path && selectionOwner(p)===object)
+            : doc.navigatorSelection?.includes(key) ?? child.selected});
       }
     }
   }
@@ -936,10 +942,11 @@ async function refresh(showExternalDraft = false, knownTimeline?: TimelineStatus
 function closeTool(discard = true) {
   const doc = activeDocument;
   if (!doc) return;
-  if (discard && doc.solidTool) doc.selection = [...(doc.solidTool instanceof NewPartTool ? doc.solidTool.originalSelection : doc.solidTool.profiles)];
+  if (discard && doc.solidTool) doc.selection = [...(doc.solidTool instanceof NewPartTool || doc.solidTool instanceof AlignTool ? doc.solidTool.originalSelection : doc.solidTool.profiles)];
   if (doc.placementContext) { doc.activePartPath = doc.placementContext.previous; doc.placementContext = undefined; }
-  if(doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
+  if(doc.solidTool instanceof AlignTool || doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
   if (doc.solidTool instanceof MeshCrossSectionsTool || doc.solidTool instanceof MeshPointsToPlaneTool || doc.solidTool instanceof MeshTransformTool || doc.solidTool instanceof MeshFitSurfaceTool || doc.solidTool instanceof SlotSupportTool || doc.solidTool instanceof CutWithPinsTool) pendingPreview = false;
+  if(doc.solidTool instanceof AlignTool) {viewport.align=undefined;pendingPreview=false;}
   doc.solidTool?.close(discard);
   if (!discard && doc.previewOwner === doc.solidTool) doc.previewOwner = undefined;
   doc.solidTool = undefined;
@@ -1658,7 +1665,7 @@ function openSheetTool(kind:string, edit?:string) {
   if (!doc || doc.tool || busy || pendingPreview) return;
   const title = button("sheet-"+kind).getAttribute("aria-label")!;
   void work(async () => {
-    const saved = edit && kind === "edgeFlange" ? {
+    const saved = edit && (kind === "edgeFlange" || kind === "bend" || kind === "refold" || kind === "unfold") ? {
       cursor: doc.timelineStatus!.cursor, selection: [...doc.selection],
       objectTab: doc.objectTab, activePartPath: doc.activePartPath,
     } : undefined;
@@ -1678,7 +1685,7 @@ function openSheetTool(kind:string, edit?:string) {
       const command = button("sheet-" + kind);
       const changed = await sheetTool(core, doc.scene, kind, title, doc.selection, doc.sketches,
         bodies, doc.proxies, setPreview, panel, (items, handles) => {
-          viewport.setSelection(items, "chamfer");
+          viewport.setSelection(items, kind === "bend" ? "bendLine" : "chamfer");
           viewport.setHandles(handles);
         }, pick => {
           sheetPick = pick;
@@ -1688,7 +1695,7 @@ function openSheetTool(kind:string, edit?:string) {
             if (icon) panel.querySelector("h2")!.prepend(icon);
             toolWindow.restore(doc.toolWindow);
             const filter = kind === "baseFlange" || kind === "cutout" ? "profiles" :
-              kind === "bend" ? "curves" : kind === "edgeFlange" ? "chamfer" : "none";
+              kind === "bend" ? "bendLine" : kind === "edgeFlange" ? "chamfer" : kind==="unfold" ? "faces" : "none";
             viewport.setSelection(doc.selection, filter);
           } else {
             drawSelection();
@@ -1714,7 +1721,7 @@ function openSheetTool(kind:string, edit?:string) {
   },false,"Sheet Metal");
 }
 
-async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", edit?: string | import("@pamatcad/sdk").Feature, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
+async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", edit?: string | import("@pamatcad/sdk").Feature, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
   const doc = activeDocument;
   const editId = typeof edit === "string" ? edit : edit?.id;
   if (!doc || doc.tool || busy || pendingPreview) return;
@@ -1730,7 +1737,8 @@ async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude"
         const action=existing.operation.type==="part"?existing.operation.inputs.action:undefined;
         const parent=action?.type==="create" ? action.parent : action?.type==="place" ? doc.parts?.instances[action.instances[0]]?.parent : existing.ownerPart;
         const current=doc.occurrences.find(o=>o.path===doc.activePartPath);
-        if(current?.part!==parent) doc.activePartPath=doc.occurrences.find(o=>o.part===parent)?.path;
+        if(existing.operation.type==="align")doc.activePartPath=existing.operation.inputs.context?.length ? "|"+existing.operation.inputs.context.join("|") : undefined;
+        else if(current?.part!==parent) doc.activePartPath=doc.occurrences.find(o=>o.part===parent)?.path;
       }
       await refresh(false, timeline);
     }
@@ -1764,7 +1772,7 @@ async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude"
         // Keep the implicit all-bodies scope when visibility excludes nothing.
         return visible.length === solids.length ? undefined : visible.map(proxy => proxy.body);
       },
-      previewInstances(action?: Extract<PartAction,{type:"place"|"moveSketches"}>) {
+      previewInstances(action?: Pick<Extract<PartAction,{type:"place"}>,"type"|"instances"|"resolved"|"copy"> | Extract<PartAction,{type:"moveSketches"}>) {
         if(activeDocument!==doc || (!action && !previewingInstances)) return;
         previewingInstances=!!action;
         displayObjects(doc,action?.type==="place" && doc.parts?previewOccurrences(doc.parts,action):doc.occurrences);
@@ -1819,7 +1827,8 @@ async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude"
       status(text: string) { if (activeDocument === doc) status(text); },
     };
     const parent = doc.occurrences?.find(item => item.path === doc.activePartPath)?.part ?? null;
-    const tool = kind === "surfaceExtrude" ? new ExtrudeTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks,
+    const tool = kind === "align" ? new AlignTool(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks,doc.parts,doc.occurrences??[],doc.activePartPath)
+      : kind === "surfaceExtrude" ? new ExtrudeTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks,
       new SurfaceExtrudeProfile(el("tool-panel"), doc.scene, doc.sketches, doc.proxies))
       : kind === "surfaceRevolve" ? new RevolveTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks, true)
       : kind === "surfaceSweep" ? new SweepTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks, true)
@@ -1904,13 +1913,13 @@ async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude"
       doc.selection = [];
       if (saved) doc.timelineSelected = undefined;
       viewport.setVisibility(doc.hiddenObjects);
-      doc.objectTab = feature.operation.type === "part" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="meshPointsToParallelPlane" || kind==="meshPointsToPerpendicularPlane" || kind==="meshPointsToPlane" || kind==="meshCrossSections" || kind==="meshParallelPlanes" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
+      doc.objectTab = feature.operation.type === "part" || feature.operation.type==="align" && feature.operation.inputs.objects.type==="instances" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="meshPointsToParallelPlane" || kind==="meshPointsToPerpendicularPlane" || kind==="meshPointsToPlane" || kind==="meshCrossSections" || kind==="meshParallelPlanes" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
       closeTool(false);
       let timeline: TimelineStatus | undefined;
       try { if (saved) timeline = await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { if(saved) doc.activePartPath=saved.activePartPath; await refresh(false, timeline); }
       if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.navigatorSelection = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
-      status(`${isMeshFit(kind) || isSurfaceTool(kind) ? el(kind).dataset.tooltip : kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || isSupport(kind) || isRegionTool(kind) ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshCrossSections" ? "Cross Sections" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : kind === "meshPointsToParallelPlane" ? "Points to Parallel Plane" : kind === "meshScale" ? "Scale" : kind === "meshCalibrate" ? "Calibrate" : kind === "meshOrient" ? "Orient" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${kind==="align" ? "Align" : isMeshFit(kind) || isSurfaceTool(kind) ? el(kind).dataset.tooltip : kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || isSupport(kind) || isRegionTool(kind) ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshCrossSections" ? "Cross Sections" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : kind === "meshPointsToParallelPlane" ? "Points to Parallel Plane" : kind === "meshScale" ? "Scale" : kind === "meshCalibrate" ? "Calibrate" : kind === "meshOrient" ? "Orient" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -1919,6 +1928,9 @@ async function beginSolid(requestedKind: SurfaceKind | "meshRegions" | "extrude"
           button("apply").dataset.tooltip = "Apply changes to this feature";
         }
         await tool.load(feature);
+      } else if (tool instanceof AlignTool) {
+        const keys=doc.objectTab==="Parts" ? doc.navigatorSelection ?? (doc.selectedPartPath?[doc.selectedPartPath]:[]) : [];
+        await tool.seed(initial,keys);
       } else if (tool instanceof SolidPatternTool && (tool.kind==="move" || tool.kind==="mirror") && doc.objectTab==="Parts" && doc.selectedPartPath) {
         const part=doc.occurrences?.find(item=>item.path===doc.selectedPartPath);
         if(part) tool.pickInstance(part.instance);
@@ -1977,7 +1989,7 @@ async function presentMcpTool(step: Step, decide: (apply: boolean) => void, draf
       const edit = typeof step.inputs.editFeature === "string" ? step.inputs.editFeature : undefined;
       const placement = operation.type === "part" && (operation.inputs.action.type === "place" || operation.inputs.action.type === "moveSketches")
         ? operation.inputs.action.transform.type : undefined;
-      if (kind==="convertToSolid" || kind==="baseFlange" || kind==="edgeFlange" || kind==="cutout" || kind==="bend") {
+      if (kind==="convertToSolid" || kind==="baseFlange" || kind==="edgeFlange" || kind==="cutout" || kind==="unfold" || kind==="refold" || kind==="bend") {
         throw new Error("Use the Sheet Metal workbench to edit this feature.");
       }
       await beginSolid(kind, edit, undefined, placement, {id: edit, operation});
@@ -2215,7 +2227,8 @@ export async function startEditor() {
   viewport.onPickPart=(path,additive)=>{
     const doc=activeDocument;
     const occurrence=doc?.occurrences?.find(item=>item.path===path || path.startsWith(item.path+"|") && item.parentPath===doc.activePartPath);
-    if(occurrence && doc?.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
+    if(doc?.solidTool instanceof AlignTool) doc.solidTool.pickInstance(path,additive);
+    else if(occurrence && doc?.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
     else if(doc && !doc.tool) {doc.navigatorSelection=undefined;doc.selectedPartPath=path;doc.selection=[];doc.objectTab="Parts";drawSelection();}
   };
   toolWindow = initToolWindow(el("tool-panel"), (state) => { if (activeDocument) activeDocument.toolWindow = state; });
@@ -2227,6 +2240,7 @@ export async function startEditor() {
   button("sketch-view").onclick = () => viewport.alignSketch();
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  button("align").onclick=()=>void beginSolid("align");
   for(const kind of ["rectangular","circular","line","move","mirror"] as const)button("pattern-"+kind).onclick=()=>{void beginSolid("pattern",undefined,undefined,kind);};
   button("loft").onclick = () => { void beginSolid("loft"); };
   for(const name of ["helix","coil","thread"] as const)button(name).onclick=()=>{void beginSolid(name)};
@@ -2427,10 +2441,11 @@ export async function startEditor() {
       const occurrence=doc.occurrences?.find(i=>i.path===id);
       if (occurrence) {
         doc.selectedPartPath=id;
-        if(doc.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
+        if(doc.solidTool instanceof AlignTool) doc.solidTool.pickInstance(id,additive);
+        else if(doc.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
         drawSelection(); return;
       }
-      if (item) select(item, additive);
+      if (item) select(doc.solidTool instanceof AlignTool && member?{...item,partPath:path}:item, additive);
       else {
         const region = [...doc.sketches.values()].flatMap(sketch => sketch.regions ?? []).find(r => r.region.id === id);
         if (region) select({ kind: "region", ref: region.region }, additive);
@@ -2525,8 +2540,9 @@ export async function startEditor() {
       const type = doc.entries.find(entry => entry.id === id)?.type;
       if (type === "remove" || type === "importSolid" || type === "surfaceImport") return;
       if(type==="convertToSolid")return;
-    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="bend") {openSheetTool(type,id);return;}
+    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
     if (type === "part") {void editPartFeature(id);return;}
+      if (type === "align") { void beginSolid("align",id);return; }
       if (type === "construction") { void beginSolid("construction", id); return; }
       if (type === "pattern" || type === "move" || type === "mirror" || type==="meshImport" || type==="meshMove") { void beginSolid("pattern", id); return; }
       if (type === "fillet") { void beginSolid("fillet", id); return; }
@@ -2569,7 +2585,7 @@ export async function startEditor() {
   }, id => {
     const type = activeDocument?.entries.find(entry => entry.id === id)?.type;
     if(type==="convertToSolid")return;
-    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="bend") {openSheetTool(type,id);return;}
+    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
     if (type === "part") {void editPartFeature(id);return;}
     if (type === "importSolid" || type === "surfaceImport" || type === "remove") return;
     if (type === "sketch") void beginSketch(id);

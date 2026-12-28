@@ -45,10 +45,12 @@ extern "C" int pamat_construction_subshape(const PamatShape* body,bool vertex,si
     },error,error_size);
 }
 extern "C" int pamat_construction_path(const PamatShape* const* curves,size_t count,bool reverse,double percentage,
-    bool tangent,bool line,double* pose,double* start,double* length,char* error,size_t error_size) {
+    bool tangent,bool line,bool natural,double* pose,double* start,double* length,char* error,size_t error_size) {
     return checked([&] {
         std::vector<TopoDS_Edge> edges;
         for(size_t i=0;i<count;++i)edges.push_back(TopoDS::Edge(curves[i]->value));
+        // Display edge samples use increasing curve parameters, regardless of face winding.
+        if(natural && edges.size()==1)edges.front().Orientation(TopAbs_FORWARD);
         if(line && (edges.size()!=1 || BRepAdaptor_Curve(edges[0]).GetType()!=GeomAbs_Line))
             throw std::invalid_argument("Select a finite straight line");
         bool closed=false;

@@ -145,7 +145,8 @@ TopoDS_Wire path(const PamatShape* const* curves,size_t count,bool reverse,const
     return wire;
 }
 bool validate(const TopoDS_Shape& shape,bool allow_intersection=false,
-              const std::vector<TopTools_IndexedMapOfShape>* coil_faces=nullptr,bool check_rectangle=false) {
+              const std::vector<TopTools_IndexedMapOfShape>* coil_faces=nullptr,bool check_rectangle=false,
+              TopTools_IndexedMapOfShape* faulty=nullptr) {
     {
         const SweepPhase phase("brep-validation");
         if(!BRepCheck_Analyzer(shape,true).IsValid())throw std::invalid_argument("Sweep would produce invalid geometry");
@@ -175,6 +176,12 @@ bool validate(const TopoDS_Shape& shape,bool allow_intersection=false,
     budget.Verify();
     for(const auto& fault:check.GetCheckResult())if(fault.GetCheckStatus()!=BOPAlgo_SelfIntersect)
         throw std::runtime_error("Sweep validation could not finish; change the profile or path");
+    if(faulty && check.HasFaulty()) {
+        for(const auto& issue:check.GetCheckResult()) {
+            for(const auto& item:issue.GetFaultyShapes1()) TopExp::MapShapes(item,TopAbs_FACE,*faulty);
+            for(const auto& item:issue.GetFaultyShapes2()) TopExp::MapShapes(item,TopAbs_FACE,*faulty);
+        }
+    }
     if(check.HasFaulty()&&!allow_intersection)throw std::invalid_argument("Sweep would intersect itself; change the profile, path or corner mode");
     return !check.HasFaulty();
 }
@@ -503,6 +510,7 @@ std::vector<TopoDS_Shape> sweep_sheets(
 extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots,const double* percentages,size_t profile_count,
     const PamatShape* const* curves,const char* const* curve_keys,size_t curve_count,const PamatShape* const* guides,size_t guide_count,
     const PamatShape* const* supports,const size_t* support_slots,size_t support_count,const SweepOptions* options,
+    bool draft,void* context,void (*fault)(void*,size_t),
     PamatShape** output,char* error,size_t error_size) {
     if(output)*output=nullptr;
     const auto build=[&](int segments){
@@ -531,7 +539,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
             if(i==0){TopTools_IndexedMapOfShape edges;TopExp::MapShapes(f,TopAbs_EDGE,edges);for(const auto& e:edges)original_edges.push_back(TopoDS::Edge(e));}
         }
         if(o.contact==2 && loops[0].size()!=1)throw std::invalid_argument("Guide contact on border requires a profile without holes");
-        if(profile_count==1 && o.correction && (o.orientation==0 || o.orientation==1)){
+        if(!draft && profile_count==1 && o.correction && (o.orientation==0 || o.orientation==1)){
             // A circular section whose centre passes the centre of a circular
             // bend travels backwards there. OCCT can accept its folded surfaces
             // as a BRep, and winding-based cleanup can even remove swept material.
@@ -597,7 +605,17 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 }
             }
             const bool coil=o.separated_coil && profile_count==1 && loops[0].size()==1 && !closed;
-            if(!validate(swept,true,coil?&names:nullptr,o.separated_coil==2)){
+            TopTools_IndexedMapOfShape faulty;
+            if(!draft && !validate(swept,true,coil?&names:nullptr,o.separated_coil==2,
+                                   loops[0].size()==1 && !coil ? &faulty : nullptr)){
+                // The raw tool has the same face order as the draft. Cleanup may
+                // still succeed, in which case the caller discards these indices.
+                if(!faulty.IsEmpty()){
+                    TopTools_IndexedMapOfShape faces;
+                    TopExp::MapShapes(swept,TopAbs_FACE,faces);
+                    for(int i=1;i<=faces.Extent();++i)
+                        if(faulty.Contains(faces(i)))fault(context,i-1);
+                }
                 trimmed=true;
                 const SweepPhase cleanup("overlap-cleanup");
                 pamat::SweepValidationBudget budget;
@@ -720,7 +738,7 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 }
             }
             // The final (possibly repaired) solid already passed validate().
-            {
+            if(!draft){
                 const SweepPhase phase("volume");
                 positive_volume(swept);
             }
@@ -739,6 +757,14 @@ extern "C" int pamat_sweep(const PamatShape* const* profiles,const size_t* slots
                 }
                 result->value=next;
             }
+        }
+        if(draft){
+            // Faults refer to raw face order, independent of cap and side slots.
+            result->named_faces.clear();
+            result->generated_parts.clear();
+            result->index_faces();
+            *output=result.release();
+            return true;
         }
         if(loops[0].size()>1){validate(result->value);positive_volume(result->value);}
         try {

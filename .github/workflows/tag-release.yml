@@ -469,12 +469,14 @@ jobs:
           mkdir "$RUNNER_TEMP/$BASE"
           cp "$release/pamatcad-editor" "target/$TARGET/release/pamatcad" "$RUNNER_TEMP/$BASE/"
           cp apps/editor/src-tauri/target/viewer-runtime.zip "$RUNNER_TEMP/$BASE/"
+          echo tar > "$RUNNER_TEMP/$BASE/platform"
           cp -R apps/editor/src-tauri/target/licenses "$RUNNER_TEMP/$BASE/"
           tar -C "$RUNNER_TEMP" -czf "dist/$BASE.tar.gz" "$BASE"
       - name: Test extracted tarball and clean Ubuntu and Fedora installs
         run: |
           set -euo pipefail
           tar -xzf "dist/$BASE.tar.gz"
+          grep -qx tar "$BASE/platform"
           export PAMATCAD_TEST_CLI="$PWD/$BASE/pamatcad"
           bash tests/release-web.sh "$PAMATCAD_TEST_CLI" apps/editor/src-tauri/target/fixture "$RUNNER_TEMP/site"
           test "$("$PAMATCAD_TEST_CLI" -V)" = "pamatcad $RELEASE_VERSION"
@@ -486,8 +488,10 @@ jobs:
               if command -v apt-get >/dev/null; then
                 apt-get update
                 DEBIAN_FRONTEND=noninteractive apt-get install -y /packages/*.deb
+                grep -qx deb /usr/lib/PamatCAD/platform
               else
                 dnf install -y /packages/*.rpm
+                grep -qx rpm /usr/lib/PamatCAD/platform
               fi
               set -x
               # Fedora may resolve the CLI through /usr/sbin, a symlink to /usr/bin.

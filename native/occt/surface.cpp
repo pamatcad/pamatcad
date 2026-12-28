@@ -211,6 +211,18 @@ TopoDS_Wire wire(const Inputs& in, size_t p, std::vector<size_t>* source = nullp
     return ordered_wire(edges, in.paths[p] < 0, source);
 }
 
+// Profiles can contain disconnected chains. Spines, guides and changing
+// section stations still require a single connected wire.
+std::vector<TopoDS_Wire> profile_wires(const Inputs& in, size_t path, size_t& offset) {
+    std::vector<TopoDS_Edge> edges;
+    for (int i = 0; i < std::abs(in.paths[path]); ++i)
+        edges.push_back(TopoDS::Edge(in.edges[offset++]->value));
+    std::vector<TopoDS_Wire> profiles;
+    for (const auto& group : connected_paths(edges))
+        profiles.push_back(ordered_wire(group, in.paths[path] < 0));
+    return profiles;
+}
+
 using Net = Handle(Geom_BSplineSurface);
 struct Knots {
     std::vector<double> knots;
@@ -5629,19 +5641,18 @@ extern "C" int pamat_sheet(int op, const Inputs* args, void (*sink)(void*, Pamat
                 out.push_back(grid(p));
                 break;
             case 2: {
-                require(in.extrusion && in.path_count == 1, "Missing Surface Extrude settings");
-                std::vector<TopoDS_Edge> edges;
-                for (int i = 0; i < std::abs(in.paths[0]); ++i)
-                    edges.push_back(TopoDS::Edge(in.edges[i]->value));
-                for (const auto& group : connected_paths(edges)) {
-                    const auto profile = ordered_wire(group, in.paths[0] < 0);
-                    const auto walls = extrude_wire(profile, *in.extrusion);
-                    const auto before = out.size();
-                    if (walls.size() == 1)
-                        collect(walls.front(), out);
-                    else
-                        sew(walls, history, out, 1e-6, true);
-                    require(out.size() == before + 1, "Extrusion did not produce one sheet per chain");
+                require(in.extrusion && in.path_count, "Missing Surface Extrude settings");
+                size_t index = 0;
+                for (size_t path = 0; path < in.path_count; ++path) {
+                    for (const auto& profile : profile_wires(in, path, index)) {
+                        const auto walls = extrude_wire(profile, *in.extrusion);
+                        const auto before = out.size();
+                        if (walls.size() == 1)
+                            collect(walls.front(), out);
+                        else
+                            sew(walls, history, out, 1e-6, true);
+                        require(out.size() == before + 1, "Extrusion did not produce one sheet per chain");
+                    }
                 }
                 break;
             }
@@ -5653,11 +5664,7 @@ extern "C" int pamat_sheet(int op, const Inputs* args, void (*sink)(void*, Pamat
                 start.SetRotation(axis, -p[7]);
                 size_t index = 0;
                 for (size_t i = 0; i < in.path_count; ++i) {
-                    std::vector<TopoDS_Edge> edges;
-                    for (int j = 0; j < std::abs(in.paths[i]); ++j)
-                        edges.push_back(TopoDS::Edge(in.edges[index++]->value));
-                    for (const auto& group : connected_paths(edges)) {
-                        auto profile = ordered_wire(group, in.paths[i] < 0);
+                    for (auto profile : profile_wires(in, i, index)) {
                         if (p[7] != 0.)
                             profile = TopoDS::Wire(BRepBuilderAPI_Transform(profile, start, true).Shape());
                         BRepPrimAPI_MakeRevol rev(profile, axis, angle, true);
@@ -5674,8 +5681,19 @@ extern "C" int pamat_sheet(int op, const Inputs* args, void (*sink)(void*, Pamat
                     const size_t count = in.path_count - 2;
                     require(count && in.count == 10 * count, "Missing Sweep section data");
                     std::vector<TopoDS_Shape> profiles;
+                    const bool stations = count > 1 && p[1] > 0;
+                    std::vector<size_t> frames;
                     size_t body = 0;
+                    size_t offset = std::abs(in.paths[0]) + std::abs(in.paths[1]);
                     for (size_t i = 2; i < in.path_count; ++i) {
+                        if (in.paths[i] && !stations) {
+                            for (const auto& profile : profile_wires(in, i, offset)) {
+                                profiles.push_back(profile);
+                                frames.push_back(i - 2);
+                            }
+                            continue;
+                        }
+                        frames.push_back(i - 2);
                         if (in.paths[i]) profiles.push_back(wire(in, i));
                         else {
                             if (in.slots[body] == size_t(-1)) profiles.push_back(in.bodies[body]->value);
@@ -5683,37 +5701,44 @@ extern "C" int pamat_sheet(int op, const Inputs* args, void (*sink)(void*, Pamat
                             ++body;
                         }
                     }
-                    for (const auto& sheet : sweep_sheets(*in.sweep, in.edges, std::abs(in.paths[0]), in.paths[1],
-                             in.bodies + body, in.slots + body, in.body_count - body, profiles, p, p + count))
-                        collect(sheet, out);
+                    const auto build = [&](const std::vector<TopoDS_Shape>& sections, size_t frame) {
+                        for (const auto& sheet : sweep_sheets(*in.sweep, in.edges, std::abs(in.paths[0]), in.paths[1],
+                                 in.bodies + body, in.slots + body, in.body_count - body, sections, p, p + count + 9 * frame))
+                            collect(sheet, out);
+                    };
+                    if (stations) build(profiles, 0);
+                    else for (size_t i = 0; i < profiles.size(); ++i) build({profiles[i]}, frames[i]);
                     break;
                 }
                 // Original Sweep placement and spline representation for existing features.
-                auto profile = wire(in, 0), spine = wire(in, 1);
-                BRepOffsetAPI_MakePipeShell sweep(spine);
-                if (in.path_count > 2)
-                    sweep.SetMode(wire(in, 2), true, BRepFill_NoContact);
-                else if (p[0]) {
-                    BRepTools_WireExplorer it(spine);
-                    BRepAdaptor_Curve c(it.Current());
-                    gp_Pnt a;
-                    gp_Vec d;
-                    c.D1(c.FirstParameter(), a, d);
-                    sweep.SetMode(gp_Ax2(a, gp_Dir(d)));
+                const auto spine = wire(in, 1);
+                size_t offset = 0;
+                for (const auto& profile : profile_wires(in, 0, offset)) {
+                    BRepOffsetAPI_MakePipeShell sweep(spine);
+                    if (in.path_count > 2)
+                        sweep.SetMode(wire(in, 2), true, BRepFill_NoContact);
+                    else if (p[0]) {
+                        BRepTools_WireExplorer it(spine);
+                        BRepAdaptor_Curve c(it.Current());
+                        gp_Pnt a;
+                        gp_Vec d;
+                        c.D1(c.FirstParameter(), a, d);
+                        sweep.SetMode(gp_Ax2(a, gp_Dir(d)));
+                    }
+                    if (p[1] == 1)
+                        sweep.Add(profile, false, false);
+                    else {
+                        require(p[1] > 0 && !BRep_Tool::IsClosed(spine), "Use positive scaling on an open path");
+                        GProp_GProps props;
+                        BRepGProp::LinearProperties(spine, props);
+                        Handle(Law_Linear) scale = new Law_Linear;
+                        scale->Set(0, 1, props.Mass(), p[1]);
+                        sweep.SetLaw(profile, scale, false, false);
+                    }
+                    sweep.Build();
+                    require(sweep.IsDone(), "Sweep failed");
+                    collect(sweep.Shape(), out);
                 }
-                if (p[1] == 1)
-                    sweep.Add(profile, false, false);
-                else {
-                    require(p[1] > 0 && !BRep_Tool::IsClosed(spine), "Use positive scaling on an open path");
-                    GProp_GProps props;
-                    BRepGProp::LinearProperties(spine, props);
-                    Handle(Law_Linear) scale = new Law_Linear;
-                    scale->Set(0, 1, props.Mass(), p[1]);
-                    sweep.SetLaw(profile, scale, false, false);
-                }
-                sweep.Build();
-                require(sweep.IsDone(), "Sweep failed");
-                collect(sweep.Shape(), out);
                 break;
             }
             case 5:

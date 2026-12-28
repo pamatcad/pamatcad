@@ -39,6 +39,9 @@ For MPL-covered components, make the covered source, including any modifications
 | Three.js | [0.185.1](https://www.npmjs.com/package/three/v/0.185.1) | MIT |
 | fflate | [0.8.2](https://www.npmjs.com/package/fflate/v/0.8.2) | MIT |
 | html-to-image | [1.11.13](https://www.npmjs.com/package/html-to-image/v/1.11.13) | MIT |
+| @noble/post-quantum | [0.8.1](https://www.npmjs.com/package/@noble/post-quantum/v/0.8.1) | MIT |
+| @noble/hashes | [2.5.1](https://www.npmjs.com/package/@noble/hashes/v/2.5.1) | MIT |
+| @noble/curves | [2.5.2](https://www.npmjs.com/package/@noble/curves/v/2.5.2) | MIT |
 | Tauri JavaScript API | [2.12.4](https://www.npmjs.com/package/@tauri-apps/api/v/2.12.4) | Apache 2.0 or MIT |
 | Roboto | [Bundled font and checksum](native/sketch/fonts/README.md) | SIL Open Font License 1.1 |
 | Threadlib nominal thread sizes | [Upstream](https://github.com/adrianschlatter/threadlib) and [catalog](src/core/src/solid/thread/catalog.rs) | BSD-3-Clause |
@@ -1406,6 +1409,35 @@ The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+</details>
+
+<details>
+<summary>@noble/post-quantum, @noble/hashes and @noble/curves</summary>
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2022, 2024 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER

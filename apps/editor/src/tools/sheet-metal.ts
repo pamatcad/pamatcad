@@ -3,7 +3,7 @@ import { FormulaInput } from "../formula-input";
 import { GeometrySelector, bodyLabel } from "../geometry-selector";
 import { edgeDimension, edgeField } from "./edge-handles";
 import type { ToolHandle } from "../tool-handles";
-import type { AngleUnit, Formula, LengthUnit, SheetEdge, BodyProxy, BodyRef, Core, FlatPattern, Scene, SheetDirection, SheetRelief, SheetRule, SketchProxy } from "@pamatcad/sdk";
+import type { AngleUnit, PlaneFrame, Formula, LengthUnit, SheetEdge, BodyProxy, BodyRef, Core, FlatPattern, Scene, SheetDirection, SheetRelief, SheetRule, SketchProxy } from "@pamatcad/sdk";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
 import { downloadFile } from "../files/browser-file";
 import { selectionOwner, type SelectionItem } from "../selection";
@@ -68,7 +68,18 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   const error = fields.querySelector<HTMLElement>("[role=alert]")!;
   let pick: ((item:SelectionItem, additive:boolean)=>void) | undefined;
   let open = false;
-  let refreshEdges: (() => boolean) | undefined;
+  let refreshEdges: ((handle?:PlaneFrame) => boolean) | undefined;
+  function dimension(label:string, type:"length"|"angle", initial:Formula<LengthUnit | AngleUnit>) {
+    const prefix = kind==="bend" ? "bend" : "flange";
+    const input = row(label,document.createElement("textarea"));
+    input.rows = 1;
+    input.id = prefix + "-" + type;
+    error.id = prefix + "-error";
+    const field = new FormulaInput(input,type,scene,() => update(),{error});
+    const canvas = edgeField(prefix + "-canvas-" + type, label, field, () => {});
+    field.load(initial);
+    return canvas;
+  }
   function choose(select:HTMLSelectElement, index:number, additive=false) {
     const option = select.options[index];
     if (!option) return;
@@ -110,7 +121,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   const requireBody=kind!=="baseFlange" && kind!=="sheetMetalRules";
   const previous=await (edit ? scene.features.get(edit) : undefined);
   const op=previous?.operation;
-  const fixed=op?.type==="edgeFlange" || op?.type==="cutout" || op?.type==="bend" ? op.inputs.body.id : undefined;
+  const fixed=op?.type==="edgeFlange" || op?.type==="unfold" || op?.type==="refold" || op?.type==="cutout" || op?.type==="bend" ? op.inputs.body.id : undefined;
   const target=fixed??bodies.find(id=>picks.includes(id))??bodies.at(-1);
   if(requireBody && !target) throw new Error("Create a base flange first.");
   const body:BodyRef={sceneId:scene.id,id:target??""};
@@ -128,11 +139,20 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   }
   const inputs=document.createElement("div");
   panel.append(inputs);
-  let execute:(preview?:boolean)=>Promise<unknown>;
-  const modeling=["baseFlange","edgeFlange","bend","cutout"].includes(kind);
+  let execute:(preview?:boolean, current?:number)=>Promise<unknown>;
+  const modeling=["baseFlange","edgeFlange","bend","cutout","unfold","refold"].includes(kind);
   let version = 0;
   let pending = Promise.resolve();
   let previewActive=false;
+  let dragging=false;
+  let dragTimer:number|undefined;
+  const gesture = {
+    begin() { dragging=true; },
+    finish() {
+      dragging=false;
+      if (open && dragTimer !== undefined) update();
+    },
+  };
   async function clear(){
     if(!previewActive)return;
     previewActive=false;
@@ -289,24 +309,220 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
       execute=(preview=false)=>api.cutout({body,profiles:[...profiles.selectedOptions].map(o=>regions[o.index]!)},{editFeature:edit,preview});
     } else if(kind==="bend"){
       const saved=op?.type==="bend"?op.inputs:undefined;
-      const lines=[...sketches.values()].flatMap(s=>s.curves.filter(c=>c.points.length===2).map(c=>c.entity));
-      const line=options("Bend line",lines.map(l=>l.sketchId+" / "+l.id),lines.findIndex(l=>selection.some(s=>s.kind==="sketchCurve" && s.ref.id===l.id && s.ref.sketchId===l.sketchId)));
-      pick = item => {
-        if (item.kind === "sketchCurve") choose(line, lines.findIndex(l => l.id === item.ref.id && l.sketchId === item.ref.sketchId));
+      const lines=[...sketches.values()].flatMap(s=>s.curves.filter(c=>c.points.length===2));
+      const match=(ref:typeof lines[number]["entity"])=>lines.find(c=>
+        c.entity.sketchId===ref.sketchId && c.entity.id===ref.id);
+      const selected=selection.flatMap(item=>item.kind==="sketchCurve" ? match(item.ref)??[] : []);
+      const chosenLines=saved ? [saved.line,...saved.additionalLines??[]].map(ref=>{
+        const found=match(ref);
+        if(!found) throw new Error("A bend line is missing from the sketch.");
+        return found;
+      }) : selected;
+      let line:typeof lines[number]|undefined=chosenLines[0];
+      let frame:PlaneFrame|undefined;
+      const group=document.createElement("section");
+      group.className="extrude-section";
+      inputs.append(group);
+      GeometrySelector.populate(group,"bend-line","Bend line");
+      const selector=new GeometrySelector(group,"bend-line",()=>refreshEdges?.(),()=>{
+        chosenLines.length=0;
+        line=undefined;
+        frame=undefined;
+        update();
+      });
+      pick=item=>{
+        const next=item.kind==="sketchCurve" ? match(item.ref) : undefined;
+        if(!next){
+          error.textContent="Select a straight sketch line.";
+          return;
+        }
+        const index=chosenLines.indexOf(next);
+        if(index<0) chosenLines.push(next);
+        else chosenLines.splice(index,1);
+        line=chosenLines[0];
+        frame=undefined;
+        update();
       };
-      if(saved)line.selectedIndex=lines.findIndex(l=>l.id===saved.line.id && l.sketchId===saved.line.sketchId);
-      const angle=field("Angle",formula(saved?.angle,"90 deg")),radius=field("Inside radius",formula(saved?.radius));
-      radius.placeholder="From rule";
-      const reverse=check("Reverse",saved?.reverse), stationary=check("Keep right side",saved?.stationaryRight);
-      execute=async (preview=false)=>{
-        if (!lines[line.selectedIndex])throw new Error("Draw a straight bend line in a sketch.");
-        return api.bend({body,line:lines[line.selectedIndex]!,angle:angle.value,radius:radius.value||undefined,reverse:reverse.checked,stationaryRight:stationary.checked},{editFeature:edit,preview});
+      const sides=[undefined,false,true];
+      const stationary=options("Stationary side",["Auto","Left","Right"],sides.indexOf(saved?.stationaryRight));
+      const angle=dimension("Angle","angle",saved?.angle??"90 deg");
+      const reverse=check("Reverse",saved?.reverse);
+      const positions=["start","center","end"] as const;
+      const position=options("Line position",["Start","Center","End"],positions.indexOf(saved?.position??"center"));
+      const radius=field("Inside radius",formula(saved?.radius));
+      const k=field("K-factor",formula(saved?.kFactor));
+      k.placeholder="From rule";
+      const extents=["full","segment","offsets"] as const;
+      const extent=options("Extent",["Full width","Sketch line","Offsets"],extents.indexOf(saved?.extent??"full"));
+      const begin=field("Start offset",formula(saved?.startOffset,"0 mm"));
+      const finish=field("End offset",formula(saved?.endOffset,"0 mm"));
+      const order=options("Fold order",["Automatic","Manual"],saved?.manualOrder?1:0);
+      const individual=document.createElement("div");
+      inputs.append(individual);
+      const overrides=new Map<typeof lines[number],{section:HTMLDetailsElement,read:()=>import("@pamatcad/sdk").BendOverride}>();
+      function lineControls(curve:typeof lines[number],index:number){
+        let controls=overrides.get(curve);
+        if(!controls){
+          const prior=saved?.overrides?.[[saved.line,...saved.additionalLines??[]].findIndex(r=>match(r)===curve)];
+          const section=document.createElement("details");
+          const summary=document.createElement("summary");
+          section.append(summary);
+          const a=field("Angle override",formula(prior?.angle)),r=field("Radius override",formula(prior?.radius));
+          const factor=field("K-factor override",formula(prior?.kFactor));
+          for(const input of [a,r,factor])input.placeholder="Inherit";
+          const direction=options("Direction",["Inherit","Normal","Reverse"],sides.indexOf(prior?.reverse));
+          const fixed=options("Fixed side",["Inherit","Left","Right"],sides.indexOf(prior?.stationaryRight));
+          const earlier=document.createElement("button");
+          earlier.type="button";
+          earlier.textContent="Move earlier";
+          earlier.onclick=()=>{
+            const i=chosenLines.indexOf(curve);
+            if(i<1)return;
+            chosenLines.splice(i,1);
+            chosenLines.splice(i-1,0,curve);
+            line=chosenLines[0];
+            frame=undefined;
+            update();
+          };
+          section.append(...[a,r,factor,direction,fixed].map(c=>c.parentElement!),earlier);
+          controls={section,read:()=>({angle:a.value||undefined,radius:r.value||undefined,kFactor:factor.value||undefined,
+            reverse:sides[direction.selectedIndex],stationaryRight:sides[fixed.selectedIndex]})};
+          overrides.set(curve,controls);
+        }
+        const sketchNumber=[...sketches.keys()].indexOf(curve.entity.sketchId)+1;
+        const lineNumber=sketches.get(curve.entity.sketchId)!.curves.indexOf(curve)+1;
+        controls.section.querySelector("summary")!.textContent=`Bend ${index+1}, Line ${lineNumber}, Sketch ${sketchNumber}`;
+        controls.section.querySelector("button")!.hidden=!index || !order.selectedIndex;
+        return controls.section;
+      }
+      const reliefs=[undefined,"rectangular","round","tear","none"] as const;
+      const relief=options("Type",["From rule","Rectangular","Round","Tear","None"],reliefs.indexOf(saved?.relief));
+      const width=field("Width",formula(saved?.reliefWidth));
+      const depth=field("Depth",formula(saved?.reliefDepth));
+      for(const control of [radius,width,depth]) control.placeholder="From rule";
+      for(const [title,controls] of [
+        ["Bend parameters",[radius,k]],
+        ["Bend relief",[relief,width,depth]],
+      ] as const){
+        const section=document.createElement("details");
+        section.className="extrude-section";
+        const summary=document.createElement("summary");
+        summary.textContent=title;
+        section.append(summary,...controls.map(c=>c.parentElement!));
+        inputs.append(section);
+      }
+      refreshEdges=handle=>{
+        const items:SelectionItem[]=chosenLines.map(c=>({kind:"sketchCurve",ref:c.entity}));
+        begin.parentElement!.hidden=finish.parentElement!.hidden=extent.selectedIndex!==2;
+        order.parentElement!.hidden=chosenLines.length<2;
+        const sections=chosenLines.map(lineControls);
+        if(individual.children.length!==sections.length || sections.some((el,i)=>individual.children[i]!==el))
+          individual.replaceChildren(...sections);
+        individual.hidden=chosenLines.length<2 && !saved?.overrides;
+        selector.update(items,true,sketches,proxies);
+        width.parentElement!.hidden=depth.parentElement!.hidden=relief.selectedIndex>=3;
+        // A shared handle belongs to a line that still uses the shared angle.
+        const active=chosenLines.find(c=>!overrides.get(c)?.read().angle);
+        if(handle && chosenLines.length===1) frame=handle;
+        if(!active && chosenLines.length>1){
+          displayEdges(items,[]);
+          return true;
+        }
+        if(!line || !angle.field.value){
+          displayEdges(items,[]);
+          return !!line;
+        }
+        const guide=active??line;
+        const [start,end]=guide.points;
+        const a=new Vector3(...start), b=new Vector3(...end);
+        const normal=new Vector3(...sketches.get(guide.entity.sketchId)!.frame.normal);
+        const local=individual.hidden?undefined:overrides.get(guide)?.read();
+        const outward=frame ? new Vector3(...frame.u) : normal.clone().cross(b.clone().sub(a)).normalize();
+        if(!frame){
+          const fixed=local?.stationaryRight??sides[stationary.selectedIndex];
+          const center=new Vector3();
+          for(const curve of chosenLines)for(const p of curve.points)center.add(new Vector3(...p));
+          center.divideScalar(2*chosenLines.length);
+          if(fixed??(chosenLines.length>1 && center.sub(a).dot(outward)>1e-6))outward.negate();
+        }
+        const up=frame ? new Vector3(...frame.v) : normal.multiplyScalar((local?.reverse??reverse.checked)?-1:1);
+        const origin=frame ? new Vector3(...frame.origin) : a.lerp(b,0.5);
+        displayEdges(items,[{...gesture,...edgeDimension("bend-angle","Bend angle",angle,origin,outward,up,
+          {guide:[start,end],hideStation:true})}]);
+        return true;
+      };
+      execute=async (preview=false,current=version)=>{
+        if(!line) throw new Error("Select a straight sketch line.");
+        await angle.field.evaluate();
+        if (!open || current!==version || generation!==body.id) return;
+        refreshEdges?.();
+        const multiple=chosenLines.length>1;
+        return api.bend({body,line:line.entity,kFactor:k.value||undefined,
+          additionalLines:multiple?chosenLines.slice(1).map(c=>c.entity):undefined,
+          overrides:multiple || saved?.overrides ? chosenLines.map(c=>overrides.get(c)!.read()):undefined,
+          manualOrder:multiple && !!order.selectedIndex,
+          extent:extents[extent.selectedIndex],startOffset:extent.selectedIndex===2?begin.value:undefined,
+          endOffset:extent.selectedIndex===2?finish.value:undefined,angle:angle.field.expression as Formula<AngleUnit>,
+          radius:radius.value||undefined,reverse:reverse.checked,stationaryRight:sides[stationary.selectedIndex],
+          position:positions[position.selectedIndex],relief:reliefs[relief.selectedIndex],
+          reliefWidth:relief.selectedIndex<3 ? width.value||undefined : undefined,
+          reliefDepth:relief.selectedIndex<3 ? depth.value||undefined : undefined},{editFeature:edit,preview});
       };
     } else {
       const saved=op?.type==="edgeFlange"?op.inputs:undefined;
       const flat = await api.flatPattern({...body});
       if(generation!==body.id)return;
-      if(kind==="edgeFlange"){
+      if(kind==="unfold"){
+        if(flat.unfoldId) throw new Error("Refold this sheet before unfolding again.");
+        if(!flat.bends.length)throw new Error("Create a bend first.");
+        const saved=op?.type==="unfold"?op.inputs:undefined;
+        const panel=options("Stationary panel",["Base",...flat.bends.map((_,i)=>"Panel "+(i+1))],saved?.stationaryPanel??0);
+        const proxy=proxies.get(body.id)!;
+        const group=document.createElement("div");
+        inputs.prepend(group);
+        GeometrySelector.populate(group,"stationary","Stationary face");
+        let face:SelectionItem|undefined;
+        const selector=new GeometrySelector(group,"stationary",()=>refreshEdges?.(),()=>{
+          face=undefined;
+          panel.selectedIndex=0;
+          update();
+        });
+        panel.onchange=()=>{face=undefined;};
+        pick=item=>{
+          if(item.kind!=="face" || item.ref.bodyId!==body.id)return;
+          const ref=item.ref;
+          const target=proxy.faces.find(f=>"faceId" in ref && "faceId" in f.face ? ref.faceId===f.face.faceId :
+            "faceKey" in ref && f.faceKeys.includes(ref.faceKey));
+          if(!target){error.textContent="Pick the flat skin of a panel.";return;}
+          const ids=new Set(proxy.triangles.slice(target.firstTriangle*3,(target.firstTriangle+target.triangleCount)*3));
+          const index=flat.panels.findIndex(frame=>{
+            const n=new Vector3(...frame.normal),p=new Vector3(...frame.origin);
+            const distances=Array.from(ids,id=>new Vector3().fromArray(proxy.positions,id*3).sub(p).dot(n));
+            return !!distances.length && Math.abs(Math.abs(distances[0]!)-flat.thickness/2)<1e-4 &&
+              distances.every(d=>Math.abs(d-distances[0]!)<1e-4);
+          });
+          if(index<0){error.textContent="Pick the flat skin of a panel.";return;}
+          face=item;
+          panel.selectedIndex=index;
+          update();
+        };
+        const all=check("All bends",!saved?.bends);
+        const bends=flat.bends.map((b,i)=>check("Bend "+(i+1)+" ("+Number(b.angle.toFixed(2))+"°)",saved?.bends?.includes(i)??true));
+        refreshEdges=()=>{
+          selector.update(face?[face]:[],true,sketches,proxies);
+          for(const b of bends)b.parentElement!.hidden=all.checked;
+          return all.checked || bends.some(b=>b.checked);
+        };
+        const initial=selection.find(s=>s.kind==="face" && s.ref.bodyId===body.id);
+        if(initial && !saved)pick(initial,false);
+        execute=(preview=false)=>api.unfold({body,stationaryPanel:panel.selectedIndex,
+          bends:all.checked?undefined:bends.flatMap((b,i)=>b.checked?[i]:[])},{editFeature:edit,preview});
+      } else if(kind==="refold"){
+        const unfoldId=flat.unfoldId;
+        if(!unfoldId)throw new Error("Select a sheet with an active Unfold.");
+        options("Unfold feature",["Unfold ("+unfoldId+")"]);
+        execute=(preview=false)=>api.refold({body,unfoldId},{editFeature:edit,preview});
+      } else if(kind==="edgeFlange"){
         if (!flat.edges.length) throw new Error("This panel has no free straight edges.");
         const proxy = proxies.get(body.id)!;
         const normal = new Vector3(...flat.normal);
@@ -355,16 +571,6 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
           if (!selected.delete(edge)) selected.set(edge, item);
           update();
         };
-        function dimension(label:string, type:"length"|"angle", initial:Formula<LengthUnit | AngleUnit>) {
-          const input = row(label,document.createElement("textarea"));
-          input.rows = 1;
-          input.id = "flange-" + type;
-          error.id = "flange-error";
-          const field = new FormulaInput(input,type,scene,() => update(),{error});
-          const canvas = edgeField("flange-canvas-" + type, label, field, () => {});
-          field.load(initial);
-          return canvas;
-        }
         const length = dimension("Length","length",saved?.length ?? "20 mm");
         const angle = dimension("Angle","angle",saved?.angle ?? "90 deg");
         const reverse = check("Reverse",saved?.reverse);
@@ -373,7 +579,14 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         const position=options("Position",["Material inside","Material outside","Bend starts at edge"],placements.indexOf(saved?.placement??"inside"));
         const basis=options("Length reference",["Outside","Inside","Tangent"],references.indexOf(saved?.reference??"outside"));
         const radius=field("Inside radius",formula(saved?.radius)),gap=field("Corner gap",formula(saved?.gap));
-        radius.placeholder=gap.placeholder="From rule";
+        const k=field("K-factor",formula(saved?.kFactor));
+        k.placeholder=radius.placeholder=gap.placeholder="From rule";
+        const factors=new Map<SheetEdge,HTMLInputElement>();
+        const edgeSettings=document.createElement("details");
+        const label=document.createElement("summary");
+        label.textContent="Individual K-factors";
+        edgeSettings.append(label);
+        inputs.append(edgeSettings);
         const autoMiter=check("Automatic miter",saved?.autoMiter??true);
         const extension = formula(saved?.cornerExtension);
         const tangent = typeof saved?.cornerExtension === "object"
@@ -386,7 +599,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         const start=field("Start offset",formula(saved?.startOffset,"0 mm")),end=field("End offset",formula(saved?.endOffset,"0 mm"));
         relief.selectedIndex=reliefs.indexOf(saved?.relief??"rectangular");
         for (const [title, controls] of [
-          ["Bend parameters",[radius]],
+          ["Bend parameters",[radius,k]],
           ["Start and end offsets",[start,end]],
           ["Corner and relief settings",[autoMiter,gap,corner,depth,relief]],
         ] as const) {
@@ -399,6 +612,19 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         refreshEdges = () => {
           gap.disabled = corner.disabled = !autoMiter.checked;
           depth.parentElement!.hidden = !autoMiter.checked || corner.selectedIndex !== 1;
+          edgeSettings.hidden=selected.size<2 && !saved?.edgeKFactors;
+          for(const [edge,c] of factors)c.parentElement!.hidden=!selected.has(edge);
+          for(const [i,edge] of [...selected.keys()].entries()){
+            let c=factors.get(edge);
+            if(!c){
+              const index=saved?.edges.findIndex(e=>findEdge(new Vector3(...e.start),new Vector3(...e.end))===edge)??-1;
+              c=field("Edge K-factor",formula(saved?.edgeKFactors?.[index]));
+              c.placeholder="Inherit";
+              factors.set(edge,c);
+              edgeSettings.append(c.parentElement!);
+            }
+            c.parentElement!.querySelector("span")!.textContent="Edge "+(i+1);
+          }
           const items = [...selected.values()];
           selector.update(items, true, sketches, proxies);
           const edge = selected.keys().next().value;
@@ -414,19 +640,21 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
           const radians = angle.field.value * Math.PI / 180;
           const direction = outward.clone().multiplyScalar(Math.cos(radians)).addScaledVector(up,Math.sin(radians));
           displayEdges(items, [
-            edgeDimension("flange-length","Flange length",length,origin,direction,axis,{guide:[edge.start,edge.end]}),
-            edgeDimension("flange-angle","Flange angle",angle,origin,outward,up,{hideStation:true}),
+            {...gesture,...edgeDimension("flange-length","Flange length",length,origin,direction,axis,{guide:[edge.start,edge.end]})},
+            {...gesture,...edgeDimension("flange-angle","Flange angle",angle,origin,outward,up,{hideStation:true})},
           ]);
           return true;
         };
-        execute = async (preview=false) => {
+        execute = async (preview=false,current=version) => {
           await Promise.all([length.field.evaluate(),angle.field.evaluate()]);
-          if (open && generation === body.id) refreshEdges?.();
+          if (!open || current!==version || generation!==body.id) return;
+          refreshEdges?.();
           if (autoMiter.checked && corner.selectedIndex === 1 && !depth.value.trim())
             throw new Error("Enter the round relief extension beyond the bend tangents.");
           const cornerExtension = !autoMiter.checked || corner.selectedIndex === 0 ? undefined :
             corner.selectedIndex === 2 ? "0 mm" : depth.value;
-          return api.edgeFlange({body,cornerExtension,edges:[...selected.keys()],
+          return api.edgeFlange({body,cornerExtension,kFactor:k.value||undefined,
+            edgeKFactors:edgeSettings.hidden?undefined:[...selected.keys()].map(edge=>factors.get(edge)!.value||null),edges:[...selected.keys()],
             length:length.field.expression as Formula<LengthUnit>, angle:angle.field.expression as Formula<AngleUnit>,
             placement:placements[position.selectedIndex],reference:references[basis.selectedIndex],
             radius:radius.value||undefined,gap:gap.value||undefined,reverse:reverse.checked,autoMiter:autoMiter.checked,relief:reliefs[relief.selectedIndex],
@@ -458,15 +686,24 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
     apply.disabled = modeling;
   }
 
-  function update(reloadSheet = false) {
+  function update(reloadSheet = false, flushDrag = false) {
     const current = ++version;
     apply.disabled = true;
     error.textContent = "";
+    // FormulaInput and the viewport already update the grip synchronously.
+    // Sample a sustained drag at most once per interval, flush on pointer-up.
+    if (dragging && !flushDrag && !reloadSheet) {
+      dragTimer ??= window.setTimeout(() => update(false,true), 120);
+      return;
+    }
+    window.clearTimeout(dragTimer);
+    dragTimer=undefined;
     const active = () => open && current === version;
     pending = pending.then(async () => {
       if (!active()) return;
       if (reloadSheet) {
         await clear();
+        if (!active()) return;
         await rebuild();
       }
       if (!active() || !modeling) return;
@@ -474,7 +711,8 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         await clear();
         return;
       }
-      const feature = await execute(true);
+      const feature = await execute(true,current);
+      if (!feature && !active()) return;
       if (!feature || typeof feature !== "object" || !("revision" in feature)) {
         throw new Error("Expected a sheet metal preview.");
       }
@@ -489,6 +727,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         return mesh.value;
       });
       showPreview(proxies, result.removedSolids.map(ref => ref.id));
+      if(result.bendHandle) refreshEdges?.(result.bendHandle);
       apply.disabled = false;
     }).catch(async cause => {
       if (!active()) return;
@@ -543,6 +782,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
     return changed;
   } finally {
     open = false;
+    window.clearTimeout(dragTimer);
     if (refreshEdges) displayEdges([], []);
     setPanel();
     root.replaceChildren();

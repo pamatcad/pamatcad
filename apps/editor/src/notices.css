@@ -1,0 +1,32 @@
+body[data-loading] > dialog.release-notices {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+body[data-loading] > dialog.release-notices .actions { margin: 14px 0 0; text-align: right; }
+dialog.confirmation.release-notices {
+  width: min(490px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+  color: var(--foreground);
+  background: var(--background);
+  font: 14px/1.5 var(--font-family);
+  user-select: text;
+}
+.release-notices section + section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.release-notices strong {
+  color: var(--foreground-muted);
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+.release-notices .critical strong { color: var(--error); }
+.release-notices .warning strong { color: var(--warning); }
+dialog.confirmation.release-notices h2 { margin: 4px 0 8px; }
+.release-notices p { margin: 0; }
+.release-notices a { display: inline-block; margin-top: 10px; color: var(--primary); }
+.release-notices label { display: flex; gap: 6px; align-items: center; margin-top: 12px; }

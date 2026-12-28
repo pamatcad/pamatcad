@@ -27,7 +27,7 @@ type ModelingMethod = {
     "editFeature" extends keyof Parameters<M> ? M : never
 }[Method];
 const bodyPreviews: Partial<Record<Method, boolean>> = {
-  "sheetMetal.baseFlange": true, "sheetMetal.edgeFlange": true, "sheetMetal.bend": true, "sheetMetal.cutout": true, "sheetMetal.convertToSolid": true,
+  "sheetMetal.baseFlange": true, "sheetMetal.edgeFlange": true, "sheetMetal.bend": true, "sheetMetal.cutout": true, "sheetMetal.unfold": true, "sheetMetal.refold": true, "sheetMetal.convertToSolid": true,
   "surface.patch": true, "surface.extrude": true, "surface.sweep": true, "surface.revolve": true,
   "surface.loft": true, "surface.trim": true, "surface.stitch": true, "surface.unstitch": true,
   "surface.moveFaces": true, "surface.deleteFaces": true, "surface.reverseNormals": true,
@@ -35,7 +35,7 @@ const bodyPreviews: Partial<Record<Method, boolean>> = {
   "solid.extrude": true, "solid.revolve": true, "solid.sweep": true, "solid.loft": true,
   "solid.boolean": true, "solid.splitBody": true, "solid.shell": true, "solid.offsetFace": true,
   "solid.fillet": true, "solid.chamfer": true, "solid.pattern": true, "solid.mirror": true,
-  "solid.coil": true, "solid.thread": true, "solid.move": false,
+  "solid.coil": true, "solid.thread": true, "solid.move": false, "solid.align": false,
   "scene.parts.apply": true, "scene.construction.create": false, "scene.construction.helix": false,
   "sketch.intersect": false, "mesh.import": true, "mesh.move": false,
   "mesh.pointsToPlane": false, "mesh.pointsToPerpendicularPlane": false, "mesh.pointsToParallelPlane": false,
