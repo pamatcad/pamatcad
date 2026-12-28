@@ -16,7 +16,7 @@ export async function testLoadingScreen(browser, url) {
       bootstrapContinuation = bootstrapGate.then(() => route.continue());
       return bootstrapContinuation;
     });
-    await context.route("**/wasm/pamatcad.mjs", (route) => {
+    await context.route(/\/wasm\/pamatcad-[0-9a-f]{16}\.mjs$/, (route) => {
       if (failedWasmRequests === 0) {
         failedWasmRequests++;
         return route.abort("failed");
@@ -80,6 +80,7 @@ export async function testLoadingScreen(browser, url) {
     assert.equal(await page.locator("#reload-editor").isVisible(), true);
 
     await Promise.all([
+      page.waitForRequest(/\/wasm\/pamatcad-[0-9a-f]{16}\.wasm$/),
       page.waitForNavigation({ waitUntil: "domcontentloaded" }),
       page.getByRole("button", { name: "Reload", exact: true }).click(),
     ]);

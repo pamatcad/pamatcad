@@ -268,6 +268,8 @@ test("Sketch bend keeps the developed blank",async t=>{
   await next.complete();
   const secondLine={id:second.id,sceneId:scene.id,sketchId:next.id};
   await assert.rejects(api.bend({body,line:secondLine,angle:90,stationaryRight:false}));
+  await api.bend({body,line:secondLine,angle:90,stationaryRight:false,movePanels:true},{preview:true});
+  await scene.discardPreview();
   await api.bend({body,line:secondLine,angle:90});
   const channels=await api.flatPattern(body);
   near(channels.width,100);
@@ -468,6 +470,11 @@ test("Multiple bends, selective unfolding and refolded openings", async t=>{
   near(flat.bends[1]!.angle,-60);
   const solid=await scene.bodies.get(body.id);
   const before=(await solid.properties()).volume.value;
+  const info=await api.info(body);
+  assert.deepEqual(info.panels,flat.panels);
+  assert.deepEqual(info.bends,flat.bends);
+  assert.equal(info.axes.length,2);
+  assert.equal(info.unfoldId,undefined);
   const one=await api.unfold({body,bends:[0],stationaryPanel:1});
   assert.ok("id" in one);
   assert.ok((await scene.getProxyFor(body)).vertices.some(v=>Math.abs(v.position[2])>5));
@@ -478,12 +485,14 @@ test("Multiple bends, selective unfolding and refolded openings", async t=>{
   const all=await api.unfold({body});
   assert.ok("id" in all);
   near((await solid.properties()).volume.value,5000);
+  assert.equal((await api.info(body)).unfoldId,all.id);
   assert.equal((await api.flatPattern(body)).unfoldId,all.id);
   const slot=await rectangle(scene,[20,10],[30,15]);
   const hole=await circle(scene,4,[75,30]);
   await api.cutout({body,profiles:[slot.profile,hole.profile]});
   const dxf=await api.exportDxf({body,bendLines:true});
   await api.refold({body,unfoldId:all.id});
+  assert.equal((await api.info(body)).unfoldId,undefined);
   const after=(await solid.properties()).volume.value;
   assert.ok(Math.abs(before-after-50-Math.PI*16)<2);
   assert.deepEqual(await api.exportDxf({body,bendLines:true}),dxf);
@@ -576,4 +585,110 @@ test("Automatic parallel bend order keeps per-line overrides",async t=>{
   assert.deepEqual(f.bends.map(b=>Math.round(b.angle)),[60,30,-45]);
   await api.bend({...args,line:lines[2]!,additionalLines:[lines[1]!,lines[0]!],manualOrder:true},{editFeature:result.id});
   assert.deepEqual((await api.flatPattern(body)).bends.map(b=>Math.round(b.angle)),[-45,60,30]);
+});
+
+test("Developed punches, offset, patterns and mirror survive replay",async t=>{
+  const {core,scene}=await startCore(t,"Sheet tooling");
+  const api=core.sheetMetal;
+  const rule=(await api.rules.list({sceneId:scene.id})).find(r=>r.id==="steel-mm-v1-1")!;
+  const {profile}=await rectangle(scene,[0,0],[120,90]);
+  const base=await api.baseFlange({profile,rule});
+  assert.ok("id" in base);
+  const body=base.newSolids[0]!;
+  const solid=await scene.bodies.get(body.id);
+  await api.sheetHole({body,center:[10,10],diameter:4});
+  await api.sheetRectangularPattern({body,seed:0,columns:3,rows:2,pitch:[10,10]});
+  await api.sheetCircularPattern({body,seed:0,center:[35,35],count:4,step:90});
+  await api.sheetMirror({body,seed:0,point:[60,0],angle:90});
+  near((await solid.properties()).volume.value,10800-40*Math.PI);
+  const cut=await rectangle(scene,[75,10],[80,15]);
+  await api.cutout({body,profiles:[cut.profile],offset:1,mode:"normal"});
+  near((await solid.properties()).volume.value,10800-40*Math.PI-49);
+  await api.sheetSlot({body,center:[40,30],width:4,length:12,angle:30});
+  const shapes=["circle","rectangle","roundedRectangle","obround","hexagon","keyhole"] as const;
+  for(const [i,shape] of shapes.entries()){
+    await api.punch({body,center:[12+16*i,75],width:8,height:14,radius:2,angle:0,shape});
+  }
+  assert.equal((await api.info(body)).cutCount,18);
+  const dxf=await api.exportDxf({body,bendLines:true});
+  assert.ok((await scene.timeline.replay({branch:"main",after:null})).success);
+  assert.deepEqual(await api.exportDxf({body,bendLines:true}),dxf);
+});
+
+test("Bend calculations, direct across bends cut and partial refold",async t=>{
+  const {core,scene}=await startCore(t,"Selective refold");
+  const api=core.sheetMetal;
+  const rule=(await api.rules.list({sceneId:scene.id})).find(r=>r.id==="steel-mm-v1-1")!;
+  const {profile}=await rectangle(scene,[0,0],[100,60]);
+  const base=await api.baseFlange({profile,rule});
+  assert.ok("id" in base);
+  const body=base.newSolids[0]!;
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const lines=[];
+  for(const x of [25,75]){
+    const {id}=await sketch.primitives.add("line",{from:[x,0],to:[x,60]});
+    lines.push({id,sceneId:scene.id,sketchId:sketch.id});
+  }
+  await sketch.complete();
+  const args={body,line:lines[0]!,additionalLines:[lines[1]!],angle:90};
+  const table={material:rule.materialId!,thickness:1,radius:1,angle:90,tooling:"Test",allowance:2.2,minimumRadius:1};
+  await assert.rejects(api.bend({...args,calculation:{table:{...table,thickness:2}}}));
+  await api.bend({...args,calculation:{table},overrides:[{},{calculation:{deduction:1.6}}]});
+  const info=await api.info(body);
+  near(info.bends[0]!.allowance,2.2);
+  near(info.bends[1]!.allowance,2.4);
+  const cut=await rectangle(scene,[20,10],[30,15]);
+  await api.cutout({body,profiles:[cut.profile],mode:"acrossBends"});
+  const all=await api.unfold({body});
+  assert.ok("id" in all);
+  await api.sheetHole({body,center:[75,40],diameter:6});
+  const dxf=await api.exportDxf({body,bendLines:true});
+  await api.refold({body,unfoldId:all.id,bends:[0]});
+  assert.deepEqual((await api.info(body)).openBends,[1]);
+  await assert.rejects(api.refold({body,unfoldId:all.id,bends:[0]}));
+  const {scene:restored}=await core.scene.open((await scene.save()).file.base64);
+  try{
+    const ref={...body,sceneId:restored.id};
+    assert.deepEqual((await api.info(ref)).openBends,[1]);
+    await api.refold({body:ref,unfoldId:all.id});
+    assert.deepEqual(await api.exportDxf({body:ref,bendLines:true}),dxf);
+  }finally{await restored.close()}
+});
+
+test("A planar flange accepts a sketch, normal cut and child bend",async t=>{
+  const {core,scene}=await startCore(t,"Panel supports");
+  const api=core.sheetMetal;
+  const rule=(await api.rules.list({sceneId:scene.id})).find(r=>r.id==="steel-mm-v1-1")!;
+  const {profile}=await rectangle(scene,[0,0],[100,60]);
+  const base=await api.baseFlange({profile,rule});
+  assert.ok("id" in base);
+  const body=base.newSolids[0]!;
+  const edge=(await api.flatPattern(body)).edges.find(e=>e.start[0]===100 && e.end[0]===100)!;
+  await api.edgeFlange({body,edges:[edge],length:40,angle:90});
+  const proxy=await scene.getProxyFor(body);
+  const wall=proxy.faces.find(f=>{
+    const ids=proxy.triangles.slice(f.firstTriangle*3,(f.firstTriangle+f.triangleCount)*3);
+    const xs=ids.map(i=>proxy.positions[i*3]!),zs=ids.map(i=>proxy.positions[i*3+2]!);
+    return Math.max(...xs)-Math.min(...xs)<1e-6 && Math.max(...zs)-Math.min(...zs)>30;
+  })!;
+  const sketch=await scene.sketches.create(wall.face);
+  const {frame}=await sketch.getProxy();
+  const local=(y:number,z:number):[number,number]=>{
+    const project=(u:number[])=>u[1]!*(y-frame.origin[1])+u[2]!*(z-frame.origin[2]);
+    return [project(frame.u),project(frame.v)];
+  };
+  await sketch.primitives.add("circle",{center:local(10,30),diameter:4});
+  const {id}=await sketch.primitives.add("line",{from:local(0,20),to:local(60,20)});
+  await sketch.complete();
+  const solid=await scene.bodies.get(body.id);
+  const before=(await solid.properties()).volume.value;
+  await api.cutout({body,profiles:[await sketch.regions.only()],mode:"normal"});
+  near((await solid.properties()).volume.value,before-4*Math.PI);
+  await api.bend({body,line:{id,sceneId:scene.id,sketchId:sketch.id},angle:45,calculation:{allowance:1.1}});
+  assert.deepEqual((await api.info(body)).parents,[0,1]);
+  const dxf=await api.exportDxf({body,bendLines:true});
+  const open=await api.unfold({body,bends:[0]});
+  assert.ok("id" in open);
+  await api.refold({body,unfoldId:open.id});
+  assert.deepEqual(await api.exportDxf({body,bendLines:true}),dxf);
 });

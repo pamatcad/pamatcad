@@ -30,7 +30,7 @@ Preview and Apply use the same geometry. Apply records one editable operation. F
 
 ## Topology and references
 
-Keep the sheet body and original bend definitions. Between Unfold and Refold use sketches and Cutout.
+Keep the sheet body and original bend definitions. Between Unfold and Refold use sketches, Cutout, Hole, Slot, Punch, patterns and Mirror.
 
 ## Errors
 

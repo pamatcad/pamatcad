@@ -289,3 +289,108 @@ test("New Part groups mixed members atomically and edits membership at the creat
   const position = (await scene.parts.list()).instances[arcPart.id]!.placement;
   near(position[1][3],3.5);
 });
+
+const datum=(datum:import("@pamatcad/sdk").PartDatum,...path:string[]):import("@pamatcad/sdk").AlignReference=>({
+  path,geometry:{type:"datum",datum}
+});
+
+test("Custom Part axes preserve world geometry and follow local moves and replay",async t=>{
+  const {core,scene}=await startCore(t,"Custom frame");
+  const a=await block(core,scene,0,10);
+  const old=await scene.getProxyFor(a.ref);
+  const point=old.vertices.find(v=>v.position.every(n=>n>9))!;
+  const frame:import("@pamatcad/sdk").PartOrigin={type:"custom",
+    point:{geometry:{type:"point",point:{type:"vertex",vertex:point.vertex}}},
+    z:datum("z"),x:datum("y")};
+  const action={type:"create" as const,name:"Bracket",parent:null,objects:[a.ref.id],frame};
+  await assert.rejects(scene.parts.apply({...action,frame:{...frame,x:datum("z")}}),/parallel/);
+  const part=await scene.parts.apply(action);
+  assert.ok("id" in part);
+  const placed=async(doc:Scene)=>(await doc.parts.list()).instances[part.id]!.placement;
+  const m=await placed(scene);
+  near(m[0][3],10);near(m[1][3],10);near(m[2][3],10);near(m[1][0],1);near(m[0][1],-1);
+  const local=await scene.getProxyFor(a.ref);
+  for(const {position:[x,y,z]} of local.vertices){
+    const world=m.map(r=>r[0]*x+r[1]*y+r[2]*z+r[3]);
+    assert.ok(old.vertices.some(v=>world.every((n,i)=>Math.abs(n-v.position[i]!)<1e-6)));
+  }
+  const move={type:"place" as const,instances:[part.id],copy:false,space:"local" as const,
+    transform:{type:"move" as const,translation:[3,0,0] as [number,number,number],rotation:[0,0,0] as [number,number,number]}};
+  const feature=await scene.parts.apply(move);
+  assert.ok("id" in feature);
+  near((await placed(scene))[1][3],13);
+  await scene.parts.apply({...move,space:"parent"},feature.id);
+  near((await placed(scene))[0][3],13);
+  await scene.parts.activate(part.id);
+  await core.solid.move(scene.id,[a.ref],{translation:[5,0,0],rotation:[0,0,0]});
+  near((await placed(scene))[0][3],13);
+  const opened=await core.scene.open((await scene.save()).file.base64);
+  try{
+    const doc=opened.scene;
+    const report=await doc.timeline.replay({branch:(await doc.timeline.status()).branch,after:null});
+    assert.ok(report.success,JSON.stringify(report.diagnostics));
+    near((await placed(doc))[0][3],13);
+    near((await placed(doc))[1][0],1);
+  }finally{await opened.scene.close()}
+});
+
+test("Nested moves distinguish world, parent and local axes at a picked occurrence",async t=>{
+  const {scene}=await startCore(t,"Reference space");
+  const parent=await partOnDatum(scene,"Parent");
+  assert.ok("id" in parent);
+  const child=await partOnDatum(scene,"Child",parent.id);
+  assert.ok("id" in child);
+  const turn=(id:string)=>scene.parts.apply({type:"place",instances:[id],copy:false,transform:{type:"move",rotation:[0,0,90],translation:[0,0,0]}});
+  await turn(child.id);await scene.parts.activate(null);await turn(parent.id);
+  for(const [space,x,y] of [["local",0,5],["parent",5,0],["world",0,-5]] as const){
+    const action={type:"place" as const,space,context:[parent.id],instances:[child.id],copy:false,
+      transform:{type:"move" as const,rotation:[0,0,0] as [number,number,number],translation:[5,0,0] as [number,number,number]}};
+    const preview=await scene.parts.apply({...action,copy:true});
+    assert.ok(preview.operation.type==="part"&&preview.operation.inputs.action.type==="place");
+    const matrix=preview.operation.inputs.action.resolved!;
+    near(matrix[0][3],x);near(matrix[1][3],y);
+  }
+});
+
+test("Frame alignment matches roll while point alignment carries the origin around an off-center hole",async t=>{
+  const {core,scene}=await startCore(t,"Frame alignment");
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await sketch.primitives.add("circle",{center:[50,0],diameter:10});await sketch.complete();
+  const pin=await core.solid.extrude(await sketch.regions.only(),{length1:10});
+  const part=await scene.parts.apply({type:"create",objects:[pin.newSolids[0]!.id],name:"Pin",parent:null,frame:{type:"parent"}});
+  assert.ok("id" in part);
+  const second=await scene.parts.apply({type:"instance",part:part.id,parent:null});
+  assert.ok("id" in second);
+  const proxy=await scene.getProxyFor(pin.newSolids[0]!);
+  const rim=proxy.edges.find(e=>e.closed)!;
+  const anchor=(id:string):import("@pamatcad/sdk").AlignReference=>({path:[id],geometry:{type:"curve",curve:{type:"edge",edge:rim.edge},at:"center"}});
+  const objects={type:"instances" as const,instances:[part.id]};
+  await core.solid.align({sceneId:scene.id,objects,mode:"pointToPoint",from:anchor(part.id),to:anchor(second.id),rotationAxis:datum("z"),rotation:90});
+  const placement=async()=>(await scene.parts.list()).instances[part.id]!.placement;
+  const moved=await placement();
+  near(moved[0][3],50);near(moved[1][3],-50);near(moved[1][0],1);
+  near((await scene.parts.list()).instances[second.id]!.placement[0][3],0);
+  const pick=(d:import("@pamatcad/sdk").PartDatum)=>({sceneId:scene.id,objects,from:datum(d,part.id),to:datum(d,second.id)});
+  const point=await core.solid.align(pick("point"),{preview:true});
+  assert.ok(point.operation.type==="align"&&point.operation.guide?.mode==="pointToPoint");
+  for(const [d,mode] of [["x","axisToAxis"],["xy","planeToPlane"]] as const){
+    const preview=await core.solid.align(pick(d),{preview:true});
+    assert.ok(preview.operation.type==="align"&&preview.operation.guide?.mode===mode);
+  }
+  const adjusted=await core.solid.align({...pick("frame"),flip:true,rotation:-90,offset:-2},{preview:true});
+  assert.ok(adjusted.operation.type==="align"&&adjusted.operation.resolved&&adjusted.operation.guide);
+  near(adjusted.operation.guide.pivot[2],-2);
+  // The source X axis currently points along assembly Y.
+  near(adjusted.operation.resolved[1][1],-1);
+  near(adjusted.operation.resolved[2][2],-1);
+  const result=await core.solid.align(pick("frame"));
+  assert.ok(result.operation.type==="align"&&result.operation.guide?.mode==="frameToFrame");
+  for(const [i,row] of (await placement()).entries())row.forEach((v,j)=>near(v,i===j?1:0));
+  const copy=await scene.parts.apply({type:"place",instances:[part.id],space:"local",copy:true,pivotReference:datum("point",second.id),
+    transform:{type:"move",rotation:[0,0,-90],translation:[0,0,0]}});
+  assert.ok("id" in copy);
+  near((await scene.parts.list()).instances[copy.id+"/"+part.id]!.placement[1][0],-1);
+  const mirror=await scene.parts.apply({type:"place",instances:[part.id],copy:true,transform:{type:"mirror",plane:scene.construction.builtin.planes.xy}});
+  assert.ok("id" in mirror);
+  await assert.rejects(core.solid.align({...pick("frame"),to:datum("frame",mirror.id+"/"+part.id)}),/handedness/);
+});

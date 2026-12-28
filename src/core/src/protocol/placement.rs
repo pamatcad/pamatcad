@@ -59,6 +59,7 @@ pub enum AlignMode {
     PointAndDirection,
     AxisToAxis,
     PlaneToPlane,
+    FrameToFrame,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -82,6 +83,7 @@ pub enum AlignGeometry {
     Plane { plane: SketchSupport },
     Cylinder { face: FaceRef },
     Axis { axis: AxisRef },
+    Datum { datum: PartDatum },
     Origin,
 }
 

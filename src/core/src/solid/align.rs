@@ -67,6 +67,21 @@ fn parent<'a>(parts: &'a Parts, path: &[String]) -> Option<&'a String> {
 }
 
 impl AlignReference {
+    pub(crate) fn placement_point(
+        &mut self,
+        scene: &Scene,
+        parts: &Parts,
+        into: PlacementMatrix,
+    ) -> Result<V> {
+        let anchor = self.resolve(scene, parts, into)?;
+        if matches!(anchor.kind, Kind::Plane | Kind::Axis) {
+            return Err(invalid(
+                "Choose an origin point, vertex, curve point or center",
+            ));
+        }
+        Ok(anchor.point)
+    }
+
     fn resolve(&mut self, scene: &Scene, parts: &Parts, into: PlacementMatrix) -> Result<Anchor> {
         use AlignGeometry::*;
         let mut radial = None;
@@ -164,12 +179,44 @@ impl AlignReference {
                 object = Some(axis.id.clone());
                 (a.origin, Some(a.direction), Kind::Axis)
             }
-            Origin => {
+            Datum {
+                datum: PartDatum::Point,
+            } => ([0.; 3], None, Kind::Point),
+            Datum {
+                datum: d @ (PartDatum::X | PartDatum::Y | PartDatum::Z),
+            } => {
+                let i = match d {
+                    PartDatum::X => 0,
+                    PartDatum::Y => 1,
+                    _ => 2,
+                };
+                (
+                    [0.; 3],
+                    Some(std::array::from_fn(|j| if i == j { 1. } else { 0. })),
+                    Kind::Axis,
+                )
+            }
+            Datum {
+                datum: d @ (PartDatum::Xy | PartDatum::Xz | PartDatum::Yz),
+            } => {
+                let p = match d {
+                    PartDatum::Xy => crate::protocol::Plane::Xy,
+                    PartDatum::Xz => crate::protocol::Plane::Xz,
+                    _ => crate::protocol::Plane::Yz,
+                };
+                let frame = PlaneFrame::builtin(p);
+                radial = Some(frame.u);
+                (frame.origin, Some(frame.normal), Kind::Plane)
+            }
+            Origin
+            | Datum {
+                datum: PartDatum::Frame,
+            } => {
                 radial = Some([1., 0., 0.]);
                 ([0.; 3], Some([0., 0., 1.]), Kind::Frame)
             }
         };
-        let owner = if matches!(self.geometry, Origin) {
+        let owner = if matches!(self.geometry, Origin | Datum { .. }) {
             parent(parts, &self.path)
         } else {
             body.as_ref()
@@ -186,6 +233,40 @@ impl AlignReference {
             kind,
             body,
         })
+    }
+}
+
+impl PartOrigin {
+    pub(crate) fn placement(
+        &mut self,
+        scene: &Scene,
+        parts: &Parts,
+        owner: Option<&String>,
+    ) -> Result<PlacementMatrix> {
+        let Self::Custom {
+            context,
+            point,
+            z,
+            x,
+        } = self
+        else {
+            return Ok(IDENTITY);
+        };
+        let into = inverse(parts.world(owner, Some(context))?);
+        let origin = point.placement_point(scene, parts, into)?;
+        let direction = |r: &mut AlignReference| -> Result<V> {
+            let a = r.resolve(scene, parts, into)?;
+            if a.axis.is_some() {
+                a.direction()
+            } else {
+                a.secondary(origin)
+            }
+        };
+        let frame = plane(origin, direction(z)?, Some(direction(x)?))
+            .map_err(|_| invalid("The custom X reference must not be parallel to Z"))?;
+        Ok(std::array::from_fn(|i| {
+            [frame.u[i], frame.v[i], frame.normal[i], origin[i]]
+        }))
     }
 }
 
@@ -270,6 +351,12 @@ impl SolidAlign {
             match (a.kind, b.kind) {
                 (Kind::Plane, Kind::Plane) => PlaneToPlane,
                 (Kind::Axis, Kind::Axis) => AxisToAxis,
+                (Kind::Frame, Kind::Frame)
+                    if matches!(self.from.geometry, AlignGeometry::Datum { .. })
+                        && matches!(self.to.geometry, AlignGeometry::Datum { .. }) =>
+                {
+                    FrameToFrame
+                }
                 (Kind::Center | Kind::Frame, Kind::Center | Kind::Frame) => PointAndDirection,
                 _ => PointToPoint,
             }
@@ -290,6 +377,53 @@ impl SolidAlign {
             .map(|f| f.resolve_in_scene(scene, scene.data.units.length))
             .transpose()?
             .unwrap_or(0.);
+        if mode == FrameToFrame {
+            if !both(|k| k == Kind::Frame)
+                || self.source_direction.is_some()
+                || self.target_direction.is_some()
+            {
+                return Err(invalid(
+                    "Select two complete coordinate systems without secondary directions",
+                ));
+            }
+            let frame = |r: &AlignReference| -> Result<_> {
+                Ok(compose(
+                    into,
+                    parts.world(parent(&parts, &r.path), Some(&r.path))?,
+                ))
+            };
+            let from = frame(&self.from)?;
+            let to = frame(&self.to)?;
+            // A rigid motion cannot map a right-handed frame onto a mirrored frame.
+            let handedness = |m| {
+                let axis = |v| vector(m, v, false);
+                dot(
+                    cross(axis([1., 0., 0.]), axis([0., 1., 0.])),
+                    axis([0., 0., 1.]),
+                )
+                .signum()
+            };
+            if handedness(from) != handedness(to) {
+                return Err(invalid(
+                    "These frames have opposite handedness. Select an axis or point instead",
+                ));
+            }
+            let (s, c) = (angle * handedness(to)).sin_cos();
+            let f = if self.flip { -1. } else { 1. };
+            let adjustment = [[c, -s * f, 0., 0.], [s, c * f, 0., 0.], [0., 0., f, offset]];
+            let placed = compose(to, adjustment);
+            return Ok((
+                compose(placed, inverse(from)),
+                AlignGuide {
+                    from: a.point,
+                    to: b.point,
+                    pivot: vector(placed, [0.; 3], true),
+                    axis: b.axis,
+                    radial: b.radial,
+                    mode,
+                },
+            ));
+        }
         let (source, target) = match mode {
             PointToPoint => {
                 if !both(|k| !matches!(k, Kind::Plane | Kind::Axis))

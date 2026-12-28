@@ -1,4 +1,5 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +22,36 @@ const commandHelp = Object.fromEntries(globSync("**/spec.md", { cwd: commandDir 
   return [dirname(file).split(sep).join("."), { name: title, shortDescription }];
 }));
 
-export default defineConfig(({ mode }) => ({
-  plugins: [mode === "viewer" ? {
+// Only the deployed editor renames these files. Viewer archives and local tools
+// use the original names and verify the bytes against runtime.json.
+function runtimeAssets(hashed: boolean): Plugin {
+  const paths = { loader: "wasm/pamatcad.mjs", wasm: "wasm/pamatcad.wasm", viewer: "viewer.zip" };
+  const files = new Map<string, Buffer>();
+  if (hashed) {
+    for (const key of Object.keys(paths) as (keyof typeof paths)[]) {
+      const path = paths[key];
+      const source = readFileSync(new URL("./public/" + path, import.meta.url));
+      const hash = createHash("sha256").update(source).digest("hex").slice(0, 16);
+      paths[key] = path.replace(/\.[^.]+$/, `-${hash}$&`);
+      files.set(paths[key], source);
+    }
+  }
+  return {
+    name: "pamatcad-runtime-assets",
+    config() {
+      return {
+        build: { copyPublicDir: !hashed },
+        define: { __PAMATCAD_RUNTIME__: JSON.stringify(paths) },
+      };
+    },
+    buildStart() {
+      for (const [fileName, source] of files) this.emitFile({ type: "asset", fileName, source });
+    },
+  };
+}
+
+export default defineConfig(({ mode, command }) => ({
+  plugins: [runtimeAssets(mode === "web" && command === "build"), mode === "viewer" ? {
     name: "viewer-theme",
     enforce: "pre",
     transform(css, id) {

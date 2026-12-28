@@ -1,11 +1,11 @@
 export type { ThreadSettings, ThreadStatus } from "./generated/protocol.js";
-export type { FlangePlacement, FlangeReference, SheetRule, ConvertToSolid, RuleOverrides, BaseFlange, EdgeFlange, SheetEdge, Unfold, Refold, BendExtent, BendOverride, BendPosition, BendRelief, Bend, Cutout, FlatPattern, FlatBend, SheetExport, SheetDirection, SheetRelief } from "./generated/protocol.js";
+export type { FlangePlacement, FlangeReference, SheetRule, ConvertToSolid, RuleOverrides, BaseFlange, EdgeFlange, SheetEdge, Unfold, Refold, BendExtent, BendOverride, BendPosition, BendRelief, Bend, Cutout, CutMode, BendCalculation, BendTableRow, PunchShape, SheetHole, SheetSlot, Punch, SheetRectangularPattern, SheetCircularPattern, SheetMirror, SheetInfo, FlatPattern, FlatBend, SheetExport, SheetDirection, SheetRelief } from "./generated/protocol.js";
 export type { HelixRef, HelicalGuide, ConstructionHelix, PitchStation, HelixShape, HelixExtent, Handedness, HelixDefinition, Helix, CoilPath, CoilSection, CoilOrientation, CoilPlacement, Coil, ThreadFit, ThreadEnd, ThreadSize, ThreadFamily, Thread, ThreadSection, ThreadAnnotation } from "./generated/protocol.js";
 export type { CamMachine, CamPreset, CamTool, CamFixture, CamSetup, CamHeight, CamTab, CamOperation, CamOverrides, CamStep, CamGroup, CamState, CamSaveSetup, CamSaveStep, CamEdit, CamQuery, CamExport, CamFrame, CamMotion, CamPath, CamSpindle, CamProgram, CamFile, CamAction, CamReference, CamEntry, CamSide, CamKind, CamPurpose, CamGeometry } from "./generated/protocol.js";
 export type { Currency, SolidMaterial, MaterialAppearance, MaterialCollection, MaterialSection, MaterialLibrary, MaterialChange, MaterialEdits, PhysicalProperties, PhysicalQuery } from "./generated/protocol.js";
 export type { MeasurePick, MeasureGeometry, Measurement } from "./generated/protocol.js";
 export type { SpatialTransform, SolidAlign, AlignObjects, AlignGeometry, AlignGuide, AlignMode, AlignReference, AlignSnap, SolidMove, SolidMirror } from "./generated/protocol.js";
-export type { RemoveTarget, PartAction, Parts, PartInstance } from "./generated/protocol.js";
+export type { RemoveTarget, PartAction, Parts, PartInstance, PartDatum, PartOrigin, MoveSpace } from "./generated/protocol.js";
 export { commandCapabilities } from "./generated/protocol.js";
 export type { MeshCrossSections, SectionMode, FitMode, FitSelection, FitGeometry, FitGeometryResult } from "./generated/protocol.js";
 export { Core } from "./client.js";

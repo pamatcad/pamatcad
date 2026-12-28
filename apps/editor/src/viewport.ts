@@ -3,7 +3,7 @@ import { dashedLine, updateDashOffsets } from "./dashed-line";
 import type { FitDiagnostics, GuidePanel, MeshRegionData, SolidMaterial } from "@pamatcad/sdk";
 import { studioMap, shadeSolid } from "./solid-shading";
 import type { MoveDisplay } from "./tools/solid-pattern";
-import type {PartOccurrence} from "./parts";
+import {datumItem, type PartOccurrence} from "./parts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -551,6 +551,9 @@ export class Viewport {
   private viewportSettings = readViewportSettings();
   private gridScale?: HTMLElement;
   private axes = new T.Group();
+  private origins = new T.Group();
+  private originKey = "";
+  pickPartPivot = false;
   private triad: T.AxesHelper;
   private sketches = new T.Group();
   private helices = new T.Group();
@@ -733,6 +736,7 @@ export class Viewport {
       if (this.handles.group.children.length) updateDashOffsets(this.handles.group, camera, clientWidth, clientHeight);
     };
     this.scene.add(this.camLayer, this.grid, this.axes, this.bodies, this.sketches, this.sketchCurves, this.helices, this.construction, this.constructionPoints, this.sourcePoints, this.draft, this.guidePanels, this.fitDiagnostics, this.preview, this.sketchDisplay);
+    this.scene.add(this.origins);
     this.light.position.set(-3, -5, 8);
     this.scene.add(this.hemisphere, this.light);
     this.cubeLight.position.set(-3, 4, 6);
@@ -924,6 +928,14 @@ export class Viewport {
       this.sketchDisplay.hoverGeometry(hit, this.theme.colors.highlight);
     }
     if (overHandle) return;
+    if(this.origins.children.length && ["align","all","support","points","axis","planes"].includes(this.filter)){
+      this.ray.params.Line.threshold = 3 * this.pixelLength;
+      const hits=this.ray.intersectObjects(this.origins.children.filter(n=>n.visible),true)
+        .map(h=>h.object.userData.item as SelectionItem|undefined)
+        .filter((i):i is SelectionItem=>!!i&&accepts(this.filter,i));
+      const hit=hits.find(i=>i.kind==="point")??hits.find(i=>i.kind==="axis")??hits[0];
+      if(hit)return hit;
+    }
     if (this.filter === "paintTriangles") return;
     if (this.filter === "trimRegions") {
       const hit = this.ray.intersectObjects(this.preview.children.filter(node =>
@@ -985,13 +997,29 @@ export class Viewport {
         this.occurrenceVisible(body) && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
-    if (this.filter === "align" && this.align) {
+    if(this.pickPartPivot || this.filter==="align"&&!this.align){
+      // Grab actual vertices in the picked occurrence before reducing edges to midpoints.
+      const candidates=bodies.filter((b):b is SolidDisplay=>b instanceof SolidDisplay&&b.proxy.kind==="solid"&&!b.userData.partPath?.includes("|preview/"));
+      const nearest=this.ray.intersectObjects(candidates,false)[0]?.distance??Infinity;
+      const point=new T.Vector3();
+      let best:SelectionItem|undefined,depth=Infinity;
+      for(const body of candidates)for(const vertex of body.proxy.vertices){
+        point.fromArray(vertex.position).applyMatrix4(body.matrixWorld);
+        const distance=this.ray.ray.origin.distanceTo(point);
+        if(distance<depth&&distance<=nearest+tolerance*2&&this.ray.ray.distanceToPoint(point)<tolerance*2){
+          best={kind:"vertex",ref:vertex.vertex,partPath:body.userData.partPath};
+          depth=distance;
+        }
+      }
+      if(best)return best;
+    }
+    if (this.filter === "align") {
       // Keep the occurrence path alongside the definition-local reference.
       const hits=this.ray.intersectObjects(bodies.filter(b=>b instanceof SolidDisplay&&b.proxy.kind==="solid"&&!b.userData.partPath?.includes("|preview/")),true);
       const nearest=hits[0]?.distance??Infinity;
       const edge=hits.find(h=>h.object instanceof T.Line&&h.object.userData.edge&&h.distance<=nearest+tolerance);
       const hit=edge??hits[0];
-      const pick=(item?:SelectionItem)=>this.align!.hover(e,item);
+      const pick=(item?:SelectionItem)=>this.align?this.align.hover(e,item):item;
       if(hit?.object instanceof T.Line && hit.object.parent instanceof SolidDisplay && hit.object.userData.edge)
         return pick({kind:"edge",ref:hit.object.userData.edge,partPath:hit.object.parent.userData.partPath});
       const sources=[...this.constructionPoints.children,...this.sourcePoints.children,...this.sketchCurves.children,...this.axes.children];
@@ -1069,9 +1097,10 @@ export class Viewport {
       if (candidates.length) return {kind:"edge",ref:candidates[0].ref};
     }
     if(["all","points","measure"].includes(this.filter)) {
-      const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible && !n.userData.contextOnly && !this.isTemporarilyRevealed(selectionOwner(n.userData.item))),false);
+      const points=this.ray.intersectObjects([...this.constructionPoints.children,...this.sourcePoints.children].filter(n=>n.visible && (this.pickPartPivot || !n.userData.contextOnly) && !this.isTemporarilyRevealed(selectionOwner(n.userData.item))),false);
       const nearest=hits[0]?.distance??Infinity;
       const point=points.find(p=>p.distance<=nearest+tolerance*2 || this.filter==="points"&&p.object.userData.item.kind==="sketchPoint");
+      if(point && this.pickPartPivot)return {...point.object.userData.item,partPath:point.object.userData.partPath};
       if(point)return point.object.userData.item as SelectionItem;
     }
     if(this.pickMeshPivot){
@@ -1476,6 +1505,15 @@ export class Viewport {
   }
 
   frameObject(id: string) {
+    const origin=this.origins.children.find(node=>node.userData.id===id);
+    if(origin){
+      const target=new T.Vector3().setFromMatrixPosition(origin.matrix);
+      this.camera.position.sub(this.orbit.target).add(target);
+      this.orbit.target.copy(target);
+      this.orbit.update();
+      this.render();
+      return;
+    }
     const bounds = new T.Box3();
     const nodes = [...this.bodies.children, ...this.sketches.children, ...this.sketchCurves.children,
       ...this.helices.children, ...this.axes.children, ...this.construction.children, ...this.constructionPoints.children];
@@ -1579,7 +1617,7 @@ export class Viewport {
     for (const node of this.axes.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.axis.id);
     for (const node of this.bodies.children) {
       if (node instanceof SolidDisplay) {
-        const original = node.showOriginal(this.picksOriginalEdges, this.previewHidden.has(node.proxy.body.id));
+        const original = node.showOriginal(this.picksOriginalEdges || this.filter === "sheetFaces", this.previewHidden.has(node.proxy.body.id));
         node.visible = original && !this.camHidden.has(node.proxy.body.id) && this.occurrenceVisible(node) && !this.hidden.has(node.proxy.body.id);
       }
     }
@@ -1590,6 +1628,7 @@ export class Viewport {
   }
 
   private updateReferenceVisibility() {
+    for(const node of this.origins.children)node.visible=this.occurrenceVisible(node);
     for(const node of this.helices.children)if(!node.userData.preview)node.visible=this.occurrenceVisible(node)&&this.referenceVisible(node.userData.item.id);
     for (const node of this.sketches.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch);
     for (const node of this.sketchCurves.children) node.visible = this.occurrenceVisible(node) && this.referenceVisible(node.userData.sketch) && node.userData.sketch !== this.sketchDisplayState?.[1].sketch.id;
@@ -1901,7 +1940,7 @@ export class Viewport {
     this.highlightSketchCurves();
     for (const solid of this.bodies.children) if (solid instanceof SolidDisplay) {
       this.highlightBody(solid,displayed,this.hover);
-      const original = solid.showOriginal(this.picksOriginalEdges, this.previewHidden.has(solid.proxy.body.id));
+      const original = solid.showOriginal(this.picksOriginalEdges || this.filter === "sheetFaces", this.previewHidden.has(solid.proxy.body.id));
       solid.visible = original && !this.camHidden.has(solid.proxy.body.id) && this.occurrenceVisible(solid) && !this.hidden.has(solid.proxy.body.id);
     }
     for (const solid of this.preview.children) if (solid instanceof SolidDisplay) this.highlightPreview(solid);
@@ -1967,6 +2006,60 @@ export class Viewport {
     this.assemblyToLocal.identity();
     const active = occurrences.find(item => item.path === activePath);
     if (active) this.assemblyToLocal.copy(active.world).invert();
+  }
+
+  // Keep the datum geometry in definition coordinates. The whole group follows
+  // the same occurrence matrix as its solids, including live placement previews.
+  setOrigins(sceneId:string, visible:Iterable<string>) {
+    const references=Array.from(visible,id=>datumItem(sceneId,id)).flatMap(item=>{
+      if(!item?.datum||item.datum==="frame")return [];
+      const occurrence=item.partPath?this.occurrences.find(o=>o.path===item.partPath):undefined;
+      return item.partPath&&!occurrence?[]:[{item,occurrence}];
+    });
+    const colors=[this.theme.colors.axisX,this.theme.colors.axisY,this.theme.colors.axisZ];
+    const key=JSON.stringify([sceneId,references.map(r=>selectionOwner(r.item)),colors,this.theme.colors.primary]);
+    // Reuse meshes and label textures while dragging a placement handle.
+    const reuse=key===this.originKey;
+    this.originKey=key;
+    if(!reuse)discard(this.origins);
+    for(const [index,{item,occurrence}] of references.entries()){
+      const frame=reuse?this.origins.children[index]:new T.Group();
+      frame.userData.id=selectionOwner(item);
+      frame.userData.partPath=item.partPath;
+      frame.visible=this.occurrenceVisible(frame);
+      frame.matrixAutoUpdate=false;
+      frame.matrix.copy(this.assemblyToLocal);
+      if(occurrence)frame.matrix.multiply(occurrence.world);
+      frame.matrixWorldNeedsUpdate=true;
+      if(reuse)continue;
+      const shape=new T.Group();
+      const solid=(geometry:T.BufferGeometry,color:string)=>{
+        const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color,transparent:true,depthTest:false,depthWrite:false,side:T.DoubleSide}));
+        mesh.renderOrder=10;mesh.userData.item=item;shape.add(mesh);return mesh;
+      };
+      if(item.kind==="point"){
+        solid(new T.SphereGeometry(5,16,10),this.theme.colors.primary).renderOrder=12;
+      }else if(item.kind==="axis"){
+        const i="xyz".indexOf(item.datum!);
+        const shaft=solid(new T.CylinderGeometry(1.7,1.7,54,10),colors[i]);
+        shaft.position.y=27;
+        solid(new T.ConeGeometry(4.5,12,12),colors[i]).position.y=60;
+        const source=this.triad.children.find(c=>c instanceof T.Sprite&&c.userData.axis===i) as T.Sprite;
+        const label=new T.Sprite(new T.SpriteMaterial({map:source.material.map!.clone(),depthTest:false,depthWrite:false,toneMapped:false}));
+        label.position.y=76;label.scale.setScalar(15);
+        label.renderOrder=12;label.userData.item=item;shape.add(label);
+        shape.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3().setComponent(i,1));
+      }else{
+        const i=item.datum==="yz"?0:item.datum==="xz"?1:2;
+        const panel=solid(new T.PlaneGeometry(34,34),colors[i]);
+        panel.material.opacity=.19;panel.position.set(21,21,0);panel.renderOrder=8;
+        const rim=new T.LineSegments(new T.EdgesGeometry(panel.geometry),new T.LineBasicMaterial({color:colors[i],transparent:true,depthTest:false,depthWrite:false}));
+        rim.renderOrder=9;rim.userData.item=item;panel.add(rim);
+        if(i===0)shape.rotation.y=-Math.PI/2;
+        if(i===1)shape.rotation.x=Math.PI/2;
+      }
+      frame.add(shape);this.origins.add(frame);
+    }
   }
 
   private placements(id: string): (PartOccurrence | undefined)[] {
@@ -2352,6 +2445,12 @@ export class Viewport {
     const pixel = this.camera instanceof T.PerspectiveCamera
       ? 2 * Math.max(this.camera.near, depth) * Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) / this.camera.zoom / h
       : this.pixelLength;
+    for(const frame of this.origins.children){
+      const z=-new T.Vector3().setFromMatrixPosition(frame.matrix).applyMatrix4(this.camera.matrixWorldInverse).z;
+      const scale=this.camera instanceof T.PerspectiveCamera
+        ? 2*Math.max(this.camera.near,z)*Math.tan(T.MathUtils.degToRad(this.camera.fov/2))/this.camera.zoom/h : pixel;
+      frame.children[0].scale.setScalar(scale);
+    }
     for (const group of [this.constructionPoints, this.sourcePoints]) for (const point of group.children) {
       if ((this.filter === "meshSamples" || this.filter === "slotSamples") && accepts(this.filter, point.userData.item)) {
         const size = this.camera instanceof T.PerspectiveCamera

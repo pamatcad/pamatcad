@@ -1,3 +1,5 @@
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepOffsetAPI_MakeOffset.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom2d_BSplineCurve.hxx>
 #include <GeomConvert.hxx>
@@ -195,9 +197,9 @@ struct SheetChange {
     double origin[3], span[3], outward[3], normal[3];
     double thickness, radius, angle, leg, allowance, flat, fold;
     double trim, left, right, relief_width, relief_depth, round, trim_start, trim_end;
-    double miter_start[4], miter_end[4], corner_extension, miter_stage, fold_shift[2], partial[2];
+    double miter_start[4], miter_end[4], corner_extension, miter_stage, fold_shift[2], partial[2], parent;
 };
-static_assert(sizeof(SheetChange)==41*sizeof(double));
+static_assert(sizeof(SheetChange)==42*sizeof(double));
 
 // Map the trimmed profile to two coaxial cylinders. Axial distance and
 // developed arc length are affine in UV, including rational sketch curves.
@@ -252,6 +254,11 @@ static TopoDS_Shape cut_developed(TopoDS_Shape part,TopoDS_Shape profile,gp_Vec 
     };
     Bnd_Box bounds;
     BRepBndLib::Add(profile,bounds);
+    // Conservative projection of the original tool box. Clipping can only
+    // shrink this bound, so untouched panels need no Boolean operations.
+    const auto lo=bounds.CornerMin(), hi=bounds.CornerMax();
+    const auto center=lo.Translated(gp_Vec(lo,hi)*0.5);
+    const auto extent=gp_Vec(lo,hi)*0.5;
     BRepBndLib::Add(part,bounds);
     const auto reach=std::sqrt(bounds.SquareExtent())*3;
     for(size_t i=0;i<count && TopExp_Explorer(profile,TopAbs_FACE).More();++i){
@@ -261,16 +268,21 @@ static TopoDS_Shape cut_developed(TopoDS_Shape part,TopoDS_Shape profile,gp_Vec 
         const auto along=span.Normalized();
         const auto left=d.partial[0]?0.:d.fold?reach:std::max({0.,d.miter_start[0],d.miter_start[1],d.miter_start[2]});
         const auto right=d.partial[1]?0.:d.fold?reach:std::max({0.,d.miter_end[0],d.miter_end[1],d.miter_end[2]});
+        auto range=[&](gp_Vec u){
+            const auto middle=gp_Vec(p,center).Dot(u);
+            const auto half=std::abs(u.X()*extent.X())+std::abs(u.Y()*extent.Y())+std::abs(u.Z()*extent.Z())+1.e-6;
+            return std::pair<double,double>(middle-half,middle+half);
+        };
+        const auto across=range(out), axial=range(along);
+        if(across.second<0 || axial.second < -left || axial.first>span.Magnitude()+right)continue;
         auto region=[&](double start,double length){
             return block(p.Translated(-along*left+out*start-up*t),span+along*(left+right),out*length,up*(2*t));
         };
         auto carry=[&](TopoDS_Shape shape){
-            for(size_t j=i+1;j<count;++j){
-                const auto& parent=panels[j];
-                if(!parent.fold)continue;
+            for(size_t j=size_t(d.parent);j;j=size_t(panels[j-1].parent)){
+                const auto& parent=panels[j-1];
                 gp_Pnt base(parent.origin[0],parent.origin[1],parent.origin[2]);
                 gp_Vec u(parent.outward[0],parent.outward[1],parent.outward[2]);
-                if(out.Dot(u)<1.-1.e-8 || gp_Vec(base,p).Dot(u)<=parent.allowance)continue;
                 gp_Vec v(parent.normal[0],parent.normal[1],parent.normal[2]);
                 gp_Trsf turn;
                 turn.SetRotation(gp_Ax1(base.Translated(v*(parent.radius+t/2)),u.Crossed(v)),parent.angle);
@@ -278,6 +290,12 @@ static TopoDS_Shape cut_developed(TopoDS_Shape part,TopoDS_Shape profile,gp_Vec 
             }
             return shape;
         };
+        if(across.first>d.allowance && axial.first>=-left && axial.second<=span.Magnitude()+right){
+            gp_Trsf turn;
+            turn.SetRotation(gp_Ax1(p.Translated(up*(d.radius+t/2)),out.Crossed(up)),d.angle);
+            auto cutter=BRepBuilderAPI_Transform(translate(prism(profile),-out*d.allowance),turn,true).Shape();
+            return combine(part,carry(cutter),BOPAlgo_CUT);
+        }
         const auto zone=region(0,d.allowance);
         const auto strip=combine(profile,zone,BOPAlgo_COMMON);
         for(TopExp_Explorer f(strip,TopAbs_FACE);f.More();f.Next()){
@@ -299,14 +317,78 @@ static TopoDS_Shape cut_developed(TopoDS_Shape part,TopoDS_Shape profile,gp_Vec 
     return part;
 }
 
+// A planar cutting face. Dimensions are in the developed sheet frame.
+extern "C" int pamat_sheet_profile(const PamatShape* source, const double* a, int kind,
+        double width,double height,double radius,PamatShape** output,char* error,size_t size) {
+    return checked([&]{
+        auto result=std::make_unique<PamatShape>();
+        if(source){
+            TopExp_Explorer faces(source->value,TopAbs_FACE);
+            if(!faces.More())throw std::invalid_argument("Select a closed region");
+            const auto face=TopoDS::Face(faces.Current());
+            BRepOffsetAPI_MakeOffset offset(face,GeomAbs_Intersection);
+            offset.Perform(width);
+            if(!offset.IsDone())throw std::invalid_argument("Cannot offset profile");
+            TopExp_Explorer wires(offset.Shape(),TopAbs_WIRE);
+            if(!wires.More())throw std::invalid_argument("Offset collapsed profile");
+            BRepBuilderAPI_MakeFace make(TopoDS::Wire(wires.Current()),true);
+            for(wires.Next();wires.More();wires.Next())make.Add(TopoDS::Wire(wires.Current()));
+            result->value=make.Face();
+            if(!BRepCheck_Analyzer(result->value).IsValid())throw std::invalid_argument("Offset splits or collapses the region");
+        } else {
+            gp_Pnt p(a[0],a[1],a[2]);
+            gp_Vec u(a[3],a[4],a[5]),v(a[6],a[7],a[8]);
+            auto at=[&](double x,double y){return p.Translated(u*x+v*y);};
+            BRepBuilderAPI_MakeWire wire;
+            auto line=[&](gp_Pnt x,gp_Pnt y){if(x.Distance(y)>1.e-8)wire.Add(BRepBuilderAPI_MakeEdge(x,y));};
+            auto arc=[&](gp_Pnt x,gp_Pnt m,gp_Pnt y){wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(x,m,y).Value()));};
+            const double x=width/2,y=height/2;
+            if(!(x>1.e-6 && y>1.e-6))throw std::invalid_argument("Positive opening dimensions required");
+            if(kind==0){
+                wire.Add(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(p,u.Crossed(v)),x)));
+            } else if(kind==4){
+                auto vertex=[&](int i){return at(x*std::cos(i*M_PI/3),x*std::sin(i*M_PI/3));};
+                for(int i=0;i<6;++i)line(vertex(i),vertex(i+1));
+            } else if(kind==5){
+                if(!(radius>1.e-6 && radius<x && height>x+radius))throw std::invalid_argument("Keyhole needs a narrower neck and more height");
+                double start=y-x-std::sqrt(x*x-radius*radius),end=-y+radius;
+                if(start<=end)throw std::invalid_argument("Increase keyhole height");
+                arc(at(radius,start),at(0,y),at(-radius,start));
+                line(at(-radius,start),at(-radius,end));
+                arc(at(-radius,end),at(0,-y),at(radius,end));
+                line(at(radius,end),at(radius,start));
+            } else {
+                const double r=kind==1?0:kind==3?std::min(x,y):radius;
+                if(r<0 || r>std::min(x,y))throw std::invalid_argument("Corner radius exceeds half the short side");
+                for(int i=0;i<4;i++){
+                    double sx=i==0||i==3?1:-1, sy=i<2?1:-1;
+                    auto b=at(sx*x,sy*(y-r)),c=at(sx*(x-r),sy*y);
+                    if(i%2)std::swap(b,c);
+                    if(r>0)arc(b,at(sx*(x-r+r/std::sqrt(2.)),sy*(y-r+r/std::sqrt(2.))),c);
+                    line(c,i%2?at(sx*x,-sy*(y-r)):at(-sx*(x-r),sy*y));
+                }
+            }
+            result->value=BRepBuilderAPI_MakeFace(wire.Wire(),true).Face();
+        }
+        result->index_faces();
+        *output=result.release();
+    },error,size);
+}
+
 extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* tool,
-    const SheetChange* data,const SheetChange* bends,size_t bendCount, PamatShape** output, char* error, size_t size) {
+    const SheetChange* data,const SheetChange* bends,size_t bendCount, double* collision, PamatShape** output, char* error, size_t size) {
     return checked([&]{
         gp_Pnt p(data->origin[0],data->origin[1],data->origin[2]);
         gp_Vec span(data->span[0],data->span[1],data->span[2]), out(data->outward[0],data->outward[1],data->outward[2]), up(data->normal[0],data->normal[1],data->normal[2]);
         const double t=data->thickness, r=data->radius, angle=data->angle, leg=data->leg, allowance=data->allowance;
         const bool flat=data->flat!=0, fold=data->fold!=0;
         auto part=input->value;
+        auto conflict=[&](const TopoDS_Shape& overlap,const char* message){
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(overlap,box,false,false);
+            if(!box.IsVoid())box.Get(collision[0],collision[1],collision[2],collision[3],collision[4],collision[5]);
+            throw std::invalid_argument(message);
+        };
         const double eps=1.e-6;
         const auto width=data->relief_width, depth=data->relief_depth;
         if (fold && width>eps) {
@@ -392,7 +474,7 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
             for (const auto& addition : {bend,wall}) {
                 const auto overlap=combine(part,addition,BOPAlgo_COMMON);
                 if (TopExp_Explorer(overlap,TopAbs_SOLID).More())
-                    throw std::invalid_argument("Bend collides with existing material");
+                    conflict(overlap,"Bend collides with existing material");
                 part=combine(part,addition,BOPAlgo_FUSE);
             }
         } else if (!fold) {
@@ -461,15 +543,16 @@ extern "C" int pamat_sheet_change(const PamatShape* input, const PamatShape* too
                     validated_volume(addition);
                     const auto overlap=combine(part,addition,BOPAlgo_COMMON);
                     if (TopExp_Explorer(overlap,TopAbs_SOLID).More())
-                        throw std::invalid_argument("Flange overlaps existing material");
+                        conflict(overlap,flat?"Developed flange overlaps sheet material":"Flange overlaps existing material");
                     part=combine(part,addition,BOPAlgo_FUSE);
                 } else {
                     addition = flat ? block(p.Translated(-up*(t/2)),span,out*(allowance+leg),up*t)
                                     : flange(p,span,out,up,r,t,angle,leg);
+                    const auto previous=part;
                     auto expected=positive_volume(part)+validated_volume(addition);
                     part=combine(part,addition,BOPAlgo_FUSE);
                     if(std::abs(positive_volume(part)-expected)>std::max(1.e-6,expected*1.e-8))
-                        throw std::invalid_argument("Flange overlaps existing material");
+                        conflict(combine(previous,addition,BOPAlgo_COMMON),flat?"Developed flange overlaps sheet material":"Flange overlaps existing material");
                 }
             }
         }

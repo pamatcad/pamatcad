@@ -24,6 +24,8 @@ Choose objects, optional pivot and Copy. Enter X, Y and Z translation and rotati
 
 # Parameters
 
+For Part moves, `space` chooses the first selected instance's Local axes, its Parent axes or World axes at the feature input. New editor moves start in Local. An omitted space preserves Parent behavior. The `context` path selects the parent occurrence for nested moves. An optional `pivotReference` selects a point by occurrence path. Changing the pivot leaves the chosen axes intact. The Part's origin travels with its geometry.
+
 Translation uses document length units and rotation uses document angle units. Each of the six fields accepts a formula and defaults to zero. The default pivot is the first selected Part’s origin for a Part move and the active coordinate origin for bodies or sketches. A picked construction point, sketch point or body vertex remains a reference.
 
 # Preview, results and effects
@@ -39,6 +41,8 @@ Preserve surviving body identities and references through timeline edits.
 Reject missing references, grounded instance moves and construction geometry.
 
 # Test cases
+
+Move a rotated Part along local X. Compare Parent and World inside a rotated parent. Rotate around a different occurrence's origin and verify the resulting placement, linked copies, gizmo axes and timeline replay.
 
 Move a body by +2 mm, edit the original value, and verify recompute and reopening. Rotate a copied body 90° about a picked vertex, translate it by 2 mm and check its bounds. Use a copied sketch in a downstream extrusion. Check cancellation, selected instances, formula persistence and grounding.
 

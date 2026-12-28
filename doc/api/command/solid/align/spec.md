@@ -32,6 +32,8 @@ Each reference contains geometry and its occurrence path from the root. Use a ve
 - Point and direction coincides the origins and matches their directions. Endpoints and midpoints use curve tangents. Center picks use circle axes.
 - Axis to axis makes lines collinear while preserving axial position.
 - Plane to plane opposes the normals and removes the perpendicular separation while preserving in-plane position.
+- Frame to frame matches the origin and all three axes. Flip turns the matched frame 180 degrees about target X before signed rotation and offset along target Z. Reject opposite handedness and secondary directions.
+- For a Part or the assembly root, `{type: "datum", datum: "frame"}` selects the entire coordinate system. Use `point`, `x`, `y`, `z`, `xy`, `xz` or `yz` for one reference. Auto matches two whole frames with Frame to frame. Legacy origin picks retain their direction rule.
 - Auto selects the plane or axis rule for two planes or axes, point and direction for two centers or frames, otherwise point to point.
 
 Use the shortest rotation for undirected axes. Flip reverses the match. Two secondary references set zero rotation by projected directions or vectors to points. Apply rotation about the target direction and offset along it after matching.
@@ -49,6 +51,8 @@ Preserve surviving body identities and faces. Bind supporting faces for edges an
 Reject missing, stale or ambiguous references, incompatible geometry, invalid paths or ownership, grounded moves, degenerate directions and incomplete secondary pairs. Publish no partial placement.
 
 # Test cases
+
+- Align two frames differing by a quarter turn around Z. Verify origin-only alignment preserves orientation. Rotate around an offset hole and verify the Part origin travels with the solid. Check mirrored frames and save/reopen.
 
 - Align vertices, edge endpoints, percentages, midpoints, sketch and datum points, circular centers and Part origins. Switch midpoints to point and direction without changing picks. Check same, opposite and oblique directions, signed twist and offset, secondary references and flip.
 - Match parallel and perpendicular planes, straight lines and cylindrical axes. Verify shape bounds, volume, face survival and minimum translation.

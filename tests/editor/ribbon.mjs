@@ -122,6 +122,10 @@ export async function testFloatingRibbon(browser, url) {
           assert.equal(await rules.getByLabel("Corner relief × T").getAttribute("placeholder"),"0.75");
           await preset.selectOption("steel-mm-v1-1");
           await page.locator("#apply").click();
+          await page.locator("#sheet-bendTables").click();
+          await rules.getByRole("button",{name:"Copy example"}).click();
+          assert.match(await rules.getByLabel("Bend table CSV").inputValue(),/Rule estimate/);
+          await page.locator("#tool-panel #cancel").click();
           await page.locator("#sheetMetal-new-sketch").click();
           await page.locator("#sketch-support").waitFor();
           await page.evaluate(async () => {await chooseSketchPlane();beginRectangleDraft();});
@@ -251,15 +255,56 @@ export async function testFloatingRibbon(browser, url) {
           await tool.locator("#cancel").click();
           await tool.waitFor({state:"detached"});
           for(const name of ["unfold","refold"]){
-            await page.locator("#sheet-"+name).click();
+            if(name==="refold")await page.locator("#sheet-open-status").click();
+            else await page.locator("#sheet-"+name).click();
             await ready.waitFor({timeout:15000});
+            assert.equal(await tool.locator("select").count(),0);
+            await tool.locator("#pick-sheet-body").waitFor();
             if(name==="unfold"){
               await tool.locator("#pick-stationary").waitFor();
               assert.ok(await tool.getByLabel("All bends").isChecked());
+              await tool.getByLabel("All bends").uncheck();
+              await tool.locator("#pick-unfold-bends").waitFor();
+              assert.ok(await tool.locator("#apply").isDisabled());
+              await tool.getByLabel("All bends").check();
+              await ready.waitFor();
             }
             await tool.locator("#apply").click();
             await tool.waitFor({state:"detached",timeout:15000});
             await page.locator('.timeline-feature[data-icon="'+name+'"]').waitFor();
+          }
+          await page.locator("#sheet-open-status").waitFor({state:"hidden"});
+          await page.locator("#sheet-sheetHole").click();
+          await tool.getByLabel("X",{exact:true}).fill("10");
+          await tool.getByLabel("Y",{exact:true}).fill("10");
+          await ready.waitFor({timeout:5000});
+          await tool.locator("#apply").click();
+          await tool.waitFor({state:"detached"});
+          await page.locator('.timeline-feature[data-icon="sheetHole"]').waitFor();
+          await page.locator("#sheet-sheetRectangularPattern").click();
+          await ready.waitFor({timeout:5000});
+          await tool.locator("#cancel").click();
+          await tool.waitFor({state:"detached"});
+          for(const name of ["cutout","convertToSolid"]){
+            await page.locator("#sheet-"+name).click();
+            await tool.locator("#clear-sheet-body").click();
+            assert.ok(await tool.locator("#apply").isDisabled());
+            await page.locator("#browser-tabs").getByRole("tab",{name:"Bodies",exact:true}).click();
+            await page.locator("#object-list .object-row").first().click();
+            await tool.locator("#pick-sheet-body.has-selection").waitFor();
+            if(name==="cutout"){
+              await tool.locator("#pick-cutout-profiles").waitFor();
+              await page.locator("#browser-tabs").getByRole("tab",{name:"Sketches",exact:true}).click();
+              const sketch=page.locator("#object-list > .scene-tree-item").filter({hasText:"Region 1"}).first();
+              for(const label of ["Sketch","Region 1"]){
+                await sketch.locator(".object-row").filter({hasText:label}).first().click();
+                await tool.locator("#pick-cutout-profiles.has-selection").waitFor({timeout:4000});
+                await tool.locator("#clear-cutout-profiles").click();
+              }
+              assert.ok(await tool.locator("#apply").isDisabled());
+            }else await ready.waitFor();
+            await tool.locator("#cancel").click();
+            await tool.waitFor({state:"detached"});
           }
           await page.locator("#sheet-flatPattern").click();
           await tool.locator("svg path").first().waitFor();

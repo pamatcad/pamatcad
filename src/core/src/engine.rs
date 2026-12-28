@@ -180,6 +180,8 @@ impl Engine {
                 self.scene(&input.scene_id)?;
                 Ok(Response::SheetRules(crate::sheet_metal::rules()?))
             }
+            Request::SheetInfo(body) => Ok(Response::SheetInfo(
+                crate::sheet_metal::info(self.scene(&body.scene_id)?, &body)?)),
             Request::SheetFlatPattern(body) => Ok(Response::SheetFlatPattern(
                 crate::sheet_metal::flat(self.scene(&body.scene_id)?, &body)?)),
             Request::SheetExportDxf(input) => Ok(Response::SheetExportDxf(
@@ -598,6 +600,12 @@ impl Engine {
             Request::Bend(input) => self.execute_modeling(session,input).map(Response::Bend),
             Request::ConvertToSolid(input) => self.execute_modeling(session,input).map(Response::ConvertToSolid),
             Request::Cutout(input) => self.execute_modeling(session,input).map(Response::Cutout),
+            Request::SheetHole(input) => self.execute_modeling(session,input).map(Response::SheetHole),
+            Request::SheetSlot(input) => self.execute_modeling(session,input).map(Response::SheetSlot),
+            Request::Punch(input) => self.execute_modeling(session,input).map(Response::Punch),
+            Request::SheetRectangularPattern(input) => self.execute_modeling(session,input).map(Response::SheetRectangularPattern),
+            Request::SheetCircularPattern(input) => self.execute_modeling(session,input).map(Response::SheetCircularPattern),
+            Request::SheetMirror(input) => self.execute_modeling(session,input).map(Response::SheetMirror),
             Request::Unfold(input) => self.execute_modeling(session,input).map(Response::Unfold),
             Request::Refold(input) => self.execute_modeling(session,input).map(Response::Refold),
             Request::SurfacePatch(input) => self.execute_modeling(session,input).map(Response::SurfacePatch),

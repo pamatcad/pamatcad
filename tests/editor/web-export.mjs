@@ -71,7 +71,11 @@ export async function testWebExport(browser, url) {
     const htmlRow = dialog.getByRole("group", {name:"HTML template"});
     const cssRow = dialog.getByRole("group", {name:"Stylesheet"});
     const mode = dialog.getByLabel("CSS mode");
-    const template = (await download(htmlRow.getByText("Download default"))).toString();
+    const [templateBytes] = await Promise.all([
+      download(htmlRow.getByText("Download default")),
+      page.waitForRequest(/\/viewer-[0-9a-f]{16}\.zip$/),
+    ]);
+    const template = templateBytes.toString();
     const stylesheet = (await download(cssRow.getByText("Download default"))).toString();
     assert.match(template, /src="\.\/viewer\.js"/);
     assert.match(template, /href="\.\/viewer\.css"/);
@@ -105,7 +109,7 @@ export async function testWebExport(browser, url) {
     assert.equal(Buffer.from(files["viewer.css"]).toString(), stylesheet + "\n" + css);
     const hashes = JSON.parse(Buffer.from(files["runtime.json"])).sha256;
     assert.ok(!files["assets/standalone.html"] && !hashes["assets/standalone.html"]);
-    for (const name of ["index.html", "viewer.css", "viewer.js"]) {
+    for (const name of ["index.html", "viewer.css", "viewer.js", "wasm/pamatcad.mjs", "wasm/pamatcad.wasm"]) {
       assert.equal(hashes[name], createHash("sha256").update(files[name]).digest("hex"));
     }
     const openDialog = async () => {

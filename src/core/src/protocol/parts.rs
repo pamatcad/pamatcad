@@ -2,6 +2,45 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum PartDatum {
+    Frame,
+    Point,
+    X,
+    Y,
+    Z,
+    Xy,
+    Xz,
+    Yz,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum MoveSpace {
+    Local,
+    Parent,
+    World,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PartOrigin {
+    GeometryCenter,
+    Parent,
+    Custom {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<_>")]
+        context: Vec<String>,
+        point: Box<AlignReference>,
+        z: Box<AlignReference>,
+        x: Box<AlignReference>,
+    },
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PartAction {
@@ -13,6 +52,12 @@ pub enum PartAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         origin: Option<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        frame: Option<PartOrigin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        resolved: Option<PlacementMatrix>,
     },
     Instance {
         part: String,
@@ -22,6 +67,19 @@ pub enum PartAction {
         instances: Vec<String>,
         transform: SpatialTransform,
         copy: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        space: Option<MoveSpace>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<_>")]
+        context: Vec<String>,
+        #[serde(
+            default,
+            rename = "pivotReference",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional, rename = "pivotReference")]
+        pivot_reference: Option<Box<AlignReference>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         resolved: Option<PlacementMatrix>,
@@ -65,16 +123,42 @@ impl PartAction {
     pub(crate) fn references(&self) -> Vec<&str> {
         match self {
             Self::Create {
-                parent, objects, ..
+                parent,
+                objects,
+                frame,
+                ..
             } => objects
                 .iter()
                 .map(String::as_str)
                 .chain(parent.as_deref())
+                .chain(match frame {
+                    Some(PartOrigin::Custom {
+                        context,
+                        point,
+                        z,
+                        x,
+                    }) => [context, &point.path, &z.path, &x.path]
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                    _ => vec![],
+                })
                 .collect(),
             Self::Instance { part, parent } => std::iter::once(part.as_str())
                 .chain(parent.as_deref())
                 .collect(),
-            Self::Place { instances, .. } => instances.iter().map(String::as_str).collect(),
+            Self::Place {
+                instances,
+                context,
+                pivot_reference,
+                ..
+            } => instances
+                .iter()
+                .chain(context)
+                .chain(pivot_reference.iter().flat_map(|r| &r.path))
+                .map(String::as_str)
+                .collect(),
             Self::Rename { part, .. } => vec![part],
             Self::Ground { instance, .. } => vec![instance],
             Self::MoveSketches { sketches, .. } => sketches.iter().map(String::as_str).collect(),

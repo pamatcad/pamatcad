@@ -1,12 +1,13 @@
+import { CoreError } from "@pamatcad/sdk";
 import { Vector3 } from "three";
-import { FormulaInput } from "../formula-input";
-import { GeometrySelector, bodyLabel } from "../geometry-selector";
+import { FormulaInput, unitScale } from "../formula-input";
+import { GeometrySelector, bodyLabel, selectGeometry } from "../geometry-selector";
 import { edgeDimension, edgeField } from "./edge-handles";
 import type { ToolHandle } from "../tool-handles";
-import type { AngleUnit, PlaneFrame, Formula, LengthUnit, SheetEdge, BodyProxy, BodyRef, Core, FlatPattern, Scene, SheetDirection, SheetRelief, SheetRule, SketchProxy } from "@pamatcad/sdk";
+import type { BendCalculation, BendTableRow, PunchShape, AngleUnit, PlaneFrame, Formula, LengthUnit, SheetEdge, BodyProxy, BodyRef, Core, FlatPattern, Scene, SheetDirection, SheetRelief, SheetRule, SketchProxy } from "@pamatcad/sdk";
 import { readUiSetting, writeUiSetting } from "../ui-settings";
 import { downloadFile } from "../files/browser-file";
-import { selectionOwner, type SelectionItem } from "../selection";
+import { selectionOwner, type SelectionFilter, type SelectionItem } from "../selection";
 
 function drawPattern(panel: HTMLElement, flat: FlatPattern) {
   const ns = "http://www.w3.org/2000/svg";
@@ -46,8 +47,9 @@ function drawPattern(panel: HTMLElement, flat: FlatPattern) {
 
 export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,selection:SelectionItem[],
   sketches:Map<string,SketchProxy>,bodies:string[],proxies:Map<string,BodyProxy>,showPreview:(solids?:BodyProxy[],removed?:string[])=>void,root:HTMLElement,
-  displayEdges:(items:SelectionItem[], handles:ToolHandle[])=>void,
-  setPanel:(pick?: (item:SelectionItem, additive:boolean)=>void)=>void,edit?:string) {
+  displayEdges:(items:SelectionItem[], handles:ToolHandle[], filter?:SelectionFilter)=>void,
+  highlight:(points?:[number,number,number][])=>void,
+  setPanel:(pick?: (item:SelectionItem, additive:boolean)=>void)=>void,edit?:string,unfolded=new Map<string,string>()) {
   const formula=(value:unknown,fallback="")=>value==null?fallback:typeof value==="object" && "expression" in value?String(value.expression):String(value);
   const api=core.sheetMetal;
   const content = document.createElement("template");
@@ -118,14 +120,41 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   const picks=selection.map(selectionOwner);
   const regionLabels=regions.map((r,i)=>`Sketch ${[...sketches.keys()].indexOf(r.sketchId)+1}, region ${i+1}`);
   const chosen=regions.map(r=>selection.some(s=>s.kind==="region" ? s.ref.id===r.id && s.ref.sketchId===r.sketchId : s.kind==="sketch" && s.id===r.sketchId));
-  const requireBody=kind!=="baseFlange" && kind!=="sheetMetalRules";
+  const requireBody=kind!=="baseFlange" && kind!=="sheetMetalRules" && kind!=="bendTables";
   const previous=await (edit ? scene.features.get(edit) : undefined);
   const op=previous?.operation;
-  const fixed=op?.type==="edgeFlange" || op?.type==="unfold" || op?.type==="refold" || op?.type==="cutout" || op?.type==="bend" ? op.inputs.body.id : undefined;
-  const target=fixed??bodies.find(id=>picks.includes(id))??bodies.at(-1);
-  if(requireBody && !target) throw new Error("Create a base flange first.");
+  const fixed=op?.type==="edgeFlange" || op?.type==="unfold" || op?.type==="refold" || op?.type==="cutout" || op?.type==="sheetHole" || op?.type==="sheetSlot" || op?.type==="punch" || op?.type==="sheetRectangularPattern" || op?.type==="sheetCircularPattern" || op?.type==="sheetMirror" ||  op?.type==="bend" ? op.inputs.body.id : undefined;
+  const standard=["unfold","refold","sheetHole","sheetSlot","punch","sheetRectangularPattern","sheetCircularPattern","sheetMirror","cutout","convertToSolid"].includes(kind);
+  const target=fixed??bodies.find(id=>picks.includes(id))??(standard && bodies.length>1 ? undefined : bodies.at(-1));
+  if(requireBody && !bodies.length) throw new Error(kind==="refold"?"Select a sheet with an active Unfold.":
+    kind==="unfold"?"Select a folded sheet.":"Create a base flange first.");
   const body:BodyRef={sceneId:scene.id,id:target??""};
-  if(requireBody && bodies.length > 1) {
+  let bodyPicker:GeometrySelector|undefined;
+  let pickingBody=!target || kind==="refold" || kind==="convertToSolid";
+  const bodyItems=():SelectionItem[]=>body.id?[{kind:"body",id:body.id}]:[];
+  function showBody(){
+    bodyPicker?.update(bodyItems(),pickingBody,sketches,proxies);
+    if(pickingBody || !pick)displayEdges(bodyItems(),[],pickingBody?"solidBodies":"none");
+  }
+  function changeBody(id:string){
+    body.id=id;
+    pickingBody=!id || kind==="refold" || kind==="convertToSolid";
+    pick=undefined;
+    refreshEdges=undefined;
+    inputs.replaceChildren();
+    showBody();
+    update(true);
+  }
+  if(standard){
+    const group=document.createElement("div");
+    panel.append(group);
+    GeometrySelector.populate(group,"sheet-body","Sheet body");
+    bodyPicker=new GeometrySelector(group,"sheet-body",()=>{
+      pickingBody=true;
+      refreshEdges?.();
+      showBody();
+    },()=>changeBody(""));
+  } else if(requireBody && bodies.length > 1) {
     const picker=options("Sheet",bodies.map(id=>bodyLabel(id,proxies)),bodies.indexOf(body.id));
     picker.disabled=!!edit;
     picker.onchange=()=>{
@@ -140,7 +169,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   const inputs=document.createElement("div");
   panel.append(inputs);
   let execute:(preview?:boolean, current?:number)=>Promise<unknown>;
-  const modeling=["baseFlange","edgeFlange","bend","cutout","unfold","refold"].includes(kind);
+  const modeling=["sheetHole","sheetSlot","punch","sheetRectangularPattern","sheetCircularPattern","sheetMirror","baseFlange","edgeFlange","bend","cutout","unfold","refold"].includes(kind);
   let version = 0;
   let pending = Promise.resolve();
   let previewActive=false;
@@ -161,13 +190,92 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
   }
 
   let changed=false;
+  const tableKey="sheetMetal.bendTables";
+  const tableRows=readUiSetting<BendTableRow[]>(tableKey,[]);
+  function example(rule:SheetRule):BendTableRow {
+    return {material:rule.materialId??"",thickness:rule.thickness,radius:rule.radius,angle:90,
+      tooling:"Rule estimate",allowance:Math.PI/2*(rule.radius+rule.thickness*rule.kFactor),minimumRadius:rule.radius};
+  }
+  function calculation(rule:SheetRule,k:HTMLInputElement,radius:HTMLInputElement,old?:BendCalculation){
+    const method=options("Calculation",["K-factor","Allowance","Deduction","Bend table"],!old?0:"allowance" in old?1:"deduction" in old?2:3);
+    const value=field("Length",formula(old && ("allowance" in old?old.allowance:"deduction" in old?old.deduction:undefined)));
+    const rows=tableRows.filter(r=>r.material===(rule.materialId??"") && Math.abs(r.thickness-rule.thickness)<1e-6);
+    rows.push(example(rule));
+    if(old && "table" in old)rows.unshift(old.table);
+    const select=options("Tooling",rows.map(r=>r.tooling+" / "+r.angle+"° / R "+r.radius+" mm"));
+    const warning=document.createElement("p");
+    inputs.append(warning);
+    const refresh=()=>{
+      const i=method.selectedIndex;
+      k.parentElement!.hidden=i!==0;
+      value.parentElement!.hidden=i!==1 && i!==2;
+      select.parentElement!.hidden=i!==3;
+      const row=rows[select.selectedIndex]!;
+      const minimum=i===3?row.minimumRadius:rule.radius;
+      const length=radius.value.trim().match(/^([\d.]+)\s*(mm|cm|m|in|ft)?$/);
+      const actual=length?Number(length[1])*unitScale[(length[2] as LengthUnit)??scene.units.length]:rule.radius;
+      warning.textContent=actual<minimum?"Below the suggested inside radius of "+minimum+" mm. Check tooling.":
+        i===3?"Allowance "+Number(row.allowance.toFixed(5))+" mm. Verify against shop tooling.":"";
+    };
+    method.onchange=select.onchange=radius.oninput=refresh;
+    refresh();
+    return ():BendCalculation|undefined=>{
+      refresh();
+      switch(method.selectedIndex){
+        case 1:return {allowance:value.value};
+        case 2:return {deduction:value.value};
+        case 3:return {table:rows[select.selectedIndex]!};
+      }
+    };
+  }
   async function rebuild(){
     inputs.replaceChildren();
     error.textContent="";
     apply.disabled=true;
     const generation=body.id;
 
-    if(kind==="baseFlange" || kind==="sheetMetalRules"){
+    if(kind==="bendTables"){
+      const rules=(await api.rules.list({sceneId:scene.id})).filter(r=>r.materialId);
+      const stock=options("Example stock",rules.map(r=>r.name));
+      const header="material,thickness,radius,angle,tooling,allowance,minimumRadius";
+      const csv=(r:BendTableRow)=>[r.material,r.thickness,r.radius,r.angle,r.tooling,r.allowance,r.minimumRadius].join(",");
+      const note=document.createElement("p");
+      note.textContent="Edit user rows in mm and degrees. Rule estimates are starting values. Verify them against your tooling.";
+      const area=document.createElement("textarea");
+      area.rows=8;
+      area.wrap="off";
+      area.setAttribute("aria-label","Bend table CSV");
+      area.value=[header,...tableRows.map(csv)].join("\n");
+      const action=(title:string,run:()=>void)=>{
+        const b=document.createElement("button");
+        b.type="button";b.textContent=title;b.onclick=run;
+        inputs.append(b);
+      };
+      inputs.append(note,area);
+      action("Copy example",()=>{area.value=area.value.trimEnd()+"\n"+csv(example(rules[stock.selectedIndex]!));});
+      const file=document.createElement("input");
+      file.type="file";file.accept=".csv,text/csv";
+      file.onchange=async()=>{if(file.files?.[0])area.value=await file.files[0].text()};
+      action("Import CSV",()=>file.click());
+      action("Export CSV",()=>downloadFile("bend-tables.csv",new Blob([area.value],{type:"text/csv"})));
+      execute=async()=>{
+        const [first,...lines]=area.value.trim().split(/\r?\n/);
+        if(first!==header)throw new Error("Keep the CSV column headers.");
+        const keys=new Set<string>();
+        const rows=lines.map((l,i)=>{
+          const cells=l.split(",").map(s=>s.trim());
+          const [material,t,r,a,tooling,ba,min]=cells;
+          const [thickness,radius,angle,allowance,minimumRadius]=[t,r,a,ba,min].map(Number);
+          if(cells.length!==7 || cells.some(c=>!c) || ![thickness,radius,angle,allowance,minimumRadius].every(n=>Number.isFinite(n)&&n>0) || angle>=180)
+            throw new Error("Invalid dimensions or tooling on CSV line "+(i+2));
+          const key=[material,thickness,radius,angle,tooling].join(",");
+          if(keys.has(key))throw new Error("Duplicate tooling on CSV line "+(i+2));
+          keys.add(key);
+          return {material,thickness,radius,angle,tooling,allowance,minimumRadius};
+        });
+        writeUiSetting(tableKey,rows);
+      };
+    } else if(kind==="baseFlange" || kind==="sheetMetalRules"){
       const system=await api.rules.list({sceneId:scene.id});
       const custom=readUiSetting<SheetRule[]>("sheetMetal.rules",[]);
       const saved=op?.type==="baseFlange"?op.inputs:undefined;
@@ -298,15 +406,105 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
       inputs.append(note);
       apply.textContent="Convert to Solid";
       execute=()=>api.convertToSolid({body});
-    } else if(kind==="cutout"){
-      const profiles=options("Profiles",regionLabels);
-      profiles.multiple=true;
-      pick = (item, additive) => {
-        if (item.kind === "region") choose(profiles, regions.findIndex(r => r.id === item.ref.id && r.sketchId === item.ref.sketchId), additive);
+    } else if(kind==="refold"){
+      const unfoldId=unfolded.get(generation);
+      if(!unfoldId) throw new Error("Select a sheet with an active Unfold.");
+      const info=await api.info({...body});
+      if(!open || generation!==body.id)return;
+      const saved=op?.type==="refold"?op.inputs.bends:undefined;
+      const all=check("All open bends",!saved);
+      const bends=info.openBends.map(i=>({i,box:check("Bend "+(i+1)+" ("+info.bends[i]!.angle+"°)",saved?.includes(i)??true)}));
+      all.oninput=()=>{for(const {box} of bends)box.parentElement!.hidden=all.checked};
+      all.dispatchEvent(new Event("input"));
+      execute=(preview=false)=>api.refold({body:{...body},unfoldId,bends:all.checked?undefined:bends.filter(x=>x.box.checked).map(x=>x.i)},{editFeature:edit,preview});
+    } else if(kind==="sheetHole" || kind==="sheetSlot" || kind==="punch" || kind==="sheetRectangularPattern" || kind==="sheetCircularPattern" || kind==="sheetMirror"){
+      const info=await api.info({...body});
+      if(!open || generation!==body.id)return;
+      const saved=op?.type==="sheetHole" || op?.type==="sheetSlot" || op?.type==="punch" || op?.type==="sheetRectangularPattern" || op?.type==="sheetCircularPattern" || op?.type==="sheetMirror"?op.inputs:undefined;
+      const number=(label:string,value:number,scale=unitScale[scene.units.length])=>{
+        const input=field(label,String(Number((value/scale).toPrecision(12))));
+        input.type="number";input.step="any";
+        return Object.assign(()=>{if(!Number.isFinite(input.valueAsNumber))throw new Error("Enter "+label);return input.valueAsNumber*scale},{input});
       };
-      for(const [i,option] of [...profiles.options].entries())option.selected=op?.type==="cutout"?
-        op.inputs.profiles.some(r=>r.sketchId===regions[i]?.sketchId && r.id===regions[i]?.id):!!chosen[i];
-      execute=(preview=false)=>api.cutout({body,profiles:[...profiles.selectedOptions].map(o=>regions[o.index]!)},{editFeature:edit,preview});
+      const pattern=kind==="sheetMirror" || kind.endsWith("Pattern");
+      if(pattern && !info.cutCount) throw new Error("Create an opening first.");
+      const seed=pattern?options("Seed opening",Array.from({length:info.cutCount},(_,i)=>"Opening "+(i+1)),saved && "seed" in saved?saved.seed:info.cutCount-1):undefined;
+      const note=document.createElement("small");
+      note.textContent="Developed sheet coordinates in "+scene.units.length;
+      inputs.append(note);
+      const at=saved && ("center" in saved?saved.center:"point" in saved?saved.point:undefined);
+      const pitch=saved && "pitch" in saved?saved.pitch:undefined;
+      const grid=kind==="sheetRectangularPattern";
+      const x=number(grid?"Column pitch":"X",pitch?.[0]??at?.[0]??(grid?10:0));
+      const y=number(grid?"Row pitch":"Y",pitch?.[1]??at?.[1]??(grid?10:0));
+      const point=():[number,number]=>[x(),y()];
+      const angle=()=>number("Angle (°)",saved && "angle" in saved?saved.angle:0,1);
+      const run=(preview=false)=>({editFeature:edit,preview});
+      if(grid){
+        const cols=number("Columns",saved && "columns" in saved?saved.columns:2,1), rows=number("Rows",saved && "rows" in saved?saved.rows:1,1);
+        execute=preview=>api.sheetRectangularPattern({body,seed:seed!.selectedIndex,columns:cols(),rows:rows(),pitch:point()},run(preview));
+      }else if(kind==="sheetCircularPattern"){
+        const count=number("Count",saved && "count" in saved?saved.count:4,1),step=number("Step (°)",saved && "step" in saved?saved.step:90,1);
+        execute=preview=>api.sheetCircularPattern({body,seed:seed!.selectedIndex,count:count(),center:point(),step:step()},run(preview));
+      }else if(kind==="sheetMirror"){
+        const a=angle();
+        execute=preview=>api.sheetMirror({body,seed:seed!.selectedIndex,point:point(),angle:a()},run(preview));
+      }else if(kind==="sheetHole"){
+        const d=number("Diameter",saved && "diameter" in saved?saved.diameter:5);
+        execute=preview=>api.sheetHole({body,center:point(),diameter:d()},run(preview));
+      }else if(kind==="sheetSlot"){
+        const length=number("Overall length",saved && "length" in saved?saved.length:12),width=number("Width",saved && "width" in saved?saved.width:5),a=angle();
+        execute=preview=>api.sheetSlot({body,center:point(),length:length(),width:width(),angle:a()},run(preview));
+      }else{
+        const shapes:PunchShape[]=["circle","rectangle","roundedRectangle","obround","hexagon","keyhole"];
+        const old=saved && "shape" in saved?saved:undefined;
+        const shape=options("Punch",["Circle","Rectangle","Rounded rectangle","Obround","Hexagon","Keyhole"],shapes.indexOf(old?.shape??"circle"));
+        const width=number("Width / diameter",old?.width??8),height=number("Height",old?.height??14),radius=number("Corner / neck R",old?.radius??2),a=angle();
+        const showDimensions=()=>{
+          const type=shapes[shape.selectedIndex];
+          height.input.parentElement!.hidden=type==="circle" || type==="hexagon";
+          radius.input.parentElement!.hidden=type!=="roundedRectangle" && type!=="keyhole";
+          a.input.parentElement!.hidden=type==="circle";
+        };
+        shape.onchange=showDimensions;
+        showDimensions();
+        execute=preview=>api.punch({body,center:point(),shape:shapes[shape.selectedIndex]!,width:width(),height:height.input.parentElement!.hidden?width():height(),radius:radius.input.parentElement!.hidden?0:radius(),angle:a.input.parentElement!.hidden?0:a()},run(preview));
+      }
+    } else if(kind==="cutout"){
+      const group=document.createElement("div");
+      inputs.append(group);
+      GeometrySelector.populate(group,"cutout-profiles","Profiles");
+      let profiles:SelectionItem[]=op?.type==="cutout"
+        ? op.inputs.profiles.map(ref=>({kind:"region",ref}))
+        : regions.flatMap((ref,i)=>chosen[i]?[{kind:"region" as const,ref}]:[]);
+      const activate=()=>{
+        pickingBody=false;
+        showBody();
+        refreshEdges?.();
+      };
+      const selector=new GeometrySelector(group,"cutout-profiles",activate,()=>{
+        profiles=[];
+        activate();
+        update();
+      });
+      refreshEdges=()=>{
+        selector.update(profiles,!pickingBody,sketches,proxies);
+        if(!pickingBody)displayEdges(profiles,[],"regions");
+        return profiles.length>0;
+      };
+      pick=(item,additive)=>{
+        const matches=regions.filter(r=>item.kind==="sketch" ? r.sketchId===item.id :
+          item.kind==="region" && r.sketchId===item.ref.sketchId && r.id===item.ref.id);
+        if(!matches.length){error.textContent="Select a closed sketch region.";return;}
+        profiles=selectGeometry(profiles,matches.map(ref=>({kind:"region",ref})),additive,true);
+        activate();
+        update();
+      };
+      const modes=["through","normal","acrossBends"] as const;
+      const old=op?.type==="cutout"?op.inputs:undefined;
+      const mode=options("Cut",["Through","Normal","Across bends"],modes.indexOf(old?.mode??(old?"through":"acrossBends")));
+      const offset=field("Profile offset",formula(old?.offset,"0 mm"));
+      execute=(preview=false)=>api.cutout({body:{...body},mode:modes[mode.selectedIndex],offset:offset.value||undefined,profiles:profiles.flatMap(s=>s.kind==="region"?[s.ref]:[])},{editFeature:edit,preview});
     } else if(kind==="bend"){
       const saved=op?.type==="bend"?op.inputs:undefined;
       const lines=[...sketches.values()].flatMap(s=>s.curves.filter(c=>c.points.length===2));
@@ -352,6 +550,9 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
       const radius=field("Inside radius",formula(saved?.radius));
       const k=field("K-factor",formula(saved?.kFactor));
       k.placeholder="From rule";
+      const move=check("Move earlier panels",saved?.movePanels);
+      const stock=(await api.info({...body})).rule;
+      const method=calculation(stock,k,radius,saved?.calculation);
       const extents=["full","segment","offsets"] as const;
       const extent=options("Extent",["Full width","Sketch line","Offsets"],extents.indexOf(saved?.extent??"full"));
       const begin=field("Start offset",formula(saved?.startOffset,"0 mm"));
@@ -370,6 +571,12 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
           const a=field("Angle override",formula(prior?.angle)),r=field("Radius override",formula(prior?.radius));
           const factor=field("K-factor override",formula(prior?.kFactor));
           for(const input of [a,r,factor])input.placeholder="Inherit";
+          const individualMethod=check("Override method",!!prior?.calculation);
+          const extras=document.createElement("div");
+          const readMethod=calculation(stock,factor,r,prior?.calculation);
+          while(individualMethod.parentElement!.nextElementSibling)extras.append(individualMethod.parentElement!.nextElementSibling);
+          extras.hidden=!individualMethod.checked;
+          individualMethod.oninput=()=>{extras.hidden=!individualMethod.checked;factor.parentElement!.hidden=individualMethod.checked && extras.querySelector("select")!.selectedIndex!==0;};
           const direction=options("Direction",["Inherit","Normal","Reverse"],sides.indexOf(prior?.reverse));
           const fixed=options("Fixed side",["Inherit","Left","Right"],sides.indexOf(prior?.stationaryRight));
           const earlier=document.createElement("button");
@@ -384,8 +591,8 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
             frame=undefined;
             update();
           };
-          section.append(...[a,r,factor,direction,fixed].map(c=>c.parentElement!),earlier);
-          controls={section,read:()=>({angle:a.value||undefined,radius:r.value||undefined,kFactor:factor.value||undefined,
+          section.append(...[a,r,factor,direction,fixed,individualMethod].map(c=>c.parentElement!),extras,earlier);
+          controls={section,read:()=>({angle:a.value||undefined,radius:r.value||undefined,calculation:individualMethod.checked?readMethod():undefined,kFactor:individualMethod.checked && readMethod()?undefined:factor.value||undefined,
             reverse:sides[direction.selectedIndex],stationaryRight:sides[fixed.selectedIndex]})};
           overrides.set(curve,controls);
         }
@@ -457,7 +664,8 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         if (!open || current!==version || generation!==body.id) return;
         refreshEdges?.();
         const multiple=chosenLines.length>1;
-        return api.bend({body,line:line.entity,kFactor:k.value||undefined,
+        const calculation=method();
+        return api.bend({body,line:line.entity,movePanels:move.checked,calculation,kFactor:calculation?undefined:k.value||undefined,
           additionalLines:multiple?chosenLines.slice(1).map(c=>c.entity):undefined,
           overrides:multiple || saved?.overrides ? chosenLines.map(c=>overrides.get(c)!.read()):undefined,
           manualOrder:multiple && !!order.selectedIndex,
@@ -468,61 +676,104 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
           reliefWidth:relief.selectedIndex<3 ? width.value||undefined : undefined,
           reliefDepth:relief.selectedIndex<3 ? depth.value||undefined : undefined},{editFeature:edit,preview});
       };
-    } else {
-      const saved=op?.type==="edgeFlange"?op.inputs:undefined;
-      const flat = await api.flatPattern({...body});
-      if(generation!==body.id)return;
-      if(kind==="unfold"){
-        if(flat.unfoldId) throw new Error("Refold this sheet before unfolding again.");
-        if(!flat.bends.length)throw new Error("Create a bend first.");
-        const saved=op?.type==="unfold"?op.inputs:undefined;
-        const panel=options("Stationary panel",["Base",...flat.bends.map((_,i)=>"Panel "+(i+1))],saved?.stationaryPanel??0);
-        const proxy=proxies.get(body.id)!;
-        const group=document.createElement("div");
-        inputs.prepend(group);
-        GeometrySelector.populate(group,"stationary","Stationary face");
-        let face:SelectionItem|undefined;
-        const selector=new GeometrySelector(group,"stationary",()=>refreshEdges?.(),()=>{
-          face=undefined;
-          panel.selectedIndex=0;
-          update();
-        });
-        panel.onchange=()=>{face=undefined;};
-        pick=item=>{
-          if(item.kind!=="face" || item.ref.bodyId!==body.id)return;
-          const ref=item.ref;
-          const target=proxy.faces.find(f=>"faceId" in ref && "faceId" in f.face ? ref.faceId===f.face.faceId :
-            "faceKey" in ref && f.faceKeys.includes(ref.faceKey));
-          if(!target){error.textContent="Pick the flat skin of a panel.";return;}
-          const ids=new Set(proxy.triangles.slice(target.firstTriangle*3,(target.firstTriangle+target.triangleCount)*3));
+    } else if(kind==="unfold"){
+      const loading=document.createElement("p");
+      loading.textContent="Loading bends…";
+      inputs.append(loading);
+      const flat=await api.info({...body}).finally(()=>loading.remove());
+      if(!open || generation!==body.id)return;
+      if(flat.unfoldId) throw new Error("Refold this sheet before unfolding again.");
+      if(!flat.bends.length)throw new Error("Create a bend first.");
+      const saved=op?.type==="unfold"?op.inputs:undefined;
+      const proxy=proxies.get(body.id)!;
+      let stationary=saved?.stationaryPanel??0;
+      let face:SelectionItem|undefined;
+      let selectingBends=false;
+      const selected=new Map<number,SelectionItem|undefined>(saved?.bends?.map(i=>[i,undefined]));
+      const support=document.createElement("div"),curves=document.createElement("div");
+      inputs.append(support);
+      GeometrySelector.populate(support,"stationary","Stationary face");
+      const all=check("All bends",!saved?.bends);
+      inputs.append(curves);
+      GeometrySelector.populate(curves,"unfold-bends","Bends");
+      const activate=(bends:boolean)=>{
+        pickingBody=false;
+        selectingBends=bends;
+        showBody();
+        refreshEdges?.();
+      };
+      const selector=new GeometrySelector(support,"stationary",()=>activate(false),()=>{
+        face=undefined;
+        stationary=0;
+        activate(false);
+        update();
+      });
+      const bendSelector=new GeometrySelector(curves,"unfold-bends",()=>activate(true),()=>{
+        selected.clear();
+        activate(true);
+        update();
+      });
+      function bendIndex(points:Vector3[]){
+        return flat.axes.findIndex((axis,i)=>{
+            const a=new Vector3(...axis.start),u=new Vector3(...axis.end).sub(a).normalize();
+            return [flat.bends[i]!.radius,flat.bends[i]!.radius+flat.thickness].some(r=>
+              points.every(p=>Math.abs(p.clone().sub(a).projectOnPlane(u).length()-r)<1e-4));
+          });
+      }
+      const eligible=new Map<number,SelectionItem[]>();
+      for(const f of proxy.faces){
+        const ids=new Set(proxy.triangles.slice(f.firstTriangle*3,(f.firstTriangle+f.triangleCount)*3));
+        if(ids.size<6)continue;
+        const i=bendIndex(Array.from(ids,id=>new Vector3().fromArray(proxy.positions,id*3)));
+        if(i<0)continue;
+        const items=eligible.get(i)??[];
+        items.push({kind:"face",ref:f.face,revision:proxy.revision});
+        eligible.set(i,items);
+      }
+      all.oninput=()=>activate(!all.checked);
+      refreshEdges=()=>{
+        curves.hidden=all.checked;
+        selector.update(face?[face]:[],!pickingBody && !selectingBends,sketches,proxies,stationary?"Panel "+stationary:"Base panel");
+        bendSelector.show([...selected.keys()].map(i=>"Bend "+(i+1)),!pickingBody && selectingBends);
+        if(!pickingBody)displayEdges(selectingBends?(selected.size?[...selected.keys()].flatMap(i=>eligible.get(i)??[]):[...eligible.values()].flat()):face?[face]:[],[],"sheetFaces");
+        return all.checked || selected.size>0;
+      };
+      pick=item=>{
+        if(item.kind!=="face" || item.ref.bodyId!==body.id)return;
+        const ref=item.ref;
+        const target=proxy.faces.find(f=>"faceId" in ref && "faceId" in f.face ? ref.faceId===f.face.faceId :
+          "faceKey" in ref && f.faceKeys.includes(ref.faceKey));
+        if(!target){error.textContent="Pick a face on this sheet.";return;}
+        const ids=new Set(proxy.triangles.slice(target.firstTriangle*3,(target.firstTriangle+target.triangleCount)*3));
+        const points=Array.from(ids,id=>new Vector3().fromArray(proxy.positions,id*3));
+        if(!points.length)return;
+        if(selectingBends){
+          const index=bendIndex(points);
+          if(index<0){error.textContent="Pick a curved bend face.";return;}
+          if(!selected.delete(index))selected.set(index,item);
+        }else{
           const index=flat.panels.findIndex(frame=>{
             const n=new Vector3(...frame.normal),p=new Vector3(...frame.origin);
-            const distances=Array.from(ids,id=>new Vector3().fromArray(proxy.positions,id*3).sub(p).dot(n));
-            return !!distances.length && Math.abs(Math.abs(distances[0]!)-flat.thickness/2)<1e-4 &&
+            const distances=points.map(v=>v.clone().sub(p).dot(n));
+            return Math.abs(Math.abs(distances[0]!)-flat.thickness/2)<1e-4 &&
               distances.every(d=>Math.abs(d-distances[0]!)<1e-4);
           });
           if(index<0){error.textContent="Pick the flat skin of a panel.";return;}
           face=item;
-          panel.selectedIndex=index;
-          update();
-        };
-        const all=check("All bends",!saved?.bends);
-        const bends=flat.bends.map((b,i)=>check("Bend "+(i+1)+" ("+Number(b.angle.toFixed(2))+"°)",saved?.bends?.includes(i)??true));
-        refreshEdges=()=>{
-          selector.update(face?[face]:[],true,sketches,proxies);
-          for(const b of bends)b.parentElement!.hidden=all.checked;
-          return all.checked || bends.some(b=>b.checked);
-        };
-        const initial=selection.find(s=>s.kind==="face" && s.ref.bodyId===body.id);
-        if(initial && !saved)pick(initial,false);
-        execute=(preview=false)=>api.unfold({body,stationaryPanel:panel.selectedIndex,
-          bends:all.checked?undefined:bends.flatMap((b,i)=>b.checked?[i]:[])},{editFeature:edit,preview});
-      } else if(kind==="refold"){
-        const unfoldId=flat.unfoldId;
-        if(!unfoldId)throw new Error("Select a sheet with an active Unfold.");
-        options("Unfold feature",["Unfold ("+unfoldId+")"]);
-        execute=(preview=false)=>api.refold({body,unfoldId},{editFeature:edit,preview});
-      } else if(kind==="edgeFlange"){
+          stationary=index;
+        }
+        refreshEdges?.();
+        update();
+      };
+      execute=(preview=false)=>api.unfold({body:{...body},stationaryPanel:stationary,
+        bends:all.checked?undefined:[...selected.keys()]},{editFeature:edit,preview});
+      const initial=selection.find(s=>s.kind==="face" && s.ref.bodyId===body.id);
+      if(initial && !saved)pick(initial,false);
+    } else {
+      const saved=op?.type==="edgeFlange"?op.inputs:undefined;
+      const flat = await api.flatPattern({...body});
+      if(generation!==body.id)return;
+      if(kind==="edgeFlange"){
         if (!flat.edges.length) throw new Error("This panel has no free straight edges.");
         const proxy = proxies.get(body.id)!;
         const normal = new Vector3(...flat.normal);
@@ -581,6 +832,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
         const radius=field("Inside radius",formula(saved?.radius)),gap=field("Corner gap",formula(saved?.gap));
         const k=field("K-factor",formula(saved?.kFactor));
         k.placeholder=radius.placeholder=gap.placeholder="From rule";
+        const method=calculation((await api.info({...body})).rule,k,radius,saved?.calculation);
         const factors=new Map<SheetEdge,HTMLInputElement>();
         const edgeSettings=document.createElement("details");
         const label=document.createElement("summary");
@@ -653,8 +905,9 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
             throw new Error("Enter the round relief extension beyond the bend tangents.");
           const cornerExtension = !autoMiter.checked || corner.selectedIndex === 0 ? undefined :
             corner.selectedIndex === 2 ? "0 mm" : depth.value;
-          return api.edgeFlange({body,cornerExtension,kFactor:k.value||undefined,
-            edgeKFactors:edgeSettings.hidden?undefined:[...selected.keys()].map(edge=>factors.get(edge)!.value||null),edges:[...selected.keys()],
+          const calculation=method();
+          return api.edgeFlange({body,cornerExtension,calculation,kFactor:calculation?undefined:k.value||undefined,
+            edgeKFactors:calculation || edgeSettings.hidden?undefined:[...selected.keys()].map(edge=>factors.get(edge)!.value||null),edges:[...selected.keys()],
             length:length.field.expression as Formula<LengthUnit>, angle:angle.field.expression as Formula<AngleUnit>,
             placement:placements[position.selectedIndex],reference:references[basis.selectedIndex],
             radius:radius.value||undefined,gap:gap.value||undefined,reverse:reverse.checked,autoMiter:autoMiter.checked,relief:reliefs[relief.selectedIndex],
@@ -688,6 +941,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
 
   function update(reloadSheet = false, flushDrag = false) {
     const current = ++version;
+    highlight();
     apply.disabled = true;
     error.textContent = "";
     // FormulaInput and the viewport already update the grip synchronously.
@@ -704,6 +958,7 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
       if (reloadSheet) {
         await clear();
         if (!active()) return;
+        if(standard && !body.id)return;
         await rebuild();
       }
       if (!active() || !modeling) return;
@@ -732,11 +987,12 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
     }).catch(async cause => {
       if (!active()) return;
       error.textContent = cause instanceof Error ? cause.message : String(cause);
+      if(cause instanceof CoreError)highlight(cause.details?.highlight);
       await clear().catch(reason => { error.textContent = String(reason); });
     });
   }
 
-  await rebuild();
+  if(!standard)await rebuild();
   root.replaceChildren(fields);
   try {
     await new Promise<void>(resolve => {
@@ -774,14 +1030,27 @@ export async function sheetTool(core:Core,scene:Scene,kind:string,title:string,s
       };
       open = true;
       setPanel((item, additive) => {
-        if (!panel.inert) pick?.(item, additive);
+        if(panel.inert)return;
+        if(standard && (pickingBody || item.kind==="body")){
+          const id=selectionOwner(item);
+          if(!bodies.includes(id)){error.textContent="Select an eligible sheet body.";return;}
+          if(id===body.id && pick){
+            pickingBody=false;
+            showBody();
+            refreshEdges?.();
+          }else changeBody(id);
+          return;
+        }
+        pick?.(item, additive);
       });
       root.querySelector("h2")!.focus({preventScroll:true});
-      if (modeling) update();
+      if(standard){showBody();update(true);}
+      else if (modeling) update();
     });
     return changed;
   } finally {
     open = false;
+    highlight();
     window.clearTimeout(dragTimer);
     if (refreshEdges) displayEdges([], []);
     setPanel();

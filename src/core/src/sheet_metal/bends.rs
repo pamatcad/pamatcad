@@ -14,6 +14,7 @@ impl Sheet {
         angle: &mut Formula<AngleUnit>,
         radius: &mut Option<Formula<LengthUnit>>,
         k: &mut Option<Formula<ScalarUnit>>,
+        calculation: &mut Option<BendCalculation>,
         reverse: bool,
     ) -> Result<BendGeometry> {
         let angle = resolved(angle, scene, scene.data.units.angle)?.to_radians();
@@ -37,7 +38,30 @@ impl Sheet {
         if !(0.0..=1.0).contains(&k) {
             return Err(invalid("K-factor must be between 0 and 1"));
         }
-        let allowance = angle * (radius + k * self.rule.thickness);
+        let allowance = match calculation {
+            None => angle * (radius + k * self.rule.thickness),
+            Some(BendCalculation::Allowance(f)) => resolved(f, scene, scene.data.units.length)?,
+            Some(BendCalculation::Deduction(f)) => {
+                2. * (radius + self.rule.thickness) * (angle / 2.).tan()
+                    - resolved(f, scene, scene.data.units.length)?
+            }
+            Some(BendCalculation::Table(row)) => {
+                if row.material != self.rule.material_id.as_deref().unwrap_or("")
+                    || (row.thickness - self.rule.thickness).abs() > 1e-6
+                    || (row.radius - radius).abs() > 1e-6
+                    || (row.angle - angle.to_degrees()).abs() > 1e-6
+                    || row.tooling.trim().is_empty()
+                {
+                    return Err(invalid(
+                        "No bend table match for material, thickness, radius, angle and tooling",
+                    ));
+                }
+                row.allowance
+            }
+        };
+        if !allowance.is_finite() || allowance <= 1e-6 {
+            return Err(invalid("Bend allowance must be positive"));
+        }
         Ok(BendGeometry {
             angle,
             radius,
@@ -76,6 +100,7 @@ impl Sheet {
             &mut input.angle,
             &mut input.radius,
             &mut input.k_factor,
+            &mut input.calculation,
             input.reverse.unwrap_or(false),
         )?;
         let t = self.rule.thickness;
@@ -163,6 +188,9 @@ impl Sheet {
         for (index, edge) in selected.iter().enumerate() {
             let mut g = BendGeometry { ..g };
             if let Some(Some(f)) = input.edge_k_factors.as_mut().map(|ks| &mut ks[index]) {
+                if input.calculation.is_some() {
+                    return Err(invalid("Individual K-factors require the K-factor method"));
+                }
                 let k = f.resolve_in_scene(scene, ScalarUnit::Scalar)?;
                 if !(0.0..=1.0).contains(&k) {
                     return Err(invalid("K-factor must be between 0 and 1"));
@@ -325,7 +353,8 @@ impl Sheet {
             else {
                 return Err(invalid("Missing bend endpoint"));
             };
-            let p = sketch.frame.point(*position);
+            let (_, inv) = self.support(sketch.frame)?;
+            let p = crate::model::placement::vector(inv, sketch.frame.point(*position), true);
             if dot(sub(p, self.frame.origin), self.frame.normal).abs()
                 > self.rule.thickness / 2. + 1e-6
             {
@@ -344,9 +373,11 @@ impl Sheet {
             &mut input.angle,
             &mut input.radius,
             &mut input.k_factor,
+            &mut input.calculation,
             input.reverse.unwrap_or(false),
         )?;
         let (origin, segment) = self.line_segment(scene, &input.line)?;
+        let (parent, _) = self.support(scene.sketches[&input.line.sketch_id].frame)?;
         let direction = unit(segment)?;
         let normal = cross(self.frame.normal, direction);
         let band = g.allowance / 2.;
@@ -378,15 +409,16 @@ impl Sheet {
             for (valid, out) in allowed.iter_mut().zip([normal, scale(normal, -1.)]) {
                 let distance = |p| dot(sub(p, origin), out);
                 let projection = dot(outward, out);
-                // Earlier folds in this feature can travel with the free end
-                // of a parallel chain. Existing features remain stationary.
-                if index >= first
-                    && projection > 1. - 1e-8
+                // Existing features stay fixed unless explicitly carried with the moving panel.
+                if ((index >= first && projection > 1. - 1e-8)
+                    || (input.move_panels.unwrap_or(false)
+                        && index + 1 != parent
+                        && projection >= -1e-8))
                     && distance(start).min(distance(end)) - b.allowance / 2. > shift + band + 1e-6
                 {
                     continue;
                 }
-                *valid &= projection <= 1e-8
+                *valid &= (projection <= 1e-8 || index + 1 == parent)
                     && distance(start).max(distance(end)) + projection.abs() * b.allowance / 2.
                         <= shift - band + 1e-6;
             }
@@ -589,6 +621,7 @@ impl Sheet {
         let mut data = self.bend_data(p, span, out, &g);
         data.fold_shift = [hits[1].1, -hits[0].1];
         data.fold = 1.;
+        data.parent = parent as f64;
         data.partial = partial;
         if !shoulders.is_empty() || partial != [0.; 2] {
             let reach = |corner: Option<Point>| corner.map_or(0., |c| dot(sub(c, p), out));
@@ -665,6 +698,11 @@ impl Sheet {
                 if o.k_factor.is_some() {
                     item.k_factor = o.k_factor.clone();
                 }
+                item.calculation = if o.k_factor.is_some() {
+                    None
+                } else {
+                    o.calculation.clone().or(input.calculation.clone())
+                };
                 item.reverse = o.reverse.or(input.reverse);
                 item.stationary_right = o.stationary_right.or(input.stationary_right);
             }
@@ -688,6 +726,11 @@ impl Sheet {
                     o.radius = item.radius;
                 } else {
                     input.radius = item.radius;
+                }
+                if o.calculation.is_some() {
+                    o.calculation = item.calculation;
+                } else if o.k_factor.is_none() {
+                    input.calculation = item.calculation;
                 }
                 if o.k_factor.is_some() {
                     o.k_factor = item.k_factor;

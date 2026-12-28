@@ -1,5 +1,25 @@
 import { Matrix4 } from "three";
-import type { PartAction, PartInstance, Parts, SketchProxy } from "@pamatcad/sdk";
+import type { PartAction, PartDatum, PartInstance, Parts, SketchProxy } from "@pamatcad/sdk";
+import type { SelectionItem } from "./selection";
+
+export const datumNames:Record<PartDatum,string>={
+  frame:"Origin",point:"Origin point",x:"X axis",y:"Y axis",z:"Z axis",xy:"XY plane",xz:"XZ plane",yz:"YZ plane"
+};
+export const datumKinds=Object.keys(datumNames) as PartDatum[];
+export const datumId=(datum:PartDatum,path="")=>"@origin:"+datum+path;
+export const pathIds=(path?:string)=>path?.split("|").filter(Boolean)??[];
+
+// Virtual picks stay scoped to an occurrence. They never become construction features.
+export function datumItem(sceneId:string,id:string):SelectionItem|undefined {
+  if(!id.startsWith("@origin:"))return;
+  const [kind,...path]=id.slice(8).split("|");
+  const datum=datumKinds.find(d=>d===kind);
+  if(!datum)return;
+  const base={datum,partPath:path.length?"|"+path.join("|"):undefined};
+  if(datum==="point"||datum==="frame")return {...base,kind:"point",ref:{sceneId,id}};
+  if(datum.length===1)return {...base,kind:"axis",ref:{sceneId,id}};
+  return {...base,kind:"plane",id};
+}
 
 export type PartOccurrence = {
   path: string;

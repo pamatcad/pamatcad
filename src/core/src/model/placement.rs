@@ -54,6 +54,15 @@ impl SpatialTransform {
         scene: &Scene,
         default_origin: [f64; 3],
     ) -> Result<PlacementMatrix> {
+        self.resolve_in_basis(scene, default_origin, IDENTITY)
+    }
+
+    pub(crate) fn resolve_in_basis(
+        &mut self,
+        scene: &Scene,
+        default_origin: [f64; 3],
+        mut basis: PlacementMatrix,
+    ) -> Result<PlacementMatrix> {
         let mut matrix = IDENTITY;
         let origin;
         let mut translation = [0.; 3];
@@ -83,6 +92,14 @@ impl SpatialTransform {
                     turn[b][a] = s;
                     turn[b][b] = c;
                     matrix = compose(turn, matrix);
+                }
+                // The selected basis controls directions. The pivot stays in parent coordinates.
+                for row in &mut basis {
+                    row[3] = 0.;
+                }
+                if basis != IDENTITY {
+                    translation = vector(basis, translation, false);
+                    matrix = compose(basis, compose(matrix, inverse(basis)));
                 }
             }
             Self::Mirror { plane } => {

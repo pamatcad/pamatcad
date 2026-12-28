@@ -15,9 +15,9 @@ self.onmessage = async ({ data }) => {
     if (data.moduleUrl || data.module) {
       // Local files have opaque origins. Create blob URLs in the worker that consumes them.
       const url = data.moduleUrl ?? URL.createObjectURL(data.module);
-      const wasmUrl = data.wasm && URL.createObjectURL(data.wasm);
+      const wasmUrl = data.wasmUrl ?? URL.createObjectURL(data.wasm);
       moduleReady = import(/* @vite-ignore */ url).then((m) =>
-        m.default(wasmUrl ? {locateFile: () => wasmUrl} : {}));
+        m.default({locateFile: () => wasmUrl}));
       await moduleReady;
       return;
     }

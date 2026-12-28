@@ -857,6 +857,18 @@ pub enum Operation {
     ConvertToSolid { inputs: Box<ConvertToSolid> },
     #[serde(rename="cutout")]
     Cutout { inputs: Box<Cutout> },
+    #[serde(rename="sheetHole")]
+    SheetHole { inputs: Box<SheetHole> },
+    #[serde(rename="sheetSlot")]
+    SheetSlot { inputs: Box<SheetSlot> },
+    #[serde(rename="punch")]
+    Punch { inputs: Box<Punch> },
+    #[serde(rename="sheetRectangularPattern")]
+    SheetRectangularPattern { inputs: Box<SheetRectangularPattern> },
+    #[serde(rename="sheetCircularPattern")]
+    SheetCircularPattern { inputs: Box<SheetCircularPattern> },
+    #[serde(rename="sheetMirror")]
+    SheetMirror { inputs: Box<SheetMirror> },
     #[serde(rename="unfold")]
     Unfold { inputs: Box<Unfold> },
     #[serde(rename="refold")]
@@ -1188,6 +1200,18 @@ pub enum TimelineEntry {
     ConvertToSolid { id: String },
     #[serde(rename="cutout")]
     Cutout { id: String },
+    #[serde(rename="sheetHole")]
+    SheetHole { id: String },
+    #[serde(rename="sheetSlot")]
+    SheetSlot { id: String },
+    #[serde(rename="punch")]
+    Punch { id: String },
+    #[serde(rename="sheetRectangularPattern")]
+    SheetRectangularPattern { id: String },
+    #[serde(rename="sheetCircularPattern")]
+    SheetCircularPattern { id: String },
+    #[serde(rename="sheetMirror")]
+    SheetMirror { id: String },
     #[serde(rename="unfold")]
     Unfold { id: String },
     #[serde(rename="refold")]
@@ -1240,7 +1264,7 @@ impl TimelineEntry {
             | Self::MeshReassignTriangles {id}
             | Self::MeshAssignSurface {id}
             | Self::MeshRefitRegions {id}
-            | Self::MeshRemoveRegions {id} | Self::MeshScale {id} | Self::MeshCalibrate {id} | Self::MeshOrient {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Align {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::MeshFitFlatSurface {id} | Self::MeshFitCurvedSurface {id} | Self::BaseFlange {id} | Self::EdgeFlange {id} | Self::Bend {id} | Self::Cutout {id} | Self::Unfold {id} | Self::Refold {id} | Self::ConvertToSolid {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
+            | Self::MeshRemoveRegions {id} | Self::MeshScale {id} | Self::MeshCalibrate {id} | Self::MeshOrient {id} | Self::MeshSimplify {id} | Self::CutWithPins {id} | Self::MembraneSlot {id} | Self::BranchedSlot {id} | Self::MembraneBottom {id} | Self::BranchedBottom {id} | Self::MembraneSide {id} | Self::BranchedSide {id} | Self::MeshTessellate {id} | Self::ImportSolid {id} | Self::Pattern {id} | Self::Align {id} | Self::Move {id} | Self::Mirror {id} | Self::Sketch {id} | Self::Extrude {id} | Self::Loft {id} | Self::Helix {id} | Self::Coil {id} | Self::Thread {id} | Self::Sweep {id} | Self::Revolve {id} | Self::Fillet {id} | Self::Shell {id} | Self::OffsetFace {id} | Self::MeshFitFlatSurface {id} | Self::MeshFitCurvedSurface {id} | Self::BaseFlange {id} | Self::EdgeFlange {id} | Self::Bend {id} | Self::Cutout {id} | Self::SheetHole {id} | Self::SheetSlot {id} | Self::Punch {id} | Self::SheetRectangularPattern {id} | Self::SheetCircularPattern {id} | Self::SheetMirror {id} | Self::Unfold {id} | Self::Refold {id} | Self::ConvertToSolid {id} | Self::SurfacePatch {id} | Self::SurfaceExtrude {id} | Self::SurfaceSweep {id} | Self::SurfaceRevolve {id} | Self::SurfaceLoft {id} | Self::SurfaceTrim {id} | Self::SurfaceStitch {id} | Self::SurfaceUnstitch {id} | Self::SurfaceMoveFaces {id} | Self::SurfaceDeleteFaces {id} | Self::SurfaceReverseNormals {id} | Self::SurfaceExtend {id} | Self::SurfaceCutByPlane {id} | Self::SurfaceEditControlPoints {id} | Self::SurfaceImport {id} | Self::SplitBody {id} | Self::Boolean {id} | Self::Chamfer {id} | Self::Branch {id} | Self::Construction {id,..} => id }
     }
 }
 
@@ -1295,6 +1319,12 @@ impl Feature {
             Operation::Bend {..} => TimelineEntry::Bend { id: self.id.clone() },
             Operation::ConvertToSolid {..} => TimelineEntry::ConvertToSolid { id: self.id.clone() },
             Operation::Cutout {..} => TimelineEntry::Cutout { id: self.id.clone() },
+            Operation::SheetHole {..} => TimelineEntry::SheetHole { id: self.id.clone() },
+            Operation::SheetSlot {..} => TimelineEntry::SheetSlot { id: self.id.clone() },
+            Operation::Punch {..} => TimelineEntry::Punch { id: self.id.clone() },
+            Operation::SheetRectangularPattern {..} => TimelineEntry::SheetRectangularPattern { id: self.id.clone() },
+            Operation::SheetCircularPattern {..} => TimelineEntry::SheetCircularPattern { id: self.id.clone() },
+            Operation::SheetMirror {..} => TimelineEntry::SheetMirror { id: self.id.clone() },
             Operation::Unfold {..} => TimelineEntry::Unfold { id: self.id.clone() },
             Operation::Refold {..} => TimelineEntry::Refold { id: self.id.clone() },
             Operation::SurfacePatch {..} => TimelineEntry::SurfacePatch { id: self.id.clone() },
@@ -1813,6 +1843,7 @@ api! {
     ParametersChange(ParameterChanges) -> ParameterTable = "scene.parameters.change",
     SceneEvaluateFormula(EvaluateFormula) -> EvaluatedFormula<FormulaUnit> = "scene.evaluateFormula",
     SheetRules(SceneQuery) -> Vec<SheetRule> = "sheetMetal.rules.list",
+    SheetInfo(BodyRef) -> SheetInfo = "sheetMetal.info",
     SheetFlatPattern(BodyRef) -> FlatPattern = "sheetMetal.flatPattern",
     SheetExportDxf(SheetExport) -> EncodedFile = "sheetMetal.exportDxf",
     SceneExport(ExportScene) -> EncodedFile = "scene.export",
@@ -1879,6 +1910,12 @@ api! {
     Bend(ModelingRequest<Bend>) -> FeatureResult = "sheetMetal.bend",
     ConvertToSolid(ModelingRequest<ConvertToSolid>) -> FeatureResult = "sheetMetal.convertToSolid",
     Cutout(ModelingRequest<Cutout>) -> FeatureResult = "sheetMetal.cutout",
+    SheetHole(ModelingRequest<SheetHole>) -> FeatureResult = "sheetMetal.sheetHole",
+    SheetSlot(ModelingRequest<SheetSlot>) -> FeatureResult = "sheetMetal.sheetSlot",
+    Punch(ModelingRequest<Punch>) -> FeatureResult = "sheetMetal.punch",
+    SheetRectangularPattern(ModelingRequest<SheetRectangularPattern>) -> FeatureResult = "sheetMetal.sheetRectangularPattern",
+    SheetCircularPattern(ModelingRequest<SheetCircularPattern>) -> FeatureResult = "sheetMetal.sheetCircularPattern",
+    SheetMirror(ModelingRequest<SheetMirror>) -> FeatureResult = "sheetMetal.sheetMirror",
     Unfold(ModelingRequest<Unfold>) -> FeatureResult = "sheetMetal.unfold",
     Refold(ModelingRequest<Refold>) -> FeatureResult = "sheetMetal.refold",
     SurfacePatch(ModelingRequest<SurfacePatch>) -> FeatureResult = "surface.patch",
@@ -2035,7 +2072,7 @@ pub fn typescript() -> String {
         ShellWall::decl(),
         Shell::decl(),
         OffsetFace::decl(),
-        RemoveTarget::decl(), RemoveObjects::decl(), SolidAlign::decl(), AlignObjects::decl(), AlignMode::decl(), AlignGeometry::decl(), AlignReference::decl(), AlignSnap::decl(), AlignGuide::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
+        RemoveTarget::decl(), RemoveObjects::decl(), SolidAlign::decl(), AlignObjects::decl(), AlignMode::decl(), AlignGeometry::decl(), AlignReference::decl(), AlignSnap::decl(), AlignGuide::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartDatum::decl(), PartOrigin::decl(), MoveSpace::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         BooleanMode::decl(),
         SolidBoolean::decl(),
         BodyKind::decl(),
@@ -2066,9 +2103,20 @@ pub fn typescript() -> String {
         BendOverride::decl(),
         BendExtent::decl(),
         Cutout::decl(),
+        CutMode::decl(),
+        BendCalculation::decl(),
+        BendTableRow::decl(),
+        PunchShape::decl(),
+
+        SheetHole::decl(),
+        SheetSlot::decl(),
+        Punch::decl(),
+        SheetRectangularPattern::decl(),
+        SheetCircularPattern::decl(),
+        SheetMirror::decl(),
         Unfold::decl(),
         Refold::decl(),
-        FlangePlacement::decl(), FlangeReference::decl(), SheetRule::decl(), RuleOverrides::decl(), SheetEdge::decl(), FlatPattern::decl(), FlatBend::decl(), SheetExport::decl(), SheetDirection::decl(), SheetRelief::decl(),
+        FlangePlacement::decl(), FlangeReference::decl(), SheetRule::decl(), RuleOverrides::decl(), SheetEdge::decl(), SheetInfo::decl(), FlatPattern::decl(), FlatBend::decl(), SheetExport::decl(), SheetDirection::decl(), SheetRelief::decl(),
         PatchIssue::decl(),
         PatchCondition::decl(),
         SurfacePatch::decl(),

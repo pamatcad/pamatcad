@@ -33,6 +33,7 @@
       </a>
     </section>
     <main>
+      <button id="sheet-open-status" hidden>Unfolded, Refold</button>
       <div id="development-notice" hidden role="status"></div>
       <section class="ribbon" aria-label="Solid workbench">
         <div class="workbench">
@@ -117,16 +118,25 @@
           </div><span>Create</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Modify">
             <button id="sheet-cutout" data-sheet="cutout" data-tooltip-command="sheetMetal.cutout" data-tooltip="Cutout" aria-label="Cutout" disabled><img src="./src/icons/sheet-cutout.svg" alt=""/><span class="ribbon-command-label">Cutout</span></button>
+            <button id="sheet-sheetHole" data-sheet="sheetHole" data-tooltip-command="sheetMetal.sheetHole" data-tooltip="Hole" aria-label="Hole" disabled><img src="./src/icons/sheet-sheetHole.svg" alt=""/><span class="ribbon-command-label">Hole</span></button>
+            <button id="sheet-sheetSlot" data-sheet="sheetSlot" data-tooltip-command="sheetMetal.sheetSlot" data-tooltip="Slot" aria-label="Slot" disabled><img src="./src/icons/sheet-sheetSlot.svg" alt=""/><span class="ribbon-command-label">Slot</span></button>
+            <button id="sheet-punch" data-sheet="punch" data-tooltip-command="sheetMetal.punch" data-tooltip="Punch" aria-label="Punch" disabled><img src="./src/icons/sheet-punch.svg" alt=""/><span class="ribbon-command-label">Punch</span></button>
             <button id="sheet-unfold" data-sheet="unfold" data-tooltip-command="sheetMetal.unfold" data-tooltip="Unfold" aria-label="Unfold" disabled><img src="./src/icons/sheet-unfold.svg" alt=""/><span class="ribbon-command-label">Unfold</span></button>
             <button id="sheet-refold" data-sheet="refold" data-tooltip-command="sheetMetal.refold" data-tooltip="Refold" aria-label="Refold" disabled><img src="./src/icons/sheet-refold.svg" alt=""/><span class="ribbon-command-label">Refold</span></button>
             <button id="sheet-convertToSolid" data-sheet="convertToSolid" data-tooltip-command="sheetMetal.convertToSolid" data-tooltip="Convert to Solid" aria-label="Convert to Solid" disabled><img src="./src/icons/sheet-convertToSolid.svg" alt=""/><span class="ribbon-command-label">Convert to Solid</span></button>
           </div><span>Modify</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Pattern">
+            <button id="sheet-sheetRectangularPattern" data-sheet="sheetRectangularPattern" data-tooltip-command="sheetMetal.sheetRectangularPattern" data-tooltip="Rectangular Pattern" aria-label="Rectangular Pattern" disabled><img src="./src/icons/sheet-sheetRectangularPattern.svg" alt=""/><span class="ribbon-command-label">Rectangular Pattern</span></button>
+            <button id="sheet-sheetCircularPattern" data-sheet="sheetCircularPattern" data-tooltip-command="sheetMetal.sheetCircularPattern" data-tooltip="Circular Pattern" aria-label="Circular Pattern" disabled><img src="./src/icons/sheet-sheetCircularPattern.svg" alt=""/><span class="ribbon-command-label">Circular Pattern</span></button>
+            <button id="sheet-sheetMirror" data-sheet="sheetMirror" data-tooltip-command="sheetMetal.sheetMirror" data-tooltip="Mirror" aria-label="Mirror" disabled><img src="./src/icons/sheet-sheetMirror.svg" alt=""/><span class="ribbon-command-label">Mirror</span></button>
+          </div><span>Pattern</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Flat Pattern">
             <button id="sheet-flatPattern" data-sheet="flatPattern" data-tooltip-command="sheetMetal.flatPattern" data-tooltip="Flat Pattern" aria-label="Flat Pattern" disabled><img src="./src/icons/sheet-flatPattern.svg" alt=""/><span class="ribbon-command-label">Flat Pattern</span></button>
             <button id="sheet-exportDxf" data-sheet="exportDxf" data-tooltip-command="sheetMetal.exportDxf" data-tooltip="Export DXF" aria-label="Export DXF" disabled><img src="./src/icons/sheet-exportDxf.svg" alt=""/><span class="ribbon-command-label">Export DXF</span></button>
           </div><span>Flat Pattern</span></div>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Configuration">
             <button id="sheet-sheetMetalRules" data-sheet="sheetMetalRules" data-tooltip="Sheet Metal Rules" aria-label="Sheet Metal Rules" disabled><img src="./src/icons/sheet-sheetMetalRules.svg" alt=""/><span class="ribbon-command-label">Sheet Metal Rules</span></button>
+            <button id="sheet-bendTables" data-sheet="bendTables" data-tooltip="Bend Tables" aria-label="Bend Tables" disabled><img src="./src/icons/sheet-bendTables.svg" alt=""/><span class="ribbon-command-label">Bend Tables</span></button>
           </div><span>Configuration</span></div>
         </div>
         <div id="cam-ribbon" class="workbench-tools" hidden>
@@ -382,6 +392,12 @@
 <h2 class="extrude-heading" tabindex="0"><img class="new-part-icon" src="./src/icons/part-create.svg" width="24" height="24" alt="" />New Part</h2>
 <div class="tool-fields extrude-fields">
 <label class="extrude-row"><span>Name</span><input id="part-name" type="text" /></label>
+<label class="extrude-row"><span>Origin</span><select id="part-origin"><option value="geometryCenter">Geometry center</option><option value="parent">Parent origin</option><option value="custom">Custom</option></select></label>
+<section id="part-custom" class="extrude-section" hidden>
+  <div id="part-point"></div><div id="part-z"></div><div id="part-x"></div>
+  <small>Pick an origin, then Z and X. X is projected perpendicular to Z.</small>
+  <button id="part-select-members" type="button">Select objects</button>
+</section>
 <section class="extrude-section"><h3>Objects</h3><div id="part-members"></div><p id="part-hint">Select bodies, sketches or construction geometry.</p></section>
 </div>
 <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">OK</button></div>
@@ -397,7 +413,7 @@
 <section class="extrude-section">
 <div id="align-from"></div>
 <div id="align-to"></div>
-<label class="extrude-row"><span>Mode</span><select id="align-mode"><option value="auto">Automatic</option><option value="pointToPoint">Point to point</option><option value="pointAndDirection">Point and direction</option><option value="axisToAxis">Axis to axis</option><option value="planeToPlane">Plane to plane</option></select></label>
+<label class="extrude-row"><span>Mode</span><select id="align-mode"><option value="auto">Automatic</option><option value="pointToPoint">Point to point</option><option value="pointAndDirection">Point and direction</option><option value="axisToAxis">Axis to axis</option><option value="planeToPlane">Plane to plane</option><option value="frameToFrame">Frame to frame</option></select></label>
 </section>
 <section class="extrude-section">
 <div id="align-rotationAxis"></div>

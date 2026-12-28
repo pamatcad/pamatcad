@@ -3,7 +3,7 @@ import type { AlignGeometry, AlignGuide, AlignMode, AlignReference, AlignSnap, A
   BodyProxy, Formula, LengthUnit, Parts, Scene, SketchProxy, SolidAlign, Transport } from "@pamatcad/sdk";
 import { FormulaInput } from "../formula-input";
 import { bodyLabel, GeometrySelector } from "../geometry-selector";
-import type { PartOccurrence } from "../parts";
+import { datumId, datumItem, datumNames, pathIds, type PartOccurrence } from "../parts";
 import { selectionOwner, selectionKey, type SelectionItem, type SelectionFilter } from "../selection";
 import type { ToolHandle } from "../tool-handles";
 import type { ToolInput } from "../tool-window";
@@ -20,16 +20,19 @@ type Callbacks = {
 };
 type Pick = {ref:AlignReference; item?:SelectionItem; position?:Point};
 const slots:Record<Slot,string>={from:"From",to:"To",sourceDirection:"From direction",targetDirection:"To direction",rotationAxis:"Rotation axis"};
-const pathIds=(path?:string)=>path?.split("|").filter(Boolean)??[];
 const snapLabels={start:"Start",end:"End",midpoint:"Midpoint",line:"Line",center:"Center",percentage:"Percentage"};
 const labels={origin:"Part origin",axis:"Axis",cylinder:"Cylinder axis",plane:"Plane",point:"Point"};
 function name(g:AlignGeometry){
+  if(g.type==="datum")return g.datum==="frame"?"Coordinate system":datumNames[g.datum];
   return g.type==="curve"?typeof g.at==="string"?snapLabels[g.at]:g.at.percentage+"%":labels[g.type];
 }
 
 // Screen markers are suggestions only. The core resolves the selected rule on the exact curve.
-function curveMarkers(points:Vector3[],fraction=.5){
+function curveMarkers(item:SelectionItem,bodies:Map<string,BodyProxy>,sketches:Map<string,SketchProxy>,fraction=.5){
+  const points=item.kind==="edge"?edgeTrack(bodies.get(item.ref.bodyId),item.ref)?.samples.map(p=>new Vector3(...p.point)):
+    item.kind==="sketchCurve"?sketches.get(item.ref.sketchId)?.curves.find(c=>c.entity.id===item.ref.id)?.points.map(p=>new Vector3(...p)):[];
   const result=new Map<string,Vector3>();
+  if(!points)return result;
   const a=points[0],z=points.at(-1);
   if(!a||!z||points.length<2)return result;
   const closed=a.distanceToSquared(z)<1e-14;
@@ -58,6 +61,57 @@ function curveMarkers(points:Vector3[],fraction=.5){
     }
   }
   return result;
+}
+
+export function alignmentPick(item:SelectionItem,scene:Scene,bodies:Map<string,BodyProxy>,sketches:Map<string,SketchProxy>,parts?:Parts,context?:string,at?:AlignSnap):Pick|undefined{
+  let geometry:AlignGeometry;
+  if(item.datum)return {item,ref:{path:pathIds(item.partPath),geometry:{type:"datum",datum:item.datum}}};
+  if(item.kind==="edge"||item.kind==="sketchCurve"){
+    const curve=item.kind==="edge"?{type:"edge" as const,edge:item.ref}:{type:"sketch" as const,curve:item.ref};
+    if(!at){
+      const marks=curveMarkers(item,bodies,sketches);
+      at=marks.has("center")?"center":"midpoint";
+    }
+    geometry={type:"curve",curve,at};
+  }else if(item.kind==="vertex")geometry={type:"point",point:{type:"vertex",vertex:item.ref}};
+  else if(item.kind==="sketchPoint")geometry={type:"point",point:{type:"sketch",point:item.ref}};
+  else if(item.kind==="point")geometry={type:"point",point:{type:"construction",point:item.ref}};
+  else if(item.kind==="axis")geometry={type:"axis",axis:item.ref};
+  else if(item.kind==="plane")geometry={type:"plane",plane:{sceneId:scene.id,id:item.id}};
+  else if(item.kind==="face"){
+    const body=bodies.get(item.ref.bodyId),face=body&&sourceFace(body,item.ref);
+    let curved=false;
+    if(body&&face){
+      const start=face.firstTriangle*3;
+      const normal=new Vector3().fromArray(body.normals,3*body.triangles[start]),v=new Vector3();
+      for(let i=start+1;i<start+face.triangleCount*3;i++)if(normal.dot(v.fromArray(body.normals,body.triangles[i]*3))<.99999){curved=true;break}
+    }
+    geometry=curved?{type:"cylinder",face:item.ref}:{type:"plane",plane:item.ref};
+  }else return;
+  const owner=parts?.owners[selectionOwner(item)];
+  const path=item.partPath??(owner?context:undefined);
+  item={...item,partPath:path};
+  return {item,ref:{path:pathIds(path),geometry}};
+}
+
+export function alignmentItem(ref:AlignReference,sceneId:string,bodies:Map<string,BodyProxy>){
+  const g=ref.geometry;
+  let item:SelectionItem|undefined;
+  if(g.type==="curve"){
+    const c=g.curve;
+    if(c.type==="edge")item={kind:"edge",ref:c.edge};
+    if(c.type==="sketch")item={kind:"sketchCurve",ref:c.curve};
+  }else if(g.type==="point"){
+    const p=g.point;
+    item=p.type==="construction"?{kind:"point",ref:p.point}:p.type==="sketch"?{kind:"sketchPoint",ref:p.point}:{kind:"vertex",ref:p.vertex};
+  }else if(g.type==="axis")item={kind:"axis",ref:g.axis};
+  else if(g.type==="plane"||g.type==="cylinder"){
+    const f=g.type==="plane"?g.plane:g.face;
+    item="id" in f?{kind:"plane",id:f.id}:{kind:"face",ref:f,revision:bodies.get(f.bodyId)?.revision??""};
+  }
+  if(g.type==="datum")item=datumItem(sceneId,datumId(g.datum,ref.path?.length?"|"+ref.path.join("|"):undefined));
+  if(item&&ref.path?.length)item.partPath="|"+ref.path.join("|");
+  return item;
 }
 
 export class AlignTool {
@@ -151,12 +205,16 @@ export class AlignTool {
   private get pointOnly(){
     if(this.mode!=="auto")return this.mode==="pointToPoint";
     const refs=[this.picks.from?.ref.geometry,this.picks.to?.ref.geometry];
-    return refs.some(g=>g?.type==="point"||g?.type==="curve"&&g.at!=="center"&&g.at!=="line");
+    return refs.some(g=>g?.type==="point"||g?.type==="datum"&&g.datum==="point"||g?.type==="curve"&&g.at!=="center"&&g.at!=="line");
+  }
+  private get matchingFrames(){
+    return this.mode==="frameToFrame" || this.mode==="auto" && [this.picks.from,this.picks.to].every(p=>
+      p?.ref.geometry.type==="datum"&&p.ref.geometry.datum==="frame");
   }
   get pickedPartPaths(){return this.instances?this.occurrences.filter(p=>this.moving.includes(p.instance)).map(p=>p.path):[]}
   get selection():SelectionItem[]{
     const {from,to,sourceDirection,targetDirection,rotationAxis}=this.picks;
-    const selected=[from,to,...(this.pointOnly?[rotationAxis]:this.secondary?[sourceDirection,targetDirection]:[])];
+    const selected=[from,to,...(this.pointOnly?[rotationAxis]:this.secondary&&!this.matchingFrames?[sourceDirection,targetDirection]:[])];
     const picks=selected.flatMap(p=>p?.item?[p.item]:[]);
     if(!this.instances)for(const id of this.moving)picks.push({kind:"body",id,partPath:this.context,booleanTool:!!this.guide});
     return picks;
@@ -183,21 +241,19 @@ export class AlignTool {
     if(this.slot==="moving")return;
     if(this.slot==="from"&&!this.moving.length&&occurrence)this.get<HTMLSelectElement>("type").value="instances";
     const item=this.occurrences.find(p=>p.path===path);
-    if(item)this.accept({ref:{path:pathIds(path),geometry:{type:"origin"}},position:new Vector3().setFromMatrixPosition(item.world).applyMatrix4(this.original).toArray()});
+    if(item)this.select(datumItem(this.scene.id,datumId("frame",path)));
   }
   private transform(path?:string){
     const item=this.occurrences.find(p=>p.path===path);
     return item?this.original.clone().multiply(item.world):this.original;
   }
   private track(item:SelectionItem,fraction=.5){
-    const points=item.kind==="edge"?edgeTrack(this.bodies.get(item.ref.bodyId),item.ref)?.samples.map(p=>new Vector3(...p.point)):
-      item.kind==="sketchCurve"?this.sketches.get(item.ref.sketchId)?.curves.find(c=>c.entity.id===item.ref.id)?.points.map(p=>new Vector3(...p)):[];
-    return curveMarkers(points??[],fraction);
+    return curveMarkers(item,this.bodies,this.sketches,fraction);
   }
   private position(p:Pick):Point|undefined{
     const g=p.ref.geometry,item=p.item;
     let v:Vector3|undefined;
-    if(g.type==="origin")return new Vector3().applyMatrix4(this.transform("|"+(p.ref.path??[]).join("|"))).toArray();
+    if(g.type==="origin"||g.type==="datum")return new Vector3().applyMatrix4(this.transform(p.ref.path?.length?"|"+p.ref.path.join("|"):undefined)).toArray();
     if(!item)return;
     if(g.type==="curve"){
       const points=this.track(item,typeof g.at==="string" ? .5 : g.at.percentage/100);
@@ -224,34 +280,12 @@ export class AlignTool {
     return v?.applyMatrix4(this.transform(item.partPath)).toArray();
   }
   private pick(item:SelectionItem,at?:AlignSnap):Pick|undefined{
-    let geometry:AlignGeometry;
-    if(item.kind==="edge"||item.kind==="sketchCurve"){
-      const curve=item.kind==="edge"?{type:"edge" as const,edge:item.ref}:{type:"sketch" as const,curve:item.ref};
-      if(!at){
-        const marks=this.track(item);
-        at=marks.has("center")?"center":marks.has("line")&&
-          (this.mode==="axisToAxis"||this.mode==="auto"||this.slot!=="from"&&this.slot!=="to")?"line":"midpoint";
-      }
-      geometry={type:"curve",curve,at};
-    }else if(item.kind==="vertex")geometry={type:"point",point:{type:"vertex",vertex:item.ref}};
-    else if(item.kind==="sketchPoint")geometry={type:"point",point:{type:"sketch",point:item.ref}};
-    else if(item.kind==="point")geometry={type:"point",point:{type:"construction",point:item.ref}};
-    else if(item.kind==="axis")geometry={type:"axis",axis:item.ref};
-    else if(item.kind==="plane")geometry={type:"plane",plane:{sceneId:this.scene.id,id:item.id}};
-    else if(item.kind==="face"){
-      const body=this.bodies.get(item.ref.bodyId),face=body&&sourceFace(body,item.ref);
-      let curved=false;
-      if(body&&face){
-        const start=face.firstTriangle*3;
-        const normal=new Vector3().fromArray(body.normals,3*body.triangles[start]),v=new Vector3();
-        for(let i=start+1;i<start+face.triangleCount*3;i++)if(normal.dot(v.fromArray(body.normals,body.triangles[i]*3))<.99999){curved=true;break}
-      }
-      geometry=curved?{type:"cylinder",face:item.ref}:{type:"plane",plane:item.ref};
-    }else return;
-    const owner=this.parts?.owners[selectionOwner(item)];
-    const path=item.partPath??(owner?this.context:undefined);
-    item={...item,partPath:path};
-    return {item,ref:{path:pathIds(path),geometry}};
+    if(!at&&(item.kind==="edge"||item.kind==="sketchCurve")){
+      const marks=this.track(item);
+      at=marks.has("center")?"center":marks.has("line")&&
+        (this.mode==="axisToAxis"||this.mode==="auto"||this.slot!=="from"&&this.slot!=="to")?"line":"midpoint";
+    }
+    return alignmentPick(item,this.scene,this.bodies,this.sketches,this.parts,this.context,at);
   }
   private clearHover(){this.candidates=[];this.snap=undefined;this.trackKey=""}
   hover(event:PointerEvent,item?:SelectionItem){
@@ -301,7 +335,8 @@ export class AlignTool {
       const [x,y,w]=this.cb.project(pos);
       if(w<=0)return;
       const g=p.ref.geometry;
-      const type=g.type==="curve"?g.at==="line"?"line":g.at==="center"?"center":g.at==="start"||g.at==="end"?"endpoint":"midpoint":
+      const type=g.type==="datum"?g.datum==="frame"?"frame":g.datum==="point"?"endpoint":g.datum.length===1?"axis":"plane":
+        g.type==="curve"?g.at==="line"?"line":g.at==="center"?"center":g.at==="start"||g.at==="end"?"endpoint":"midpoint":
         g.type==="cylinder"||g.type==="axis"?"axis":g.type==="plane"?"plane":g.type==="point"?"endpoint":"center";
       const el=(this.markers.children[count++] as HTMLElement|undefined)??this.markers.appendChild(document.createElement("span"));
       el.className="align-marker "+(role?"chosen ":"")+(p===this.snap?"snapped":"");
@@ -319,7 +354,7 @@ export class AlignTool {
       link.setProperty("--length",(a>0&&b>0?Math.hypot(u-x,v-y):0)+"px");
       link.setProperty("--direction",Math.atan2(v-y,u-x)+"rad");
     }else link.removeProperty("--length");
-    if(this.secondary&&!this.pointOnly){
+    if(this.secondary&&!this.pointOnly&&!this.matchingFrames){
       marker(this.picks.sourceDirection,"From direction");marker(this.picks.targetDirection,"To direction");
     }
     while(this.markers.children.length>count)this.markers.lastChild!.remove();
@@ -384,21 +419,7 @@ export class AlignTool {
     this.angle.load(input.rotation??0);this.offset.load(input.offset??0);this.flip=!!input.flip;
     for(const slot of Object.keys(slots) as Slot[]){
       const ref=input[slot];if(!ref)continue;
-      const g=ref.geometry;
-      let item:SelectionItem|undefined;
-      if(g.type==="curve"){
-        const c=g.curve;
-        if(c.type==="edge")item={kind:"edge",ref:c.edge};
-        if(c.type==="sketch")item={kind:"sketchCurve",ref:c.curve};
-      }else if(g.type==="point"){
-        const p=g.point;
-        item=p.type==="construction"?{kind:"point",ref:p.point}:p.type==="sketch"?{kind:"sketchPoint",ref:p.point}:{kind:"vertex",ref:p.vertex};
-      }else if(g.type==="axis")item={kind:"axis",ref:g.axis};
-      else if(g.type==="plane"||g.type==="cylinder"){
-        const f=g.type==="plane"?g.plane:g.face;
-        item="id" in f?{kind:"plane",id:f.id}:{kind:"face",ref:f,revision:this.bodies.get(f.bodyId)?.revision??""};
-      }
-      if(item&&ref.path?.length)item.partPath="|"+ref.path.join("|");
+      const item=alignmentItem(ref,this.scene.id,this.bodies);
       const p:Pick={ref:structuredClone(ref),item};
       this.picks[slot]=p;p.position=this.position(p);
     }
@@ -413,7 +434,7 @@ export class AlignTool {
     const point=this.pointOnly;
     for(const slot of Object.keys(slots) as Slot[]){
       const row=this.get(slot);
-      const hidden=slot==="rotationAxis"?!point:slot==="sourceDirection"||slot==="targetDirection"?point||!this.secondary:false;
+      const hidden=slot==="rotationAxis"?!point:slot==="sourceDirection"||slot==="targetDirection"?point||this.matchingFrames||!this.secondary:false;
       row.hidden=hidden;
       if(hidden&&this.slot===slot)this.slot="to";
       const p=this.picks[slot],g=p?.ref.geometry;
@@ -436,7 +457,8 @@ export class AlignTool {
     this.get("turn").hidden=point&&!this.picks.rotationAxis;
     this.get("flip").hidden=point;
     this.get("flip").setAttribute("aria-pressed",String(this.flip));
-    this.get("directions-row").hidden=this.get("offset-row").hidden=point;
+    this.get("directions-row").hidden=point||this.matchingFrames;
+    this.get("offset-row").hidden=point;
   }
   private handles(){
     const g=this.guide;
@@ -477,7 +499,7 @@ export class AlignTool {
     this.running=true;
     try{
       const {from,to,sourceDirection,targetDirection,rotationAxis}=this.picks;
-      const directional=!this.pointOnly,secondary=directional&&this.secondary;
+      const directional=!this.pointOnly,secondary=directional&&this.secondary&&!this.matchingFrames;
       if(!from||!to||!this.moving.length||secondary&&(!sourceDirection||!targetDirection)){
         this.clearPreview();return;
       }

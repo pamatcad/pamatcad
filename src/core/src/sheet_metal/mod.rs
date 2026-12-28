@@ -163,6 +163,20 @@ impl Sheet {
         })
     }
 
+    pub(crate) fn bind_unfold(&mut self, id: &str) {
+        if let Some(open) = &mut self.open {
+            open.id = id.to_owned();
+        }
+    }
+
+    fn evaluated_shape(self) -> Result<Shape> {
+        // Attach only to the published wrapper. The underlying shapes inside
+        // the evaluation never point back to it or to older evaluations.
+        let mut shape = self.display_shape()?;
+        shape.sheet = std::cell::OnceCell::from(std::rc::Rc::new(self));
+        Ok(shape)
+    }
+
     fn pattern(&self) -> Result<FlatPattern> {
         let mut pattern = FlatPattern {
             panels: vec![],
@@ -207,62 +221,181 @@ impl Sheet {
         Ok(pattern)
     }
 
-    fn cut(&mut self, scene: &Scene, input: &Cutout) -> Result<()> {
+    fn cut(&mut self, scene: &Scene, input: &mut Cutout) -> Result<()> {
         if input.profiles.is_empty() {
             return Err(invalid("Select cutout profiles"));
         }
+        let offset = input
+            .offset
+            .as_mut()
+            .map(|f| resolved(f, scene, scene.data.units.length))
+            .transpose()?
+            .unwrap_or_default();
         for region in &input.profiles {
             let (tool, frame) = profile(scene, region)?;
-            let placed = self
-                .open
-                .as_ref()
-                .filter(|d| d.pose != crate::model::placement::IDENTITY)
-                .map(|d| tool.transformed(&crate::model::placement::inverse(d.pose)))
-                .transpose()?;
-            let tool = placed.as_ref().unwrap_or(tool);
-            let frame = self.open.as_ref().map_or(frame, |d| {
-                crate::model::placement::placed_frame(
-                    crate::model::placement::inverse(d.pose),
-                    frame,
-                )
-            });
-            let t = self.rule.thickness;
-            if dot(frame.normal, self.frame.normal).abs() < 1. - 1e-9
-                || dot(sub(frame.origin, self.frame.origin), self.frame.normal).abs()
-                    > t / 2. + 1e-6
+            let (index, inv) = self.support(frame)?;
+            let mut face = if inv == crate::model::placement::IDENTITY {
+                tool.clone()
+            } else {
+                tool.transformed(&inv)?
+            };
+            if offset.abs() > 1e-8 {
+                face = Shape::sheet_profile(Some(&face), [[0.; 3]; 3], 0, offset, 0., 0.)?;
+            }
+            let origin = crate::model::placement::vector(inv, frame.origin, true);
+            let d = SheetChange {
+                leg: dot(sub(self.frame.origin, origin), self.frame.normal),
+                thickness: self.rule.thickness,
+                normal: self.frame.normal,
+                flat: 1.,
+                ..Default::default()
+            };
+            if matches!(input.mode, Some(CutMode::AcrossBends))
+                || (index > 0 && input.mode.is_none())
             {
-                return Err(invalid("Select a profile on the base panel"));
-            }
-            let mut data = SheetChange::default();
-            // The sketch may be on either skin or the original support plane.
-            data.leg = dot(sub(self.frame.origin, frame.origin), self.frame.normal);
-            data.normal = self.frame.normal;
-            data.thickness = t;
-            let before = self.folded.volume()? - self.blank.volume()?;
-            if let Some(open) = &mut self.open {
-                self.blank = self.blank.sheet_change(Some(tool), &data)?;
-                self.folded = self.folded.sheet_change(Some(tool), &data)?;
+                self.remove(face, d)?;
+            } else {
+                let before = self.folded.volume()? - self.blank.volume()?;
+                let mut local = d.clone();
+                let pose = crate::model::placement::inverse(inv);
+                let pose = self.open.as_ref().map_or(pose, |o| {
+                    crate::model::placement::compose(crate::model::placement::inverse(o.pose), pose)
+                });
+                local.normal = crate::model::placement::vector(pose, d.normal, false);
+                let placed = if pose == crate::model::placement::IDENTITY {
+                    face.clone()
+                } else {
+                    face.transformed(&pose)?
+                };
+                self.folded = self.folded.sheet_change(Some(&placed), &local)?;
+                self.blank = self.blank.sheet_change(Some(&face), &d)?;
                 if (self.folded.volume()? - self.blank.volume()? - before).abs() > 1e-6 {
-                    return Err(invalid("Unfold all bends crossed by this cut"));
+                    return Err(invalid(
+                        "Cutout crosses a bend or a second panel. Use Across bends",
+                    ));
                 }
-                data.flat = 1.;
-                open.cuts.push((data, tool.clone()));
-                continue;
-            }
-            self.apply_change(Some(tool), &data)?;
-            self.blank = self.blank.sheet_change(Some(tool), &data)?;
-            if (self.folded.volume()? - self.blank.volume()? - before).abs() > 1e-6 {
-                return Err(invalid("Cutout crosses a bend or a second panel"));
+                self.record_cut(d, face);
             }
         }
         Ok(())
     }
 
+    fn record_cut(&mut self, d: SheetChange, face: Shape) {
+        if let Some(o) = &mut self.open {
+            o.cuts.push((d, face))
+        } else {
+            self.steps.push((d, Some(face)))
+        }
+    }
+    fn remove(&mut self, face: Shape, d: SheetChange) -> Result<()> {
+        let panels = self.active_panels();
+        self.blank = self.blank.sheet_change(Some(&face), &d)?;
+        self.folded = if self.open.is_some() && panels.is_empty() {
+            self.blank.clone()
+        } else {
+            self.folded.sheet_cut(&face, &d, &panels)?
+        };
+        self.record_cut(d, face);
+        Ok(())
+    }
+    fn preset(
+        &mut self,
+        center: [f64; 2],
+        kind: i32,
+        w: f64,
+        h: f64,
+        r: f64,
+        angle: f64,
+    ) -> Result<()> {
+        let (s, c) = angle.to_radians().sin_cos();
+        let f = self.frame;
+        let face = Shape::sheet_profile(
+            None,
+            [
+                f.point(center),
+                add(scale(f.u, c), scale(f.v, s)),
+                sub(scale(f.v, c), scale(f.u, s)),
+            ],
+            kind,
+            w,
+            h,
+            r,
+        )?;
+        self.remove(
+            face,
+            SheetChange {
+                normal: f.normal,
+                thickness: self.rule.thickness,
+                flat: 1.,
+                ..Default::default()
+            },
+        )
+    }
+    fn cuts(&self) -> impl Iterator<Item = (&SheetChange, &Shape)> {
+        self.steps
+            .iter()
+            .filter_map(|(d, t)| t.as_ref().map(|t| (d, t)))
+            .chain(
+                self.open
+                    .iter()
+                    .flat_map(|o| o.cuts.iter().map(|(d, t)| (d, t))),
+            )
+    }
+    fn instances(
+        &mut self,
+        seed: u32,
+        n: u32,
+        transform: impl Fn(u32) -> ([f64; 2], f64, bool),
+    ) -> Result<()> {
+        if !(2..=1000).contains(&n) {
+            return Err(invalid("Use 2 to 1000 instances including the seed"));
+        }
+        let (d, tool) = self
+            .cuts()
+            .nth(seed as usize)
+            .map(|(d, t)| (d.clone(), t.clone()))
+            .ok_or_else(|| invalid("Select a previous cut"))?;
+        let f = self.frame;
+        for i in 1..n {
+            let (point, angle, mirror) = transform(i);
+            let (s, c) = angle.to_radians().sin_cos();
+            let sign = if mirror { -1. } else { 1. };
+            let u = add(scale(f.u, c), scale(f.v, s));
+            let v = scale(sub(scale(f.v, c), scale(f.u, s)), sign);
+            let mut m: PlacementMatrix = std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    if j == 3 {
+                        0.
+                    } else {
+                        u[i] * f.u[j] + v[i] * f.v[j] + f.normal[i] * f.normal[j]
+                    }
+                })
+            });
+            let p = f.point(point);
+            let delta = if !mirror && angle == 0. {
+                sub(p, f.origin)
+            } else {
+                sub(p, crate::model::placement::vector(m, p, true))
+            };
+            for j in 0..3 {
+                m[j][3] = delta[j];
+            }
+            self.remove(tool.transformed(&m)?, d.clone())?;
+        }
+        Ok(())
+    }
     fn change(&mut self, scene: &Scene, operation: &mut Operation) -> Result<()> {
         if self.open.is_some()
             && !matches!(
                 operation,
-                Operation::Refold { .. } | Operation::Cutout { .. }
+                Operation::Refold { .. }
+                    | Operation::Cutout { .. }
+                    | Operation::SheetHole { .. }
+                    | Operation::SheetSlot { .. }
+                    | Operation::Punch { .. }
+                    | Operation::SheetRectangularPattern { .. }
+                    | Operation::SheetCircularPattern { .. }
+                    | Operation::SheetMirror { .. }
             )
         {
             return Err(invalid("Refold this sheet before adding another bend"));
@@ -273,6 +406,41 @@ impl Sheet {
             Operation::EdgeFlange { inputs } => self.extend(scene, inputs),
             Operation::Bend { inputs } => self.fold_lines(scene, inputs),
             Operation::Cutout { inputs } => self.cut(scene, inputs),
+            Operation::SheetHole { inputs: x } => {
+                self.preset(x.center, 0, x.diameter, x.diameter, 0., 0.)
+            }
+            Operation::SheetSlot { inputs: x } => {
+                self.preset(x.center, 3, x.length, x.width, 0., x.angle)
+            }
+            Operation::Punch { inputs: x } => self.preset(
+                x.center,
+                x.shape.clone() as i32,
+                x.width,
+                x.height,
+                x.radius,
+                x.angle,
+            ),
+            Operation::SheetRectangularPattern { inputs: x } => {
+                self.instances(x.seed, x.rows.saturating_mul(x.columns), |i| {
+                    (
+                        [
+                            (i % x.columns) as f64 * x.pitch[0],
+                            (i / x.columns) as f64 * x.pitch[1],
+                        ],
+                        0.,
+                        false,
+                    )
+                })
+            }
+            Operation::SheetCircularPattern { inputs: x } => {
+                if x.step == 0. {
+                    return Err(invalid("Use a nonzero angular step"));
+                }
+                self.instances(x.seed, x.count, |i| (x.center, i as f64 * x.step, false))
+            }
+            Operation::SheetMirror { inputs: x } => {
+                self.instances(x.seed, 2, |_| (x.point, 2. * x.angle, true))
+            }
             _ => Err(invalid("A later solid edit prevents unfolding this sheet")),
         }
     }
@@ -293,6 +461,12 @@ pub(crate) fn active_sheet(scene: &Scene, body: &BodyRef) -> bool {
                     | Operation::EdgeFlange { .. }
                     | Operation::Bend { .. }
                     | Operation::Cutout { .. }
+                    | Operation::SheetHole { .. }
+                    | Operation::SheetSlot { .. }
+                    | Operation::Punch { .. }
+                    | Operation::SheetRectangularPattern { .. }
+                    | Operation::SheetCircularPattern { .. }
+                    | Operation::SheetMirror { .. }
                     | Operation::Unfold { .. }
                     | Operation::Refold { .. }
             );
@@ -304,6 +478,13 @@ pub(crate) fn active_sheet(scene: &Scene, body: &BodyRef) -> bool {
 fn model(scene: &Scene, body: &BodyRef) -> Result<Sheet> {
     if body.scene_id != scene.data.id || !scene.bodies.contains_key(&body.id) {
         return Err(invalid("Select a sheet body"));
+    }
+    if !active_sheet(scene, body) {
+        return Err(invalid("Select an active sheet metal body"));
+    }
+    let cached = &scene.bodies[&body.id].shape.sheet;
+    if let Some(sheet) = cached.get() {
+        return Ok(sheet.as_ref().clone());
     }
     let mut sheet = None;
     for entry in &scene.timeline {
@@ -328,13 +509,36 @@ fn model(scene: &Scene, body: &BodyRef) -> Result<Sheet> {
             }
         }
     }
-    sheet.ok_or_else(|| invalid("Select a sheet metal body"))
+    let sheet = sheet.ok_or_else(|| invalid("Select a sheet metal body"))?;
+    let _ = cached.set(std::rc::Rc::new(sheet.clone()));
+    Ok(sheet)
+}
+
+pub(crate) fn info(scene: &Scene, body: &BodyRef) -> Result<SheetInfo> {
+    let sheet = model(scene, body)?;
+    Ok(SheetInfo {
+        panels: sheet.panel_frames(),
+        parents: sheet.parents(),
+        rule: sheet.rule.clone(),
+        cut_count: sheet.cuts().count() as u32,
+        open_bends: sheet
+            .open
+            .iter()
+            .flat_map(|o| {
+                o.selected
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, b)| b.then_some(i as u32))
+            })
+            .collect(),
+        axes: sheet.bend_axes(),
+        thickness: sheet.rule.thickness,
+        bends: sheet.bends,
+        unfold_id: sheet.open.map(|o| o.id),
+    })
 }
 
 pub(crate) fn flat(scene: &Scene, body: &BodyRef) -> Result<FlatPattern> {
-    if !active_sheet(scene, body) {
-        return Err(invalid("Select an active sheet metal body"));
-    }
     let sheet = model(scene, body)?;
     let mut pattern = sheet.pattern()?;
     pattern.panels = sheet.panel_frames();
@@ -357,8 +561,10 @@ impl ModelingCommand for ConvertToSolid {
             .get(&self.body.id)
             .filter(|b| b.reference == self.body && active_sheet(scene, &self.body))
             .ok_or_else(|| invalid("Select a sheet to convert"))?;
+        let mut converted = body.clone();
+        converted.shape.sheet.take();
         let update = BodyUpdate {
-            body: body.clone(),
+            body: converted,
             material_changed: true,
         };
         Ok(ProposedChanges {
@@ -386,7 +592,7 @@ impl ModelingCommand for BaseFlange {
         let sheet = Sheet::base(&mut self, scene)?;
         Ok(ProposedChanges {
             operation: self.operation(),
-            created: vec![sheet.folded],
+            created: vec![sheet.evaluated_shape()?],
             updated: vec![],
             removed: vec![],
             intersection: None,
@@ -450,12 +656,13 @@ macro_rules! sheet_command {
                             Some(BendPosition::End) => bend.allowance / 2.,
                             _ => 0.,
                         };
-                        data.bend_handle = Some(PlaneFrame {
+                        let handle = PlaneFrame {
                             origin: add(scale(add(a, b), 0.5), scale(u, offset)),
                             u,
                             v,
                             normal: cross(u, v),
-                        });
+                        };
+                        data.bend_handle = Some(sheet.place_handle(handle));
                     }
                 }
                 let update = BodyUpdate {
@@ -463,7 +670,7 @@ macro_rules! sheet_command {
                         reference: body.reference.clone(),
                         created_at: body.created_at,
                         revision: 0,
-                        shape: sheet.display_shape()?,
+                        shape: sheet.evaluated_shape()?,
                     },
                     material_changed: true,
                 };
@@ -482,6 +689,12 @@ macro_rules! sheet_command {
 sheet_command!(EdgeFlange);
 sheet_command!(Bend);
 sheet_command!(Cutout);
+sheet_command!(SheetHole);
+sheet_command!(SheetSlot);
+sheet_command!(Punch);
+sheet_command!(SheetRectangularPattern);
+sheet_command!(SheetCircularPattern);
+sheet_command!(SheetMirror);
 sheet_command!(Unfold);
 sheet_command!(Refold);
 

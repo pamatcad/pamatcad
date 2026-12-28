@@ -6,7 +6,7 @@ export type BrowserTab = "Parts" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "part" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point" | "helix";
+  kind: "part" | "frame" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point" | "helix";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -30,10 +30,10 @@ type Callbacks = {
   canHighlightTimeline(id: string): boolean;
 };
 const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
-const icons = { helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
-const artwork = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
+const icons = { frame:"origin", helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
+const artwork = import.meta.glob<string>("./icons/{origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?raw", import: "default", eager: true });
-const sources = import.meta.glob<string>("./icons/{helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
+const sources = import.meta.glob<string>("./icons/{origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?url", import: "default", eager: true });
 
 export function initSceneBrowser(callbacks: Callbacks) {
@@ -75,9 +75,9 @@ export function initSceneBrowser(callbacks: Callbacks) {
   let width = requestedWidth;
   let activeTab: BrowserTab = initialTab;
   let nodes: TreeNode[] = [];
-  categoryVisibility.onclick = () => callbacks.onVisibility(undefined, !nodes.some(node => node.visible));
   let disabled = false;
   let selectionDisabled = false;
+  let picking = false;
   let documentKey = "default";
   let focusedId: string | undefined;
   const selectedByDocument = new Map<string, string | undefined>();
@@ -259,6 +259,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       const children = node.children ?? [];
       const isObject = node.kind !== "group";
       if (isObject) item.setAttribute("aria-selected", String(!!node.selected));
+      if(node.kind==="frame" && state[key]===undefined)state[key]=false;
       const open = state[key] !== false;
       if (children.length) item.setAttribute("aria-expanded", String(open));
       branches.set(node.id, { parent, children: children.map((child) => child.id), key, item });
@@ -274,7 +275,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       expander.dataset.action = "expand";
       expander.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + node.label);
       expander.setAttribute("aria-expanded", String(open));
-      expander.disabled = disabled || !children.length;
+      expander.disabled = (disabled && !picking) || !children.length;
       expander.tabIndex = -1;
       expander.classList.toggle("is-empty", !children.length);
       expander.onclick = () => setExpanded(node.id, !open);
@@ -296,7 +297,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       label.dataset.nodeId = node.id;
       label.dataset.action = "select";
       label.title = node.label;
-      label.disabled = disabled || selectionDisabled;
+      label.disabled = (disabled && !picking) || selectionDisabled;
       if (isObject) label.setAttribute("aria-pressed", String(!!node.selected));
       label.tabIndex = -1;
       const icon = document.createElement("img");
@@ -310,7 +311,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       const text = document.createElement("span");
       text.textContent = node.label;
       label.append(icon, text);
-      label.ondblclick = () => callbacks.onActivate?.(node.id);
+      label.ondblclick = () => { if (!disabled) callbacks.onActivate?.(node.id); };
       label.onclick = (event) => {
         focusedId = node.id;
         if (isObject) callbacks.onSelect(node.id, event.shiftKey);
@@ -380,15 +381,18 @@ export function initSceneBrowser(callbacks: Callbacks) {
     event.preventDefault();
   };
 
-  function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default", nextSelectionDisabled = false) {
+  function render(tab: BrowserTab, nextNodes: TreeNode[], nextDisabled = false, nextDocumentKey = "default", nextSelectionDisabled = false, nextPicking = false) {
+    picking = nextPicking;
     if (!content.hidden) scrollByDocument.set(documentKey + "/" + activeTab, content.scrollTop);
     if (activeTab !== tab || documentKey !== nextDocumentKey) closeMenu();
     activeTab = tab;
     nodes = nextNodes;
     category.textContent = tab;
-    count.textContent = String(nodes.length);
-    const anyVisible = nodes.some(node => node.visible);
-    categoryVisibility.disabled = nextDisabled || !nodes.length;
+    const objects=tab==="Parts"?nodes.filter(node=>node.kind==="part"):nodes;
+    count.textContent = String(objects.length);
+    const anyVisible = objects.some(node => node.visible);
+    categoryVisibility.onclick = () => callbacks.onVisibility(undefined, !anyVisible);
+    categoryVisibility.disabled = nextDisabled || !objects.length;
     categoryVisibility.title = (anyVisible ? "Hide all " : "Show all ") + tab.toLowerCase();
     categoryVisibility.setAttribute("aria-label", categoryVisibility.title);
     categoryVisibility.setAttribute("aria-pressed", String(anyVisible));

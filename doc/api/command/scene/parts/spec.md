@@ -24,7 +24,9 @@ Enter a name and select one or more objects owned by the active parent. Each ins
 
 # Parameters
 
-Creation derives the local origin from the center of the input bounds in parent coordinates, using the defining point for an axis or plane. Its axes align with the parent. A Part has one shared definition. Each occurrence has a placement in its parent and its own grounded flag. A transfer records the source and destination occurrence paths so that later replay can preserve the world placement at the transfer boundary.
+Creation defaults to Geometry center, the center of the input bounds in parent coordinates, using the defining point for an axis or plane. Parent origin uses the parent's zero. Both inherit its axes. Custom uses a point, a Z direction and an X reference projected perpendicular to Z. Y follows the right-hand rule. Store these references in `frame` with the parent occurrence path. Reject zero and parallel directions.
+
+A Part has one shared definition. Each occurrence has a placement in its parent and its own grounded flag. A transfer records the source and destination occurrence paths so that later replay can preserve the world placement at the transfer boundary.
 
 # Preview, results and effects
 
@@ -39,6 +41,8 @@ Preserve surviving body identities and references through timeline edits.
 Reject an empty selection, built-in datums, duplicate members, objects outside the active parent, recursive containment, missing Parts, immutable origin transfers and moves of grounded instances.
 
 # Test cases
+
+Create a Part in each frame, including a rotated custom basis. Verify unchanged world vertices, origin point, axes, planes, visibility by occurrence, independent body motion, invalid inputs, timeline edit and replay after reopening.
 
 Move a 10 mm cube to Z=10, group it, and change the preceding Move to Z=15. Verify a Z=20 origin, a Z=15 bottom, placement of a rotated linked copy, and save/reopen. Exercise viewport picks, cancel, edit membership, grounding, activation and navigator ownership. Create nested Parts and multiple instances. Check the bounds of a sketch arc between its endpoints, mixed-member creation and restoration of removed members. Check ownership before and after transfer, independent placement, edit propagation, undo, replay and archive reopening.
 

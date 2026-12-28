@@ -267,6 +267,9 @@ impl Drop for DisplayMeshCache {
 // Immutable native geometry is shared only on its engine thread.
 #[derive(Clone)]
 pub struct Shape {
+    // A runtime-only evaluation of this exact sheet version. New geometry
+    // starts empty, including shapes loaded from an archive.
+    pub(crate) sheet: std::cell::OnceCell<std::rc::Rc<crate::sheet_metal::Sheet>>,
     pub(super) raw: std::rc::Rc<NativeShape>,
     // Transient source revision for an orientation-only update of the same sheet.
     pub(crate) reversed_from: Option<u64>,
@@ -329,6 +332,7 @@ impl Shape {
     pub(super) fn from_raw(raw: NonNull<c_void>) -> Self {
         Self {
             raw: std::rc::Rc::new(NativeShape(raw)),
+            sheet: Default::default(),
             reversed_from: None,
             profile_slots: Vec::new(),
             inherited_faces: Vec::new(),

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256"
      fill="none" stroke="#405c65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title desc">
   <title id="title">Cutout</title>
-  <desc id="desc">Select closed sketch regions to cut through the base panel. Keep cuts clear of bends.</desc>
+  <desc id="desc">Select closed sketch regions to cut a planar panel or cross a bend.</desc>
   <g transform="translate(4 24) scale(6.5)" stroke-width=".48">
     <path fill="#a5b8c2" d="M2 16L16 23 30 16V18.4L16 25.4 2 18.4Z"/>
     <path fill="#e1e9ed" d="M2 16L16 9 30 16 16 23Z"/>

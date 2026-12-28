@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="-16 0 64 32" fill="#e4e8ea" stroke="#65727b" stroke-width="1.6" stroke-linejoin="round">
+  <title>Rectangular Pattern</title>
+  <circle cx="6" cy="8" r="3"/><circle cx="6" cy="22" r="3"/><circle cx="16" cy="8" r="3"/><circle cx="16" cy="22" r="3"/><circle cx="26" cy="8" r="3"/><circle cx="26" cy="22" r="3"/>
+</svg>

@@ -22,6 +22,8 @@ Use distinct straight base edges returned by the flat pattern. Each endpoint pai
 
 ## Parameters
 
+Optional calculation selects a direct allowance, a deduction or a stored bend table row. Allowance equals twice the outside setback minus the deduction. Tables match material ID, thickness, inside radius, turning angle and tooling. Table lengths use mm and angles use degrees.
+
 Override the rule K-factor for the feature or each selected edge from 0 to 1.
 
 Length and angle accept formulas. Use the outside, inside or tangent length reference. Placement sets the setback from the outside radius, inside radius or zero respectively. For turning angle A in radians and setback radius R, the setback is R × tan(A/2). The tangent leg must be positive. Choose direction, inside radius, gap and nonnegative offsets.

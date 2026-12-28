@@ -142,10 +142,12 @@ export async function testParts(browser) {
     await finish();
     const source=tree.getByRole("button",{name:"Bracket · 1",exact:true});
     await source.waitFor();
-    const roots = tree.locator(":scope > li[role=treeitem]");
+    const roots = tree.locator(':scope > li[role=treeitem][data-node-id^="|"]');
+    assert.equal(await tree.getByRole("button",{name:"Assembly origin",exact:true}).count(),1);
     assert.equal(await roots.getAttribute("aria-label"), "Bracket · 1");
     assert.equal(await roots.getAttribute("aria-expanded"), "true");
-    assert.equal(await roots.locator(":scope > ul > li").getAttribute("aria-label"), "Body 1");
+    assert.deepEqual(await roots.locator(":scope > ul > li").evaluateAll(rows=>rows.map(r=>r.getAttribute("aria-label"))),["Origin","Body 1"]);
+    assert.equal(await roots.locator('li[aria-label="Origin"]').getAttribute("aria-expanded"),"false");
     assert.equal(await source.getAttribute("aria-pressed"), "true");
     await page.locator("#bodies-tab").click();
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);

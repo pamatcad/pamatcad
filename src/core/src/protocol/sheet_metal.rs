@@ -64,6 +64,9 @@ pub struct BaseFlange {
 pub struct EdgeFlange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub calculation: Option<BendCalculation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub k_factor: Option<Formula<ScalarUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -146,6 +149,9 @@ pub enum BendExtent {
 pub struct BendOverride {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub calculation: Option<BendCalculation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub k_factor: Option<Formula<ScalarUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -165,6 +171,12 @@ pub struct BendOverride {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bend {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub move_panels: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub calculation: Option<BendCalculation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub k_factor: Option<Formula<ScalarUnit>>,
@@ -229,6 +241,9 @@ pub struct Unfold {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Refold {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bends: Option<Vec<u32>>,
     pub body: BodyRef,
     pub unfold_id: String,
 }
@@ -237,6 +252,12 @@ pub struct Refold {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Cutout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<CutMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset: Option<Formula<LengthUnit>>,
     pub body: BodyRef,
     pub profiles: Vec<RegionRef>,
 }
@@ -246,6 +267,23 @@ pub struct Cutout {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConvertToSolid {
     pub body: BodyRef,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetInfo {
+    pub open_bends: Vec<u32>,
+    pub parents: Vec<u32>,
+    pub cut_count: u32,
+    pub rule: SheetRule,
+    pub panels: Vec<PlaneFrame>,
+    pub axes: Vec<SheetEdge>,
+    pub bends: Vec<FlatBend>,
+    pub thickness: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unfold_id: Option<String>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -325,4 +363,112 @@ pub enum FlangeReference {
     Outside,
     Inside,
     Tangent,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum CutMode {
+    Through,
+    Normal,
+    AcrossBends,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BendCalculation {
+    Allowance(Formula<LengthUnit>),
+    Deduction(Formula<LengthUnit>),
+    Table(BendTableRow),
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BendTableRow {
+    pub material: String,
+    pub thickness: f64,
+    pub radius: f64,
+    pub angle: f64,
+    pub tooling: String,
+    pub allowance: f64,
+    pub minimum_radius: f64,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PunchShape {
+    Circle,
+    Rectangle,
+    RoundedRectangle,
+    Obround,
+    Hexagon,
+    Keyhole,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetHole {
+    pub body: BodyRef,
+    pub center: [f64; 2],
+    pub diameter: f64,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetSlot {
+    pub body: BodyRef,
+    pub center: [f64; 2],
+    pub length: f64,
+    pub width: f64,
+    pub angle: f64,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Punch {
+    pub body: BodyRef,
+    pub center: [f64; 2],
+    pub shape: PunchShape,
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+    pub angle: f64,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetRectangularPattern {
+    pub body: BodyRef,
+    pub seed: u32,
+    pub columns: u32,
+    pub rows: u32,
+    pub pitch: [f64; 2],
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetCircularPattern {
+    pub body: BodyRef,
+    pub seed: u32,
+    pub center: [f64; 2],
+    pub count: u32,
+    pub step: f64,
+}
+
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SheetMirror {
+    pub body: BodyRef,
+    pub seed: u32,
+    pub point: [f64; 2],
+    pub angle: f64,
 }

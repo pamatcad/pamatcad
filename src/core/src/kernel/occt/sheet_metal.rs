@@ -33,9 +33,54 @@ pub(crate) struct SheetChange {
     // Outward extension at each end from centerline to moving tangent.
     pub fold_shift: [f64; 2],
     pub partial: [f64; 2],
+    pub parent: f64,
 }
 
 impl Shape {
+    pub(crate) fn sheet_profile(
+        source: Option<&Self>,
+        frame: [[f64; 3]; 3],
+        kind: i32,
+        width: f64,
+        height: f64,
+        radius: f64,
+    ) -> Result<Self> {
+        unsafe extern "C" {
+            fn pamat_sheet_profile(
+                source: *const c_void,
+                frame: *const f64,
+                kind: i32,
+                width: f64,
+                height: f64,
+                radius: f64,
+                output: *mut *mut c_void,
+                error: *mut c_char,
+                size: usize,
+            ) -> i32;
+        }
+        let mut output = std::ptr::null_mut();
+        let mut error = [0; 1024];
+        let status = unsafe {
+            pamat_sheet_profile(
+                source.map_or(std::ptr::null(), |s| s.raw.as_ptr()),
+                frame.as_ptr().cast(),
+                kind,
+                width,
+                height,
+                radius,
+                &mut output,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status != 0 {
+            return Err(extrusion_failure(status, &error));
+        }
+        NonNull::new(output)
+            .map(Self::from_raw)
+            .ok_or_else(|| failure(&error))
+    }
+
     pub(crate) fn sheet_change(&self, tool: Option<&Shape>, data: &SheetChange) -> Result<Shape> {
         self.sheet_operation(tool, data, &[])
     }
@@ -62,11 +107,13 @@ impl Shape {
                 data: *const SheetChange,
                 panels: *const SheetChange,
                 count: usize,
+                collision: *mut f64,
                 output: *mut *mut c_void,
                 error: *mut c_char,
                 size: usize,
             ) -> i32;
         }
+        let mut collision = [f64::NAN; 6];
         let mut output = std::ptr::null_mut();
         let mut error = [0; 1024];
         let status = unsafe {
@@ -76,13 +123,26 @@ impl Shape {
                 data,
                 panels.as_ptr(),
                 panels.len(),
+                collision.as_mut_ptr(),
                 &mut output,
                 error.as_mut_ptr(),
                 error.len(),
             )
         };
         if status != 0 {
-            return Err(extrusion_failure(status, &error));
+            let mut issue = extrusion_failure(status, &error);
+            if collision.iter().all(|v| v.is_finite()) {
+                // Trace the twelve edges of the intersection bounds with one polyline.
+                issue.highlight = Some(
+                    [0, 1, 3, 2, 0, 4, 5, 7, 6, 4, 5, 1, 3, 7, 6, 2]
+                        .into_iter()
+                        .map(|bits: usize| {
+                            std::array::from_fn(|i| collision[i + 3 * ((bits >> i) & 1)])
+                        })
+                        .collect(),
+                );
+            }
+            return Err(issue);
         }
         NonNull::new(output)
             .map(Self::from_raw)

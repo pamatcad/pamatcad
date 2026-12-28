@@ -1,5 +1,6 @@
 import { CoreError, type BatchResults, type TimelineEntry, type Request, type SketchProxy, type Method, type Parameters, type Result } from "@pamatcad/sdk";
 
+declare const __PAMATCAD_RUNTIME__: { loader: string; wasm: string };
 type Response = { method: Method; value: unknown; storage?: string };
 type Batch = { requests: readonly Request[]; stopOnError?: boolean; previewProxies?: boolean; sketchRevisions?: (string | undefined)[] };
 type Item = { elapsedMs: number; result: { Ok?: Response | null; Err?: NonNullable<CoreError["details"]> };
@@ -27,7 +28,7 @@ type ModelingMethod = {
     "editFeature" extends keyof Parameters<M> ? M : never
 }[Method];
 const bodyPreviews: Partial<Record<Method, boolean>> = {
-  "sheetMetal.baseFlange": true, "sheetMetal.edgeFlange": true, "sheetMetal.bend": true, "sheetMetal.cutout": true, "sheetMetal.unfold": true, "sheetMetal.refold": true, "sheetMetal.convertToSolid": true,
+  "sheetMetal.baseFlange": true, "sheetMetal.edgeFlange": true, "sheetMetal.bend": true, "sheetMetal.cutout": true, "sheetMetal.sheetHole": true, "sheetMetal.sheetSlot": true, "sheetMetal.punch": true, "sheetMetal.sheetRectangularPattern": true, "sheetMetal.sheetCircularPattern": true, "sheetMetal.sheetMirror": true, "sheetMetal.unfold": true, "sheetMetal.refold": true, "sheetMetal.convertToSolid": true,
   "surface.patch": true, "surface.extrude": true, "surface.sweep": true, "surface.revolve": true,
   "surface.loft": true, "surface.trim": true, "surface.stitch": true, "surface.unstitch": true,
   "surface.moveFaces": true, "surface.deleteFaces": true, "surface.reverseNormals": true,
@@ -109,8 +110,10 @@ export function editorTransport(onCommand: Command, onSuccess?: (method: Method,
       if (data.error) job.reject(new CoreError(data.error.message, -32000, data.error));
       else job.resolve(data.response);
     };
-    worker.postMessage(assets ? {module: assets.module, wasm: assets.wasm}
-      : {moduleUrl: new URL("wasm/pamatcad.mjs", document.baseURI).href});
+    worker.postMessage(assets ? {module: assets.module, wasm: assets.wasm} : {
+      moduleUrl: new URL(__PAMATCAD_RUNTIME__.loader, document.baseURI).href,
+      wasmUrl: new URL(__PAMATCAD_RUNTIME__.wasm, document.baseURI).href,
+    });
     const post = (message: object, progress?: OpenProgress) =>
       new Promise<Response | Item[]>((resolve, reject) => {
         if (stopped) return reject(stopped);

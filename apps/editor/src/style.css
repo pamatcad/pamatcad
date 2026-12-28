@@ -1808,6 +1808,20 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 #fit-endpoints { display: grid; gap: 6px; }
 #fit-result { grid-column: 1 / -1; white-space: pre-line; color: var(--foreground-muted); font-size: 12px; }
 
+#sheet-open-status {
+  position: absolute;
+  bottom: 82px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 5px 12px;
+  font-size: 12px;
+  background: var(--ribbon-background);
+  color: var(--ribbon-text);
+  border: 1px solid var(--ribbon-border);
+  border-radius: 6px;
+}
+.sheet-tool textarea[aria-label="Bend table CSV"] { box-sizing: border-box; width: 100%; font: 12px monospace; }
 #development-notice {
   position: absolute;
   bottom: 42px;
@@ -1860,6 +1874,8 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 #tool-panel :is(#section-center, #section-distribute, #section-repick) { border:1px solid var(--border); border-radius:4px; padding:5px; text-align:center; }
 
 #tool-panel [id^="align-"] > h3 { margin-top: 5px; }
+#part-custom > div { margin-bottom: 6px; }
+#part-select-members { margin-top: 6px; width: 100%; }
 #tool-panel .align-snap, #tool-panel .align-percent { width: calc(50% - 5px); margin: 4px 4px 0 0; min-height: 28px; }
 #tool-panel .align-buttons { display: flex; justify-content: flex-end; gap: 4px; margin-block: 4px; }
 #align-flip[aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
@@ -1882,4 +1898,5 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 .align-marker[data-origin="center"] { --align-symbol: url("./icons/align-center.svg"); }
 .align-marker[data-origin="line"] { --align-symbol: url("./icons/align-line.svg"); }
 .align-marker[data-origin="axis"] { --align-symbol: url("./icons/align-axis.svg"); }
+.align-marker[data-origin="frame"] { --align-symbol: url("./icons/origin.svg"); }
 .align-marker[data-origin="plane"] { --align-symbol: url("./icons/align-plane.svg"); }

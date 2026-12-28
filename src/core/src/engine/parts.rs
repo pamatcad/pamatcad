@@ -156,8 +156,11 @@ impl Scene {
                     parent,
                     objects,
                     origin,
+                    resolved,
+                    ..
                 } => {
-                    let placement = translation(origin.unwrap_or_default());
+                    let placement =
+                        resolved.unwrap_or_else(|| translation(origin.unwrap_or_default()));
                     for object in objects {
                         parts.owners.insert(object.clone(), id.clone());
                     }
@@ -453,9 +456,10 @@ impl Scene {
             PartAction::Create {
                 objects,
                 origin: Some(origin),
+                resolved,
                 ..
             } => {
-                let into = inverse(translation(*origin));
+                let into = inverse(resolved.unwrap_or_else(|| translation(*origin)));
                 self.install_member_frames(objects.iter().map(|id| (id, into)))?;
             }
             _ => {}
@@ -490,9 +494,12 @@ impl ModelingCommand for PartCommand {
                 parent,
                 objects,
                 origin,
+                frame,
+                resolved,
             } => {
                 // Older documents created an empty definition at the parent origin.
                 *origin = None;
+                *resolved = None;
                 if !objects.is_empty() {
                     if objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
                         || objects
@@ -501,9 +508,20 @@ impl ModelingCommand for PartCommand {
                     {
                         return Err(invalid("Select distinct objects from the active Part"));
                     }
-                    let center = scene.member_center(objects)?;
-                    *origin = Some(center);
-                    let into = inverse(translation(center));
+                    let placement = match frame {
+                        None | Some(PartOrigin::GeometryCenter) => {
+                            translation(scene.member_center(objects)?)
+                        }
+                        Some(setting) => {
+                            // Validate membership just as for a centered Part.
+                            scene.member_center(objects)?;
+                            let m = setting.placement(scene, &parts, parent.as_ref())?;
+                            *resolved = Some(m);
+                            m
+                        }
+                    };
+                    *origin = Some(placement.map(|row| row[3]));
+                    let into = inverse(placement);
                     for id in objects.iter() {
                         scene.place_member_body(id, into, &mut updated)?;
                     }
@@ -542,6 +560,9 @@ impl ModelingCommand for PartCommand {
                 transform,
                 copy,
                 resolved,
+                context,
+                space,
+                pivot_reference,
             } => {
                 if instances.is_empty()
                     || instances.iter().collect::<BTreeSet<_>>().len() != instances.len()
@@ -560,9 +581,33 @@ impl ModelingCommand for PartCommand {
                 if matches!(transform, SpatialTransform::Mirror { .. }) && !*copy {
                     return Err(invalid("Mirror creates a linked instance"));
                 }
-                let reference = &parts.instances[&instances[0]].placement;
-                let pivot = std::array::from_fn(|i| reference[i][3]);
-                *resolved = Some(transform.resolve_with_origin(scene, pivot)?);
+                let first = &parts.instances[&instances[0]];
+                let mut pivot = first.placement.map(|row| row[3]);
+                let mut basis = IDENTITY;
+                if space.is_some() || !context.is_empty() || pivot_reference.is_some() {
+                    if !matches!(transform, SpatialTransform::Move { .. }) {
+                        return Err(invalid("Coordinate options apply to Part moves only"));
+                    }
+                    if instances
+                        .iter()
+                        .any(|id| parts.instances[id].parent != first.parent)
+                    {
+                        return Err(invalid("Choose instances in the same parent"));
+                    }
+                    let into = inverse(parts.world(first.parent.as_ref(), Some(context))?);
+                    basis = match space.unwrap_or(MoveSpace::Parent) {
+                        MoveSpace::Local => first.placement,
+                        MoveSpace::Parent => IDENTITY,
+                        MoveSpace::World => into,
+                    };
+                    if let Some(r) = pivot_reference {
+                        if matches!(transform, SpatialTransform::Move { pivot: Some(_), .. }) {
+                            return Err(invalid("Select one pivot"));
+                        }
+                        pivot = r.placement_point(scene, &parts, into)?;
+                    }
+                }
+                *resolved = Some(transform.resolve_in_basis(scene, pivot, basis)?);
             }
             PartAction::Rename { part, name } => {
                 definition(part)?;

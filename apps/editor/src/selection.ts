@@ -1,6 +1,6 @@
 import type { PointRef, SketchEntityRef, AxisRef, EdgeRef, LineRef, FaceRef, RegionRef, VertexRef } from "@pamatcad/sdk";
 
-export type SelectionItem = { partPath?: string } & (
+export type SelectionItem = { partPath?: string; datum?: import("@pamatcad/sdk").PartDatum } & (
   | { kind: "helix"; id:string }
   | { kind: "point"; ref: PointRef }
   | { kind: "sketchPoint"; ref: SketchEntityRef }
@@ -13,7 +13,7 @@ export type SelectionItem = { partPath?: string } & (
   | { kind: "body"; id: string; booleanTool?: boolean; triangle?: number; region?: number }
   | { kind: "sketch"; id: string }
   | { kind: "plane"; id: string });
-export type SelectionFilter = "align" | "bendLine" | "trimRegions" | "calibration" | "planes" | "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "sharedEdges" | "surfaceEdges" | "surfaceProfiles" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "moveFaces" | "shellFaces" | "measure" | "none";
+export type SelectionFilter = "sheetFaces" | "align" | "bendLine" | "trimRegions" | "calibration" | "planes" | "meshRegions" | "slotSamples" | "slotWalls" | "slotCutoff" | "paintTriangles" | "meshSamples" | "parts" | "sharedEdges" | "surfaceEdges" | "surfaceProfiles" | "planarSketches" | "all" | "profiles" | "faces" | "bodies" | "solidBodies" | "regions" | "axis" | "support" | "splitCutters" | "curves" | "points" | "circle" | "fillet" | "chamfer" | "offsetFace" | "moveFaces" | "shellFaces" | "measure" | "none";
 
 export function selectionKey(item: SelectionItem): string {
   if (item.kind === "body" && item.region !== undefined) return "meshRegion:" + item.id + ":" + item.region;
@@ -46,7 +46,7 @@ export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {
     (filter === "planarSketches" && ["sketchCurve", "sketch"].includes(item.kind)) ||
     (filter === "measure" && ["point", "sketchPoint", "vertex", "edge", "face"].includes(item.kind)) ||
     (filter === "fillet" && (item.kind === "edge" || item.kind === "face")) || (filter === "chamfer" && item.kind === "edge") || (filter === "points" && ["point", "sketchPoint", "vertex"].includes(item.kind)) || (filter === "curves" && ["sketchCurve", "edge", "helix"].includes(item.kind)) || (filter === "circle" && ["sketchCurve", "edge", "face"].includes(item.kind)) || (filter === "axis" && ["axis", "sketchCurve", "edge"].includes(item.kind)) || (filter === "regions" && ["region", "sketch"].includes(item.kind)) || (filter === "profiles" && ["region", "sketch", "face"].includes(item.kind)) ||
-    ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "shellFaces" || filter === "moveFaces" || filter === "offsetFace") && item.kind === "face") || ((filter === "bodies" || filter === "solidBodies") && item.kind === "body");
+    ((filter === "support" || filter === "splitCutters") && ["plane", "face"].includes(item.kind)) || ((filter === "faces" || filter === "sheetFaces" || filter === "shellFaces" || filter === "moveFaces" || filter === "offsetFace") && item.kind === "face") || ((filter === "bodies" || filter === "solidBodies") && item.kind === "body");
 }
 
 export function changeSelection(current: SelectionItem[], item: SelectionItem | undefined, additive: boolean): SelectionItem[] {

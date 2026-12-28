@@ -1,10 +1,11 @@
 import { surfaceLabel } from "./surface";
 import type { ToolInput } from "../tool-window";
 import { fileBase64 } from "../files/browser-file";
-import type {MeshImport} from "@pamatcad/sdk";
-import type {PartOccurrence} from "../parts";
+import type {AlignReference, MeshImport, MoveSpace} from "@pamatcad/sdk";
+import {pathIds, type PartOccurrence} from "../parts";
+import {alignmentItem, alignmentPick} from "./align";
 import type {ToolHandle} from "../tool-handles";
-import { Box3, MathUtils, Vector3 } from "three";
+import { Box3, MathUtils, Matrix4, Vector3 } from "three";
 import pivotMarker from "../icons/handle-sketch-pivot.svg?raw";
 import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import { edgeField, edgeTrack, pathTrack, patternHandles, sourceFace } from "./edge-handles";
@@ -72,6 +73,7 @@ export class SolidPatternTool {
   private featureIds: string[] = [];
   private savedAxes = new Map<string, RevolveAxis>();
   private savedPivot?: Extract<Place["transform"], {type: "move"}>["pivot"];
+  private pivotReference?: AlignReference;
   private savedPath?: ConstructionCurve[];
   private slot = "source";
   private version = 0;
@@ -99,6 +101,8 @@ export class SolidPatternTool {
     private bodies: Map<string, BodyProxy>,
     private callbacks: Callbacks,
     private occurrences: PartOccurrence[],
+    private parent?: PartOccurrence,
+    private assembly: PartOccurrence[]=occurrences,
   ) {
     this.eligible = new Map(
       entries
@@ -126,6 +130,7 @@ export class SolidPatternTool {
       return;
     }
     if (this.moving) {
+      if(kind==="move")this.choose("space","Coordinates",[["local","Local"],["parent","Parent"],["world","World"]]);
       if(kind!=="meshImport"){
         this.pick("pivot","Pivot (default origin)");
         this.toggle("duplicate","Create copy");
@@ -259,7 +264,10 @@ export class SolidPatternTool {
     for (const [value, name] of options) select.add(new Option(name, value));
     this.row(id, label).append(select);
     select.onchange = () => {
-      if (id === "copy") {this.slot = "source";this.items.source=[];this.selectedParts=[];}
+      if (id === "copy") {
+        this.slot = "source";this.items.source=[];this.selectedParts=[];
+        if(this.pivotReference){this.pivotReference=undefined;this.items.pivot=[]}
+      }
       this.change();
     };
   }
@@ -296,6 +304,7 @@ export class SolidPatternTool {
         slot,
         () => {
           this.slot = slot;
+          if(this.pickingPartPivot)this.callbacks.previewInstances();
           this.update();
           if (this.moving && (slot === "pivot" || this.command)) this.showHandles();
           this.callbacks.changed();
@@ -304,12 +313,13 @@ export class SolidPatternTool {
           this.items[slot] = [];
           this.savedAxes.delete(slot);
           if (slot === "path") this.savedPath = undefined;
-          if (slot === "pivot") this.savedPivot = undefined;
+          if (slot === "pivot") {this.savedPivot = undefined;this.pivotReference=undefined}
           if (slot === "source") { this.featureIds = []; this.selectedParts = []; }
           this.slot = slot === "pivot" ? "source" : slot;
           this.change();
         },
-        item => item.kind === "axis" ? this.scene.construction.axes.find(a => a.reference.id === item.ref.id)?.name :
+        item => item.datum ? (this.assembly.find(o=>o.path===item.partPath)?.qualifiedName??"Assembly")+" origin" :
+          item.kind === "axis" ? this.scene.construction.axes.find(a => a.reference.id === item.ref.id)?.name :
           this.kind==="surfaceMoveFaces" ? surfaceLabel(item,this.bodies) : undefined,
       ),
     );
@@ -328,6 +338,9 @@ export class SolidPatternTool {
   }
   get pickedPartPaths() {
     return this.occurrences.filter(part => this.input("copy").value === "instances" && this.selectedParts.includes(part.instance)).map(part => part.path);
+  }
+  get pickingPartPivot(){
+    return this.kind==="move"&&this.input("copy").value==="instances"&&this.slot==="pivot";
   }
   get pickedFeatures() {
     return this.featureIds;
@@ -383,6 +396,7 @@ export class SolidPatternTool {
     this.change();
   }
   async select(item?: SelectionItem, additive = false) {
+    if(item?.datum&&(!this.pickingPartPivot||item.datum!=="point"&&item.datum!=="frame"))return;
     if(item?.kind==="body" && (this.bodies.get(item.id)?.meshName!==undefined)!==(this.kind==="meshMove"))return;
     if (this.pickingFeatures || !item || !accepts(this.filter, item)) return;
     if(this.slot==="source" && this.input("copy").value==="sketches" && item.kind==="region")
@@ -395,7 +409,11 @@ export class SolidPatternTool {
     );
     this.savedAxes.delete(this.slot);
     if (this.slot === "path") this.savedPath = undefined;
-    if (this.slot === "pivot") this.savedPivot = undefined;
+    if (this.slot === "pivot") {
+      this.savedPivot = undefined;
+      this.pivotReference = item.datum ? {geometry:{type:"datum",datum:"point"},path:pathIds(item.partPath)} :
+        this.pickingPartPivot ? alignmentPick(item,this.scene,this.bodies,this.sketches)?.ref : undefined;
+    }
     if (["axis","pivot","plane"].includes(this.slot)) this.slot = "source";
     this.change();
   }
@@ -423,7 +441,8 @@ export class SolidPatternTool {
         }
         continue;
       }
-      row.hidden = (id.startsWith("second") && !this.input("two").checked) ||
+      row.hidden = (id==="space" && this.input("copy").value!=="instances") ||
+        (id.startsWith("second") && !this.input("two").checked) ||
         ((id === "start" || id === "end") && this.input("mode").value !== "partial") ||
         (id.includes("Back") && !this.input(id.split("Back")[0] + "Sides").checked);
     }
@@ -474,10 +493,11 @@ export class SolidPatternTool {
         item?.kind === "sketchPoint" ? {type:"sketch" as const,point:item.ref} :
         item?.kind === "vertex" ? {type:"vertex" as const,vertex:item.ref} : undefined;
       const copy=this.input("duplicate").checked;
-      const transform:Place["transform"]={type:"move",pivot: this.savedPivot ?? pivot,
+      const transform:Place["transform"]={type:"move",pivot: this.pivotReference ? undefined : this.savedPivot ?? pivot,
         translation:[this.expr("translateX"),this.expr("translateY"),this.expr("translateZ")],
         rotation:[this.expr("rotateX"),this.expr("rotateY"),this.expr("rotateZ")]};
-      if(parts) return {type:"place",instances,transform,copy};
+      if(parts) return {type:"place",instances,transform,copy,space:this.input("space").value as MoveSpace,
+        context:pathIds(this.parent?.path),pivotReference:this.pivotReference};
       if(this.input("copy").value==="sketches") return {type:"moveSketches",sketches:this.items.source.flatMap(i=>i.kind==="sketch"?[i.id]:[]),transform,copy};
       if (source.kind !== "bodies") throw Error("Select bodies to move.");
       const { pivot: movePivot, translation, rotation } = transform;
@@ -554,6 +574,10 @@ export class SolidPatternTool {
       if(action.type==="place") {
         this.input("copy").value="instances";
         this.selectedParts = [...action.instances];
+        if(this.kind==="move"){
+          this.input("space").value=action.space??"parent";
+          this.pivotReference=action.pivotReference;
+        }
       } else {
         this.input("copy").value="sketches";
         this.items.source=action.sketches.map(id=>({kind:"sketch",id}));
@@ -610,6 +634,10 @@ export class SolidPatternTool {
         this.savedPivot = pivot;
         this.items.pivot = !pivot ? [] : [pivot.type === "vertex" ? {kind:"vertex",ref:pivot.vertex} :
           pivot.type === "construction" ? {kind:"point",ref:pivot.point} : {kind:"sketchPoint",ref:pivot.point}];
+        if(this.pivotReference){
+          const item=alignmentItem(this.pivotReference,this.scene.id,this.bodies);
+          if(item)this.items.pivot=[item];
+        }
         ["X","Y","Z"].forEach((axis,i)=>{
           this.fields.get("translate"+axis)!.load(transform.translation[i]);
           this.fields.get("rotate"+axis)!.load(transform.rotation[i]);
@@ -820,8 +848,8 @@ export class SolidPatternTool {
     }
     if (this.slot === "pivot") { this.callbacks.handles(); return; }
     const p = this.items.pivot[0];
-    let origin: [number,number,number] = this.input("copy").value === "instances"
-      ? this.occurrences.find(part => part.instance === this.selectedParts[0])?.origin ?? [0,0,0] : [0,0,0];
+    const first=this.input("copy").value==="instances"?this.occurrences.find(part=>part.instance===this.selectedParts[0]):undefined;
+    let origin: [number,number,number] = first?.origin??[0,0,0];
     if(p?.kind==="point") origin=this.scene.construction.points.find(item=>item.reference.id===p.ref.id)?.position ?? origin;
     if(p?.kind==="sketchPoint") origin=this.sketches.get(p.ref.sketchId)?.points.find(item=>item.entity.id===p.ref.id)?.position ?? origin;
     if(p?.kind==="vertex") {
@@ -829,10 +857,22 @@ export class SolidPatternTool {
       origin=body?.meshName!==undefined ? Array.from(body.positions.slice(p.ref.vertexId*3,p.ref.vertexId*3+3)) as [number,number,number]
         : body?.vertices.find(item=>item.vertex.vertexId===p.ref.vertexId)?.position ?? origin;
     }
+    const intoParent=this.parent?.world.clone().invert()??new Matrix4();
+    if(this.pivotReference){
+      const path=this.pivotReference.path;
+      const occurrence=path?.length?this.assembly.find(o=>o.path==="|"+path.join("|")):undefined;
+      const pivot=this.pivotReference.geometry.type==="datum"?new Vector3():new Vector3(...origin);
+      if(occurrence)pivot.applyMatrix4(occurrence.world);
+      origin=pivot.applyMatrix4(intoParent).toArray();
+    }
     const source = origin;
     const axes = ["X","Y","Z"];
-    origin = axes.map((axis,i) => source[i] + this.fields.get("translate"+axis)!.value) as [number,number,number];
-    const directions:[number,number,number][]=[[1,0,0],[0,1,0],[0,0,1]];
+    const space=first?this.input("space").value:"parent";
+    const basis=space==="local"&&first?intoParent.multiply(first.world):space==="world"?intoParent:new Matrix4();
+    const directions=axes.map((_,i)=>new Vector3().setFromMatrixColumn(basis,i).normalize().toArray());
+    const position=new Vector3(...source);
+    for(const [i,axis] of axes.entries())position.addScaledVector(new Vector3(...directions[i]),this.fields.get("translate"+axis)!.value);
+    origin=position.toArray();
     const activeAxis = this.moveInput.startsWith("plane")
       ? axes.find(axis => !this.moveInput.includes(axis))! : this.moveInput.slice(-1);
     const handles: ToolHandle[] = [];
@@ -849,7 +889,7 @@ export class SolidPatternTool {
       // The command applies X, then Y, then Z. Only later rotations move this ring's basis.
       if (kind === "angle") for (let n = i+1; n < axes.length; n++) {
         const turn = MathUtils.degToRad(this.fields.get("rotate"+axes[n])!.value);
-        const normal = new Vector3(...directions[n]);
+        const normal = new Vector3(...directions[n]).multiplyScalar(Math.sign(basis.determinant()));
         direction.applyAxisAngle(normal, turn);
         tangent.applyAxisAngle(normal, turn);
       }

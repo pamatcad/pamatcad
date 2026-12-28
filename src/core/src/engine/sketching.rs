@@ -1039,7 +1039,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -1154,6 +1154,12 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Bend { inputs } => inputs.scene_id(),
             Operation::ConvertToSolid { inputs } => inputs.scene_id(),
             Operation::Cutout { inputs } => inputs.scene_id(),
+            Operation::SheetHole { inputs } => inputs.scene_id(),
+            Operation::SheetSlot { inputs } => inputs.scene_id(),
+            Operation::Punch { inputs } => inputs.scene_id(),
+            Operation::SheetRectangularPattern { inputs } => inputs.scene_id(),
+            Operation::SheetCircularPattern { inputs } => inputs.scene_id(),
+            Operation::SheetMirror { inputs } => inputs.scene_id(),
             Operation::Unfold { inputs } => inputs.scene_id(),
             Operation::Refold { inputs } => inputs.scene_id(),
             Operation::SurfacePatch { inputs } => inputs.scene_id(),
@@ -1243,6 +1249,12 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::Bend { inputs } => inputs.evaluate(scene),
             Operation::ConvertToSolid { inputs } => inputs.evaluate(scene),
             Operation::Cutout { inputs } => inputs.evaluate(scene),
+            Operation::SheetHole { inputs } => inputs.evaluate(scene),
+            Operation::SheetSlot { inputs } => inputs.evaluate(scene),
+            Operation::Punch { inputs } => inputs.evaluate(scene),
+            Operation::SheetRectangularPattern { inputs } => inputs.evaluate(scene),
+            Operation::SheetCircularPattern { inputs } => inputs.evaluate(scene),
+            Operation::SheetMirror { inputs } => inputs.evaluate(scene),
             Operation::Unfold { inputs } => inputs.evaluate(scene),
             Operation::Refold { inputs } => inputs.evaluate(scene),
             Operation::SurfacePatch { inputs } => inputs.evaluate(scene),

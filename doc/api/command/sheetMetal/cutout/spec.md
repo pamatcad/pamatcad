@@ -4,7 +4,7 @@ Cutout
 
 # Short Description
 
-Select closed sketch regions to cut through the base panel. Unfold bends before cutting across them.
+Cut closed sketch regions through a panel or across developed bends.
 
 # Description
 
@@ -18,13 +18,13 @@ Cut closed sketch regions through a panel.
 
 ## Inputs
 
-Select one sheet and at least one sketch profile parallel to its base, within the sheet thickness.
+Select one sheet and at least one sketch profile on a planar panel, within the sheet thickness.
 
 ## Parameters
 
 While unfolded, a through cut can span developed bends and adjacent panels. Refold carries the cut into the folded sheet.
 
-Cut through the base thickness. Profiles may cut the outer boundary or produce internal loops. Reject a miss, a split or a change that removes different volumes from the folded and developed panels.
+Through and Normal cut perpendicular to a planar support. Across bends maps the developed profile over cylindrical sections. A positive offset expands the profile and a negative offset shrinks it. Profiles may cut the outer boundary or produce internal loops. Reject a miss, a split or a planar cut that crosses a bend.
 
 ## Preview, results and effects
 

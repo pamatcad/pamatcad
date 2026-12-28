@@ -85,9 +85,15 @@ import edgeFlange from "./icons/sheet-edgeFlange.svg?raw";
 import bend from "./icons/sheet-bend.svg?raw";
 import unfold from "./icons/sheet-unfold.svg?raw";
 import refold from "./icons/sheet-refold.svg?raw";
+import sheetHole from "./icons/sheet-sheetHole.svg?raw";
+import sheetSlot from "./icons/sheet-sheetSlot.svg?raw";
+import punch from "./icons/sheet-punch.svg?raw";
+import sheetRectangularPattern from "./icons/sheet-sheetRectangularPattern.svg?raw";
+import sheetCircularPattern from "./icons/sheet-sheetCircularPattern.svg?raw";
+import sheetMirror from "./icons/sheet-sheetMirror.svg?raw";
 import cutout from "./icons/sheet-cutout.svg?raw";
 export const featureIcons = {
-    convertToSolid:extrudeIcon, baseFlange, edgeFlange, bend, cutout, unfold, refold,
+    convertToSolid:extrudeIcon, baseFlange, edgeFlange, bend, cutout, sheetHole, sheetSlot, punch, sheetRectangularPattern, sheetCircularPattern, sheetMirror,  unfold, refold,
     surfacePatch, surfaceExtrude, surfaceSweep, surfaceRevolve, surfaceLoft, surfaceTrim, surfaceStitch, surfaceUnstitch, surfaceMoveFaces, surfaceDeleteFaces, surfaceReverseNormals, surfaceExtend, surfaceCutByPlane, surfaceEditControlPoints, surfaceImport,
      cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshPointsToPerpendicularPlane:meshPointsToPerpendicularPlaneIcon, meshPointsToParallelPlane:meshPointsToParallelPlaneIcon, meshCrossSections:meshCrossSectionsIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
     meshGenerateRegions:meshRegionsIcon, meshRegenerateRegions, meshCombineRegions, meshSplitRegion, meshCreateRegion, meshReassignTriangles, meshAssignSurface, meshRefitRegions, meshRemoveRegions,
@@ -233,7 +239,7 @@ export function initTimeline(actions: Actions) {
         };
         for (const [lane, branch] of ordered.entries()) {
             const counts = {
-                convertToSolid:0, baseFlange:0, edgeFlange:0, bend:0, cutout:0, unfold:0, refold:0, surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
+                convertToSolid:0, baseFlange:0, edgeFlange:0, bend:0, cutout:0, sheetHole:0, sheetSlot:0, punch:0, sheetRectangularPattern:0, sheetCircularPattern:0, sheetMirror:0,  unfold:0, refold:0, surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
                 cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0, meshPointsToPerpendicularPlane:0, meshPointsToParallelPlane:0,meshCrossSections:0,meshParallelPlanes:0,meshRegions:0,
                 meshGenerateRegions:0, meshRegenerateRegions:0, meshCombineRegions:0, meshSplitRegion:0, meshCreateRegion:0, meshReassignTriangles:0, meshAssignSurface:0, meshRefitRegions:0, meshRemoveRegions:0,
                meshFitFlatSurface:0, meshFitCurvedSurface:0, meshScale:0, meshCalibrate:0, meshOrient:0, meshSimplify:0,meshTessellate:0, part:0, importSolid: 0, pattern:0, move:0, align:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };

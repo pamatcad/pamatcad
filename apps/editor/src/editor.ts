@@ -2,7 +2,7 @@ import { CamWorkspace } from "./cam/workspace";
 let cam: CamWorkspace | undefined;
 import { MeasureTool } from "./tools/measure";
 import {NewPartTool} from "./tools/new-part";
-import {choosePart,partOccurrences,previewOccurrences,previewSketches,type PartOccurrence} from "./parts";
+import {choosePart,datumId,datumItem,datumKinds,datumNames,partOccurrences,previewOccurrences,previewSketches,type PartOccurrence} from "./parts";
 import { showProperties } from "./materials";
 import type {SolidMaterial,PhysicalQuery,Parts,PartAction,RemoveTarget} from "@pamatcad/sdk";
 import { ConstructionTool, initConstructionRibbon, constructionTools } from "./tools/construction";
@@ -102,6 +102,7 @@ const message = (value: unknown) => (value instanceof Error ? value.message : St
 const desktop = import.meta.env.MODE === "desktop";
 let viewport: Viewport;
 let busy = false;
+let sheetSelection:SelectionItem[]|undefined;
 let sheetPick: ((item: SelectionItem, additive: boolean) => void) | undefined;
 let pendingPreview = false;
 let pendingRequests = 0;
@@ -124,6 +125,7 @@ type EditorDocument = {
   regionDisplay?: import("./viewport").RegionDisplay;
   scene: Scene;
   entries: TimelineEntry[];
+  openSheets?: Map<string,string>;
   timelineStatus?: TimelineStatus;
   timelineSelected?: string;
   timelineHighlight?: { id: string; items: SelectionItem[] };
@@ -148,6 +150,7 @@ type EditorDocument = {
   toolWindow?: ToolWindowState;
   objectTab: BrowserTab;
   hiddenObjects: Set<string>;
+  visibleOrigins?: Set<string>;
   autoHiddenOriginals?: Set<string>;
   shownOriginals?: Set<string>;
   tool?: SurfaceKind | "align" | "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
@@ -249,6 +252,9 @@ function controls() {
   }
   updateWaitingCursor();
   const doc = activeDocument;
+  const openStatus=button("sheet-open-status");
+  openStatus.hidden=!doc?.openSheets?.size || doc.workbench!=="sheetMetal" || !!doc.tool || !!sheetPick;
+  openStatus.disabled=busy || pendingPreview;
   cam?.activate(doc?.workbench==="cam" && !doc.tool ? doc : undefined);
   const unavailable = !doc?.timelineStatus?.canCreate;
   button("parameters").disabled = !!mcpTool || busy || !doc || !!doc.sketchTool?.blocking;
@@ -391,7 +397,7 @@ async function work(fn: () => Promise<void>, rethrow = false, failureTitle?: str
   }
 }
 
-function currentSelection() { return activeDocument?.solidTool?.selection ?? activeDocument?.sketchTool?.selection ?? activeDocument?.measureTool?.selection ?? activeDocument?.selection ?? []; }
+function currentSelection():SelectionItem[] { return sheetSelection ?? activeDocument?.solidTool?.selection ?? activeDocument?.sketchTool?.selection ?? activeDocument?.measureTool?.selection ?? activeDocument?.selection ?? []; }
 
 let mcpRevealed = false;
 function drawViewportSelection() {
@@ -434,6 +440,13 @@ function drawViewportSelection() {
   const visibleHighlight = doc && !doc.tool && highlight && highlight.id === doc.timelineSelected
     ? highlight.items : [];
   viewport.align=doc?.solidTool instanceof AlignTool ? doc.solidTool : undefined;
+  viewport.pickPartPivot=doc?.solidTool instanceof SolidPatternTool && doc.solidTool.pickingPartPivot;
+  const origins=new Set(doc?.visibleOrigins);
+  for(const item of currentSelection())if(item.datum){
+    if(item.datum==="frame")for(const d of ["point","x","y","z"] as const)origins.add(datumId(d,item.partPath));
+    else origins.add(selectionOwner(item));
+  }
+  viewport.setOrigins(doc?.scene.id??"",origins);
   viewport.selectedPartPaths = doc?.solidTool instanceof SolidPatternTool || doc?.solidTool instanceof AlignTool ? doc.solidTool.pickedPartPaths :
     doc && (!doc.tool || doc.tool === "export") && !doc.timelineSelected && doc.objectTab === "Parts"
       ? doc.navigatorSelection?.filter(key => key.startsWith("|") && !key.includes("#"))
@@ -472,13 +485,19 @@ function select(item?: SelectionItem, additive = false) {
   if (mcpTool && !mcpTool.editable) return;
   const doc = activeDocument;
   if (!doc || busy) return;
+  if(item?.datum&&doc.tool&&!(doc.solidTool instanceof AlignTool || doc.solidTool instanceof NewPartTool ||
+    doc.solidTool instanceof SolidPatternTool && doc.solidTool.pickingPartPivot)){
+    const ref=activeDatum(doc,item);
+    if(!ref){status("Activate the Part to use its local axes and planes.");return}
+    item=ref;
+  }
   if (doc.sketchTool) { doc.sketchTool.click({ item, point: null, additive, picks: [], client: [0, 0] }); return; }
   if (doc.solidTool) { void doc.solidTool.select(item, additive); return; }
   if (doc.measureTool) { doc.measureTool.pick(item); return; }
   doc.navigatorSelection = undefined;
   doc.selectedPartPath=undefined;
   doc.selection = changeSelection(doc.selection, item, additive);
-  if (item && doc.parts?.owners[selectionOwner(item)]) doc.objectTab = "Parts";
+  if (item && (item.datum || doc.parts?.owners[selectionOwner(item)])) doc.objectTab = "Parts";
   else if (item?.kind === "plane" || item?.kind === "axis" || item?.kind === "point") doc.objectTab = "Construction";
   else if (item) doc.objectTab = item.kind === "sketch" || item.kind === "region" || item.kind === "sketchCurve" ? "Sketches" : "Bodies";
   drawSelection(true);
@@ -619,12 +638,25 @@ function treeNodes(): TreeNode[] {
   let children: TreeNode[] = [];
   if (doc.objectTab === "Parts") {
     const nodes = new Map<string,TreeNode>();
+    const selected=new Set(currentSelection().filter(i=>i.datum).map(selectionOwner));
+    const origin=(path?:string):TreeNode=>{
+      const children:TreeNode[]=datumKinds.filter(d=>d!=="frame").map(d=>{
+        const id=datumId(d,path);
+        return {id,label:datumNames[d],kind:d==="point"?"point":d.length===1?"axis":"plane",
+          selected:selected.has(id),visible:!!doc.visibleOrigins?.has(id)};
+      });
+      const id=datumId("frame",path);
+      return {id,kind:"frame",label:path?"Origin":"Assembly origin",children,
+        selected:selected.has(id),visible:children.some(c=>c.visible)};
+    };
+    if(doc.occurrences?.length||doc.solidTool instanceof NewPartTool||doc.solidTool instanceof AlignTool)children.push(origin());
     for (const item of doc.occurrences ?? []) {
       const node:TreeNode = {id:item.path, kind:"part", grounded:item.grounded, label:item.label+(doc.activePartPath===item.path?" (active)":"")+(item.grounded?" (grounded)":""),
         selected:doc.navigatorSelection?.includes(item.path) ?? doc.selectedPartPath===item.path, visible:!doc.hiddenObjects.has(item.path),children:[]};
       nodes.set(item.path,node);
       const parent=item.parentPath && nodes.get(item.parentPath);
       (parent ? parent.children! : children).push(node);
+      node.children!.push(origin(item.path));
       for(const [object,owner] of Object.entries(doc.parts?.owners??{})) {
         if(owner!==item.part) continue;
         const body=[...doc.proxies.keys()].indexOf(object), sketch=[...doc.sketches.keys()].indexOf(object);
@@ -642,7 +674,7 @@ function treeNodes(): TreeNode[] {
   }
   if (doc.objectTab === "Bodies") children = [...doc.proxies.keys()].map((id, i) => ({
     ...leaf(id, "Body " + (i + 1), "body"),
-    selected: doc.navigatorSelection?.includes(id) ?? currentSelection().some(item => selectionOwner(item) === id),
+    selected: (sheetSelection ? undefined : doc.navigatorSelection?.includes(id)) ?? currentSelection().some(item => selectionOwner(item) === id),
   }));
   if (doc.objectTab === "Sketches") children = [...doc.sketches.keys()].map(id=>({id})).map((entry, i) => ({
     ...leaf(entry.id, (doc.sketches.get(entry.id)?.spatial ? "3D Sketch " : "Sketch ") + (i + 1), "sketch"),
@@ -679,7 +711,7 @@ function drawTimeline() {
 function drawLists() {
   const doc = activeDocument;
   if (doc?.timelineStatus) bodyMetadata.set(doc.proxies, doc.timelineStatus.metadata);
-  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, doc?.sketchTool?.filter === "none");
+  browser?.render(doc?.objectTab ?? browser.activeTab, treeNodes(), busy, doc?.scene.id, doc?.sketchTool?.filter === "none", !!sheetSelection);
   drawTimeline();
   if (!doc) {
     updateSceneTree([]);
@@ -830,6 +862,7 @@ async function changeHistory(redo: boolean) {
 function displayObjects(doc?:EditorDocument, occurrences=doc?.occurrences) {
   viewport.lengthUnit=doc?.scene.units.length??"mm";
   viewport.setPartContext(doc?.parts?.owners,occurrences,doc?.activePartPath);
+  viewport.setOrigins(doc?.scene.id??"",doc?.visibleOrigins??[]);
   viewport.setBodies(doc?.proxies ?? new Map(),doc?.materials);
   viewport.setHelices(doc?.scene.construction.helices ?? []);
   viewport.setThreadAnnotations(doc?.scene.construction.threadAnnotations ?? []);
@@ -879,6 +912,25 @@ async function refresh(showExternalDraft = false, knownTimeline?: TimelineStatus
   const latestCreated = timeline.findLast((entry) => !previousFeatures.has(entry.id));
   if (latestCreated && latestCreated.type !== "remove") doc.objectTab = latestCreated.type === "part" || doc.parts?.owners[latestCreated.id] ? "Parts" : latestCreated.type === "sketch" || latestCreated.type === "intersectSketch" ? "Sketches" : latestCreated.type === "meshPointsToParallelPlane" || latestCreated.type === "meshPointsToPerpendicularPlane" || latestCreated.type === "meshPointsToPlane" || latestCreated.type === "meshCrossSections" || latestCreated.type === "meshParallelPlanes" || latestCreated.type === "construction" || latestCreated.type === "helix" ? "Construction" : "Bodies";
   doc.entries = timeline;
+  const sheetEvents=timeline.slice(0,timelineStatus.cursor).filter(e=>e.type==="unfold" || e.type==="refold");
+  const openSheets=new Map<string,string>();
+  if(sheetEvents.length){
+    const uncertain=new Set<string>();
+    for(const f of await Promise.all(sheetEvents.map(e=>doc.scene.features.get(e.id)))){
+      const op=f.operation;
+      if(op.type==="unfold" || op.type==="refold"){
+        const id=op.inputs.body.id;
+        uncertain.delete(id);
+        if(op.type==="unfold")openSheets.set(id,f.id);
+        else if(op.inputs.bends)uncertain.add(id);
+        else openSheets.delete(id);
+      }
+    }
+    for(const id of openSheets.keys()){
+      if(!nextProxies.has(id) || (uncertain.has(id) && !(await core.sheetMetal.info({sceneId:doc.scene.id,id}).catch(()=>undefined))?.unfoldId))openSheets.delete(id);
+    }
+  }
+  doc.openSheets=openSheets;
   doc.proxies.clear();
   // Only reorder surface slots, keeping the existing solid and mesh numbering.
   const surfaces = [...nextProxies.values()].filter(p => p.kind === "surface")
@@ -989,6 +1041,7 @@ function setDraft(rectangle?: Rectangle) {
 
 function presentation(doc: EditorDocument, webConfig = doc.webConfig): string {
   return JSON.stringify({webConfig, view: doc === activeDocument ? viewport.captureView() : doc.view, hiddenObjects: [...doc.hiddenObjects].filter(id => !doc.autoHiddenOriginals?.has(id)),
+    visibleOrigins:doc.visibleOrigins?.size?[...doc.visibleOrigins]:undefined,
     shownOriginals: doc.shownOriginals?.size ? [...doc.shownOriginals] : undefined, objectTab: doc.objectTab,activePartPath:doc.activePartPath});
 }
 function queueAutosave(doc: EditorDocument) {
@@ -1168,7 +1221,8 @@ async function openStored(read: StoredDocument, upload=false) {
       recoveryId:!upload&&read.entry.kind==="autosave"?read.entry.id:undefined};
     if (opened.presentation) {
       try {
-        const saved = JSON.parse(opened.presentation) as {webConfig?:WebExportSettings;view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];objectTab?:BrowserTab;activePartPath?:string};
+        const saved = JSON.parse(opened.presentation) as {webConfig?:WebExportSettings;view?:ViewState;hiddenObjects?:string[];shownOriginals?:string[];visibleOrigins?:string[];objectTab?:BrowserTab;activePartPath?:string};
+        if(Array.isArray(saved.visibleOrigins))doc.visibleOrigins=new Set(saved.visibleOrigins.filter(id=>typeof id==="string"&&id.startsWith("@origin:")));
         doc.webConfig = saved.webConfig;
         if (saved.view && ["orthographic","perspective"].includes(saved.view.mode) &&
           [saved.view.position,saved.view.target,saved.view.up??[0,0,1]].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) &&
@@ -1357,6 +1411,17 @@ function removeDocument(id: string) {
 function changeVisibility(id: string | undefined, visible: boolean) {
   const doc = activeDocument;
   if (!doc || busy) return;
+  const origin=id&&datumItem(doc.scene.id,id);
+  if(origin&&origin.datum){
+    const shown=doc.visibleOrigins??=new Set();
+    const refs=origin.datum==="frame"?datumKinds.filter(d=>d!=="frame"):[origin.datum];
+    for(const d of refs){
+      const key=datumId(d,origin.partPath);
+      if(visible)shown.add(key);else shown.delete(key);
+    }
+    if(!visible)doc.selection=doc.selection.filter(i=>!i.datum||i.partPath!==origin.partPath||i.datum!=="frame"&&origin.datum!=="frame"&&i.datum!==origin.datum);
+    drawSelection();return;
+  }
   const regions = [...doc.sketches.values()].flatMap((s) => s.regions ?? []);
   if (id === undefined ? doc.objectTab === "Parts" : doc.occurrences?.some(o => o.path === id)) {
     // Hide instances by path, preserving nested visibility and shared geometry.
@@ -1422,7 +1487,18 @@ function exportTarget(doc: EditorDocument, key: string): ExportTarget | undefine
   if (doc.proxies.has(key)) return { type: "body", id: key };
 }
 
+function activeDatum(doc:EditorDocument,item:SelectionItem):SelectionItem|undefined{
+  if(!item.datum)return item;
+  if(item.partPath!==doc.activePartPath)return;
+  const {axes,planes}=doc.scene.construction.builtin;
+  switch(item.datum){
+    case "xy":case "xz":case "yz":return {kind:"plane",id:planes[item.datum].id};
+    case "x":case "y":case "z":return {kind:"axis",ref:axes[item.datum]};
+  }
+}
+
 function navigatorItem(doc: EditorDocument, key: string): SelectionItem | undefined {
+  if(key.startsWith("@origin:"))return datumItem(doc.scene.id,key);
   const [path, member] = key.split("#");
   const id = member ?? path;
   if (member && !doc.occurrences?.some(o => o.path === path && o.part === doc.parts?.owners[id])) return;
@@ -1568,7 +1644,7 @@ async function beginSketch(editId?: string, restored?: Sketch) {
   if (!doc || doc.tool || (!restored && (busy || pendingPreview))) return;
   if (!restored && !editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   const open = async () => {
-    const initial = doc.selection[0];
+    const initial = doc.selection[0]&&activeDatum(doc,doc.selection[0]);
     const support: SketchSupport | undefined = initial?.kind === "plane"
       ? doc.scene.construction.planes.find(p => p.reference.id === initial.id)?.reference
       : initial?.kind === "face" ? initial.ref : undefined;
@@ -1665,7 +1741,7 @@ function openSheetTool(kind:string, edit?:string) {
   if (!doc || doc.tool || busy || pendingPreview) return;
   const title = button("sheet-"+kind).getAttribute("aria-label")!;
   void work(async () => {
-    const saved = edit && (kind === "edgeFlange" || kind === "bend" || kind === "refold" || kind === "unfold") ? {
+    const saved = edit && (kind === "cutout" || kind === "sheetHole" || kind === "sheetSlot" || kind === "punch" || kind === "sheetRectangularPattern" || kind === "sheetCircularPattern" || kind === "sheetMirror" || kind === "edgeFlange" || kind === "bend" || kind === "refold" || kind === "unfold") ? {
       cursor: doc.timelineStatus!.cursor, selection: [...doc.selection],
       objectTab: doc.objectTab, activePartPath: doc.activePartPath,
     } : undefined;
@@ -1676,19 +1752,26 @@ function openSheetTool(kind:string, edit?:string) {
         doc.featureEdit = saved;
         await refresh(false, timeline);
       }
-      const ids = kind==="sheetMetalRules" || kind==="baseFlange" ? [] :
+      const ids = kind==="bendTables" || kind==="sheetMetalRules" || kind==="baseFlange" ? [] :
         doc.entries.slice(0,doc.timelineStatus?.cursor).filter(e=>e.type==="baseFlange" || e.type==="convertToSolid");
       const bases = await Promise.all(ids.map(e=>doc.scene.features.get(e.id)));
+      const unfolded=doc.openSheets??new Map<string,string>();
       const converted=new Set(bases.filter(f=>f.operation.type==="convertToSolid").flatMap(f=>f.affectedSolids.map(b=>b.id)));
-      const bodies = bases.flatMap(f=>f.newSolids.map(b=>b.id)).filter(id=>doc.proxies.has(id) && !converted.has(id));
+      const bodies = bases.flatMap(f=>f.newSolids.map(b=>b.id)).filter(id=>doc.proxies.has(id) && !converted.has(id)
+        && (kind!=="refold" || unfolded.has(id)) && (kind!=="unfold" || !unfolded.has(id)));
       const panel = el("tool-panel");
       const command = button("sheet-" + kind);
       const changed = await sheetTool(core, doc.scene, kind, title, doc.selection, doc.sketches,
-        bodies, doc.proxies, setPreview, panel, (items, handles) => {
-          viewport.setSelection(items, kind === "bend" ? "bendLine" : "chamfer");
+        bodies, doc.proxies, setPreview, panel, (items, handles, filter) => {
+          if(filter && sheetPick){
+            sheetSelection=items;
+            browser.render(doc.objectTab,treeNodes(),busy,doc.scene.id,false,true);
+          }
+          viewport.setSelection(items, filter ?? (kind === "bend" ? "bendLine" : "chamfer"));
           viewport.setHandles(handles);
-        }, pick => {
+        }, (points=[])=>viewport.setDraftLines(points.length?[{points}]:[],0xf45c49), pick => {
           sheetPick = pick;
+          if (!pick) sheetSelection=undefined;
           panel.hidden = !pick;
           if (pick) {
             const icon = command.querySelector("svg, img")?.cloneNode(true);
@@ -1701,7 +1784,7 @@ function openSheetTool(kind:string, edit?:string) {
             drawSelection();
           }
           updateWaitingCursor();
-        }, edit);
+        }, edit, unfolded);
       if (changed) {
         doc.selection=[];
         doc.objectTab="Bodies";
@@ -1727,7 +1810,8 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   await work(async () => {
-    const initial = doc.selection;
+    const initial = requestedKind==="align"||requestedKind==="part" ? doc.selection :
+      doc.selection.flatMap(item=>activeDatum(doc,item)??[]);
     const existing = typeof edit === "string" ? await doc.scene.features.get(edit) : edit;
     if (existing) {
       const saved = {cursor: doc.timelineStatus!.cursor, selection: [...initial], objectTab: doc.objectTab,activePartPath:doc.activePartPath};
@@ -1737,7 +1821,9 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
         const action=existing.operation.type==="part"?existing.operation.inputs.action:undefined;
         const parent=action?.type==="create" ? action.parent : action?.type==="place" ? doc.parts?.instances[action.instances[0]]?.parent : existing.ownerPart;
         const current=doc.occurrences.find(o=>o.path===doc.activePartPath);
-        if(existing.operation.type==="align")doc.activePartPath=existing.operation.inputs.context?.length ? "|"+existing.operation.inputs.context.join("|") : undefined;
+        if(action?.type==="place" && action.context?.length)doc.activePartPath="|"+action.context.join("|");
+        else if(action?.type==="create" && action.frame?.type==="custom" && action.frame.context?.length)doc.activePartPath="|"+action.frame.context.join("|");
+        else if(existing.operation.type==="align")doc.activePartPath=existing.operation.inputs.context?.length ? "|"+existing.operation.inputs.context.join("|") : undefined;
         else if(current?.part!==parent) doc.activePartPath=doc.occurrences.find(o=>o.part===parent)?.path;
       }
       await refresh(false, timeline);
@@ -1835,10 +1921,11 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
       : kind === "surfaceLoft" ? new LoftTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks, true)
       : kind === "pattern" || kind === "surfaceMoveFaces" ? new SolidPatternTool(el("tool-panel"), doc.scene, transport,
         kind==="surfaceMoveFaces" ? kind : feature?.operation.type==="pattern"?(feature.operation.parameters.layout.type==="transform"?feature.operation.parameters.layout.transform.type:feature.operation.parameters.layout.type):feature?.operation.type === "move" || feature?.operation.type === "mirror" || feature?.operation.type === "meshImport" || feature?.operation.type === "meshMove" ? feature.operation.type : patternKind!,
-        doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks,(doc.occurrences??[]).filter(item=>item.parentPath===doc.activePartPath))
+        doc.entries.slice(0,doc.timelineStatus!.cursor), doc.timelineStatus!.metadata, doc.sketches,doc.proxies,callbacks,(doc.occurrences??[]).filter(item=>item.parentPath===doc.activePartPath),
+        doc.occurrences?.find(item=>item.path===doc.activePartPath),doc.occurrences)
       : isSurfaceTool(kind) ? new SurfaceTool(kind,el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks)
       : kind === "part" ? new NewPartTool(el("tool-panel"), doc.scene, parent, partMembers(doc, parent),
-      "Part " + (Object.keys(doc.parts?.definitions ?? {}).length + 1), callbacks.changed)
+      "Part " + (Object.keys(doc.parts?.definitions ?? {}).length + 1), callbacks.changed,doc.activePartPath,doc.parts,doc.proxies,doc.sketches)
       : kind === "intersectSketch"
       ? new IntersectSketchTool(el("tool-panel"), doc.scene, doc.sketches, doc.proxies, callbacks)
       : kind === "helix" || kind === "coil" || kind === "thread"
@@ -1989,7 +2076,7 @@ async function presentMcpTool(step: Step, decide: (apply: boolean) => void, draf
       const edit = typeof step.inputs.editFeature === "string" ? step.inputs.editFeature : undefined;
       const placement = operation.type === "part" && (operation.inputs.action.type === "place" || operation.inputs.action.type === "moveSketches")
         ? operation.inputs.action.transform.type : undefined;
-      if (kind==="convertToSolid" || kind==="baseFlange" || kind==="edgeFlange" || kind==="cutout" || kind==="unfold" || kind==="refold" || kind==="bend") {
+      if (kind==="convertToSolid" || kind==="baseFlange" || kind==="edgeFlange" || kind==="cutout" || kind==="sheetHole" || kind==="sheetSlot" || kind==="punch" || kind==="sheetRectangularPattern" || kind==="sheetCircularPattern" || kind==="sheetMirror" || kind==="unfold" || kind==="refold" || kind==="bend") {
         throw new Error("Use the Sheet Metal workbench to edit this feature.");
       }
       await beginSolid(kind, edit, undefined, placement, {id: edit, operation});
@@ -2198,6 +2285,7 @@ export async function startEditor() {
       const doc = activeDocument;
       if (sheetPick && hit.item) return sheetPick(hit.item, hit.additive);
       if (!doc || busy) return;
+      if(hit.item?.datum){select(hit.item,hit.additive);return}
       if (doc.sketchTool) doc.sketchTool.click(hit);
       else if (doc.solidTool instanceof MeshCrossSectionsTool && doc.solidTool.placingAxis) {
         if (!mcpTool || mcpTool.editable) doc.solidTool.pickAxis(hit.point);
@@ -2309,6 +2397,7 @@ export async function startEditor() {
     drawViewportSelection();
     controls();
   }, () => activeDocument?.sketchTool, runShortcut);
+  button("sheet-open-status").onclick=()=>openSheetTool("refold");
   for (const command of document.querySelectorAll<HTMLButtonElement>("[data-sheet]")) {
     command.onclick = () => openSheetTool(command.dataset.sheet!);
   }
@@ -2423,6 +2512,15 @@ export async function startEditor() {
       const doc = activeDocument;
       if (!doc) return;
       const item = navigatorItem(doc, key);
+      if(sheetPick && sheetSelection){
+        if(item)sheetPick(item,additive);
+        else {
+          const region=[...doc.sketches.values()].flatMap(s=>s.regions??[]).find(r=>r.region.id===key);
+          if(region)sheetPick({kind:"region",ref:region.region},additive);
+        }
+        return;
+      }
+      if(item?.datum){select(item,additive);return}
       if ((!doc.tool && (item || doc.occurrences?.some(o => o.path === key))) ||
           (doc.tool === "export" && exportTarget(doc, key))) {
         const previous = selectedNavigatorKeys(doc);
@@ -2445,7 +2543,11 @@ export async function startEditor() {
         else if(doc.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
         drawSelection(); return;
       }
-      if (item) select(doc.solidTool instanceof AlignTool && member?{...item,partPath:path}:item, additive);
+      if (item) {
+        const scoped=doc.solidTool instanceof AlignTool || doc.solidTool instanceof NewPartTool ||
+          doc.solidTool instanceof SolidPatternTool && doc.solidTool.pickingPartPivot;
+        select(scoped && member?{...item,partPath:path}:item, additive);
+      }
       else {
         const region = [...doc.sketches.values()].flatMap(sketch => sketch.regions ?? []).find(r => r.region.id === id);
         if (region) select({ kind: "region", ref: region.region }, additive);
@@ -2468,7 +2570,7 @@ export async function startEditor() {
     },
     canHighlightTimeline(id) {
       const doc = activeDocument;
-      if (!doc) return false;
+      if (!doc || id.startsWith("@origin:")) return false;
       return ![...Object.values(doc.scene.construction.builtin.axes), ...Object.values(doc.scene.construction.builtin.planes)].some(ref => ref.id === id);
     },
     onHighlightTimeline(key) {
@@ -2540,7 +2642,7 @@ export async function startEditor() {
       const type = doc.entries.find(entry => entry.id === id)?.type;
       if (type === "remove" || type === "importSolid" || type === "surfaceImport") return;
       if(type==="convertToSolid")return;
-    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
+    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="sheetHole" || type==="sheetSlot" || type==="punch" || type==="sheetRectangularPattern" || type==="sheetCircularPattern" || type==="sheetMirror" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
     if (type === "part") {void editPartFeature(id);return;}
       if (type === "align") { void beginSolid("align",id);return; }
       if (type === "construction") { void beginSolid("construction", id); return; }
@@ -2585,7 +2687,7 @@ export async function startEditor() {
   }, id => {
     const type = activeDocument?.entries.find(entry => entry.id === id)?.type;
     if(type==="convertToSolid")return;
-    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
+    if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="sheetHole" || type==="sheetSlot" || type==="punch" || type==="sheetRectangularPattern" || type==="sheetCircularPattern" || type==="sheetMirror" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
     if (type === "part") {void editPartFeature(id);return;}
     if (type === "importSolid" || type === "surfaceImport" || type === "remove") return;
     if (type === "sketch") void beginSketch(id);

@@ -123,7 +123,7 @@ pub(crate) struct ProposedChanges {
 
 impl ProposedChanges {
     fn check_sheet_edits(&self,scene:&Scene)->Result<()> {
-        if matches!(self.operation, Operation::ConvertToSolid{..} | Operation::BaseFlange{..} | Operation::EdgeFlange{..} | Operation::Bend{..} | Operation::Cutout{..} | Operation::Unfold{..} | Operation::Refold{..}) {
+        if matches!(self.operation, Operation::ConvertToSolid{..} | Operation::BaseFlange{..} | Operation::EdgeFlange{..} | Operation::Bend{..} | Operation::Cutout{..} | Operation::SheetHole{..} | Operation::SheetSlot{..} | Operation::Punch{..} | Operation::SheetRectangularPattern{..} | Operation::SheetCircularPattern{..} | Operation::SheetMirror{..} | Operation::Unfold{..} | Operation::Refold{..}) {
             return Ok(())
         }
         for item in self.updated.iter().filter(|change|change.material_changed) {
@@ -570,6 +570,13 @@ impl Engine {
         };
         let scene = self.scenes.get_mut(&scene_id).unwrap();
         bodies.extend(changes.updated.into_iter().map(|update| update.body));
+        if matches!(feature.operation, Operation::Unfold { .. }) {
+            for body in &mut bodies {
+                if let Some(sheet)=body.shape.sheet.get_mut() {
+                    std::rc::Rc::make_mut(sheet).bind_unfold(&feature.id);
+                }
+            }
+        }
         let mut remapped = BTreeMap::<(String, usize), Vec<(String, usize)>>::new();
         for removed in feature.removed_solids.iter().chain(&feature.removed_surfaces) {
             for slot in 0..scene.bodies[&removed.id].shape.slot_count() {

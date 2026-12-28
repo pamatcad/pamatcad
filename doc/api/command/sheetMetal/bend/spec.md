@@ -22,6 +22,8 @@ Select a completed line on the flat panel. Its extension must cross one continuo
 
 ## Parameters
 
+Optional calculation selects a direct allowance, a deduction or a stored bend table row. Allowance equals twice the outside setback minus the deduction. Tables match material ID, thickness, inside radius, turning angle and tooling. Table lengths use mm and angles use degrees.
+
 Select a line and optional additional lines. Override entries follow selection order. Automatic processes lines farthest from the group center first. Manual uses selection order. Override angle, radius, reverse, stationary side and K-factor per line. K-factor ranges from 0 to 1 and defaults to the sheet rule. Full width extends to the boundaries. Segment uses sketch endpoints. Offsets trim from each boundary in sketch direction. Partial bends separate the tab to its free edge and relieve its root.
 
 Line position places the sketch at the stationary tangent (Start), allowance midpoint (Center, default) or moving tangent (End). Auto keeps earlier panels fixed and prefers the wider stock at a centered tab shoulder. Otherwise it defaults to Left when either side works. Choose Left or Right to override. Reverse changes the fold direction. Set the angle and optional radius. The inside radius must be positive. The turning angle must be between 0 and 180 degrees.
@@ -32,7 +34,7 @@ Pick straight sketch lines. Drag the angle handle or enter a formula. Preview an
 
 ## Topology and references
 
-Earlier features stay on the fixed side. A parallel fold within this feature may move with the next panel. The stationary side stays fixed. Replace the allowance strip with a cylindrical section and rotate the moving panel. Free edges retain the original outline. At a square shoulder, From rule uses a rectangular slot with the sheet relief dimensions. Rectangular and Round accept width and depth overrides. Depth extends beyond the stationary tangent. Tear leaves an existing shoulder uncut. Inside intact stock it uses a 0.0001 mm separation slit with no added depth. None rejects shoulders requiring relief.
+Earlier features stay fixed by default. Enable movePanels to carry earlier panels lying entirely on the moving side. A parallel fold within this feature may move with the next panel. The stationary side stays fixed. Replace the allowance strip with a cylindrical section and rotate the moving panel. Free edges retain the original outline. At a square shoulder, From rule uses a rectangular slot with the sheet relief dimensions. Rectangular and Round accept width and depth overrides. Depth extends beyond the stationary tangent. Tear leaves an existing shoulder uncut. Inside intact stock it uses a 0.0001 mm separation slit with no added depth. None rejects shoulders requiring relief.
 
 ## Errors
 

@@ -5,6 +5,7 @@ import { encodePreview, scenePreview } from "../web-preview";
 import "./publish.css";
 
 declare const __PAMATCAD_VERSION__: string;
+declare const __PAMATCAD_RUNTIME__: { loader: string; wasm: string; viewer: string };
 const desktop = import.meta.env.MODE === "desktop";
 
 async function checksum(bytes: Uint8Array) {
@@ -14,7 +15,8 @@ async function checksum(bytes: Uint8Array) {
 
 async function browserRuntime(template?: "index.html" | "viewer.css") {
   const { unzipSync } = await import("fflate");
-  const paths = template ? ["viewer.zip"] : ["viewer.zip", "wasm/pamatcad.mjs", "wasm/pamatcad.wasm"];
+  const assets = __PAMATCAD_RUNTIME__;
+  const paths = template ? [assets.viewer] : [assets.viewer, assets.loader, assets.wasm];
   const [runtime, loader, wasm] = await Promise.all(paths.map(async path => {
     const response = await fetch(path);
     if (!response.ok) throw new Error("Missing " + path + ". Rebuild the web editor with npm run build:web.");
