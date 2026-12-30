@@ -218,8 +218,66 @@ export async function testSketchAppearance(page) {
     assert.deepEqual(await colors(), normal);
     assert.equal(await noHighlight.getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator("#log summary").count(), commands, "Category highlighting and theme changes do not call the core");
+    const overlap = await page.evaluate(async () => {
+      const { tool, viewport: v, refs } = window.appearanceCheck, s = tool.sketch;
+      const guide = refs.construction.curves[0].id;
+      const solid = await s.primitives.add("line", { from: [-3, -24], to: [-10, -24] });
+      await s.primitives.add("line", { from: [2, -24], to: [8, -24] });
+      const crossing = await s.primitives.add("line", { from: [11, -28], to: [11, -20] });
+      const covered = await s.primitives.add("line", { from: [-8, -15], to: [8, -15], construction: true });
+      const rect = await s.primitives.add("rectangle", { from: [-8, 12], to: [22, 30] });
+      await s.modifyCurves(rect.lines, { type: "fillet", radius: 4 });
+      await tool.reload();
+      const stroke = id => v.sketchDisplay.children.find(n => n.isLineSegments2 && n.userData.pick.id === id);
+      const spans = () => {
+        const { instanceStart: a, instanceEnd: b } = stroke(guide).geometry.attributes;
+        return Array.from({ length: a.count }, (_, i) => [a.getX(i), b.getX(i)]);
+      };
+      const picks = (x, y = -24) => {
+        const [clientX, clientY] = v.projectToClient([x, y, 0]);
+        return v.sketchPicks({ clientX, clientY }).map(p => p.id);
+      };
+      const normal = spans(), shared = picks(-6), end = picks(-13);
+      const corners = rect.lines.map(line => stroke(line.id).geometry.instanceCount);
+      const tangent = [-6, -4, -2, 0, 2].map(x => picks(x, 12)[0]);
+      const hidden = !stroke(covered.curves[0].id);
+      const curves = tool.proxy.curves.map(c => c.entity.id === solid.curves[0].id ? { ...c, projected: true } : c);
+      v.sketchDisplay.set(tool.state, { ...tool.proxy, curves }, tool.selected, { ...tool.options, projections: false }, v.theme);
+      const withoutProjection = spans();
+      tool.display();
+      return { normal, shared, end, corners, tangent, guides: rect.lines.map(l => l.id), hidden, withoutProjection, guide, solid: solid.curves[0].id,
+        crossing: crossing.curves[0].id, center: v.projectToClient([11, -24, 0]), middle: v.projectToClient([-6, -24, 0]) };
+    });
+    assert.deepEqual(overlap.normal, [[-15, -10], [-3, 2], [8, 15]]);
+    assert.deepEqual(overlap.withoutProjection, [[-15, 2], [8, 15]]);
+    assert.deepEqual(overlap.corners, [2, 2, 2, 2]);
+    assert.ok(overlap.guides.includes(overlap.tangent[0]));
+    assert.match(overlap.tangent[1], /^point/);
+    assert.match(overlap.tangent[2], /^line/);
+    assert.ok(!overlap.guides.includes(overlap.tangent[2]));
+    assert.equal(new Set(overlap.tangent.slice(2)).size, 1);
+    assert.ok(overlap.hidden);
+    assert.deepEqual(overlap.shared, [overlap.solid]);
+    assert.equal(overlap.end[0], overlap.guide);
+    const [cx, cy] = overlap.center;
+    for (const [dx, dy, expected] of [[4, 0, overlap.guide], [0, .5, overlap.guide],
+      [0, 4, overlap.crossing], [.5, 0, overlap.crossing]]) {
+      await page.mouse.move(cx + dx, cy + dy);
+      await page.waitForFunction(() => !window.appearanceCheck.viewport.renderPending);
+      assert.equal(await page.evaluate(() => window.appearanceCheck.viewport.sketchDisplay.hovered?.id), expected);
+    }
+    await page.mouse.click(cx + .5, cy);
+    assert.deepEqual(await page.evaluate(() => [...window.appearanceCheck.tool.selected]), [overlap.crossing]);
+    await page.mouse.dblclick(...overlap.middle.slice(0, 2));
+    const choices = page.locator(".sketch-popup button");
+    await choices.first().waitFor();
+    assert.deepEqual((await choices.allTextContents()).map(s => s.split(" ").at(-1)).sort(), [overlap.guide, overlap.solid].sort());
+    await choices.first().click();
     await page.locator("#apply").click();
     await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled);
+    assert.deepEqual(await page.evaluate(id => window.appearanceCheck.viewport.sketchCurves.children
+      .filter(n => n.userData.entity.id === id)
+      .map(n => [n.geometry.attributes.position.getX(0), n.geometry.attributes.position.getX(1)]), overlap.guide), overlap.normal);
     console.log("Sketch appearance: solved/free/fixed colors, category highlights and reset, selection priority, live theme, full-precision presentation, and focus styling passed");
   } finally { await page.evaluate(() => { delete window.appearanceCheck; }); }
 }

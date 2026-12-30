@@ -37,6 +37,7 @@ export class SketchTool {
   state?: SketchState;
   proxy?: SketchProxy;
   readonly previousView: ViewState;
+  alignmentView: ViewState;
   readonly selected = new Set<string>();
   // "select" is the idle state; it has no ribbon command.
   tool: SketchToolName = "select";
@@ -110,6 +111,7 @@ export class SketchTool {
   private snapGrid = false;
   constructor(private panel: HTMLElement, private scene: Scene, private viewport: Viewport, private hooks: Hooks) {
     this.previousView = viewport.captureView();
+    this.alignmentView = this.previousView;
     panel.innerHTML = template;
     this.liveDimensions = this.find(".sketch-live-dimensions");
     // All icon controls share the same accessible toggle and palette styling.
@@ -307,7 +309,7 @@ export class SketchTool {
       await this.reload();
       this.supportChooser(false);
       this.choose("select");
-      this.viewport.alignSketch(this.proxy);
+      this.viewport.alignSketch(this.proxy, this.alignmentView);
     }
     else if (support) {
       await this.setSupport(support);
@@ -320,6 +322,7 @@ export class SketchTool {
     await this.reload();
   }
   private async setSupport(support: SketchSupport) {
+    const pickView = this.viewport.captureView();
     let solved: SketchState | undefined;
     if (this.sketch) {
       solved = await this.sketch.support.update(support);
@@ -332,7 +335,8 @@ export class SketchTool {
     this.supportChooser(false);
     this.viewport.sketching(true);
     this.viewport.setSketchFrame(this.state!.frame);
-    this.viewport.alignSketch();
+    this.alignmentView = pickView;
+    this.viewport.alignSketch(undefined, this.alignmentView);
     this.hooks.status("Sketch plane selected. Select geometry or choose a drawing tool.");
     this.schedulePreview();
   }
@@ -840,7 +844,7 @@ export class SketchTool {
     if (this.tool === "fitGeometry") { if (hit.point) this.fitControls.pick(hit.point); return; }
     if (hit.picks[0]?.kind === "pattern" || hit.picks[0]?.kind === "patternOutput") { this.pick(hit.picks[0],hit.additive); return; }
     if (isPatternTool(this.tool) && this.state && this.patternControls.picking) {
-      if (!this.patternControls.pick(hit.picks, this.state, hit.item)) this.hooks.status("Select compatible geometry for the active pattern selector.");
+      if (!this.patternControls.pick(hit.picks, this.state, hit.item, hit.doubleClick ? this.proxy : undefined, hit.additive)) this.hooks.status("Select compatible geometry for the active pattern selector.");
       return;
     }
     if (this.pending && editing.has(this.tool) && !isPatternTool(this.tool) && !this.constraint) {
@@ -2039,9 +2043,10 @@ export class SketchTool {
         return;
       }
       e.preventDefault();
-      const picks = this.viewport.sketchPicks(e);
+      const picks = this.viewport.sketchPicks(e, true);
       if(picks[0]?.kind === "pattern") { this.editPattern(picks[0].id); return; }
       if(picks[0]?.kind === "patternOutput") { this.pick(picks[0]); return; }
+      if (this.tool === "alongLinePattern" && this.patternControls.picking) return;
       const offset = picks[0]?.kind === "geometry" && this.state?.offsets.find(o => o.sides.flat().some(r => r.id === picks[0].id));
       if (offset) { this.editOffset(offset.id); return; }
       if (this.pending && this.tool !== "move" && !isPatternTool(this.tool) || this.creating || !this.state) return;

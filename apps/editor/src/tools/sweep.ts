@@ -111,18 +111,19 @@ export class SweepTool {
     for(const item of selection){this.slot=this.surface?"profiles":item.kind==="helix"||item.kind==="sketchCurve"||item.kind==="edge"||(item.kind==="sketch" && this.sketches.get(item.id)?.spatial)?"path":"profiles";await this.select(item,true,true);}
     this.slot=this.inputs.profiles.length?"path":"profiles";this.change();
   }
-  async select(item?:SelectionItem,additive=false,seed=false){
+  async select(pick?:SelectionItem | SelectionItem[],additive=false,seed=false){
+    const item = Array.isArray(pick) ? pick[0] : pick;
     const sketch = item?.kind === "sketch" ? this.sketches.get(item.id) : undefined;
     const spatialPath = sketch?.spatial && (this.filter === "curves" || this.filter === "surfaceProfiles");
     if (this.disposed || (item && !spatialPath && !accepts(this.filter,item))) return;
-    let items: SelectionItem[] = item ? [item] : [];
+    let items: SelectionItem[] = Array.isArray(pick) ? pick : item ? [item] : [];
     if (sketch) {
       if (sketch.spatial && !spatialPath) return;
       items = spatialPath || (this.filter==="surfaceProfiles" && !sketch.regions?.length) ? sketch.curves.map(c => ({kind:"sketchCurve", ref:c.entity}))
         : (sketch.regions ?? []).map(r => ({kind:"region", ref:r.region}));
     }
     const multi=(this.surface && this.slot.startsWith("section-")) || ["profiles","path","guide","support","targets"].includes(this.slot);
-    this.inputs[this.slot]=selectGeometry(this.inputs[this.slot]??[],items,additive,multi,seed);
+    this.inputs[this.slot]=selectGeometry(this.inputs[this.slot]??[],items,additive,multi,seed || Array.isArray(pick));
     this.savedPaths.delete(this.slot);if(this.slot==="axis")this.savedAxis=undefined;
     if(!seed)this.change();
   }
@@ -187,7 +188,7 @@ export class SweepTool {
       if(this.surface && (slot==="profiles" || slot.startsWith("section-")))
         this.field<HTMLButtonElement>(slot+"-reverse").disabled=!this.inputs[slot].some(item=>accepts("curves",item));
     }
-    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Select a curve. Shift-click adds connected curves; Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":this.surface?(section==="sections"?"Choose one connected curve chain, sketch region or planar face per section.":"Select curves, regions or planar faces. Shift-click to add or remove profiles."):"Select closed sketch regions or planar faces.";
+    this.panel.querySelector("#selection-hint")!.textContent=this.slot==="path"||this.slot==="guide"?"Double-click a curve for its tangent chain. Shift-click adds curves. Reverse changes the start.":this.slot==="support"?"Select faces containing the path. Shift-click adds faces.":this.slot==="frame"?"Select a plane or planar face, or leave empty to use the profile frame.":this.slot==="axis"?"Select an axis, straight sketch line or straight body edge.":this.slot==="targets"?"Select target bodies. Shift-click adds or removes.":this.surface?(section==="sections"?"Choose one chain, region or planar face per section. Double-click for a tangent chain.":"Select curves, regions or planar faces. Double-click for a tangent chain. Shift-click to add or remove profiles."):"Select closed sketch regions or planar faces.";
   }
   private change(live = false) {
     this.version++;

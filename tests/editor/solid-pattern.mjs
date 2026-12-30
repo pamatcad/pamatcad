@@ -83,6 +83,8 @@ export async function testSolidPatterns(browser, url) {
     await page.locator("#pattern-two").uncheck(); await ready();
     await page.locator("#pattern-axisSides").uncheck(); await ready();
     assert.equal(await grid.count(),1);
+    await page.locator("#pattern-axisCount").fill("1 - 1"); await ready();
+    assert.equal(await grid.count(),0);
     await page.locator("#apply").click();
     await page.waitForFunction(
       () =>
@@ -99,6 +101,8 @@ export async function testSolidPatterns(browser, url) {
         !document.querySelector("#apply").disabled,
     );
     assert.match(await page.locator("#pick-source").textContent(), /extrude/i);
+    assert.equal(await grid.count(),0);
+    await page.locator("#pattern-axisCount").fill("2"); await ready();
     await length.focus(); assert.equal(await length.inputValue(),"5 * 4");
     await page.locator("#cancel").click();
     await page.waitForFunction(() => document.querySelector("#tool-panel").hidden && !document.querySelector("#js").disabled);
@@ -155,8 +159,7 @@ export async function testSolidPatterns(browser, url) {
     await page.waitForFunction(id => document.querySelector(`.timeline-feature[data-feature="${id}"]`) &&
       document.querySelector("#progress").hidden, id);
     assert.equal(await pattern.getAttribute("data-icon"), "pattern-circular");
-    await pattern.click({button:"right"});
-    await page.getByRole("menuitem", {name:"View after feature", exact:true}).click();
+    await page.locator(`.timeline-boundary[data-after="${document.branches.main.entries.length}"]`).click();
     await page.waitForFunction(({id, head}) => document.querySelector(`.timeline-feature[data-feature="${id}"]`)?.dataset.diagnostic === "failed" &&
       document.querySelector('.timeline-boundary[aria-current="true"]')?.dataset.after === String(head),
     {id, head:document.branches.main.entries.length});

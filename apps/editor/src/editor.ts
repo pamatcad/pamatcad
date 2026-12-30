@@ -40,7 +40,7 @@ import { OffsetFaceTool } from "./tools/offset-face";
 import { IntersectSketchTool } from "./tools/intersect-sketch";
 import { BooleanTool } from "./tools/boolean";
 import booleanIcon from "./icons/boolean.svg?raw";
-import { bodyLabel, bodyMetadata } from "./geometry-selector";
+import { bodyLabel, bodyMetadata, selectGeometry } from "./geometry-selector";
 import { SurfaceExtrudeProfile, SurfaceTool, surfaceKinds, isSurfaceTool, type SurfaceKind } from "./tools/surface";
 import { SplitBodyTool } from "./tools/split-body";
 import type { WebExportSettings } from "./web-config";
@@ -53,6 +53,7 @@ import helixIcon from "./icons/helix.svg?raw";
 import coilIcon from "./icons/coil.svg?raw";
 import threadIcon from "./icons/thread.svg?raw";
 import sweepIcon from "./icons/sweep.svg?raw";
+import { AssemblyTool, activeRevolute, assemblyLabel, assemblyLabels, assemblyPaths, canDrive, isAssemblyTool, type AssemblyToolKind } from "./tools/assembly";
 import { AlignTool } from "./tools/align";
 import { SolidPatternTool, patternSources, type MoveDisplay } from "./tools/solid-pattern";
 import { LoftTool } from "./tools/loft";
@@ -81,7 +82,7 @@ import { resetUiSettings } from "./ui-settings";
 import { readDefaultMaterial, readDefaultUnits } from "./settings";
 import { initDoubleTaps, shortcutAction } from "./shortcuts";
 import { unitScale } from "./formula-input";
-import { selectionOwner, changeSelection, type SelectionItem } from "./selection";
+import { selectionKey, selectionOwner, changeSelection, tangentChain, type SelectionItem } from "./selection";
 import { SketchTool } from "./tools/sketch";
 import { RevolveTool } from "./tools/revolve";
 import { ExtrudeTool } from "./tools/extrude";
@@ -120,11 +121,13 @@ type EditorDocument = {
   displayName?: string;
   recoveryId?: string;
   saveQueue?: Promise<void>;
+  driveAutosavePending?: boolean;
   workbench: Workbench;
   sketchReturn?: Workbench;
   regionDisplay?: import("./viewport").RegionDisplay;
   scene: Scene;
   entries: TimelineEntry[];
+  assembly?: import("@pamatcad/sdk").Feature[];
   openSheets?: Map<string,string>;
   timelineStatus?: TimelineStatus;
   timelineSelected?: string;
@@ -142,7 +145,7 @@ type EditorDocument = {
   proxies: Map<string, BodyProxy>;
   materials?: Map<string,SolidMaterial>;
   selection: SelectionItem[];
-  solidTool?: AlignTool | SurfaceTool | CutWithPinsTool | SlotSupportTool | NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshCrossSectionsTool | MeshPointsToPlaneTool | MeshRegionsTool | MeshTransformTool | MeshFitSurfaceTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
+  solidTool?: AssemblyTool | AlignTool | SurfaceTool | CutWithPinsTool | SlotSupportTool | NewPartTool | ExtrudeTool | RevolveTool | LoftTool | SweepTool | HelicalTool | SolidPatternTool | FilletTool | ChamferTool | MeshTessellateTool | MeshCrossSectionsTool | MeshPointsToPlaneTool | MeshRegionsTool | MeshTransformTool | MeshFitSurfaceTool | MeshSimplifyTool | ShellTool | OffsetFaceTool | SplitBodyTool | BooleanTool | IntersectSketchTool | ConstructionTool;
   featureEdit?: {cursor: number; selection: SelectionItem[]; objectTab: BrowserTab; activePartPath?:string};
   sketchTool?: SketchTool;
   exportTool?: ExportTool;
@@ -153,7 +156,7 @@ type EditorDocument = {
   visibleOrigins?: Set<string>;
   autoHiddenOriginals?: Set<string>;
   shownOriginals?: Set<string>;
-  tool?: SurfaceKind | "align" | "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
+  tool?: SurfaceKind | AssemblyToolKind | "align" | "sketch" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part" | "export" | "measure";
   anchor?: Point;
   drawing: boolean;
   draft?: Rectangle;
@@ -230,7 +233,15 @@ const transport = editorTransport((method, params) => {
   if (method === "scene.timeline.branches.activate" && !doc.modified && doc.timelineStatus?.branch === (result as TimelineStatus).branch) return;
   if (busy && doc === activeDocument) doc.historyDirty = true;
   else void refreshActionHistory(doc).catch(error => appendOutput(message(error), true));
-  if (documentChange) { doc.modified = true; queueAutosave(doc); controls(); }
+  if (documentChange) {
+    doc.modified = true;
+    // The engine serializes archive generation and viewport reads. Finish
+    // refreshing the committed drive before requesting its recovery archive.
+    if (method === "assembly.drive" && busy && doc === activeDocument && doc.tool === "assemblyDrive") {
+      doc.driveAutosavePending = true;
+    } else queueAutosave(doc);
+    controls();
+  }
 }, count => {
   pendingRequests = count;
   updateWaitingCursor();
@@ -273,6 +284,15 @@ function controls() {
     button(id).setAttribute("aria-pressed", String(pattern === "meshImport"));
   }
   button("pattern-meshMove").setAttribute("aria-pressed", String(pattern === "meshMove"));
+  for(const kind of Object.keys(assemblyLabels) as AssemblyToolKind[]){
+    const available=kind==="assemblyInterference" ? !!doc&&[...doc.proxies.values()].some(p=>p.kind==="solid") : kind==="assemblyDrive" ?
+      doc?.assembly?.some(f=>canDrive(f.operation)) :
+      kind==="assemblyMotionLink"||kind==="assemblyGuidedChain" ? (doc?.assembly?.filter(activeRevolute).length??0)>=2 :
+      kind==="assemblyFlexibility" ? doc?.occurrences?.some(o=>o.parentPath) :
+      kind==="assemblyRigidGroup" ? (doc?.occurrences?.length??0)>1 : !!doc?.occurrences?.length;
+    button(kind).disabled=button("extrude").disabled||!available;
+    button(kind).setAttribute("aria-pressed",String(doc?.tool===kind));
+  }
   button("align").disabled=button("extrude").disabled || !doc || (![...doc.proxies.values()].some(p=>p.kind==="solid") && !doc.occurrences?.length);
   button("align").setAttribute("aria-pressed",String(doc?.tool==="align"));
   const hasPatternSources = !!doc && (doc.proxies.size > 0 || doc.entries.slice(0,doc.timelineStatus?.cursor).some(e=>patternSources.has(e.type)));
@@ -390,6 +410,8 @@ async function work(fn: () => Promise<void>, rethrow = false, failureTitle?: str
           doc.logSequence = page.next;
         }
       } catch (error) { appendOutput(`Could not read timeline log: ${message(error)}`, true); }
+      // Flush even on refresh failure, before Save, Close or switching tabs.
+      if (doc.driveAutosavePending) queueAutosave(doc);
     }
     busy = false;
     drawLists();
@@ -447,7 +469,10 @@ function drawViewportSelection() {
     else origins.add(selectionOwner(item));
   }
   viewport.setOrigins(doc?.scene.id??"",origins);
-  viewport.selectedPartPaths = doc?.solidTool instanceof SolidPatternTool || doc?.solidTool instanceof AlignTool ? doc.solidTool.pickedPartPaths :
+  const assemblyFeature=doc?.assembly?.find(f=>f.id===doc.timelineSelected);
+  viewport.selectedPartPaths = doc?.solidTool instanceof AssemblyTool ? doc.solidTool.pickedPartPaths :
+    doc && !doc.tool && assemblyFeature && "result" in assemblyFeature.operation ?
+      assemblyPaths(assemblyFeature.operation,doc.assembly??[]) : doc?.solidTool instanceof SolidPatternTool || doc?.solidTool instanceof AlignTool ? doc.solidTool.pickedPartPaths :
     doc && (!doc.tool || doc.tool === "export") && !doc.timelineSelected && doc.objectTab === "Parts"
       ? doc.navigatorSelection?.filter(key => key.startsWith("|") && !key.includes("#"))
         ?? (doc.selectedPartPath ? [doc.selectedPartPath] : []) : [];
@@ -485,7 +510,7 @@ function select(item?: SelectionItem, additive = false) {
   if (mcpTool && !mcpTool.editable) return;
   const doc = activeDocument;
   if (!doc || busy) return;
-  if(item?.datum&&doc.tool&&!(doc.solidTool instanceof AlignTool || doc.solidTool instanceof NewPartTool ||
+  if(item?.datum&&doc.tool&&!(doc.solidTool instanceof AlignTool || doc.solidTool instanceof AssemblyTool || doc.solidTool instanceof NewPartTool ||
     doc.solidTool instanceof SolidPatternTool && doc.solidTool.pickingPartPivot)){
     const ref=activeDatum(doc,item);
     if(!ref){status("Activate the Part to use its local axes and planes.");return}
@@ -652,7 +677,7 @@ function treeNodes(): TreeNode[] {
     if(doc.occurrences?.length||doc.solidTool instanceof NewPartTool||doc.solidTool instanceof AlignTool)children.push(origin());
     for (const item of doc.occurrences ?? []) {
       const node:TreeNode = {id:item.path, kind:"part", grounded:item.grounded, label:item.label+(doc.activePartPath===item.path?" (active)":"")+(item.grounded?" (grounded)":""),
-        selected:doc.navigatorSelection?.includes(item.path) ?? doc.selectedPartPath===item.path, visible:!doc.hiddenObjects.has(item.path),children:[]};
+        selected:doc.solidTool instanceof AssemblyTool ? doc.solidTool.pickedPartPaths.includes(item.path) : doc.navigatorSelection?.includes(item.path) ?? doc.selectedPartPath===item.path, visible:!doc.hiddenObjects.has(item.path),children:[]};
       nodes.set(item.path,node);
       const parent=item.parentPath && nodes.get(item.parentPath);
       (parent ? parent.children! : children).push(node);
@@ -666,11 +691,17 @@ function treeNodes(): TreeNode[] {
         const child=leaf(object,doc.timelineStatus?.metadata[object]?.name??construction?.name??(body>=0?"Body "+(body+1):"Sketch "+(sketch+1)),kind);
         const key = item.path + "#" + object;
         node.children!.push({...child, id: key,
-          selected: doc.solidTool instanceof AlignTool
+          selected: doc.solidTool instanceof AlignTool || doc.solidTool instanceof AssemblyTool
             ? doc.solidTool.selection.some(p=>p.partPath===item.path && selectionOwner(p)===object)
             : doc.navigatorSelection?.includes(key) ?? child.selected});
       }
     }
+  }
+  if(doc.objectTab==="Parts"&&doc.assembly?.length) {
+    children.push({id:"@relationships",kind:"group",label:"Relationships",children:doc.assembly.map(feature=>({
+      id:feature.id,kind:"relationship",label:doc.timelineStatus?.metadata[feature.id]?.name??assemblyLabel(feature),
+      selected:doc.timelineSelected===feature.id,
+    }))});
   }
   if (doc.objectTab === "Bodies") children = [...doc.proxies.keys()].map((id, i) => ({
     ...leaf(id, "Body " + (i + 1), "body"),
@@ -752,7 +783,7 @@ async function updateTimelineHighlight(doc: EditorDocument) {
   const index = doc.entries.findIndex(entry => entry.id === doc.timelineSelected);
   if (index < 0 || index >= (doc.timelineStatus?.cursor ?? 0)) return;
   const { id, type } = doc.entries[index];
-  if (type === "branch" || type === "remove") return;
+  if (type === "branch" || type === "remove" || isAssemblyTool(type)) return;
   const items: SelectionItem[] = [];
   const highlight = { id, items };
   doc.timelineHighlight = highlight;
@@ -910,8 +941,10 @@ async function refresh(showExternalDraft = false, knownTimeline?: TimelineStatus
   if (doc===activeDocument) cam?.invalidate();
   const previousFeatures = new Set(doc.entries.map((entry) => entry.id));
   const latestCreated = timeline.findLast((entry) => !previousFeatures.has(entry.id));
-  if (latestCreated && latestCreated.type !== "remove") doc.objectTab = latestCreated.type === "part" || doc.parts?.owners[latestCreated.id] ? "Parts" : latestCreated.type === "sketch" || latestCreated.type === "intersectSketch" ? "Sketches" : latestCreated.type === "meshPointsToParallelPlane" || latestCreated.type === "meshPointsToPerpendicularPlane" || latestCreated.type === "meshPointsToPlane" || latestCreated.type === "meshCrossSections" || latestCreated.type === "meshParallelPlanes" || latestCreated.type === "construction" || latestCreated.type === "helix" ? "Construction" : "Bodies";
+  if (latestCreated && latestCreated.type !== "remove") doc.objectTab = latestCreated.type === "part" || isAssemblyTool(latestCreated.type) || doc.parts?.owners[latestCreated.id] ? "Parts" : latestCreated.type === "sketch" || latestCreated.type === "intersectSketch" ? "Sketches" : latestCreated.type === "meshPointsToParallelPlane" || latestCreated.type === "meshPointsToPerpendicularPlane" || latestCreated.type === "meshPointsToPlane" || latestCreated.type === "meshCrossSections" || latestCreated.type === "meshParallelPlanes" || latestCreated.type === "construction" || latestCreated.type === "helix" ? "Construction" : "Bodies";
   doc.entries = timeline;
+  const assemblyEntries=timeline.slice(0,timelineStatus.cursor).filter(entry=>isAssemblyTool(entry.type));
+  doc.assembly=await Promise.all(assemblyEntries.map(entry=>doc.scene.features.get(entry.id)));
   const sheetEvents=timeline.slice(0,timelineStatus.cursor).filter(e=>e.type==="unfold" || e.type==="refold");
   const openSheets=new Map<string,string>();
   if(sheetEvents.length){
@@ -994,11 +1027,12 @@ async function refresh(showExternalDraft = false, knownTimeline?: TimelineStatus
 function closeTool(discard = true) {
   const doc = activeDocument;
   if (!doc) return;
-  if (discard && doc.solidTool) doc.selection = [...(doc.solidTool instanceof NewPartTool || doc.solidTool instanceof AlignTool ? doc.solidTool.originalSelection : doc.solidTool.profiles)];
+  if (discard && doc.solidTool) doc.selection = [...(doc.solidTool instanceof AssemblyTool || doc.solidTool instanceof NewPartTool || doc.solidTool instanceof AlignTool ? doc.solidTool.originalSelection : doc.solidTool.profiles)];
   if (doc.placementContext) { doc.activePartPath = doc.placementContext.previous; doc.placementContext = undefined; }
-  if(doc.solidTool instanceof AlignTool || doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
+  if(doc.solidTool instanceof AssemblyTool || doc.solidTool instanceof AlignTool || doc.solidTool instanceof SolidPatternTool && (doc.solidTool.kind==="mirror" || doc.solidTool.kind==="move")) displayObjects(doc);
   if (doc.solidTool instanceof MeshCrossSectionsTool || doc.solidTool instanceof MeshPointsToPlaneTool || doc.solidTool instanceof MeshTransformTool || doc.solidTool instanceof MeshFitSurfaceTool || doc.solidTool instanceof SlotSupportTool || doc.solidTool instanceof CutWithPinsTool) pendingPreview = false;
-  if(doc.solidTool instanceof AlignTool) {viewport.align=undefined;pendingPreview=false;}
+  if(doc.solidTool instanceof AssemblyTool || doc.solidTool instanceof AlignTool) {viewport.align=undefined;pendingPreview=false;}
+  if(doc.solidTool instanceof AssemblyTool)viewport.setDraftLines([],0);
   doc.solidTool?.close(discard);
   if (!discard && doc.previewOwner === doc.solidTool) doc.previewOwner = undefined;
   doc.solidTool = undefined;
@@ -1045,6 +1079,7 @@ function presentation(doc: EditorDocument, webConfig = doc.webConfig): string {
     shownOriginals: doc.shownOriginals?.size ? [...doc.shownOriginals] : undefined, objectTab: doc.objectTab,activePartPath:doc.activePartPath});
 }
 function queueAutosave(doc: EditorDocument) {
+  doc.driveAutosavePending = false;
   if (doc.savedFile) return;
   const archive = doc.scene.save(presentation(doc));
   // Observe immediately, even while an earlier storage write is pending.
@@ -1462,8 +1497,13 @@ function openPanel(name: NonNullable<EditorDocument["tool"]>, legacyFit = false)
   const panel = el("tool-panel");
   const support = isSupport(name);
   const constrainedPlane = name === "meshPointsToParallelPlane" || name === "meshPointsToPerpendicularPlane";
-  const template = el<HTMLTemplateElement>((name === "meshFitFlatSurface" || legacyFit ? "meshFitSurface" : isMeshTransform(name) ? "meshTransform" : constrainedPlane ? "meshPointsToPlane" : name === "surfaceExtrude" ? "extrude" : name === "surfaceRevolve" ? "revolve" : name === "surfaceLoft" ? "loft" : name === "surfaceSweep" ? "sweep" : name === "surfaceMoveFaces" ? "pattern" : isSurfaceTool(name) ? "surface" : support ? "slotSupport" : isRegionTool(name) ? "meshRegions" : name) + "-fields");
+  const template = el<HTMLTemplateElement>((isAssemblyTool(name) ? "assembly" : name === "meshFitFlatSurface" || legacyFit ? "meshFitSurface" : isMeshTransform(name) ? "meshTransform" : constrainedPlane ? "meshPointsToPlane" : name === "surfaceExtrude" ? "extrude" : name === "surfaceRevolve" ? "revolve" : name === "surfaceLoft" ? "loft" : name === "surfaceSweep" ? "sweep" : name === "surfaceMoveFaces" ? "pattern" : isSurfaceTool(name) ? "surface" : support ? "slotSupport" : isRegionTool(name) ? "meshRegions" : name) + "-fields");
   panel.replaceChildren(template.content.cloneNode(true));
+  if(isAssemblyTool(name)) {
+    const icon=button(name).querySelector("img")!.cloneNode() as HTMLImageElement;
+    icon.width=icon.height=24;
+    panel.querySelector("h2")!.append(icon,assemblyLabels[name]);
+  }
   if (isMeshFit(name) || isMeshTransform(name) || constrainedPlane || isSurfaceTool(name) || support || isRegionTool(name)) panel.querySelector("h2")!.textContent = el(name).dataset.tooltip!;
   if (isMeshFit(name) || isSurfaceTool(name) || support || name === "cutWithPins" || name === "extrude" || name === "revolve" || name === "loft" || name === "helix" || name === "coil" || name === "thread" || name === "sweep" || name === "fillet" || name === "chamfer" || name === "meshTessellate" || name === "meshPointsToParallelPlane" || name === "meshPointsToPerpendicularPlane" || name === "meshPointsToPlane" || name === "meshCrossSections" || name === "meshParallelPlanes" || isRegionTool(name) || name === "meshScale" || name === "meshCalibrate" || name === "meshOrient" || name === "meshSimplify" || name === "shell" || name === "offsetFace" || name === "splitBody" || name === "boolean" || name === "intersectSketch") {
     const icon = el(name).querySelector("svg")!.cloneNode(true) as SVGElement;
@@ -1804,13 +1844,13 @@ function openSheetTool(kind:string, edit?:string) {
   },false,"Sheet Metal");
 }
 
-async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", edit?: string | import("@pamatcad/sdk").Feature, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
+async function beginSolid(requestedKind: SurfaceKind | AssemblyToolKind | "align" | "meshRegions" | "extrude" | "revolve" | "loft" | "helix" | "coil" | "thread" | "sweep" | "fillet" | "chamfer" | "cutWithPins" | SupportKind | "meshTessellate" | "meshPointsToParallelPlane" | "meshPointsToPerpendicularPlane" | "meshPointsToPlane" | "meshCrossSections" | "meshParallelPlanes" | RegionKind | MeshTransformKind | MeshFitKind | "meshSimplify" | "shell" | "offsetFace" | "splitBody" | "boolean" | "intersectSketch" | "pattern" | "construction" | "part", edit?: string | import("@pamatcad/sdk").Feature, constructionKind?: ConstructionDefinition["type"], patternKind?: import("./tools/solid-pattern").PlacementToolKind, proposal?: ToolInput) {
   const doc = activeDocument;
   const editId = typeof edit === "string" ? edit : edit?.id;
   if (!doc || doc.tool || busy || pendingPreview) return;
   if (!editId && !doc.timelineStatus?.canCreate) { status("Repair the current timeline state before adding geometry"); return; }
   await work(async () => {
-    const initial = requestedKind==="align"||requestedKind==="part" ? doc.selection :
+    const initial = isAssemblyTool(requestedKind)||requestedKind==="align"||requestedKind==="part" ? doc.selection :
       doc.selection.flatMap(item=>activeDatum(doc,item)??[]);
     const existing = typeof edit === "string" ? await doc.scene.features.get(edit) : edit;
     if (existing) {
@@ -1840,6 +1880,7 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
         displayObjects(doc);
       }
     }
+    const coordinates=kind==="assemblyDrive"?(await doc.scene.assembly.inspect()).coordinates:undefined;
     doc.selection = [];
     doc.tool = kind;
     const legacyFit = feature?.operation.type === "meshFitCurvedSurface" && "points" in feature.operation.inputs;
@@ -1858,10 +1899,25 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
         // Keep the implicit all-bodies scope when visibility excludes nothing.
         return visible.length === solids.length ? undefined : visible.map(proxy => proxy.body);
       },
-      previewInstances(action?: Pick<Extract<PartAction,{type:"place"}>,"type"|"instances"|"resolved"|"copy"> | Extract<PartAction,{type:"moveSketches"}>) {
+      previewAssembly(result?:import("@pamatcad/sdk").AssemblyResult){
+        if(activeDocument!==doc||doc.solidTool!==tool)return;
+        const occurrences=result&&doc.parts?partOccurrences({...doc.parts,placements:{...doc.parts.placements,...result.placements}}):doc.occurrences;
+        if (kind === "assemblyDrive" && result && !doc.activePartPath && doc.parts) {
+          viewport.setPartContext(doc.parts.owners,occurrences,undefined,true);
+          viewport.setOrigins(doc.scene.id,doc.visibleOrigins??[]);
+        } else displayObjects(doc,occurrences);
+        return occurrences;
+      },
+      assemblyAxes(origin:[number,number,number],ends:[number,number,number][]){
+        if(activeDocument!==doc||doc.solidTool!==tool)return;
+        const {axisX,axisY,axisZ}=editorTheme.definition.colors;
+        viewport.setDraftLines(ends.map((end,i)=>({points:[origin,end],color:[axisX,axisY,axisZ][i],width:3})),axisZ);
+      },
+      previewInstances(action?: Pick<Extract<PartAction,{type:"place"}>,"type"|"instances"|"resolved"|"copy"> | Extract<PartAction,{type:"moveSketches"}>, assembly?:import("@pamatcad/sdk").AssemblyResult) {
         if(activeDocument!==doc || (!action && !previewingInstances)) return;
         previewingInstances=!!action;
-        displayObjects(doc,action?.type==="place" && doc.parts?previewOccurrences(doc.parts,action):doc.occurrences);
+        if(assembly)callbacks.previewAssembly(assembly);
+        else displayObjects(doc,action?.type==="place" && doc.parts?previewOccurrences(doc.parts,action):doc.occurrences);
         if(action?.type==="moveSketches") viewport.setSketches(previewSketches(doc.sketches,action));
       },
       changed(live = false) {
@@ -1913,7 +1969,8 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
       status(text: string) { if (activeDocument === doc) status(text); },
     };
     const parent = doc.occurrences?.find(item => item.path === doc.activePartPath)?.part ?? null;
-    const tool = kind === "align" ? new AlignTool(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks,doc.parts,doc.occurrences??[],doc.activePartPath)
+    const tool = isAssemblyTool(kind)? new AssemblyTool(el("tool-panel"),kind,doc.scene,doc.parts,doc.occurrences??[],doc.assembly??[],doc.sketches,doc.proxies,callbacks,doc.activePartPath,doc.timelineSelected,coordinates)
+      : kind === "align" ? new AlignTool(el("tool-panel"),doc.scene,transport,doc.sketches,doc.proxies,callbacks,doc.parts,doc.occurrences??[],doc.activePartPath)
       : kind === "surfaceExtrude" ? new ExtrudeTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks,
       new SurfaceExtrudeProfile(el("tool-panel"), doc.scene, doc.sketches, doc.proxies))
       : kind === "surfaceRevolve" ? new RevolveTool(el("tool-panel"), doc.scene, transport, doc.sketches, doc.proxies, callbacks, true)
@@ -2000,13 +2057,13 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
       doc.selection = [];
       if (saved) doc.timelineSelected = undefined;
       viewport.setVisibility(doc.hiddenObjects);
-      doc.objectTab = feature.operation.type === "part" || feature.operation.type==="align" && feature.operation.inputs.objects.type==="instances" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="meshPointsToParallelPlane" || kind==="meshPointsToPerpendicularPlane" || kind==="meshPointsToPlane" || kind==="meshCrossSections" || kind==="meshParallelPlanes" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
+      doc.objectTab = isAssemblyTool(feature.operation.type) || feature.operation.type === "part" || feature.operation.type==="align" && feature.operation.inputs.objects.type==="instances" || (saved?.activePartPath ?? doc.activePartPath) ? "Parts" : (kind === "construction" || kind==="meshPointsToParallelPlane" || kind==="meshPointsToPerpendicularPlane" || kind==="meshPointsToPlane" || kind==="meshCrossSections" || kind==="meshParallelPlanes" || kind==="helix") ? "Construction" : kind === "intersectSketch" ? "Sketches" : "Bodies";
       closeTool(false);
       let timeline: TimelineStatus | undefined;
       try { if (saved) timeline = await doc.scene.timeline.seek(Math.max(saved.cursor, doc.entries.findIndex(entry => entry.id === editId) + 1)); }
       finally { if(saved) doc.activePartPath=saved.activePartPath; await refresh(false, timeline); }
       if (kind === "part" && "id" in feature) { doc.timelineSelected = undefined; doc.navigatorSelection = undefined; doc.selectedPartPath = (doc.activePartPath ?? "") + "|" + feature.id; drawSelection(); }
-      status(`${kind==="align" ? "Align" : isMeshFit(kind) || isSurfaceTool(kind) ? el(kind).dataset.tooltip : kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || isSupport(kind) || isRegionTool(kind) ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshCrossSections" ? "Cross Sections" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : kind === "meshPointsToParallelPlane" ? "Points to Parallel Plane" : kind === "meshScale" ? "Scale" : kind === "meshCalibrate" ? "Calibrate" : kind === "meshOrient" ? "Orient" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
+      status(`${isAssemblyTool(kind) ? assemblyLabels[kind] : kind==="align" ? "Align" : isMeshFit(kind) || isSurfaceTool(kind) ? el(kind).dataset.tooltip : kind === "intersectSketch" ? "Intersect Sketch" : kind === "part" ? "Part" : tool instanceof SolidPatternTool ? tool.kind==="meshImport" ? "Mesh import" : tool.kind==="meshMove" ? "Mesh move" : tool.kind==="move" ? "Move" : tool.kind==="mirror" ? "Mirror" : "Pattern" : kind === "construction" ? "Construction" : kind === "helix" ? "Helix" : kind === "coil" ? "Coil" : kind === "thread" ? "Thread" : kind === "loft" ? "Loft" : kind === "sweep" ? "Sweep" : kind === "revolve" ? "Revolve" : kind === "fillet" ? "Fillet" : kind === "cutWithPins" || isSupport(kind) || isRegionTool(kind) ? el(kind).dataset.tooltip : kind === "meshTessellate" ? "Tessellate" : kind === "meshCrossSections" ? "Cross Sections" : kind === "meshParallelPlanes" ? "Parallel Planes" : kind === "meshPointsToPlane" ? "Points to Plane" : kind === "meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : kind === "meshPointsToParallelPlane" ? "Points to Parallel Plane" : kind === "meshScale" ? "Scale" : kind === "meshCalibrate" ? "Calibrate" : kind === "meshOrient" ? "Orient" : kind === "meshSimplify" ? "Simplify Mesh" : kind === "shell" ? "Shell" : kind === "offsetFace" ? "Offset Face" : kind === "splitBody" ? "Split Body" : kind === "boolean" ? "Boolean" : kind === "chamfer" ? "Chamfer" : "Extrusion"} ${editId ? "updated" : "created"}`);
     }, false, editId ? "Feature edit could not finish" : undefined);
     try {
       if (feature) {
@@ -2015,7 +2072,7 @@ async function beginSolid(requestedKind: SurfaceKind | "align" | "meshRegions" |
           button("apply").dataset.tooltip = "Apply changes to this feature";
         }
         await tool.load(feature);
-      } else if (tool instanceof AlignTool) {
+      } else if (tool instanceof AlignTool || tool instanceof AssemblyTool) {
         const keys=doc.objectTab==="Parts" ? doc.navigatorSelection ?? (doc.selectedPartPath?[doc.selectedPartPath]:[]) : [];
         await tool.seed(initial,keys);
       } else if (tool instanceof SolidPatternTool && (tool.kind==="move" || tool.kind==="mirror") && doc.objectTab==="Parts" && doc.selectedPartPath) {
@@ -2279,6 +2336,7 @@ export async function startEditor() {
   document.querySelector("#surface-sketch img")!.outerHTML=sketchIcon;
   for (const icon of document.querySelectorAll("#solid-ribbon svg, #surface-ribbon svg")) icon.setAttribute("aria-hidden", "true");
   el("web-menu").hidden = desktop;
+  let shiftedPath: SelectionItem[] = [];
   viewport = new Viewport(
     el("viewport"),
     (hit) => {
@@ -2286,6 +2344,26 @@ export async function startEditor() {
       if (sheetPick && hit.item) return sheetPick(hit.item, hit.additive);
       if (!doc || busy) return;
       if(hit.item?.datum){select(hit.item,hit.additive);return}
+      const tool = doc.solidTool;
+      const beforeClick = shiftedPath;
+      shiftedPath = [];
+      if ((hit.doubleClick || hit.additive) && !doc.sketchTool && (!mcpTool || mcpTool.editable) &&
+          (tool instanceof SweepTool || tool instanceof LoftTool || tool instanceof SolidPatternTool ||
+           tool instanceof ConstructionTool && tool.isPath || tool instanceof SurfaceTool ||
+           tool instanceof ExtrudeTool || tool instanceof RevolveTool) &&
+          (tool.filter === "curves" || tool.filter === "surfaceProfiles" || tool.filter === "planarSketches")) {
+        const item = hit.item;
+        const source = item?.kind === "sketchCurve" ? doc.sketches.get(item.ref.sketchId)
+          : item?.kind === "edge" ? doc.proxies.get(item.ref.bodyId) : undefined;
+        if (item && source && hit.doubleClick) {
+          const chain = tangentChain(item, source);
+          // A first Shift-click can toggle off the path's direction reference.
+          const restore = hit.additive && beforeClick.some(i => selectionKey(i) === selectionKey(item));
+          void tool.select(restore ? selectGeometry(beforeClick, chain, true, true, true) : chain, hit.additive && !restore);
+          return;
+        }
+        if (source && hit.additive) shiftedPath = [...(tool instanceof SurfaceTool ? tool.items() : tool.selection)];
+      }
       if (doc.sketchTool) doc.sketchTool.click(hit);
       else if (doc.solidTool instanceof MeshCrossSectionsTool && doc.solidTool.placingAxis) {
         if (!mcpTool || mcpTool.editable) doc.solidTool.pickAxis(hit.point);
@@ -2315,7 +2393,7 @@ export async function startEditor() {
   viewport.onPickPart=(path,additive)=>{
     const doc=activeDocument;
     const occurrence=doc?.occurrences?.find(item=>item.path===path || path.startsWith(item.path+"|") && item.parentPath===doc.activePartPath);
-    if(doc?.solidTool instanceof AlignTool) doc.solidTool.pickInstance(path,additive);
+    if(doc?.solidTool instanceof AlignTool || doc?.solidTool instanceof AssemblyTool) doc.solidTool.pickInstance(path,additive);
     else if(occurrence && doc?.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
     else if(doc && !doc.tool) {doc.navigatorSelection=undefined;doc.selectedPartPath=path;doc.selection=[];doc.objectTab="Parts";drawSelection();}
   };
@@ -2325,9 +2403,10 @@ export async function startEditor() {
     viewport.setTheme(theme);
   });
   button("new-sketch").onclick = () => { void beginSketch(); };
-  button("sketch-view").onclick = () => viewport.alignSketch();
+  button("sketch-view").onclick = () => viewport.alignSketch(undefined, activeDocument?.sketchTool?.alignmentView);
   button("extrude").onclick = () => { void beginSolid("extrude"); };
   button("revolve").onclick = () => { void beginSolid("revolve"); };
+  for(const kind of Object.keys(assemblyLabels) as AssemblyToolKind[])button(kind).onclick=()=>void beginSolid(kind);
   button("align").onclick=()=>void beginSolid("align");
   for(const kind of ["rectangular","circular","line","move","mirror"] as const)button("pattern-"+kind).onclick=()=>{void beginSolid("pattern",undefined,undefined,kind);};
   button("loft").onclick = () => { void beginSolid("loft"); };
@@ -2495,6 +2574,30 @@ export async function startEditor() {
       const [path,member]=key.split("#");const id=member??path;
       const doc=activeDocument;
       if (!doc || busy || doc.tool || !doc.timelineStatus?.canCreate) return [];
+      const relationship=doc.assembly?.find(f=>f.id===id);
+      if(relationship&&isAssemblyTool(relationship.operation.type)){
+        const type=relationship.operation.type;
+        const actions=[{label:"Edit "+assemblyLabels[type],run:()=>void beginSolid(type,id)}];
+        const op=relationship.operation;
+        if(op.type==="assemblyJoint"||op.type==="assemblyConstraint"||op.type==="assemblyRigidGroup"||
+          op.type==="assemblyMotionLink"||op.type==="assemblyGuidedChain"){
+          const suppressed=!op.inputs.suppressed;
+          actions.push({label:suppressed?"Suppress":"Resume",run:()=>void work(async()=>{
+            const edit={editFeature:id,suppressed};
+            if(op.type==="assemblyJoint")await doc.scene.assembly.joint({...op.inputs,...edit});
+            else if(op.type==="assemblyConstraint")await doc.scene.assembly.constraint({...op.inputs,...edit});
+            else if(op.type==="assemblyMotionLink")await doc.scene.assembly.motionLink({...op.inputs,...edit});
+            else if(op.type==="assemblyGuidedChain")await doc.scene.assembly.guidedChain({...op.inputs,...edit});
+            else await doc.scene.assembly.rigidGroup({...op.inputs,...edit});
+            await refresh();
+          })});
+        }
+        const driver=(op.type==="assemblyGuidedChain"||op.type==="assemblyMotionLink")&&!op.inputs.suppressed
+          ? doc.assembly?.find(f=>f.id===op.inputs.driver) : relationship;
+        if(driver&&canDrive(driver.operation))
+          actions.push({label:"Drive",run:()=>{selectTimelineFeature(driver.id);void beginSolid("assemblyDrive")}});
+        return actions;
+      }
       if (doc.occurrences?.some(i=>i.path===id)) return [id===doc.activePartPath?"Deactivate":"Activate","Rename Part","Ground / Unground","Find in timeline"].map((label,i)=>({
         label,run:()=>void partCommand(["activate","rename","ground","find"][i],id),
       }));
@@ -2511,6 +2614,11 @@ export async function startEditor() {
       const [path,member]=key.split("#");const id=member??path;
       const doc = activeDocument;
       if (!doc) return;
+      if(doc.assembly?.some(f=>f.id===key)){
+        if(doc.solidTool instanceof AssemblyTool)doc.solidTool.pickRelationship(key);
+        else if(!doc.tool){selectTimelineFeature(key);drawLists()}
+        return;
+      }
       const item = navigatorItem(doc, key);
       if(sheetPick && sheetSelection){
         if(item)sheetPick(item,additive);
@@ -2538,13 +2646,14 @@ export async function startEditor() {
       }
       const occurrence=doc.occurrences?.find(i=>i.path===id);
       if (occurrence) {
+        if(doc.solidTool instanceof AssemblyTool){doc.solidTool.pickInstance(id,additive);return}
         doc.selectedPartPath=id;
         if(doc.solidTool instanceof AlignTool) doc.solidTool.pickInstance(id,additive);
         else if(doc.solidTool instanceof SolidPatternTool) doc.solidTool.pickInstance(occurrence.instance,additive);
         drawSelection(); return;
       }
       if (item) {
-        const scoped=doc.solidTool instanceof AlignTool || doc.solidTool instanceof NewPartTool ||
+        const scoped=doc.solidTool instanceof AlignTool || doc.solidTool instanceof AssemblyTool || doc.solidTool instanceof NewPartTool ||
           doc.solidTool instanceof SolidPatternTool && doc.solidTool.pickingPartPivot;
         select(scoped && member?{...item,partPath:path}:item, additive);
       }
@@ -2556,6 +2665,8 @@ export async function startEditor() {
     onActivate(key) {
       let id=key.split("#").at(-1)!;
       const doc=activeDocument;
+      const feature=doc?.assembly?.find(f=>f.id===id);
+      if(feature&&isAssemblyTool(feature.operation.type)){void beginSolid(feature.operation.type,id);return}
       if(doc?.occurrences?.some(i=>i.path===id)) {void partCommand("activate",id);return;}
       if(!doc?.sketches.has(id)) return;
       if (doc.sketches.get(id)?.spatial) { void beginSolid("intersectSketch", id); return; }
@@ -2644,6 +2755,7 @@ export async function startEditor() {
       if(type==="convertToSolid")return;
     if (type==="baseFlange" || type==="edgeFlange" || type==="cutout" || type==="sheetHole" || type==="sheetSlot" || type==="punch" || type==="sheetRectangularPattern" || type==="sheetCircularPattern" || type==="sheetMirror" || type==="unfold" || type==="refold" || type==="bend") {openSheetTool(type,id);return;}
     if (type === "part") {void editPartFeature(id);return;}
+      if (type&&isAssemblyTool(type)) { void beginSolid(type,id);return; }
       if (type === "align") { void beginSolid("align",id);return; }
       if (type === "construction") { void beginSolid("construction", id); return; }
       if (type === "pattern" || type === "move" || type === "mirror" || type==="meshImport" || type==="meshMove") { void beginSolid("pattern", id); return; }

@@ -33,10 +33,50 @@ export type SketchDisplayOptions = {
 };
 export const sketchDisplayDefaults: SketchDisplayOptions = { lines: true, points: true, constraints: true, dimensions: true, construction: true, projections: true, highlight: "none" };
 const constraintIcons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
+
+// Only straight lines have two samples. Clip in model space so crossing lines
+// and curves that merely line up on screen keep their construction strokes.
+export function clippedConstructionLines(curves: SketchProxy["curves"]) {
+  const clipped = new Map<string, [T.Vector3Tuple, T.Vector3Tuple][]>();
+  const guides = curves.filter(c => c.construction && c.points.length === 2);
+  if (!guides.length) return clipped;
+  const solids = curves.filter(c => !c.construction && c.points.length === 2);
+  const tolerance = 1e-7;
+  const a = new T.Vector3(), b = new T.Vector3(), cross = new T.Vector3();
+  for (const guide of guides) {
+    const origin = new T.Vector3(...guide.points[0]);
+    const direction = new T.Vector3(...guide.points[1]).sub(origin);
+    const length = direction.length();
+    if (length <= tolerance) continue;
+    direction.divideScalar(length);
+    const covered: [number, number][] = [];
+    for (const solid of solids) {
+      a.fromArray(solid.points[0]).sub(origin);
+      b.fromArray(solid.points[1]).sub(origin);
+      if (cross.crossVectors(direction, a).lengthSq() > tolerance ** 2 ||
+          cross.crossVectors(direction, b).lengthSq() > tolerance ** 2) continue;
+      const x = direction.dot(a), y = direction.dot(b);
+      const start = Math.max(0, Math.min(x, y)), end = Math.min(length, Math.max(x, y));
+      if (end - start > tolerance) covered.push([start, end]);
+    }
+    if (!covered.length) continue;
+    const point = (distance: number) => origin.clone().addScaledVector(direction, distance).toArray();
+    const spans: [T.Vector3Tuple, T.Vector3Tuple][] = [];
+    let cursor = 0;
+    for (const [start, end] of covered.sort((a, b) => a[0] - b[0])) {
+      if (start - cursor > tolerance) spans.push([point(cursor), point(start)]);
+      cursor = Math.max(cursor, end);
+    }
+    if (length - cursor > tolerance) spans.push([point(cursor), guide.points[1]]);
+    clipped.set(guide.entity.id, spans);
+  }
+  return clipped;
+}
+
 export class SketchDisplay extends T.Group {
   inputs: { element: HTMLElement; position: [number, number, number]; dimension?: string; avoid?: [number, number] }[] = [];
   private labels: T.Sprite[] = [];
-  private hovered?: { id: string; material: LineMaterial | T.PointsMaterial; color: number; width: number };
+  private hovered?: { id: string; node: T.Object3D; order: number; material: LineMaterial | T.PointsMaterial; color: number; width: number };
   private dimensionError = document.createElement("small");
   private patternSprites: T.Sprite[] = [];
   private directionGuides: {line:T.LineSegments; anchor:T.Vector3; direction:T.Vector3; normal:T.Vector3}[] = [];
@@ -219,12 +259,13 @@ export class SketchDisplay extends T.Group {
           this.add(ghost);
         }
       }
-      for (const curve of proxy.curves) {
+      const visible = proxy.curves.filter(c => patternInputs.has(c.entity.id) || patternOutputs.has(c.entity.id) ||
+        options.lines && (!c.construction || options.construction) && (!c.projected || options.projections));
+      const clipped = clippedConstructionLines(visible);
+      for (const curve of visible) {
         const id = curve.entity.id;
         const pattern = patternInputs.has(id) || patternOutputs.has(id);
-        if (!pattern && (!options.lines || curve.construction && !options.construction || curve.projected && !options.projections)) {
-          continue;
-        }
+        const spans = clipped.get(id);
         const material = new T.LineBasicMaterial({ color: color(id, curve.projected), depthTest: false, toneMapped: false });
         const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
         // Keep native curve picking independent of the visible stroke width in CSS pixels.
@@ -232,8 +273,19 @@ export class SketchDisplay extends T.Group {
         const owner = textOwners.get(id);
         line.userData.pick = patternOwners.has(id) ? { kind: "patternOutput", id: patternOwners.get(id)! } : owner ? { kind: "text", id: owner } : { kind: "geometry", id };
         line.renderOrder = emphasized(id) ? 10.5 : related.geometry.has(id) ? 10.25 : 10;
+        // Only double-click queries the original guide. Use disconnected segments
+        // for regular hits so the gap between two visible ends stays unpickable.
+        if (spans) line.userData.overlapOnly = true;
         this.add(line);
-        const segments = curve.points.slice(1).flatMap((p, i) => [...curve.points[i], ...p]);
+        if (spans?.length === 0) continue;
+        const segments = spans ? spans.flat(2) : curve.points.slice(1).flatMap((p, i) => [...curve.points[i], ...p]);
+        if (spans) {
+          const geometry = new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(segments, 3));
+          const visibleLine = new T.LineSegments(geometry, material);
+          visibleLine.userData.pick = line.userData.pick;
+          visibleLine.renderOrder = line.renderOrder;
+          this.add(visibleLine);
+        }
         const preview = moved(id) || pattern;
         const tangent = tangents.get(id);
         const linewidth = preview ? 2 : selected.has(id) ? 3 : id === fillet ? 2.4 : line.userData.pick.id === hover ? 2
@@ -603,12 +655,12 @@ export class SketchDisplay extends T.Group {
       }
     }
   }
-  // Pointer feedback only changes the hit material. Keep the pick geometry and draw order intact.
   hoverGeometry(pick: SketchPick | undefined, color: string) {
     const id = pick?.kind === "geometry" ? pick.id : undefined;
     if (this.hovered?.id === id) return;
     if (this.hovered) {
-      const { material, color, width } = this.hovered;
+      const { node, order, material, color, width } = this.hovered;
+      node.renderOrder = order;
       material.color.setHex(color);
       if (material instanceof LineMaterial) material.linewidth = width;
       this.hovered = undefined;
@@ -617,23 +669,48 @@ export class SketchDisplay extends T.Group {
     const node = this.children.find(n => n.userData.hoverable && n.userData.pick.id === id);
     if (!(node instanceof LineSegments2 || node instanceof T.Points)) return;
     const material = node.material;
-    this.hovered = { id, material, color: material.color.getHex(), width: material instanceof LineMaterial ? material.linewidth : 0 };
+    this.hovered = { id, node, order: node.renderOrder, material, color: material.color.getHex(), width: material instanceof LineMaterial ? material.linewidth : 0 };
+    // Draw above coincident peers but below selected geometry in the same layer.
+    node.renderOrder = Math.floor(node.renderOrder) + .4;
     material.color.set(color);
     if (material instanceof LineMaterial) material.linewidth = 2;
   }
-  picks(ray: T.Raycaster, pixelLength: number): SketchPick[] {
+  picks(ray: T.Raycaster, pixelLength: number, width: number, height: number, includeCovered = false): SketchPick[] {
     ray.params.Line.threshold = ray.params.Points.threshold = pixelLength * 6;
     this.updateMatrixWorld(true);
     const result: SketchPick[] = [];
-    // Match visible stacking: a label drawn over geometry is the first selection.
-    const hits = ray.intersectObjects(this.children, false).sort((a, b) =>
-      b.object.renderOrder - a.object.renderOrder || a.distance - b.distance);
-    for (const hit of hits) {
-      const pick = hit.object.userData.pick as SketchPick | undefined;
-      if (["constraint", "pattern"].includes(pick?.kind ?? "") && !hit.object.visible) continue;
-      if (pick && !result.some(p => p.id === pick.id && p.kind === pick.kind)) {
-        result.push(pick);
+    const targets = this.children.filter(n => n.visible && n.userData.pick && (includeCovered || !n.userData.overlapOnly));
+    const hits = ray.intersectObjects(targets, false);
+    if (!hits.length) return result;
+    // Measure against the projected segment, not the depth of the ray hit.
+    const pointer = ray.ray.at(1, new T.Vector3()).project(ray.camera);
+    const segment = new T.Line3(), origin = new T.Vector3(), nearest = new T.Vector3();
+    const candidates = hits.map(({ object, index }) => {
+      const pick = object.userData.pick as SketchPick;
+      let pixels = 0;
+      if (index !== undefined && (object instanceof T.Line || object instanceof T.Points)) {
+        const positions = object.geometry.getAttribute("position");
+        const project = (v: T.Vector3, i: number) => {
+          v.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld).project(ray.camera).sub(pointer);
+          v.set(v.x * width / 2, v.y * height / 2, 0);
+        };
+        project(segment.start, index);
+        if (object instanceof T.Line) {
+          project(segment.end, index + 1);
+          segment.closestPointToPoint(origin, true, nearest);
+          pixels = nearest.length();
+        } else pixels = segment.start.length();
       }
+      // Keep point, curve and annotation priority. Break near-ties in favor
+      // of the current target until another is over one CSS pixel closer.
+      const priority = object.userData.overlapOnly ? 0 : pick.kind === "geometry" ? Math.floor(object.renderOrder) : object.renderOrder;
+      const current = pick.kind === "geometry" && this.hovered?.id === pick.id;
+      return { pick, priority, score: pixels - (current ? 1 : 0), current, object };
+    });
+    candidates.sort((a, b) => b.priority - a.priority || a.score - b.score || Number(b.current) - Number(a.current) ||
+      b.object.renderOrder - a.object.renderOrder || b.object.id - a.object.id);
+    for (const { pick } of candidates) {
+      if (!result.some(p => p.id === pick.id && p.kind === pick.kind)) result.push(pick);
     }
     return result;
   }

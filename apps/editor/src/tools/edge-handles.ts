@@ -296,7 +296,7 @@ export function patternHandles(p: SketchPatternParameters | Exclude<SolidPattern
     handles.push({
       id:"pattern-" + key, label, kind:"angle", origin:marker.origin, direction:radial.toArray(), tangent:tangent.toArray(),
       unit:entry.field.unit, value:full ? count : first ? start : end,
-      min:full ? 1 : both ? other-360 : -Infinity, max:full ? 10000 : both ? other+360 : Infinity,
+      min:full ? 0 : both ? other-360 : -Infinity, max:full ? 10000 : both ? other+360 : Infinity,
       revolve:{radius,side,symmetric:false,from:both ? start : undefined,evenSpacing:full},
       inputs:[{element:entry.element,offset:[0,0]}], change:v => entry.field.setFromHandle(v,entry.input),
     });

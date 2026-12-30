@@ -13,7 +13,7 @@ FetchContent_Declare(boost
   DOWNLOAD_EXTRACT_TIMESTAMP FALSE SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(planegcs eigen boost)
 set(gcs ${planegcs_SOURCE_DIR}/planegcs)
-add_library(pamatcad_sketch STATIC solver.cpp ${gcs}/GCS.cpp ${gcs}/Geo.cpp
+add_library(pamatcad_sketch STATIC solver.cpp ../assembly/solve.cpp ${gcs}/GCS.cpp ${gcs}/Geo.cpp
   ${gcs}/Constraints.cpp ${gcs}/SubSystem.cpp ${gcs}/qp_eq.cpp)
 target_compile_features(pamatcad_sketch PRIVATE cxx_std_20)
 target_include_directories(pamatcad_sketch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

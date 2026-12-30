@@ -58,6 +58,42 @@ test("solid pattern body placements, editing and eligibility", async (t) => {
   const proxy = await scene.getProxyFor(along.newSolids[1]!, { preview: true, revision: along.revision });
   near(Math.min(...proxy.positions.filter((_, i) => i % 3 === 1)), 30);
 });
+test("solid patterns retain formulas and source geometry at zero copies", async (t) => {
+  const { core, scene } = await startCore(t, "Pattern zero");
+  const total = await scene.parameters.add({ name: "total", unit: "scalar", formula: "1" });
+  const block = await core.solid.extrude((await rectangle(scene, [2, 0], [6, 5])).profile, { length1: 2 });
+  const source = { kind: "bodies" as const, bodies: block.newSolids };
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const line = await sketch.primitives.add("line", { from: [0, 0], to: [0, 40] });
+  await sketch.complete();
+  const count = "total - 1";
+  const layouts: SolidPatternLayout[] = [
+    { type: "rectangular", mode: "total", directions: [{ axis: { type: "global", axis: "x" }, positive: { count, length: 16 } }] },
+    { type: "circular", mode: "partial", axis: { type: "global", axis: "z" }, count, startAngle: 90, endAngle: 180 },
+    { type: "line", mode: "total", path: { curves: [{ type: "sketch", curve: line.curves[0]! }] }, count, distance: 20, orientation: "keep" },
+  ];
+  for (const layout of layouts) {
+    const command = { sceneId: scene.id, source, layout };
+    assert.deepEqual((await core.solid.pattern(command, { preview: true })).newSolids, []);
+    assert.deepEqual((await core.solid.pattern(command)).newSolids, []);
+  }
+  for (const n of [-1, 1.5, 10001]) {
+    await assert.rejects(core.solid.pattern({ sceneId: scene.id, source, layout: rectangular(n, 5) }), /count/);
+  }
+  for (const n of [3, 2, 1]) {
+    await scene.parameters.update(total.id, { formula: String(n) });
+    assert.equal((await scene.bodies.all()).length, 1 + 3 * (n - 1));
+  }
+  near(await volume(await scene.bodies.get(block.newSolids[0]!.id)), 40);
+  const { scene: opened } = await core.scene.open((await scene.save()).file.base64);
+  assert.equal((await opened.bodies.all()).length, 1);
+  await opened.parameters.update(total.id, { formula: "3" });
+  assert.ok((await opened.timeline.replay({ branch: "main", after: null })).success);
+  const bodies = await opened.bodies.all();
+  assert.equal(bodies.length, 7);
+  for (const body of bodies) near(await volume(await opened.bodies.get(body.id)), 40);
+  await opened.close();
+});
 test("editing a previewed pattern re-evaluates its dependent pattern", async (t) => {
   const { core, scene } = await startCore(t, "Pattern edit with dependent copy");
   const block = await core.solid.extrude((await rectangle(scene, [0, 0], [4, 5])).profile, { length1: 2 });
@@ -113,6 +149,11 @@ for (const mode of ["join", "cut"] as const)
     assert.equal((await scene.cache.breakdown()).modelingEvaluations, evaluations);
     assert.deepEqual(pattern.affectedSolids, plate.newSolids);
     const expected = 2000 + (mode === "join" ? 1 : -1) * 54;
+    near(await volume(target), expected);
+    const empty = await core.solid.pattern({ ...command, layout: rectangular(0, 10) }, { editFeature: pattern.id });
+    assert.deepEqual(empty.affectedSolids, []);
+    near(await volume(target), 2000 + (mode === "join" ? 1 : -1) * 18);
+    await core.solid.pattern(command, { editFeature: pattern.id });
     near(await volume(target), expected);
     await scene.timeline.replay({ branch: (await scene.timeline.status()).branch, after: null });
     near(await volume(target), expected);
@@ -336,11 +377,17 @@ test(
     t.after(() => core.close());
     const scene = await core.scene.create("Replay pattern");
     const seed = await core.solid.extrude((await rectangle(scene, [0, 0], [2, 4])).profile, { length1: 5 });
+    const empty = await core.solid.pattern({
+      sceneId: scene.id,
+      source: { kind: "features", features: [seed.id] },
+      layout: rectangular(0, 6),
+    });
+    assert.deepEqual(empty.newSolids, []);
     const f = await core.solid.pattern({
       sceneId: scene.id,
       source: { kind: "features", features: [seed.id] },
       layout: rectangular(3, 6),
-    });
+    }, { editFeature: empty.id });
     near(await volume(await scene.bodies.get(f.newSolids[0]!.id)), 40);
     const other = await startCore(t, "Solid pattern CLI"),
       replay = await WebSocketTransport.connect(other.url);

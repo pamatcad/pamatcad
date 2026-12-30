@@ -16,19 +16,19 @@ type Callbacks = {
   changed(live?:boolean):void; discardPreview():Promise<void>; status(text:string):void;
   project(p:Point):Point; handles(items?:ToolHandle[]):void;
   preview(bodies?:BodyProxy[],removed?:string[],move?:MoveDisplay):void;
-  previewInstances(action?:{type:"place";instances:string[];copy:boolean;resolved:MoveDisplay["matrix"]}):void;
+  previewInstances(action?:{type:"place";instances:string[];copy:boolean;resolved:MoveDisplay["matrix"]}, assembly?:import("@pamatcad/sdk").AssemblyResult):void;
 };
 type Pick = {ref:AlignReference; item?:SelectionItem; position?:Point};
 const slots:Record<Slot,string>={from:"From",to:"To",sourceDirection:"From direction",targetDirection:"To direction",rotationAxis:"Rotation axis"};
-const snapLabels={start:"Start",end:"End",midpoint:"Midpoint",line:"Line",center:"Center",percentage:"Percentage"};
+export const snapLabels={start:"Start",end:"End",midpoint:"Midpoint",line:"Line",center:"Center",percentage:"Percentage"};
 const labels={origin:"Part origin",axis:"Axis",cylinder:"Cylinder axis",plane:"Plane",point:"Point"};
-function name(g:AlignGeometry){
+export function alignmentName(g:AlignGeometry){
   if(g.type==="datum")return g.datum==="frame"?"Coordinate system":datumNames[g.datum];
   return g.type==="curve"?typeof g.at==="string"?snapLabels[g.at]:g.at.percentage+"%":labels[g.type];
 }
 
 // Screen markers are suggestions only. The core resolves the selected rule on the exact curve.
-function curveMarkers(item:SelectionItem,bodies:Map<string,BodyProxy>,sketches:Map<string,SketchProxy>,fraction=.5){
+export function curveMarkers(item:SelectionItem,bodies:Map<string,BodyProxy>,sketches:Map<string,SketchProxy>,fraction=.5){
   const points=item.kind==="edge"?edgeTrack(bodies.get(item.ref.bodyId),item.ref)?.samples.map(p=>new Vector3(...p.point)):
     item.kind==="sketchCurve"?sketches.get(item.ref.sketchId)?.curves.find(c=>c.entity.id===item.ref.id)?.points.map(p=>new Vector3(...p)):[];
   const result=new Map<string,Vector3>();
@@ -342,7 +342,7 @@ export class AlignTool {
       el.className="align-marker "+(role?"chosen ":"")+(p===this.snap?"snapped":"");
       el.dataset.origin=type;el.dataset.role=role;
       el.style.left=x+"px";el.style.top=y+"px";
-      const label=role|| (p===this.snap?name(g):"");
+      const label=role|| (p===this.snap?alignmentName(g):"");
       if(el.textContent!==label)el.textContent=label;
     };
     for(const p of this.candidates)marker(p,"");
@@ -451,7 +451,7 @@ export class AlignTool {
       }
       const owner=p?.item&&selectionOwner(p.item);
       const instance=p?.ref.path?.length?this.occurrences.find(o=>o.path==="|"+p.ref.path!.join("|")):undefined;
-      const label=g?[name(g),owner&&this.bodies.has(owner)?bodyLabel(owner,this.bodies):"",instance?.label].filter(Boolean).join(", "):"";
+      const label=g?[alignmentName(g),owner&&this.bodies.has(owner)?bodyLabel(owner,this.bodies):"",instance?.label].filter(Boolean).join(", "):"";
       this.selectors.get(slot)!.show(g?[label]:[],this.slot===slot);
     }
     this.get("turn").hidden=point&&!this.picks.rotationAxis;
@@ -522,7 +522,7 @@ export class AlignTool {
       this.command=command;this.guide=op.guide;
       if(command.objects.type==="instances"){
         this.cb.preview();
-        this.cb.previewInstances({type:"place",instances:this.moving,copy:!!command.copy,resolved:op.resolved});
+        this.cb.previewInstances({type:"place",instances:this.moving,copy:!!command.copy,resolved:op.resolved},op.assembly);
       }else{
         this.cb.previewInstances();
         this.cb.preview(this.moving.map(id=>this.bodies.get(id)!),[],{matrix:op.resolved,copy:!!command.copy});

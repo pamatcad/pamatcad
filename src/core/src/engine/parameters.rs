@@ -11,6 +11,7 @@ fn rewrite_symbols(source: &str, mut replace: impl FnMut(&str) -> Option<String>
     let mut out = String::new();
     let mut rest = source;
     let mut operand = true;
+    let mut condition_start = false;
     while !rest.is_empty() {
         let first = rest.chars().next().unwrap();
         if first.is_ascii_alphabetic() || first == '_' {
@@ -29,13 +30,18 @@ fn rewrite_symbols(source: &str, mut replace: impl FnMut(&str) -> Option<String>
                 end = i + c.len_utf8();
             }
             let token = &rest[..end];
-            out.push_str(&if operand {
+            let after = &rest[end..];
+            let logical = (!operand && matches!(token, "and" | "or"))
+                || (condition_start && token == "not" && crate::formula::is_negation(after));
+            let call = token == "if" && after.trim_start().starts_with('(');
+            out.push_str(&if operand && !logical && !call {
                 replace(token).unwrap_or_else(|| token.into())
             } else {
                 token.into()
             });
-            rest = &rest[end..];
-            operand = false;
+            rest = after;
+            operand = logical;
+            condition_start = logical || call;
         } else if first.is_ascii_digit() || first == '.' {
             let bytes = rest.as_bytes();
             let mut end = bytes
@@ -55,10 +61,14 @@ fn rewrite_symbols(source: &str, mut replace: impl FnMut(&str) -> Option<String>
             out.push_str(&rest[..end]);
             rest = &rest[end..];
             operand = false;
+            condition_start = false;
         } else {
             out.push(first);
             rest = &rest[first.len_utf8()..];
-            if matches!(first, '+' | '-' | '*' | '/' | '(') {
+            if first != '(' && !first.is_whitespace() {
+                condition_start = false;
+            }
+            if matches!(first, '+' | '-' | '*' | '/' | '(' | ',' | '<' | '>' | '=') {
                 operand = true;
             } else if first == ')' {
                 operand = false;
@@ -197,6 +207,53 @@ fn rewrite_operation(
         }};
     }
     match operation {
+        Operation::AssemblyJoint { inputs, .. } => {
+            if let Some(value) = &mut inputs.offset { rewrite_formula(value,None,old,next); }
+            if let Some(value) = &mut inputs.rotation { rewrite_formula(value,None,old,next); }
+            if let Some(value) = &mut inputs.max_swing { rewrite_formula(value,None,old,next); }
+            if let Some(c) = &mut inputs.coordinates {
+                for q in [&mut c.x,&mut c.y,&mut c.z].into_iter().flatten() {
+                    for f in [&mut q.initial,&mut q.min,&mut q.max,&mut q.home,&mut q.lock].into_iter().flatten() { rewrite_formula(f,None,old,next); }
+                }
+                for q in [&mut c.rx,&mut c.ry,&mut c.rz].into_iter().flatten() {
+                    for f in [&mut q.initial,&mut q.min,&mut q.max,&mut q.home,&mut q.lock].into_iter().flatten() { rewrite_formula(f,None,old,next); }
+                }
+            }
+            return;
+        }
+        Operation::AssemblyMotionLink { inputs, .. } => {
+            rewrite_formula(&mut inputs.ratio, None, old, next);
+            if let Some(f) = &mut inputs.phase { rewrite_formula(f, None, old, next); }
+            return;
+        }
+        Operation::AssemblyGuidedChain { inputs, .. } => {
+            rewrite_formula(&mut inputs.pitch, None, old, next);
+            rewrite_formula(&mut inputs.teeth, None, old, next);
+            if let Some(f) = &mut inputs.phase { rewrite_formula(f, None, old, next); }
+            if let Some(f) = &mut inputs.offset { rewrite_formula(f, None, old, next); }
+            return;
+        }
+        Operation::AssemblyDrive { inputs, .. } => {
+            if let Some(f)=&mut inputs.angle { rewrite_formula(f,None,old,next); }
+            if let Some(f)=&mut inputs.distance { rewrite_formula(f,None,old,next); }
+            if let Some(f)=inputs.collision.as_mut().and_then(|c|c.clearance.as_mut()) { rewrite_formula(f,None,old,next); }
+            return;
+        }
+        Operation::AssemblyMove { inputs, .. } => {
+            for f in &mut inputs.translation { rewrite_formula(f,None,old,next); }
+            for f in &mut inputs.rotation { rewrite_formula(f,None,old,next); }
+            if let Some(f)=inputs.collision.as_mut().and_then(|c|c.clearance.as_mut()) { rewrite_formula(f,None,old,next); }
+            return;
+        }
+        Operation::AssemblyConstraint { inputs, .. } => {
+            for value in [&mut inputs.offset, &mut inputs.min_distance, &mut inputs.max_distance].into_iter().flatten() {
+                rewrite_formula(value, None, old, next);
+            }
+            for value in [&mut inputs.angle, &mut inputs.min_angle, &mut inputs.max_angle].into_iter().flatten() {
+                rewrite_formula(value, None, old, next);
+            }
+            return;
+        }
         Operation::MeshTessellate { inputs } => {
             if let Some(q) = &mut inputs.mesh {
                 rewrite_formula(&mut q.surface_deviation_mm, None, old, next);
@@ -307,7 +364,7 @@ fn rewrite_operation(
     }
     if matches!(operation, Operation::MeshFitFlatSurface {..} | Operation::MeshFitCurvedSurface {..} | Operation::BaseFlange {..} | Operation::EdgeFlange {..} | Operation::Bend {..} | Operation::Cutout {..} | Operation::SheetHole {..} | Operation::SheetSlot {..} | Operation::Punch {..} | Operation::SheetRectangularPattern {..} | Operation::SheetCircularPattern {..} | Operation::SheetMirror {..} | Operation::Unfold {..} | Operation::Refold {..} | Operation::ConvertToSolid {..} | Operation::SurfacePatch {..} | Operation::SurfaceExtrude {..} | Operation::SurfaceSweep {..} | Operation::SurfaceRevolve {..} | Operation::SurfaceLoft {..} | Operation::SurfaceTrim {..} | Operation::SurfaceStitch {..} | Operation::SurfaceUnstitch {..} | Operation::SurfaceDeleteFaces {..} | Operation::SurfaceReverseNormals {..} | Operation::SurfaceExtend {..} | Operation::SurfaceCutByPlane {..} | Operation::SurfaceEditControlPoints {..} | Operation::SurfaceImport {..}){return;}
     if matches!(operation, Operation::Remove { .. }) { return; }
-    if let Operation::Part {inputs}=operation {
+    if let Operation::Part { inputs, .. }=operation {
         if let PartAction::Place {transform,..}|PartAction::MoveSketches {transform,..}=&mut inputs.action {
             if let SpatialTransform::Move {translation,rotation,..}=transform {
                 for f in translation {rewrite_formula(f,None,old,next);}

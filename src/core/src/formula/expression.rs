@@ -6,6 +6,7 @@ pub(crate) enum Expression {
     Variable(usize),
     Unary(u32, Box<Self>),
     Binary(u32, Box<Self>, Box<Self>),
+    If(Box<Self>, Box<Self>, Box<Self>),
 }
 
 #[repr(C)]
@@ -17,6 +18,9 @@ pub(crate) struct Instruction {
 }
 
 impl Expression {
+    pub fn select(self, yes: Self, no: Self) -> Self {
+        Self::If(Box::new(self), Box::new(yes), Box::new(no))
+    }
     pub fn number(value: f64) -> Self {
         Self::Constant(value)
     }
@@ -62,6 +66,13 @@ impl Expression {
     pub fn evaluate(&self, values: &[f64]) -> Result<f64> {
         let value = match self {
             Self::Constant(value) => *value,
+            Self::If(condition, yes, no) => {
+                return if condition.evaluate(values)? != 0. {
+                    yes.evaluate(values)
+                } else {
+                    no.evaluate(values)
+                };
+            }
             Self::Variable(index) => *values.get(*index).ok_or_else(|| {
                 CoreError::new(ErrorCode::InvalidParameter, "Unresolved formula variable")
             })?,
@@ -93,6 +104,12 @@ impl Expression {
                         a / b
                     }
                     10 => a.atan2(b),
+                    12 => (a == b) as u8 as f64,
+                    13 => (a != b) as u8 as f64,
+                    14 => (a < b) as u8 as f64,
+                    15 => (a <= b) as u8 as f64,
+                    16 => (a > b) as u8 as f64,
+                    17 => (a >= b) as u8 as f64,
                     _ => unreachable!(),
                 }
             }
@@ -106,8 +123,55 @@ impl Expression {
             ))
         }
     }
-    pub fn instructions(&self, output: &mut Vec<Instruction>) {
+    // Record only predicates reached on this path. Leave all arithmetic in
+    // the selected arms symbolic so PlaneGCS still differentiates it.
+    pub fn resolve_branches<'a>(
+        &'a self,
+        values: &[f64],
+        choices: &mut Vec<(&'a Self, bool)>,
+    ) -> Result<Self> {
+        Ok(match self {
+            Self::If(condition, yes, no) => {
+                let selected = condition.evaluate(values)? != 0.;
+                choices.push((condition, selected));
+                let branch = if selected { yes } else { no };
+                branch.resolve_branches(values, choices)?
+            }
+            Self::Unary(op, a) => Self::Unary(*op, Box::new(a.resolve_branches(values, choices)?)),
+            Self::Binary(op, a, b) => Self::Binary(
+                *op,
+                Box::new(a.resolve_branches(values, choices)?),
+                Box::new(b.resolve_branches(values, choices)?),
+            ),
+            Self::Constant(_) | Self::Variable(_) => self.clone(),
+        })
+    }
+
+    /// Emit the equation and report whether it contains conditional jumps.
+    pub fn instructions(&self, output: &mut Vec<Instruction>) -> bool {
+        let mut conditional = false;
         let instruction = match self {
+            Self::If(condition, yes, no) => {
+                // Relative jumps stay valid when equations move between solver components.
+                condition.instructions(output);
+                let branch = output.len();
+                output.push(Instruction {
+                    op: 18,
+                    index: 0,
+                    value: 0.,
+                });
+                yes.instructions(output);
+                let jump = output.len();
+                output.push(Instruction {
+                    op: 19,
+                    index: 0,
+                    value: 0.,
+                });
+                output[branch].index = (jump - branch) as u32;
+                no.instructions(output);
+                output[jump].index = (output.len() - jump - 1) as u32;
+                return true;
+            }
             Self::Constant(value) => Instruction {
                 op: 0,
                 index: 0,
@@ -119,7 +183,7 @@ impl Expression {
                 value: 0.,
             },
             Self::Unary(op, a) => {
-                a.instructions(output);
+                conditional = a.instructions(output);
                 Instruction {
                     op: *op,
                     index: 0,
@@ -127,8 +191,8 @@ impl Expression {
                 }
             }
             Self::Binary(op, a, b) => {
-                a.instructions(output);
-                b.instructions(output);
+                conditional = a.instructions(output);
+                conditional |= b.instructions(output);
                 Instruction {
                     op: *op,
                     index: 0,
@@ -137,5 +201,6 @@ impl Expression {
             }
         };
         output.push(instruction);
+        conditional
     }
 }

@@ -30,7 +30,7 @@ import type {
   Transport,
 } from "@pamatcad/sdk";
 import {FormulaInput, unitScale} from "../formula-input";
-import {bodyLabel, GeometrySelector} from "../geometry-selector";
+import {bodyLabel, GeometrySelector, selectGeometry} from "../geometry-selector";
 import {accepts, selectionKey, type SelectionFilter, type SelectionItem} from "../selection";
 import type {ToolInput} from "../tool-window";
 import type {ToolHandle} from "../tool-handles";
@@ -452,7 +452,7 @@ export class SurfaceTool {
     this.hint.textContent = this.slot === "regions"
       ? "Click regions to " + (choice.selectedIndex === 0 ? "remove" : "keep") + ". Click again to undo a pick."
       : this.slot === "body" ? "Pick the surface to trim."
-      : this.trimCutters.get(this.slot)?.type === "sketch" ? "Pick connected curves from one planar sketch."
+      : this.trimCutters.get(this.slot)?.type === "sketch" ? "Pick curves from one planar sketch. Double-click for a tangent chain."
       : "Pick a cutting surface.";
   }
 
@@ -1071,8 +1071,8 @@ export class SurfaceTool {
       this.hint.textContent = this.slot === "patchSupport" ? "Pick the adjoining face to follow at the highlighted edge."
         : this.slot === "interiorPoints" ? "Pick sketch points, construction points or vertices inside the loop."
         : this.slot === "boundary" && this.focusedIssue?.kind === "gap" ? "Pick the missing curves between the highlighted endpoints."
-        : this.slot === "boundary" ? "Pick a closed loop. Select a row to highlight its edge."
-        : "Pick connected curves for this guide. Click a curve again to remove it.";
+        : this.slot === "boundary" ? "Pick a closed loop. Double-click for a tangent chain. Select a row to highlight its edge."
+        : "Pick connected curves for this guide. Double-click for a tangent chain. Click again to remove a curve.";
       return;
     }
     const field = this.fields.get("knot");
@@ -1119,7 +1119,7 @@ export class SurfaceTool {
   private value(key: string) {
     return this.values.get(key)?.value ?? "";
   }
-  private items(key: string) {
+  items(key = this.slot) {
     return this.pickers.get(key)?.items ?? [];
   }
   private path(key: string): ConstructionPath {
@@ -1291,7 +1291,8 @@ export class SurfaceTool {
     this.setup();
     this.change();
   }
-  async select(item?: SelectionItem, additive = false, world?: XYZ) {
+  async select(pick?: SelectionItem | SelectionItem[], additive = false, world?: XYZ) {
+    let item = Array.isArray(pick) ? pick[0] : pick;
     if (!item || !this.active) return;
     if (this.slot === "patchSupport" && this.patchEdge) {
       if (item.kind !== "face") return;
@@ -1318,7 +1319,10 @@ export class SurfaceTool {
       if (item.kind === "body" && this.bodies.get(item.id)?.kind !== "surface") return;
       this.resetTrim();
     }
-    if ((picker.filter === "curves" || picker.filter === "planarSketches") && item.kind === "sketch") {
+    if (Array.isArray(pick)) {
+      if (!picker.many || pick.some(i => !accepts(picker.filter, i))) return;
+      picker.items = selectGeometry(picker.items, pick, additive, true, true);
+    } else if ((picker.filter === "curves" || picker.filter === "planarSketches") && item.kind === "sketch") {
       const sketch = this.sketches.get(item.id);
       if (!sketch) return;
       picker.items = sketch.curves.filter((c) => !c.construction).map((c) => ({kind: "sketchCurve", ref: c.entity}));

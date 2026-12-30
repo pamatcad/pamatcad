@@ -39,6 +39,13 @@ impl Engine {
             let changes = staged.scene(&id)?.evaluate_removal(target)?;
             staged.next_revision += 1;
             features.push(staged.commit_recomputed(id.clone(), changes, None, None)?);
+            let scene=staged.scene(&id)?;
+            if scene.timeline.iter().any(|entry|matches!(entry,TimelineEntry::AssemblyJoint{..}|TimelineEntry::AssemblyConstraint{..}|TimelineEntry::AssemblyConnector{..}|TimelineEntry::AssemblyRigidGroup{..} | TimelineEntry::AssemblyMotionLink{..} | TimelineEntry::AssemblyGuidedChain{..})){
+                super::assembly::inspect(scene).map_err(|mut error|{
+                    error.message=format!("Resolve the affected assembly relationship before removing its geometry. {}",error.message);
+                    error
+                })?;
+            }
             staged.checkpoint(&id)?;
         }
         self.publish_insertion(&id, staged)?;
@@ -54,6 +61,8 @@ impl Parts {
     // other paths and retire definitions only when no live path reaches them.
     pub(super) fn remove_occurrence(&mut self, path: &str) {
         self.removed_occurrences.push(path.into());
+        self.placements.retain(|p,_| !crate::model::output::within(p,path));
+        self.flexible.retain(|p| !crate::model::output::within(p,path));
         let live = occurrences(self);
         let instances: BTreeSet<_> = live
             .keys()

@@ -68,3 +68,4 @@ export type { SweepParameters, SweepOrientation, SweepSection, SweepPlacement, S
 export type { SolidPattern, SolidPatternLayout, SolidPatternDirection, SolidPatternSources } from "./generated/protocol.js";
 
 export type { Loft, LoftContinuity, LoftEnd, LoftSection, LoftConnection, LoftFeature, LoftPreview, LoftResult } from "./generated/protocol.js";
+export type { JointKind, JointPlacement, AssemblyAxis, AssemblyConstraintKind, CollisionMode, AssemblyReach, AssemblyLimit, JointCoordinates, AssemblyReference, ConnectorReference, AssemblyConnector, AssemblyJoint, AssemblyConstraint, AssemblyRigidGroup, AssemblyMotionLink, AssemblyGuidedChain, AssemblyFlexibility, AssemblyPosition, AssemblyCollision, AssemblyMove, AssemblyDrive, AssemblyInterference, AssemblyPair, AssemblyResult } from "./generated/protocol.js";

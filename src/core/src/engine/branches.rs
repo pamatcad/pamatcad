@@ -167,7 +167,7 @@ impl Engine {
                         scene.sketches.insert(id.clone(), definition.clone());
                     }
                 }
-                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                TimelineEntry::Extrude { id } | TimelineEntry::Revolve { id } | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet { id } | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::AssemblyConnector {id} | TimelineEntry::AssemblyJoint {id} | TimelineEntry::AssemblyConstraint {id} | TimelineEntry::AssemblyRigidGroup {id} | TimelineEntry::AssemblyMotionLink {id} | TimelineEntry::AssemblyGuidedChain {id} | TimelineEntry::AssemblyFlexibility {id} | TimelineEntry::AssemblyPosition {id} | TimelineEntry::AssemblyMove {id} | TimelineEntry::AssemblyDrive {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                     | TimelineEntry::MeshGenerateRegions {id}
                     | TimelineEntry::MeshRegenerateRegions {id}
                     | TimelineEntry::MeshCombineRegions {id}
@@ -574,14 +574,17 @@ impl Engine {
     }
     pub(super) fn feature_metadata(
         &mut self,
-        input: FeatureMetadataUpdate,
+        mut input: FeatureMetadataUpdate,
     ) -> Result<FeatureMetadata> {
         self.scene(&input.scene_id)?;
         let doc = self.timelines.get_mut(&input.scene_id).unwrap();
-        if !doc
-            .branches
-            .values()
-            .any(|b| b.info.entries.iter().any(|e| e.id() == input.id))
+        // The root branch has an ID but no fork entry in the timeline.
+        let is_branch = doc.branches.contains_key(&input.id);
+        if !is_branch
+            && !doc
+                .branches
+                .values()
+                .any(|b| b.info.entries.iter().any(|e| e.id() == input.id))
         {
             return Err(CoreError::new(
                 ErrorCode::NotFound,
@@ -604,12 +607,12 @@ impl Engine {
                 "Use a nonempty name and a #RRGGBB color",
             ));
         }
-        if let Some(name) = &input.metadata.name {
-            if doc.branches.contains_key(&input.id)
-                && doc
-                    .branches
-                    .values()
-                    .any(|b| b.info.id != input.id && b.info.name == *name)
+        if let (true, Some(name)) = (is_branch, &mut input.metadata.name) {
+            *name = name.trim().to_owned();
+            if doc
+                .branches
+                .values()
+                .any(|b| b.info.id != input.id && b.info.name == *name)
             {
                 return Err(CoreError::new(
                     ErrorCode::InvalidParameter,
@@ -872,7 +875,7 @@ impl Engine {
                 .collect();
             doc.sketches.retain(|key, _| live.contains(key));
             doc.operations.retain(|key, _| live.contains(key));
-            doc.metadata.retain(|key, _| live.contains(key));
+            doc.metadata.retain(|key, _| live.contains(key) || doc.branches.contains_key(key));
             doc.revision += 1;
             let active = doc.active.clone();
             self.log_timeline(
@@ -943,7 +946,7 @@ impl Engine {
                 .collect();
             doc.sketches.retain(|key, _| live.contains(key));
             doc.operations.retain(|key, _| live.contains(key));
-            doc.metadata.retain(|key, _| live.contains(key));
+            doc.metadata.retain(|key, _| live.contains(key) || doc.branches.contains_key(key));
         }
         let active = doc.active.clone();
         self.log_timeline(

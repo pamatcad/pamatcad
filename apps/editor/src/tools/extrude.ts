@@ -174,7 +174,8 @@ export class ExtrudeTool {
     this.change();
   }
 
-  async select(item: SelectionItem | undefined, additive: boolean, seeding = false) {
+  async select(pick: SelectionItem | SelectionItem[] | undefined, additive: boolean, seeding = false) {
+    const item = Array.isArray(pick) ? pick[0] : pick;
     const curveSelection = this.surface && this.slot === "profiles";
     if (this.disposed || (item && !accepts(this.filter, item) && !(curveSelection && item.kind === "sketch"))) return;
     const slot = this.slot;
@@ -184,7 +185,7 @@ export class ExtrudeTool {
     this.selecting++;
     this.callbacks.changed();
     try {
-      let items: SelectionItem[] = item ? [item] : [];
+      let items: SelectionItem[] = Array.isArray(pick) ? pick : item ? [item] : [];
       if (slot === "profiles" && item?.kind === "sketch") {
         const sketch = this.sketches.get(item.id);
         items = this.surface ? (sketch?.curves ?? []).filter(c => !c.construction).map(c => ({kind:"sketchCurve", ref:c.entity}))
@@ -212,7 +213,7 @@ export class ExtrudeTool {
         }
       }
       if ((slot === "limit1" || slot === "limit2") && item && !this.inputs[slot].some(previous => selectionKey(previous) === selectionKey(item))) this.orientToObject = true;
-      this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive || !!(curveSelection && item), slot === "profiles" || slot === "targets", seeding);
+      this.inputs[slot] = selectGeometry(this.inputs[slot], items, additive || !!(curveSelection && item && !Array.isArray(pick)), slot === "profiles" || slot === "targets", seeding || Array.isArray(pick));
       if (!seeding) this.change();
     } catch (error) {
       if (!seeding && !this.disposed && version === this.selectionVersion) {
@@ -276,7 +277,7 @@ export class ExtrudeTool {
       }
     }
     this.panel.querySelector<HTMLElement>("#selection-hint")!.textContent = {
-      profiles: this.surface ? "Select curves, regions or planar faces. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",
+      profiles: this.surface ? "Select curves, regions or planar faces. Double-click for a tangent chain. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",
       start: "Select a starting face.", limit1: `Select the limiting ${this.value("limit-kind1")} for side 1.`,
       limit2: `Select the limiting ${this.value("limit-kind2")} for side 2.`, targets: "Select target bodies. Shift-click adds or removes.",
     }[this.slot];

@@ -64,6 +64,7 @@ struct ReusablePreview {
     document_revision: u64,
     command: Vec<u8>,
     changes: ProposedChanges,
+    drive: Option<super::assembly::DrivePreview>,
 }
 
 // One immutable pre-operation sheet, owned by this session's current overlay.
@@ -79,6 +80,7 @@ pub(crate) struct SheetPreview {
 
 #[derive(Default)]
 pub(crate) struct PreviewData {
+    pub(super) drive: Option<super::assembly::DrivePreview>,
     pub sheet: Option<SheetPreview>,
     pub guides: Option<GuidePreview>,
     pub max_point_error_mm: Option<f64>,
@@ -143,7 +145,7 @@ impl ProposedChanges {
     }
 
     fn preview(self, scene: &Scene, revision: String, data: PreviewData) -> Result<(FeaturePreview, PreviewOverlay)> {
-        let PreviewData { sheet, mut guides, max_point_error_mm, fit_diagnostics, pin_split, helical_guide, bend_handle, extend_handle, extend_edges } = data;
+        let PreviewData { sheet, mut guides, max_point_error_mm, fit_diagnostics, pin_split, helical_guide, bend_handle, extend_handle, extend_edges, .. } = data;
         let mut pin_split = pin_split.filter(|_| matches!(self.operation, Operation::CutWithPins { .. }));
         let affected_solids = self.affected(true);
         let affected_surfaces = self.affected(false);
@@ -408,6 +410,13 @@ impl Engine {
             } else if let Some(overlay) = previous {
                 data.pin_split = overlay.pin_split;
                 previous_coil = overlay.coil;
+                if request.edit_feature.is_none() {
+                    if let Some(cached) = overlay.reusable {
+                        if self.timelines.get(&scene_id).is_some_and(|doc| doc.revision == cached.document_revision) {
+                            data.drive = cached.drive;
+                        }
+                    }
+                }
             }
         }
         // A live draft never owns an applicable shape, even on an exact command match.
@@ -453,6 +462,7 @@ impl Engine {
         if preview {
             let reusable = reuse_key.map(|(document_revision, command)| ReusablePreview {
                 document_revision, command, changes: changes.clone(),
+                drive: if request.edit_feature.is_none() { data.drive.take() } else { None },
             });
             let source = input.as_ref().unwrap_or(self.scene(&scene_id)?);
             let (result, mut overlay) = changes.preview(source, self.next_revision.to_string(), data)?;
@@ -559,11 +569,15 @@ impl Engine {
         let scene=&self.scenes[&scene_id];
         let meshes=changes.operation.placed_meshes(scene,&id,&self.next_revision.to_string());
         let (new_meshes,affected_meshes)=changes.operation.mesh_refs(scene,&meshes);
+        let mut operation=changes.operation;
+        if let Operation::AssemblyJoint { result:Some(result),.. }=&mut operation {
+            if let Some(q)=result.coordinates.remove("$new"){result.coordinates.insert(id.clone(),q);}
+        }
         let feature = Feature {
             new_meshes,affected_meshes,
             owner_part: owner,
             id,
-            operation: changes.operation,
+            operation,
             new_solids,
             affected_solids,
             removed_solids, new_surfaces, affected_surfaces, removed_surfaces,

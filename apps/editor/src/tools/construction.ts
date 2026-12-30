@@ -97,20 +97,21 @@ export class ConstructionTool {
   get selection(){return this.items[this.slot]!;}
   get ready(){return !this.pending&&this.validVersion===this.version&&!!this.request;}
   get filter():SelectionFilter{return this.slot==="reference"?"support":constructionTools[this.kind].filter;}
-  private get isPath(){return this.kind==="pathPlane"||this.kind==="pathPoint";}
+  get isPath(){return this.kind==="pathPlane"||this.kind==="pathPoint";}
   private changedSelection(){if(this.slot==="source")this.sourceChanged=true;else this.referenceChanged=true;this.change();}
   async seed(items:SelectionItem[]){for(const item of items)if(accepts(this.filter,item)){await this.select(item,false);break;}this.change();}
-  async select(item?:SelectionItem,additive=false){
-    if(this.disposed||item&&!accepts(this.filter,item))return;
+  async select(item?:SelectionItem | SelectionItem[],additive=false){
+    const items = Array.isArray(item) ? item : item ? [item] : [];
+    if(this.disposed||items.some(i=>!accepts(this.filter,i)))return;
     const count=this.slot==="source"?constructionTools[this.kind].count:undefined;
     const current=this.items[this.slot]!;
-    this.items[this.slot]=selectGeometry(current,item?[item]:[],count?additive||current.length<count:additive,this.slot==="source"&&(this.isPath||!!count));
+    this.items[this.slot]=selectGeometry(current,items,count?additive||current.length<count:additive,this.slot==="source"&&(this.isPath||!!count),Array.isArray(item));
     if(count&&this.items[this.slot]!.length>count)this.items[this.slot]=this.items[this.slot]!.slice(-count);
     this.changedSelection();
   }
   private update(){
     for(const [slot,selector]of this.selectors)selector.update(this.items[slot]!,slot===this.slot,this.sketches,this.bodies,undefined,this.kind==="anglePlane"&&slot==="reference"?"Automatic":undefined);
-    this.panel.querySelector("#selection-hint")!.textContent=this.isPath?"Click one curve. Shift-click explicitly adds connected curves. Reverse changes the start.":this.kind==="anglePlane"?"At 0°, use the sketch plane or the plane closest to XY containing the line (XZ for vertical lines). Pick a reference plane to override.":"Select "+(this.slot==="reference"?constructionTools[this.kind].reference:constructionTools[this.kind].input)?.toLowerCase()+".";
+    this.panel.querySelector("#selection-hint")!.textContent=this.isPath?"Double-click a curve for its tangent chain. Shift-click adds curves. Reverse changes the start.":this.kind==="anglePlane"?"At 0°, use the sketch plane or the plane closest to XY containing the line (XZ for vertical lines). Pick a reference plane to override.":"Select "+(this.slot==="reference"?constructionTools[this.kind].reference:constructionTools[this.kind].input)?.toLowerCase()+".";
   }
   private support(item?:SelectionItem):SketchSupport {
     if(item?.kind==="plane"){const p=this.scene.construction.planes.find(p=>p.reference.id===item.id);if(p)return p.reference;}

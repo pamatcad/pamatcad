@@ -201,7 +201,7 @@ impl<U: Copy + Into<FormulaUnit>> Formula<U> {
 pub(crate) struct Quantity {
     pub expression: Expression,
     pub powers: [i32; 2],
-    // mm, cm, m, in, ft, deg, rad. None means an explicit sum of different units.
+    // mm, cm, m, in, ft, deg, rad. None means mixed units.
     units: Option<[i32; 7]>,
 }
 
@@ -213,6 +213,74 @@ impl Quantity {
             units: Some(unit.factors()),
         }
     }
+
+    // Addition, comparisons and branch selection require the same dimensions.
+    // Infer a missing unit only if all explicit terms agree on the exact unit.
+    fn align(terms: &mut [Self], mismatch: &str) -> Result<()> {
+        let mut explicit = terms.iter().filter(|term| term.powers != [0, 0]);
+        let Some(first) = explicit.next() else {
+            return Ok(());
+        };
+        let powers = first.powers;
+        let mut units = first.units;
+        for term in explicit {
+            if term.powers != powers {
+                return Err(invalid(mismatch));
+            }
+            if units != term.units {
+                units = None;
+            }
+        }
+        if terms.iter().any(|term| term.powers == [0, 0]) {
+            let factors = units.ok_or_else(|| {
+                invalid("Unitless terms have ambiguous units; specify a unit explicitly")
+            })?;
+            let scale = [1_f64, 10., 1000., 25.4, 304.8, 1., 1_f64.to_degrees()]
+                .iter()
+                .zip(factors)
+                .map(|(scale, power)| scale.powi(power))
+                .product();
+            for term in terms.iter_mut().filter(|term| term.powers == [0, 0]) {
+                let value = std::mem::replace(&mut term.expression, Expression::number(0.));
+                term.expression = value.scale(scale);
+                term.powers = powers;
+            }
+        }
+        for term in terms {
+            term.units = units;
+        }
+        Ok(())
+    }
+}
+
+enum Parsed {
+    Quantity(Quantity),
+    Condition(Expression),
+}
+
+impl Parsed {
+    fn quantity(self) -> Result<Quantity> {
+        match self {
+            Self::Quantity(value) => Ok(value),
+            Self::Condition(_) => Err(invalid("Expected a numeric expression, got a condition")),
+        }
+    }
+
+    fn condition(self) -> Result<Expression> {
+        match self {
+            Self::Condition(value) => Ok(value),
+            Self::Quantity(_) => Err(invalid("Expected a comparison in if condition")),
+        }
+    }
+}
+
+// A bare parameter named "not" still works as a comparison operand.
+pub(crate) fn is_negation(rest: &str) -> bool {
+    rest.starts_with('(')
+        || rest.starts_with(char::is_whitespace)
+            && rest.trim_start().starts_with(|c: char| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '(' | '.' | '+' | '-')
+            })
 }
 
 pub(crate) fn parse(
@@ -233,7 +301,7 @@ struct Parser<'a, 'b> {
 
 impl Parser<'_, '_> {
     fn parse(mut self) -> Result<Quantity> {
-        let result = self.expression(0, 0)?;
+        let result = self.expression(5, 0)?.quantity()?;
         if !self.rest.trim().is_empty() {
             return Err(invalid("Unexpected text after formula"));
         }
@@ -245,116 +313,151 @@ impl Parser<'_, '_> {
         self.rest.as_bytes().first().copied()
     }
 
-    fn expression(&mut self, minimum: u8, depth: usize) -> Result<Quantity> {
-        let mut left = self.operand(depth)?;
-        while let Some(op) = self.peek() {
-            let precedence = match op {
-                b'+' | b'-' => 1,
-                b'*' | b'/' => 2,
+    fn expect(&mut self, token: u8, message: &str) -> Result<()> {
+        if self.peek() != Some(token) {
+            return Err(invalid(message));
+        }
+        self.rest = &self.rest[1..];
+        Ok(())
+    }
+
+    fn conditional(&mut self, depth: usize) -> Result<Quantity> {
+        self.expect(b'(', "Expected '(' after if")?;
+        let condition = self.expression(0, depth)?.condition()?;
+        self.expect(b',', "Expected ',' after if condition")?;
+        let yes = self.expression(5, depth)?.quantity()?;
+        self.expect(b',', "Expected ',' before false branch")?;
+        let no = self.expression(5, depth)?.quantity()?;
+        self.expect(b')', "Expected ')' after false branch")?;
+        let mut branches = [yes, no];
+        Quantity::align(&mut branches, "If branches have incompatible units")?;
+        let [mut yes, no] = branches;
+        yes.expression = condition.select(yes.expression, no.expression);
+        Ok(yes)
+    }
+
+    // Arithmetic starts at precedence 5. Only an if condition accepts lower
+    // precedences, including within parenthesized logical groups.
+    fn expression(&mut self, minimum: u8, depth: usize) -> Result<Parsed> {
+        if depth > 64 {
+            return Err(invalid("Too many nested parentheses"));
+        }
+        self.peek();
+        let mut left =
+            if minimum <= 3 && self.rest.starts_with("not") && is_negation(&self.rest[3..]) {
+                self.rest = &self.rest[3..];
+                let value = self.expression(3, depth + 1)?.condition()?;
+                Parsed::Condition(value.select(Expression::number(0.), Expression::number(1.)))
+            } else {
+                self.operand(depth, minimum <= 3)?
+            };
+        while let Some(first) = self.peek() {
+            let (precedence, len, op) = match first {
+                b'o' if self.keyword("or") => (1, 2, 0),
+                b'a' if self.keyword("and") => (2, 3, 0),
+                b'=' if self.rest.starts_with("==") => (4, 2, 12),
+                b'!' if self.rest.starts_with("!=") => (4, 2, 13),
+                b'<' if self.rest.starts_with("<=") => (4, 2, 15),
+                b'>' if self.rest.starts_with(">=") => (4, 2, 17),
+                b'<' => (4, 1, 14),
+                b'>' => (4, 1, 16),
+                b'+' | b'-' => (5, 1, 0),
+                b'*' | b'/' => (6, 1, 0),
                 _ => break,
             };
             if precedence < minimum {
                 break;
             }
-            self.rest = &self.rest[1..];
+            self.rest = &self.rest[len..];
             let right = self.expression(precedence + 1, depth)?;
-            match op {
-                b'+' | b'-' => {
-                    // Inspect the whole additive group before assigning units;
-                    // a later term can supply a unit or make inference ambiguous.
-                    let mut terms = vec![(b'+', left), (op, right)];
-                    while let Some(op @ (b'+' | b'-')) = self.peek() {
-                        self.rest = &self.rest[1..];
-                        terms.push((op, self.expression(2, depth)?));
-                    }
-                    let powers = terms
-                        .iter()
-                        .map(|(_, q)| q.powers)
-                        .find(|p| *p != [0, 0])
-                        .unwrap_or([0, 0]);
-                    let mut units = Some([0; 7]);
-                    let mut first_unit = true;
-                    let mut has_unitless = false;
-                    for (_, term) in &terms {
-                        if term.powers == [0, 0] {
-                            has_unitless = true;
-                            continue;
-                        }
-                        if term.powers != powers {
-                            return Err(invalid(
-                                "Addition and subtraction have incompatible units",
-                            ));
-                        }
-                        if first_unit {
-                            units = term.units;
-                            first_unit = false;
-                        } else if units != term.units {
-                            units = None;
-                        }
-                    }
-                    let scale = if has_unitless && powers != [0, 0] {
-                        let factors = units.ok_or_else(|| {
-                            invalid(
-                                "Unitless terms have ambiguous units; specify a unit explicitly",
-                            )
-                        })?;
-                        [1_f64, 10., 1000., 25.4, 304.8, 1., 1_f64.to_degrees()]
-                            .iter()
-                            .zip(factors)
-                            .map(|(scale, power)| scale.powi(power))
-                            .product()
-                    } else {
-                        1.
-                    };
-                    let mut terms = terms.into_iter().map(|(op, term)| {
-                        (
-                            op,
-                            if term.powers == [0, 0] && powers != [0, 0] {
-                                term.expression.scale(scale)
-                            } else {
-                                term.expression
-                            },
-                        )
-                    });
-                    let mut expression = terms.next().unwrap().1;
-                    for (op, term) in terms {
-                        expression = if op == b'+' {
-                            expression.add(term)
-                        } else {
-                            expression.sub(term)
-                        };
-                    }
-                    return Ok(Quantity {
-                        expression,
-                        powers,
-                        units,
-                    });
-                }
-                b'*' => {
-                    left.expression = left.expression.mul(right.expression);
-                    left.powers = std::array::from_fn(|i| left.powers[i] + right.powers[i]);
-                    left.units = left
-                        .units
-                        .zip(right.units)
-                        .map(|(a, b)| std::array::from_fn(|i| a[i] + b[i]));
-                }
-                _ => {
-                    left.expression = left.expression.div(right.expression);
-                    left.powers = std::array::from_fn(|i| left.powers[i] - right.powers[i]);
-                    left.units = left
-                        .units
-                        .zip(right.units)
-                        .map(|(a, b)| std::array::from_fn(|i| a[i] - b[i]));
-                }
-            }
-            if left.powers == [0, 0] {
-                left.units = Some([0; 7]);
-            }
+            left = if precedence == 5 {
+                self.sum(left, first, right, depth)?
+            } else {
+                Self::combine(left, first, op, right)?
+            };
         }
         Ok(left)
     }
 
-    fn operand(&mut self, depth: usize) -> Result<Quantity> {
+    fn sum(&mut self, left: Parsed, first: u8, right: Parsed, depth: usize) -> Result<Parsed> {
+        // Inspect the complete sum before assigning units.
+        let mut terms = vec![left.quantity()?, right.quantity()?];
+        let mut signs = vec![first];
+        while let Some(sign @ (b'+' | b'-')) = self.peek() {
+            self.rest = &self.rest[1..];
+            signs.push(sign);
+            terms.push(self.expression(6, depth)?.quantity()?);
+        }
+        Quantity::align(
+            &mut terms,
+            "Addition and subtraction have incompatible units",
+        )?;
+        let mut terms = terms.into_iter();
+        let mut sum = terms.next().unwrap();
+        for (sign, term) in signs.into_iter().zip(terms) {
+            sum.expression = if sign == b'+' {
+                sum.expression.add(term.expression)
+            } else {
+                sum.expression.sub(term.expression)
+            };
+        }
+        Ok(Parsed::Quantity(sum))
+    }
+
+    // Keep tree construction outside the recursive parser's stack frames.
+    fn combine(left: Parsed, first: u8, op: u32, right: Parsed) -> Result<Parsed> {
+        Ok(match first {
+            b'o' => Parsed::Condition(
+                left.condition()?
+                    .select(Expression::number(1.), right.condition()?),
+            ),
+            b'a' => Parsed::Condition(
+                left.condition()?
+                    .select(right.condition()?, Expression::number(0.)),
+            ),
+            b'=' | b'!' | b'<' | b'>' => {
+                let mut pair = [left.quantity()?, right.quantity()?];
+                Quantity::align(&mut pair, "Comparison has incompatible units")?;
+                let [a, b] = pair;
+                Parsed::Condition(Expression::Binary(
+                    op,
+                    Box::new(a.expression),
+                    Box::new(b.expression),
+                ))
+            }
+            _ => {
+                let (mut a, b) = (left.quantity()?, right.quantity()?);
+                if first == b'*' {
+                    a.expression = a.expression.mul(b.expression);
+                    a.powers = std::array::from_fn(|i| a.powers[i] + b.powers[i]);
+                    a.units = a
+                        .units
+                        .zip(b.units)
+                        .map(|(x, y)| std::array::from_fn(|i| x[i] + y[i]));
+                } else {
+                    a.expression = a.expression.div(b.expression);
+                    a.powers = std::array::from_fn(|i| a.powers[i] - b.powers[i]);
+                    a.units = a
+                        .units
+                        .zip(b.units)
+                        .map(|(x, y)| std::array::from_fn(|i| x[i] - y[i]));
+                }
+                if a.powers == [0, 0] {
+                    a.units = Some([0; 7]);
+                }
+                Parsed::Quantity(a)
+            }
+        })
+    }
+
+    fn keyword(&self, word: &str) -> bool {
+        self.rest
+            .strip_prefix(word)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    }
+
+    fn operand(&mut self, depth: usize, logical: bool) -> Result<Parsed> {
+        let signed = matches!(self.peek(), Some(b'+' | b'-'));
         let mut sign = 1.;
         while let Some(op @ (b'+' | b'-')) = self.peek() {
             if op == b'-' {
@@ -363,16 +466,13 @@ impl Parser<'_, '_> {
             self.rest = &self.rest[1..];
         }
         let mut quantity = if self.peek() == Some(b'(') {
-            if depth >= 64 {
-                return Err(invalid("Too many nested parentheses"));
-            }
             self.rest = &self.rest[1..];
-            let inside = self.expression(0, depth + 1)?;
-            if self.peek() != Some(b')') {
-                return Err(invalid("Expected a closing parenthesis"));
+            let inside = self.expression(if logical && !signed { 0 } else { 5 }, depth + 1)?;
+            self.expect(b')', "Expected a closing parenthesis")?;
+            match inside {
+                Parsed::Quantity(value) => value,
+                condition => return Ok(condition),
             }
-            self.rest = &self.rest[1..];
-            inside
         } else if self
             .peek()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
@@ -399,7 +499,11 @@ impl Parser<'_, '_> {
             }
             let (name, rest) = self.rest.split_at(end);
             self.rest = rest;
-            (self.resolve)(name)?
+            if name == "if" && self.peek() == Some(b'(') {
+                self.conditional(depth + 1)?
+            } else {
+                (self.resolve)(name)?
+            }
         } else {
             Quantity {
                 expression: Expression::number(self.number()?),
@@ -417,8 +521,8 @@ impl Parser<'_, '_> {
                 .take_while(u8::is_ascii_alphabetic)
                 .count();
             let (symbol, rest) = self.rest.split_at(end);
-            self.rest = rest;
             let unit: FormulaUnit = match symbol {
+                "and" | "or" => return Ok(Parsed::Quantity(quantity)),
                 "mm" => LengthUnit::Mm.into(),
                 "cm" => LengthUnit::Cm.into(),
                 "m" => LengthUnit::M.into(),
@@ -428,6 +532,7 @@ impl Parser<'_, '_> {
                 "rad" => AngleUnit::Rad.into(),
                 _ => return Err(invalid("Unknown formula unit")),
             };
+            self.rest = rest;
             let powers = unit.dimension().powers();
             quantity.powers = std::array::from_fn(|i| quantity.powers[i] + powers[i]);
             quantity.expression = quantity.expression.scale(unit.scale());
@@ -435,7 +540,7 @@ impl Parser<'_, '_> {
                 .units
                 .map(|factors| std::array::from_fn(|i| factors[i] + unit.factors()[i]));
         }
-        Ok(quantity)
+        Ok(Parsed::Quantity(quantity))
     }
 
     fn number(&mut self) -> Result<f64> {

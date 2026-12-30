@@ -5,7 +5,7 @@ Solid patterns
 Repeat bodies or selected timeline features in a rectangular array, around an axis, or along a path.
 
 # Description
-Choose Rectangular Pattern, Circular Pattern or Line Pattern in Solids → Edit. Choose Bodies or Timeline features at the top, then select sources and set placement parameters. Count is the number of additional copies.
+Choose Rectangular Pattern, Circular Pattern or Line Pattern in Solids → Edit. Choose Bodies or Timeline features at the top, then select sources and set placement parameters. Count is the number of additional copies. Zero keeps the editable pattern without changing the source geometry.
 
 # Scope
 One editable solid modeling operation per pattern.
@@ -31,6 +31,7 @@ Follow the [solid operation output rule](../../../../dev/command.md#solid-operat
 Reject unsupported features, invalid selections, degenerate layouts, excessive counts and failed Boolean operations atomically.
 
 # Test cases
+- Preview and apply zero copies in all layouts. Change a formula from two copies to zero and back, including save/open and replay. Verify the source is unchanged, placement formulas survive and copies return. Reject negative, fractional and excessive counts.
 - Editor grips follow the selected bodies or features. Check two directions and both sides, zero counts, reverse, spacing and total, path travel, full-circle count, signed partial angles, single placement, shared formulas, clearing references, cancel and timeline editing.
 - Reuse a matching preview on creation or edit. Check that edits preserve surviving body IDs and replay downstream changes. Changing inputs or document revision, or discarding the preview, requires a fresh evaluation.
 - Copy bodies in one and two directions; check additional counts, signed positions, independent bodies and surviving IDs after edits.

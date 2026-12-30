@@ -60,23 +60,24 @@ fn resolve(
         MeasureGeometry::Edge(edge) => {
             let body = measurement_body(scene, &edge.scene_id, &edge.body_id, &edge.revision)?;
             let shape = MeasurementShape::edge(&body.shape, edge.edge_id)?;
-            let length_mm = shape.edge_length()?;
+            let item = MeasuredItem::Edge {
+                length_mm: shape.edge_length_mm,
+                radius_mm: shape.radius_mm,
+            };
             let anchor = pick.hit.map(|hit| shape.sample(hit)).transpose()?;
-            return Ok((shape, MeasuredItem::Edge { length_mm }, anchor));
+            return Ok((shape, item, anchor));
         }
         MeasureGeometry::Face(face) => {
             let (body, slot) = scene.resolve_face(&face)?;
             let shape = MeasurementShape::face(&body.shape, slot)?;
             let properties = body.shape.face_properties(slot)?;
+            let item = MeasuredItem::Face {
+                area_mm2: properties.area_mm2,
+                surface: properties.surface,
+                radius_mm: shape.radius_mm,
+            };
             let anchor = pick.hit.map(|hit| shape.sample(hit)).transpose()?;
-            return Ok((
-                shape,
-                MeasuredItem::Face {
-                    area_mm2: properties.area_mm2,
-                    surface: properties.surface,
-                },
-                anchor,
-            ));
+            return Ok((shape, item, anchor));
         }
     };
     Ok((

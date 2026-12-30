@@ -15,8 +15,10 @@ class Expression final : public GCS::Constraint {
     Dual evaluate(double* derivative) const {
         std::vector<Dual> stack;
         stack.reserve(code.size());
-        for (const auto& instruction : code) {
+        for (size_t pc = 0; pc < code.size(); ++pc) {
+            const auto& instruction = code[pc];
             const auto op = instruction.op;
+            if (op == 19) { pc += instruction.index; continue; }
             if (op == 0) { stack.push_back({instruction.value, 0.}); continue; }
             if (op == 1) {
                 auto* p = pvec.at(instruction.index);
@@ -24,6 +26,10 @@ class Expression final : public GCS::Constraint {
             }
             if (stack.empty()) throw std::runtime_error("Invalid sketch expression");
             auto b = stack.back(); stack.pop_back();
+            if (op == 18) {
+                if (b.value == 0.) pc += instruction.index;
+                continue;
+            }
             if ((op >= 6 && op <= 9) || op == 11) {
                 if (op == 6) { const auto r = std::sqrt(std::max(0., b.value)); b = {r, r > 1e-15 ? b.derivative / (2. * r) : 0.}; }
                 if (op == 7) b = {std::sin(b.value), std::cos(b.value) * b.derivative};
@@ -37,6 +43,13 @@ class Expression final : public GCS::Constraint {
             auto a = stack.back(); stack.pop_back();
             Dual c{};
             switch (op) {
+            // Comparisons select a branch. Only the chosen expression contributes a derivative.
+            case 12: c.value = a.value == b.value; break;
+            case 13: c.value = a.value != b.value; break;
+            case 14: c.value = a.value < b.value; break;
+            case 15: c.value = a.value <= b.value; break;
+            case 16: c.value = a.value > b.value; break;
+            case 17: c.value = a.value >= b.value; break;
             case 2: c = {a.value+b.value, a.derivative+b.derivative}; break;
             case 3: c = {a.value-b.value, a.derivative-b.derivative}; break;
             case 4: c = {a.value*b.value, a.derivative*b.value+a.value*b.derivative}; break;

@@ -54,9 +54,14 @@ export async function testSketchDimensions(page) {
       const pointLine = infer([refs.point.points[0], refs.line.curves[0]]), reversed = infer([refs.line.curves[0], refs.point.points[0]]);
       const points = infer([refs.line.points[0], refs.parallel.points[0]]);
       const horizontal = infer([refs.parallel.curves[0]], undefined, "horizontalDistance");
+      const placements = [refs.diagonal.curves, refs.diagonal.points.toReversed()].map(selection =>
+        [[10, 2], [-10, 0], [2, 10], [0, -10], [10, 2.01], [2.01, 10], [-8, -8], [0, 0]].map(([x, y]) =>
+          infer(selection, [7.5 + x, -10 + y])));
+      const manual = infer(refs.diagonal.curves, [20, -10], "length");
+      const zero = infer(refs.line.curves, [20, 0]);
       const alternatives = dimensionChoices(state, new Set(refs.circle.curves.map(r => r.id)));
       const branches = [[25, 2], [25, -3], [18, -2], [18, 2]].map(at => infer([...refs.line.curves, ...refs.diagonal.curves], at));
-      return { circle, arc: infer(refs.arc.curves), line, parallel, angle, pointLine, reversed, points, horizontal, alternatives, branches,
+      return { circle, arc: infer(refs.arc.curves), line, parallel, angle, pointLine, reversed, points, horizontal, alternatives, branches, placements, manual, zero,
         layout: dimensionLayout(state, { kind: "length", parameters: { line: refs.line.curves[0], mode: "driving", annotation: { position: [7, 5] } } }) };
     }, refs);
     assert.equal(inference.circle.kind, "diameter"); assert.equal(inference.circle.value, 10);
@@ -64,6 +69,13 @@ export async function testSketchDimensions(page) {
     assert.equal(inference.line.kind, "length"); assert.equal(inference.parallel.kind, "distance");
     assert.equal(inference.angle.kind, "angle"); assert.equal(inference.pointLine.value, 18); assert.equal(inference.reversed.value, 18);
     assert.equal(inference.points.kind, "distance"); assert.equal(inference.horizontal.value, 15);
+    for (const [i, placements] of inference.placements.entries()) {
+      assert.deepEqual(placements.map(p => p.kind), ["verticalDistance", "verticalDistance", "horizontalDistance", "horizontalDistance", ...Array(4).fill(i ? "distance" : "length")]);
+      assert.deepEqual(placements.slice(0, 4).map(p => p.value), [10, 10, 15, 15]);
+      for (const p of placements.slice(0, 4)) assert.deepEqual(p.parameters.points, refs.diagonal.points);
+    }
+    assert.equal(inference.manual.kind, "length");
+    assert.equal(inference.zero.kind, "length");
     assert.deepEqual(inference.alternatives, ["diameter", "radius"]);
     assert.ok(inference.branches.every(b => b.value > 0 && b.value < 180));
     assert.ok(new Set(inference.branches.map(b => Math.round(b.value))).size === 2, "Placement chooses either angular sector");
@@ -218,7 +230,7 @@ export async function testSketchDimensions(page) {
 
     // Tool-first workflow accumulates selections; a length dimension uses a single line.
     await page.keyboard.press("Escape"); await page.keyboard.press("d");
-    await page.mouse.click(...await screen([8, 0])); await page.mouse.click(...await screen([8, 5]));
+    await page.mouse.click(...await screen([8, 0])); await page.mouse.click(...await screen([10, 5]));
     await formula.fill("30 / 2"); await formula.press("Enter"); await idle();
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).kind), "length");
     await page.screenshot({ path: "/private/tmp/pamatcad-dimensions.png" });
@@ -266,6 +278,17 @@ export async function testSketchDimensions(page) {
     assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).parameters.points.length), 1);
     assert.ok(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).parameters.line));
     await page.screenshot({ path: "/private/tmp/pamatcad-dimensions-all.png" });
+
+    await page.keyboard.press("Escape"); await page.keyboard.press("d");
+    await page.mouse.click(...await screen([6, -11]));
+    for (const [at, kind] of [[[7.5, -20], "horizontalDistance"], [[20, -20], "length"], [[24, -10], "verticalDistance"]]) {
+      await page.mouse.move(...await screen(at));
+      assert.equal(await page.evaluate(() => window.dimensionCheck.viewport.sketchDisplayState[0].dimensions.find(d => d.id === "dimension-preview")?.kind), kind);
+    }
+    await page.mouse.click(...await screen([24, -10]));
+    near([parseFloat(await formula.inputValue())], [10]);
+    await formula.press("Enter"); await idle();
+    assert.equal(await page.evaluate(() => window.dimensionCheck.tool.state.dimensions.at(-1).kind), "verticalDistance");
 
     // A dimension draft and inline input never commit during document suspension.
     const current = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");

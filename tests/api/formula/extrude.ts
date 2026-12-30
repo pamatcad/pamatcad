@@ -78,3 +78,29 @@ test("width1 + 3 + 3 + 5 - 1 - 1 drives extrusion preview, parameter updates and
   assert.deepEqual(await scene.parameters.list(), parameters);
   assert.deepEqual(await body.properties(), properties);
 });
+
+test("conditional extrusion switches branches after save, reopen and replay", async t => {
+  const { core, scene } = await startCore(t, "conditional-extrude");
+  const count = await scene.parameters.add({ name: "count", unit: "scalar", formula: "0" });
+  const depth = await scene.parameters.add({ name: "depth", unit: "mm", formula: "10" });
+  const { profile } = await rectangle(scene);
+  const options = { length1: "if(count == 0, 3 mm, depth / count)" };
+  const preview = await core.solid.extrude(profile, options, { preview: true });
+  near(preview.newSolidProperties[0]!.volume.value, 300);
+  const feature = await core.solid.extrude(profile, options);
+  assert.deepEqual(feature.operation.parameters, preview.operation.parameters);
+  const id = feature.newSolids[0]!.id;
+  near(await volume(await scene.bodies.get(id)), 300);
+  await scene.parameters.update(depth.id, { name: "width", formula: "12" });
+  const file = (await scene.save()).file.base64;
+  const { scene: reopened } = await core.scene.open(file);
+  const body = await reopened.bodies.get(id);
+  for (const [formula, expected] of [["2", 600], ["0", 300]] as const) {
+    await reopened.parameters.update(count.id, { formula });
+    near(await volume(body), expected);
+    await reopened.timeline.replay({ branch: "main", after: null });
+    near(await volume(body), expected);
+    assert.deepEqual((await reopened.timeline.recompute({ scope: "active" }))[0]!.evaluated, []);
+  }
+  await reopened.close();
+});

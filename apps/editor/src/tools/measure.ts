@@ -179,6 +179,10 @@ export class MeasureTool {
         surface.textContent = `Surface · ${item.surface[0]!.toUpperCase()}${item.surface.slice(1)}`;
         section.append(surface);
       }
+      if (item.type !== "point" && item.radiusMm != null) {
+        section.append(this.value("Radius", item.radiusMm, "length"));
+        section.append(this.value("Diameter", item.radiusMm * 2, "length"));
+      }
     });
     for (const pair of result.pairs) {
       const section = this.group(this.results, `Distance · ${pair.items[0] + 1}–${pair.items[1] + 1}`);

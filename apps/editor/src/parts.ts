@@ -54,16 +54,18 @@ export function partOccurrences(parts: Parts): PartOccurrence[] {
       if (parts.removedOccurrences?.includes((root?.path ?? "") + "|" + instance)) continue;
       const number = (counts.get(item.part) ?? 0) + 1;
       counts.set(item.part, number);
-      const local = matrix(item.placement);
+      const path=(root?.path ?? "") + "|" + instance;
+      const placement = parts.placements?.[path] ?? item.placement;
+      const local = matrix(placement);
       const label = (parts.definitions[item.part] ?? item.part) + " · " + number;
       const occurrence: PartOccurrence = {
         instance,
         part: item.part,
         parentPath: root?.path,
-        path: (root?.path ?? "") + "|" + instance,
+        path,
         grounded: item.grounded,
         label,
-        origin: [item.placement[0][3], item.placement[1][3], item.placement[2][3]],
+        origin: [placement[0][3], placement[1][3], placement[2][3]],
         qualifiedName: root ? root.qualifiedName + " / " + label : label,
         world: root ? root.world.clone().multiply(local) : local,
       };

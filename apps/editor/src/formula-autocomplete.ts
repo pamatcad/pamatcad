@@ -10,7 +10,7 @@ const fieldParameters = new WeakMap<HTMLTextAreaElement, Suggestion[]>();
 export function resizeFormulaField(input: HTMLElement) {
   if (!(input instanceof HTMLTextAreaElement) || !input.classList.contains("formula-editor")) return;
   const text = input.value;
-  const references = new Set([...text.matchAll(/(?:^|[+*/(-])\s*([a-z_][a-z0-9_]*)\b(?!\s*\[)/g)].map(match => match[1]));
+  const references = new Set([...text.matchAll(/(?:^|[+*/(,<>=-]|\b(?:and|or|not)\b)\s*(?!not\s+[a-z_])([a-z_][a-z0-9_]*)\b(?!\s*[\[(])/g)].map(match => match[1]));
   for (const match of text.matchAll(/\bparameters\[([a-z_][a-z0-9_]*)\]/g)) references.add(match[1]);
   const longest = Math.max(0, ...(fieldParameters.get(input) ?? []).filter(p => references.has(p.name)).map(p => p.name.length));
   const compact = input.matches(".sketch-dimension-input, .sketch-live-dimensions > textarea");
@@ -80,7 +80,8 @@ export function parameterAutocomplete(input: HTMLTextAreaElement, parameters: ()
     // Operands begin at the start or after an operator/parenthesis. In particular,
     // don't offer names inside references, unit suffixes or scientific literals.
     const before = text.slice(0, start).trimEnd();
-    if (before && !/[+*/(-]$/.test(before)) return;
+    if (before && !/(?:[+*/(,<>=-]|\b(?:and|or|not))$/.test(before)) return;
+    if (token === "if" && text.slice(end).trimStart().startsWith("(")) return;
     if (token && !/^[a-z_][a-z0-9_]*$/.test(token)) return;
     if (!forced && !prefix) return;
     return { start, end, prefix, token };

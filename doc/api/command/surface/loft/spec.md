@@ -42,6 +42,8 @@ Invalid or ambiguous inputs and invalid geometry leave committed bodies and hist
 
 # Test cases
 
+Double-click a curve to expand its section to a tangent chain. Shift-double-click the only curve of a section and keep that section in place without duplicates.
+
 Compare 50%, 100% and 150% at G1/G2 ends and linked interior sections. Check formula edits and parameter renames, arrow drags, fixed rails, a line and a circle to a point, two sharp tips, vertex and sketch or construction point references. Reject nonpositive or G0 influence, interior points, missing regular sections and rails missing a tip. Verify Apply, edit, undo and replay.
 
 Loft two open lines and coaxial circles of radii 10 and 15 mm spaced 30 mm apart. Check the ruled frustum and a smooth transition. Check tilted faces, multiple sections, G0/G1/G2, reordering, free and fixed connections, drag, reversal, and multiple rails. Reject incompatible sections, crossed connections and ambiguous rails. Bridge a 90° cylindrical opening and measure end tangents and curvature, including reversed edges and different conditions at each end. Check a multi-edge boundary, a mixed sketch and edge chain, and a shared edge with either support. Reject missing or unrelated supports. Unstitch a 10 mm cube and delete the top and one side. Loft between the exposed parallel upright edges in either order. Check automatic matching, manual reversal, a flat 100 mm² G0 side, an outward G1 blend tangent to both walls and G2 with zero normal curvature at both walls. Verify preview, Apply, edit, save and replay. Compare preview, edit, save and replay with legacy sections. Run the applicable [connected workflows](../../../surface.md#acceptance).

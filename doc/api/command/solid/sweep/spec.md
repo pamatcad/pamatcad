@@ -55,6 +55,8 @@ Sweep's polyhedral intersection validation has a deterministic work budget. Exha
 
 # Test cases
 
+- In path pickers, double-click the middle of a tangent chain and verify both directions, clicked curve first, reversed segments, single-click selection, Shift addition without duplicates, preview and Apply. Check closed line/arc loops on sketches and body edges, a 1° tolerance, gaps, sharp corners and ambiguous continuations.
+
 - Check the provisional tool, fault highlights for an unresolved intersection, Boolean preview, Apply gating, cancellation and draft rejection outside preview.
 
 - Compare serial and parallel solid intersection checks for Sweep and Coil, including work-limit exhaustion and subsequent recovery. Record phase, preview and proxy times separately in the opt-in native benchmark.

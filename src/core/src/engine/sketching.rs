@@ -1039,7 +1039,7 @@ impl Engine {
                         sketch.data.completed = false; sketch.complete()?;
                         rebuilt.scenes.get_mut(scene_id).unwrap().timeline.push(entry.clone());
                     }
-                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+                    TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::AssemblyConnector {id} | TimelineEntry::AssemblyJoint {id} | TimelineEntry::AssemblyConstraint {id} | TimelineEntry::AssemblyRigidGroup {id} | TimelineEntry::AssemblyMotionLink {id} | TimelineEntry::AssemblyGuidedChain {id} | TimelineEntry::AssemblyFlexibility {id} | TimelineEntry::AssemblyPosition {id} | TimelineEntry::AssemblyMove {id} | TimelineEntry::AssemblyDrive {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                         | TimelineEntry::MeshGenerateRegions {id}
                         | TimelineEntry::MeshRegenerateRegions {id}
                         | TimelineEntry::MeshCombineRegions {id}
@@ -1058,7 +1058,7 @@ impl Engine {
                             }
                             _ => {
                                 let base = rebuilt.scene(scene_id)?;
-                                let changes = if matches!(previous.operation,Operation::Align {..} | Operation::Part {..} | Operation::Remove {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
+                                let changes = if matches!(previous.operation,Operation::AssemblyConnector {..} | Operation::AssemblyJoint {..} | Operation::AssemblyConstraint {..} | Operation::AssemblyRigidGroup {..} | Operation::AssemblyMotionLink {..} | Operation::AssemblyGuidedChain {..} | Operation::AssemblyFlexibility {..} | Operation::AssemblyPosition {..} | Operation::AssemblyMove {..} | Operation::AssemblyDrive {..} | Operation::Align {..} | Operation::Part {..} | Operation::Remove {..}) {previous.operation.clone().evaluate(base)?} else {previous.operation.clone().evaluate(base.in_part(previous.owner_part.as_deref())?.as_ref())?};
                                 rebuilt.modeling_evaluations += 1;
                                 changes
                             }
@@ -1109,7 +1109,17 @@ impl super::modeling::ModelingCommand for Operation {
     fn scene_id(&self) -> Result<&str> {
         match self {
             Operation::Remove { .. } => Err(invalid("Remove requires a scene")),
-            Operation::Part { inputs } => inputs.scene_id(),
+            Operation::AssemblyConnector { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyJoint { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyConstraint { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyRigidGroup { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyMotionLink { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyGuidedChain { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyFlexibility { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyPosition { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyMove { inputs, .. } => inputs.scene_id(),
+            Operation::AssemblyDrive { inputs, .. } => inputs.scene_id(),
+            Operation::Part { inputs, .. } => inputs.scene_id(),
             Operation::MeshImport { inputs,.. } => inputs.scene_id(),
             Operation::MeshMove { inputs,.. } => inputs.scene_id(),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.scene_id(),
@@ -1204,7 +1214,17 @@ impl super::modeling::ModelingCommand for Operation {
     fn evaluate(self, scene: &Scene) -> Result<super::modeling::ProposedChanges> {
         match self {
             Operation::Remove { target, .. } => scene.evaluate_removal(target),
-            Operation::Part { inputs } => inputs.evaluate(scene),
+            Operation::AssemblyConnector { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyJoint { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyConstraint { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyRigidGroup { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyMotionLink { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyGuidedChain { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyFlexibility { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyPosition { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyMove { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyDrive { inputs, .. } => inputs.evaluate(scene),
+            Operation::Part { inputs, .. } => inputs.evaluate(scene),
             Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshPointsToPlane { inputs,.. } => inputs.evaluate(scene),

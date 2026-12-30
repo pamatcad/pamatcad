@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Core, WebSocketTransport, type Method, type Parameters } from "@pamatcad/sdk";
+import { Core, WebSocketTransport, type Method, type Parameters, type SolidPattern } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
 import { rectangle, near } from "../../support/extrude.js";
 import { unzipSync, zipSync } from "fflate";
@@ -379,6 +379,45 @@ test("selective recomputation reuses independent bodies and matches forced repla
   assert.deepEqual((await scene.log.read(log.next)).entries,[]);
 });
 
+test("reusing an independent sketch after a pattern edit preserves the edited bodies", async t => {
+  const {core, scene} = await startCore(t, "timeline-pattern-sketch");
+  const base = await core.solid.extrude((await rectangle(scene)).profile, {length1: 2});
+  const command = {
+    sceneId: scene.id, source: {kind: "bodies", bodies: base.newSolids},
+    layout: {type: "rectangular", mode: "spacing", directions: [
+      {axis: {type: "global", axis: "x"}, positive: {count: 3, length: 20}},
+      {axis: {type: "global", axis: "y"}, positive: {count: 4, length: 20}},
+    ]},
+  } satisfies SolidPattern;
+  const pattern = await core.solid.pattern(command);
+  const {profile} = await rectangle(scene, [100, 0], [110, 10]);
+  assert.equal((await scene.bodies.all()).length, 20);
+  await scene.timeline.seek(3);
+  command.layout.directions[1]!.positive.count = 2;
+  const updated = await core.solid.pattern(command, {editFeature: pattern.id});
+  const edited = await scene.bodies.revisions();
+  assert.equal(edited.length, 12);
+  const faces = await scene.features.faces(pattern.id);
+  assert.equal(faces.length, 11 * 6);
+  const corner = updated.newSolids.at(-1)!;
+  const positions = (await scene.getProxyFor(corner)).positions;
+  const {next} = await scene.log.read();
+  await scene.timeline.seek(4);
+  assert.equal((await scene.bodies.all()).length, 12);
+  assert.deepEqual(await scene.bodies.revisions(), edited);
+  assert.ok((await scene.log.read(next)).entries.some(e => e.message.includes(`Reused ${profile.sketchId}`)));
+  await scene.timeline.seek(3);
+  await scene.timeline.seek(4);
+  assert.deepEqual(await scene.bodies.revisions(), edited);
+  assert.deepEqual(await scene.features.faces(pattern.id), faces);
+  assert.deepEqual((await scene.getProxyFor(corner)).positions, positions);
+  const replay = await scene.timeline.replay({branch: "main", after: base.id});
+  assert.ok(replay.success);
+  assert.deepEqual(await scene.bodies.all(), edited.map(r => r.body));
+  assert.deepEqual(await scene.features.faces(pattern.id), faces);
+  assert.deepEqual((await scene.getProxyFor(corner)).positions, positions);
+});
+
 test("shared edits mark inherited branches stale and recompute selected branches without switching",async t=>{
   const {core,scene} = await startCore(t,"branch-states");
   const {profile} = await rectangle(scene);
@@ -413,6 +452,42 @@ test("shared edits mark inherited branches stale and recompute selected branches
   await scene.timeline.seek((await scene.timeline.list()).length);
   const all = await scene.timeline.recompute({scope:"all"}); assert.ok(all.every(r=>r.success&&r.evaluated.length===0));
   assert.ok((await scene.log.read()).entries.some(e=>e.branch===alternative.id));
+});
+
+test("branch renaming preserves identities, geometry and names across save/open", async t => {
+  const {core,scene} = await startCore(t, "branch-renaming");
+  await scene.features.metadata("main", {name:"  Original  ", color:null});
+  const {profile} = await rectangle(scene);
+  const solid = await core.solid.extrude(profile, {length1:10});
+  const child = await scene.timeline.branches.create({after:solid.id, name:"Alternate"});
+  const other = await scene.timeline.branches.create({after:child.id, name:"Temporary"});
+  await scene.timeline.branches.activate("main");
+  const before = await scene.timeline.status();
+  const revisions = await scene.bodies.revisions();
+  const evaluations = (await scene.cache.breakdown()).modelingEvaluations;
+  await assert.rejects(scene.features.metadata(child.id, {name:" Original ", color:null}), /unique/);
+  await assert.rejects(scene.features.metadata("main", {name:"   ", color:null}), /nonempty/);
+  assert.deepEqual(await scene.timeline.status(), before);
+  await scene.features.metadata(child.id, {name:"Variant", color:"#abc123"});
+  const renamed = await scene.timeline.status();
+  assert.equal(renamed.branch, "main");
+  assert.equal(renamed.cursor, before.cursor);
+  assert.deepEqual(renamed.branches, before.branches.map(b => b.id === child.id ? {...b, name:"Variant"} : b));
+  assert.deepEqual(await scene.bodies.revisions(), revisions);
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations, evaluations);
+  const deletion = await scene.timeline.inspectChange(other.id, {type:"delete"});
+  await scene.timeline.applyChange(other.id, {type:"delete"}, deletion.revision);
+  const {scene:copy} = await core.scene.open((await scene.save()).file.base64);
+  try {
+    const saved = await copy.timeline.status();
+    assert.equal(saved.branches.find(b => b.id === "main")?.name, "Original");
+    assert.equal(saved.branches.find(b => b.id === child.id)?.name, "Variant");
+    assert.equal(saved.metadata.main?.name, "Original");
+    assert.deepEqual(saved.metadata[child.id], {name:"Variant",color:"#abc123"});
+    await copy.timeline.branches.activate(child.id);
+    const [body] = await copy.bodies.all();
+    near((await (await copy.bodies.get(body!.id)).properties()).volume.value, 1000);
+  } finally { await copy.close(); }
 });
 
 test("timeline move/delete validates dependencies and stale impact tokens; metadata and related lookup are read-only geometry",async t=>{

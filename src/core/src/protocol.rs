@@ -1,3 +1,5 @@
+mod assembly;
+pub use assembly::*;
 mod material;
 pub use material::*;
 mod cam;
@@ -709,7 +711,27 @@ pub enum Operation {
         inputs: Box<IntersectSketch>,
     },
     Remove { target: RemoveTarget, objects: Vec<String> },
-    Part { inputs: PartCommand },
+    #[serde(rename="assemblyConnector")]
+    AssemblyConnector { inputs: Box<AssemblyConnector>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyJoint")]
+    AssemblyJoint { inputs: Box<AssemblyJoint>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyConstraint")]
+    AssemblyConstraint { inputs: Box<AssemblyConstraint>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyRigidGroup")]
+    AssemblyRigidGroup { inputs: Box<AssemblyRigidGroup>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyMotionLink")]
+    AssemblyMotionLink { inputs: Box<AssemblyMotionLink>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyGuidedChain")]
+    AssemblyGuidedChain { inputs: Box<AssemblyGuidedChain>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyFlexibility")]
+    AssemblyFlexibility { inputs: Box<AssemblyFlexibility>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyPosition")]
+    AssemblyPosition { inputs: Box<AssemblyPosition>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyMove")]
+    AssemblyMove { inputs: Box<AssemblyMove>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    #[serde(rename="assemblyDrive")]
+    AssemblyDrive { inputs: Box<AssemblyDrive>, #[serde(default, skip_serializing_if="Option::is_none")] #[ts(optional)] result: Option<Box<AssemblyResult>> },
+    Part { inputs: PartCommand, #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] assembly:Option<Box<AssemblyResult>> },
     #[serde(rename = "importSolid")]
     ImportSolid { inputs: ImportSolidInputs },
     #[serde(rename="meshImport")]
@@ -808,6 +830,7 @@ pub enum Operation {
     MeshSimplify { inputs: MeshSimplify, diagnostics: Option<[MeshDiagnostics; 2]> },
     Align {
         inputs: Box<SolidAlign>,
+        #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] assembly:Option<Box<AssemblyResult>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         resolved: Option<PlacementMatrix>,
@@ -1143,6 +1166,26 @@ pub enum TimelineEntry {
     Align { id: String },
     Move { id: String },
     Mirror { id: String },
+    #[serde(rename="assemblyConnector")]
+    AssemblyConnector { id: String },
+    #[serde(rename="assemblyJoint")]
+    AssemblyJoint { id: String },
+    #[serde(rename="assemblyConstraint")]
+    AssemblyConstraint { id: String },
+    #[serde(rename="assemblyRigidGroup")]
+    AssemblyRigidGroup { id: String },
+    #[serde(rename="assemblyMotionLink")]
+    AssemblyMotionLink { id: String },
+    #[serde(rename="assemblyGuidedChain")]
+    AssemblyGuidedChain { id: String },
+    #[serde(rename="assemblyFlexibility")]
+    AssemblyFlexibility { id: String },
+    #[serde(rename="assemblyPosition")]
+    AssemblyPosition { id: String },
+    #[serde(rename="assemblyMove")]
+    AssemblyMove { id: String },
+    #[serde(rename="assemblyDrive")]
+    AssemblyDrive { id: String },
     Part { id: String },
     #[serde(rename = "importSolid")]
     ImportSolid { id: String },
@@ -1255,7 +1298,7 @@ pub enum TimelineEntry {
 
 impl TimelineEntry {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshPointsToPerpendicularPlane {id} | Self::MeshPointsToParallelPlane {id} | Self::MeshCrossSections {id} | Self::MeshParallelPlanes {id} | Self::MeshRegions {id}
+        match self { Self::IntersectSketch {id} | Self::Remove {id,..} | Self::AssemblyConnector {id} | Self::AssemblyJoint {id} | Self::AssemblyConstraint {id} | Self::AssemblyRigidGroup {id} | Self::AssemblyMotionLink {id} | Self::AssemblyGuidedChain {id} | Self::AssemblyFlexibility {id} | Self::AssemblyPosition {id} | Self::AssemblyMove {id} | Self::AssemblyDrive {id} | Self::Part {id} | Self::MeshImport {id} | Self::MeshMove {id} | Self::MeshPointsToPlane {id} | Self::MeshPointsToPerpendicularPlane {id} | Self::MeshPointsToParallelPlane {id} | Self::MeshCrossSections {id} | Self::MeshParallelPlanes {id} | Self::MeshRegions {id}
             | Self::MeshGenerateRegions {id}
             | Self::MeshRegenerateRegions {id}
             | Self::MeshCombineRegions {id}
@@ -1309,6 +1352,16 @@ impl Feature {
             Operation::Fillet { .. } => TimelineEntry::Fillet { id: self.id.clone() },
             Operation::Shell { .. } => TimelineEntry::Shell { id: self.id.clone() },
             Operation::OffsetFace { .. } => TimelineEntry::OffsetFace { id: self.id.clone() },
+            Operation::AssemblyConnector { .. } => TimelineEntry::AssemblyConnector { id: self.id.clone() },
+            Operation::AssemblyJoint { .. } => TimelineEntry::AssemblyJoint { id: self.id.clone() },
+            Operation::AssemblyConstraint { .. } => TimelineEntry::AssemblyConstraint { id: self.id.clone() },
+            Operation::AssemblyRigidGroup { .. } => TimelineEntry::AssemblyRigidGroup { id: self.id.clone() },
+            Operation::AssemblyMotionLink { .. } => TimelineEntry::AssemblyMotionLink { id: self.id.clone() },
+            Operation::AssemblyGuidedChain { .. } => TimelineEntry::AssemblyGuidedChain { id: self.id.clone() },
+            Operation::AssemblyFlexibility { .. } => TimelineEntry::AssemblyFlexibility { id: self.id.clone() },
+            Operation::AssemblyPosition { .. } => TimelineEntry::AssemblyPosition { id: self.id.clone() },
+            Operation::AssemblyMove { .. } => TimelineEntry::AssemblyMove { id: self.id.clone() },
+            Operation::AssemblyDrive { .. } => TimelineEntry::AssemblyDrive { id: self.id.clone() },
             Operation::Part { .. } => TimelineEntry::Part { id: self.id.clone() },
             Operation::IntersectSketch { .. } => TimelineEntry::IntersectSketch { id: self.id.clone() },
             Operation::Boolean { .. } => TimelineEntry::Boolean { id: self.id.clone() },
@@ -1825,6 +1878,18 @@ api! {
     SceneRemove(RemoveObjects) -> Vec<Feature> = "scene.remove",
     PartActivate(ActivatePart) -> () = "scene.parts.activate",
     PartsList(SceneQuery) -> Parts = "scene.parts.list",
+    AssemblyConnector(ModelingRequest<AssemblyConnector>) -> FeatureResult = "assembly.connector",
+    AssemblyJoint(ModelingRequest<AssemblyJoint>) -> FeatureResult = "assembly.joint",
+    AssemblyConstraint(ModelingRequest<AssemblyConstraint>) -> FeatureResult = "assembly.constraint",
+    AssemblyRigidGroup(ModelingRequest<AssemblyRigidGroup>) -> FeatureResult = "assembly.rigidGroup",
+    AssemblyMotionLink(ModelingRequest<AssemblyMotionLink>) -> FeatureResult = "assembly.motionLink",
+    AssemblyGuidedChain(ModelingRequest<AssemblyGuidedChain>) -> FeatureResult = "assembly.guidedChain",
+    AssemblyFlexibility(ModelingRequest<AssemblyFlexibility>) -> FeatureResult = "assembly.flexibility",
+    AssemblyPosition(ModelingRequest<AssemblyPosition>) -> FeatureResult = "assembly.position",
+    AssemblyMove(ModelingRequest<AssemblyMove>) -> FeatureResult = "assembly.move",
+    AssemblyDrive(ModelingRequest<AssemblyDrive>) -> FeatureResult = "assembly.drive",
+    AssemblyInspect(SceneQuery) -> AssemblyResult = "assembly.inspect",
+    AssemblyInterference(AssemblyInterference) -> Vec<AssemblyPair> = "assembly.interference",
     PartApply(ModelingRequest<PartCommand>) -> FeatureResult = "scene.parts.apply",
     ConstructionList(SceneQuery) -> Construction = "scene.construction.list",
     ConstructionCreate(ModelingRequest<CreateConstruction>) -> FeatureResult = "scene.construction.create",
@@ -2072,6 +2137,30 @@ pub fn typescript() -> String {
         ShellWall::decl(),
         Shell::decl(),
         OffsetFace::decl(),
+        JointKind::decl(),
+        JointPlacement::decl(),
+        AssemblyAxis::decl(),
+        AssemblyConstraintKind::decl(),
+        CollisionMode::decl(),
+        AssemblyReach::decl(),
+        AssemblyLimit::<LengthUnit>::decl(),
+        JointCoordinates::decl(),
+        AssemblyReference::decl(),
+        ConnectorReference::decl(),
+        AssemblyConnector::decl(),
+        AssemblyJoint::decl(),
+        AssemblyConstraint::decl(),
+        AssemblyRigidGroup::decl(),
+        AssemblyMotionLink::decl(),
+        AssemblyGuidedChain::decl(),
+        AssemblyFlexibility::decl(),
+        AssemblyPosition::decl(),
+        AssemblyCollision::decl(),
+        AssemblyMove::decl(),
+        AssemblyDrive::decl(),
+        AssemblyInterference::decl(),
+        AssemblyPair::decl(),
+        AssemblyResult::decl(),
         RemoveTarget::decl(), RemoveObjects::decl(), SolidAlign::decl(), AlignObjects::decl(), AlignMode::decl(), AlignGeometry::decl(), AlignReference::decl(), AlignSnap::decl(), AlignGuide::decl(), SolidMove::decl(), SolidMirror::decl(), SpatialTransform::decl(), ActivatePart::decl(), PartDatum::decl(), PartOrigin::decl(), MoveSpace::decl(), PartAction::decl(), PartCommand::decl(), PartInstance::decl(), Parts::decl(),
         BooleanMode::decl(),
         SolidBoolean::decl(),

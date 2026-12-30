@@ -36,17 +36,17 @@ pub(crate) fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
         path: &str,
         world: PlacementMatrix,
         children: &BTreeMap<Option<&'a str>, Vec<(&'a str, &'a crate::protocol::PartInstance)>>,
-        names: &'a BTreeMap<String, String>,
+        parts: &'a Parts,
         out: &mut BTreeMap<String, Occurrence<'a>>,
     ) {
         if let Some(instances) = children.get(&parent) {
             for &(id, instance) in instances {
                 let path = format!("{path}|{id}");
                 let part = instance.part.as_str();
-                let world = compose(world, instance.placement);
-                let name = names.get(part).map_or(part, String::as_str);
+                let world = compose(world, parts.placements.get(&path).copied().unwrap_or(instance.placement));
+                let name = parts.definitions.get(part).map_or(part, String::as_str);
                 out.insert(path.clone(), Occurrence { part, name, world });
-                visit(Some(part), &path, world, children, names, out);
+                visit(Some(part), &path, world, children, parts, out);
             }
         }
     }
@@ -58,7 +58,7 @@ pub(crate) fn occurrences(parts: &Parts) -> BTreeMap<String, Occurrence<'_>> {
             .push((id.as_str(), instance));
     }
     let mut out = BTreeMap::new();
-    visit(None, "", IDENTITY, &children, &parts.definitions, &mut out);
+    visit(None, "", IDENTITY, &children, parts, &mut out);
     if !parts.removed_occurrences.is_empty() {
         out.retain(|path, _| !parts.removed_occurrences.iter().any(|removed| within(path, removed)));
     }

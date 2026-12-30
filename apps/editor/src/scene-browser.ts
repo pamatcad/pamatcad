@@ -6,7 +6,7 @@ export type BrowserTab = "Parts" | "Construction" | "Bodies" | "Sketches";
 export type TreeNode = {
   id: string;
   label: string;
-  kind: "part" | "frame" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point" | "helix";
+  kind: "part" | "relationship" | "frame" | "group" | "body" | "sketch" | "region" | "plane" | "axis" | "point" | "helix";
   children?: TreeNode[];
   visible?: boolean;
   selected?: boolean;
@@ -30,10 +30,10 @@ type Callbacks = {
   canHighlightTimeline(id: string): boolean;
 };
 const tabNames: BrowserTab[] = ["Parts", "Construction", "Bodies", "Sketches"];
-const icons = { frame:"origin", helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
-const artwork = import.meta.glob<string>("./icons/{origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
+const icons = { relationship:"assembly-joint",frame:"origin", helix:"helix", part: "components", group: "folder", body: "scene", sketch: "sketch", region: "sketch", plane: "construction-plane", axis: "axis", point: "construction-point" };
+const artwork = import.meta.glob<string>("./icons/{assembly-joint,origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?raw", import: "default", eager: true });
-const sources = import.meta.glob<string>("./icons/{origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
+const sources = import.meta.glob<string>("./icons/{assembly-joint,origin,helix,components,folder,scene,sketch,construction,construction-plane,construction-point,axis,mesh-body,surface-body,part-ground}.svg",
   { query: "?url", import: "default", eager: true });
 
 export function initSceneBrowser(callbacks: Callbacks) {
@@ -123,7 +123,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       for (const node of items) { if (node.id === id) return node; const found = findNode(node.children ?? []); if (found) return found; }
     };
     const node = findNode(nodes);
-    if (!node || !["part","body", "sketch", "region", "plane", "axis", "point", "helix"].includes(node.kind)) return;
+    if (!node || !["relationship","part","body", "sketch", "region", "plane", "axis", "point", "helix"].includes(node.kind)) return;
     const genericActions = [
       ["Find in viewport", () => callbacks.onFind(node.id), true],
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
@@ -133,7 +133,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
     if (remove) actions.push({ label: "Remove", run: remove });
     const properties = node.kind==="body" && !node.mesh && callbacks.properties?.(node.id);
     if(properties) actions.unshift({label:"Properties",run:properties});
-    openMenu(event,[...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"?[]:genericActions)]);
+    openMenu(event,[...actions.map(item=>[item.label,item.run,true] as const),...(node.kind==="part"||node.kind==="relationship"?[]:genericActions)]);
   });
 
   const setCollapsed = (collapsed: boolean) => {
@@ -286,6 +286,7 @@ export function initSceneBrowser(callbacks: Callbacks) {
       visibility.dataset.nodeId = node.id;
       visibility.dataset.action = "visibility";
       visibility.disabled = disabled;
+      visibility.hidden=node.kind==="relationship"||node.id==="@relationships";
       visibility.setAttribute("aria-label", (node.visible === false ? "Show " : "Hide ") + node.label);
       visibility.setAttribute("aria-pressed", String(node.visible !== false));
       visibility.title = visibility.getAttribute("aria-label")!;

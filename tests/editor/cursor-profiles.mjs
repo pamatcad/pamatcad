@@ -21,7 +21,7 @@ export async function testCursorProfiles(browser,url) {
       const b=await scene.bodies.get(f.newSolids[0].id);return {sketch:s.id,feature:f.id,volume:(await b.properties()).volume.value,evaluations:(await scene.cache.breakdown()).modelingEvaluations};`);
     await page.locator("#toggle-output").click();
     const sketch=page.locator(`button.timeline-feature[data-feature="${initial.sketch}"]`);
-    await sketch.click({button:"right"});await page.getByText("View after feature",{exact:true}).click();
+    await page.locator('.timeline-boundary[data-after="1"]').click();
     await page.waitForFunction(()=>document.querySelector("#progress").hidden);
     await sketch.dblclick();
     await page.getByRole("button",{name:"Finish sketch",exact:true}).waitFor();

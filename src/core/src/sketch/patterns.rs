@@ -153,11 +153,11 @@ fn value<U: Copy + Into<FormulaUnit>>(f: &Formula<U>) -> f64 {
         _ => unreachable!("pattern formulas are bound before generation"),
     }
 }
-fn count(f: &Formula<FormulaUnit>, zero: bool) -> Result<usize> {
+fn count(f: &Formula<FormulaUnit>) -> Result<usize> {
     let n = value(f);
-    if n.fract() != 0. || n < if zero { 0. } else { 1. } || n > MAX_INSTANCES as f64 {
+    if n.fract() != 0. || !(0.0..=MAX_INSTANCES as f64).contains(&n) {
         return Err(invalid(
-            "Pattern count must be an integer within 1–10000 (zero for an inactive grid side)",
+            "Pattern count must be an integer within 0–10000",
         ));
     }
     Ok(n as usize)
@@ -326,17 +326,6 @@ impl Sketch {
         for f in p.lengths_mut() {
             self.bind_derived_formula(f, units.length, external, &mut deps)?;
         }
-        if let SketchPatternParameters::Circular {
-            mode: PatternCircularMode::Partial,
-            count,
-            end_angle,
-            ..
-        } = p
-        {
-            if value(count) == 1. {
-                *end_angle = None;
-            }
-        }
         for f in p.angles_mut() {
             self.bind_derived_formula(f, units.angle, external, &mut deps)?;
         }
@@ -456,7 +445,7 @@ impl Sketch {
                     for (side, sign) in
                         std::iter::once((&d.positive, 1)).chain(d.negative.iter().map(|s| (s, -1)))
                     {
-                        let n = count(&side.count, true)?;
+                        let n = count(&side.count)?;
                         if n == 0 {
                             continue;
                         }
@@ -498,9 +487,6 @@ impl Sketch {
                         }
                     }
                 }
-                if placements.is_empty() {
-                    return Err(invalid("Grid must generate at least one copy"));
-                }
             }
             SketchPatternParameters::Circular {
                 center,
@@ -511,12 +497,12 @@ impl Sketch {
                 ..
             } => {
                 let center = self.point_position(&center.id)?;
-                let n = count(n, false)?;
+                let n = count(n)?;
                 let (start, end) = if *mode == PatternCircularMode::Partial {
                     let start = value(start_angle.as_ref().ok_or_else(|| {
                         invalid("Partial circular pattern requires a start angle")
                     })?);
-                    let end = if n == 1 {
+                    let end = if n <= 1 {
                         start
                     } else {
                         value(end_angle.as_ref().ok_or_else(|| {
@@ -563,14 +549,14 @@ impl Sketch {
                 orientation,
                 ..
             } => {
-                let n = count(n, false)?;
+                let n = count(n)?;
                 let distance = distance(d)?;
                 let ids = path.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
                 if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
                     return Err(invalid("Select distinct connected path curves"));
                 }
                 let step = if *mode == PatternDistanceMode::Total {
-                    distance / n as f64
+                    distance / n.max(1) as f64
                 } else {
                     distance
                 };

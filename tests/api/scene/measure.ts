@@ -49,6 +49,7 @@ test("Measure snaps mixed hits to geometry and preserves the scene", async t => 
   assert.equal(result.items[1]?.type, "face");
   near(result.items[1].areaMm2, 100);
   assert.equal(result.items[1].surface, "plane");
+  assert.ok(result.items.every(item => !("radiusMm" in item)));
   assert.deepEqual(result.pairs[0]!.componentsMm, [0, 0, 10]);
   near(result.pairs[0]!.shortest.distanceMm, 10);
   near(result.pairs[0]!.longest!.distanceMm, Math.sqrt(300));
@@ -66,7 +67,7 @@ test("Measure snaps mixed hits to geometry and preserves the scene", async t => 
 
 test("Measure reports full circle lengths and distances and rejects stale topology", async t => {
   const { core, scene } = await startCore(t, "Measure circle");
-  const { profile } = await circle(scene, 4);
+  const { profile, edge: sketchEdge } = await circle(scene, 4);
   const feature = await core.solid.extrude(profile, { length1: 5 });
   const body = feature.newSolids[0]!;
   const proxy = await scene.getProxyFor(body);
@@ -85,6 +86,13 @@ test("Measure reports full circle lengths and distances and rejects stale topolo
   const item = result.items[0];
   assert.ok(item?.type === "edge");
   near(item.lengthMm, 8 * Math.PI);
+  near(item.radiusMm!, 4);
+  const wall = await feature.faces.sideFaces1({ profile, edge: sketchEdge }).only();
+  const [face] = (await scene.measure([{ geometry: { type: "face", reference: wall } }])).items;
+  assert.ok(face?.type === "face");
+  assert.equal(face.surface, "cylinder");
+  near(face.areaMm2, 40 * Math.PI);
+  near(face.radiusMm!, 4);
   near(result.pairs[0]!.shortest.distanceMm, Math.sqrt(41));
   const coaxial = result.pairs[0]!.longest;
   assert.ok(coaxial);
@@ -110,11 +118,16 @@ test("Measure respects the trim of a circular arc", async t => {
   const { core, scene } = await startCore(t, "Measure arc");
   const xy = scene.construction.builtin.planes.xy;
   const sketch = await scene.sketches.create(xy);
-  await sketch.primitives.add("arc", { center: [0, 0], radius: 4, start: 0, end: 90 });
+  const curve = await sketch.primitives.add("arc", { center: [0, 0], radius: 4, start: 0, end: 90 });
   await sketch.primitives.add("line", { from: [0, 4], to: [0, 0] });
   await sketch.primitives.add("line", { from: [0, 0], to: [4, 0] });
   await sketch.complete();
-  const extrusion = await core.solid.extrude(await sketch.regions.only(), { length1: 5 });
+  const profile = await sketch.regions.only();
+  const extrusion = await core.solid.extrude(profile, { length1: 5 });
+  const wall = await extrusion.faces.sideFaces1({ profile, edge: curve.curves[0]! }).only();
+  const [face] = (await scene.measure([{ geometry: { type: "face", reference: wall } }])).items;
+  assert.ok(face?.type === "face");
+  near(face.radiusMm!, 4);
   const proxy = await scene.getProxyFor(extrusion.newSolids[0]!);
   const arc = proxy.edges.find(item => {
     if (item.closed || item.pointCount < 3) return false;
@@ -137,6 +150,10 @@ test("Measure respects the trim of a circular arc", async t => {
       { geometry: { type: "edge", reference: arc.edge } },
       { geometry: { type: "sketchPoint", reference: { sceneId: scene.id, sketchId: points.id, id } } },
     ]);
+    const item = result.items[0];
+    assert.ok(item?.type === "edge");
+    near(item.lengthMm, 2 * Math.PI);
+    near(item.radiusMm!, 4);
     const longest = result.pairs[0]!.longest;
     assert.ok(longest);
     near(longest.distanceMm, length);
@@ -149,11 +166,15 @@ test("Measure finds the longest distance on the outer rim of a flat annulus", as
   const xy = scene.construction.builtin.planes.xy;
   const sketch = await scene.sketches.create(xy);
   await sketch.primitives.add("circle", { center: [0, 0], diameter: 20 });
-  await sketch.primitives.add("circle", { center: [0, 0], diameter: 12 });
+  const hole = await sketch.primitives.add("circle", { center: [0, 0], diameter: 12 });
   await sketch.complete();
   const ring = (await sketch.getProxy()).regions?.find(region => region.holes.length === 1)?.region;
   assert.ok(ring);
   const extrusion = await core.solid.extrude(ring, { length1: 5 });
+  const wall = await extrusion.faces.sideFaces1({ profile: ring, edge: hole.curves[0]! }).only();
+  const [inner] = (await scene.measure([{ geometry: { type: "face", reference: wall } }])).items;
+  assert.ok(inner?.type === "face");
+  near(inner.radiusMm!, 6);
   const face: MeasurePick = { geometry: {
     type: "face", reference: await extrusion.faces.endCap1({ profile: ring }).only(),
   } };

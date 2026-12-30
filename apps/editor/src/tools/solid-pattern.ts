@@ -1,3 +1,4 @@
+import { MoveHandles } from "./move-handles";
 import { surfaceLabel } from "./surface";
 import type { ToolInput } from "../tool-window";
 import { fileBase64 } from "../files/browser-file";
@@ -5,7 +6,7 @@ import type {AlignReference, MeshImport, MoveSpace} from "@pamatcad/sdk";
 import {pathIds, type PartOccurrence} from "../parts";
 import {alignmentItem, alignmentPick} from "./align";
 import type {ToolHandle} from "../tool-handles";
-import { Box3, MathUtils, Matrix4, Vector3 } from "three";
+import { Box3, Matrix4, Vector3 } from "three";
 import pivotMarker from "../icons/handle-sketch-pivot.svg?raw";
 import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import { edgeField, edgeTrack, pathTrack, patternHandles, sourceFace } from "./edge-handles";
@@ -45,7 +46,7 @@ type Callbacks = {
   changed(live?: boolean): void;
   discardPreview(): Promise<void>;
   handles(items?:ToolHandle[]): void;
-  previewInstances(action?: Place): void;
+  previewInstances(action?: Place, assembly?:import("@pamatcad/sdk").AssemblyResult): void;
   preview(bodies?: BodyProxy[], removed?: string[], move?: MoveDisplay): void;
   status(message: string): void;
 };
@@ -60,14 +61,12 @@ export class SolidPatternTool {
   private fileVersion=0;
   private get moving(){return this.kind==="surfaceMoveFaces" || this.kind==="move" || this.kind==="meshMove" || this.kind==="meshImport";}
   private readonly fields = new Map<string, FormulaInput>();
-  private readonly moveFields = new Map<string, HTMLLabelElement>();
+  private moveHandles?: MoveHandles;
   private readonly patternFields = new Map<string, ReturnType<typeof edgeField>>();
   private patternPivot?: HTMLElement;
   private pathGuide?: HTMLElement;
   private pathSketch?: SketchState;
   private sourceBounds?: {key:string; box:Box3};
-  private moveInput = "rotateZ";
-  private movePivot?: HTMLButtonElement;
   private picks = new Map<string, GeometrySelector>();
   private items: Record<string, SelectionItem[]> = { source: [], axis: [], second: [], path: [], plane: [], pivot: [] };
   private featureIds: string[] = [];
@@ -137,35 +136,8 @@ export class SolidPatternTool {
       }
       for (const axis of ["X","Y","Z"]) this.number("translate"+axis,"Translate "+axis,"length",0);
       for (const axis of ["X","Y","Z"]) this.number("rotate"+axis,"Rotate "+axis,"angle",0);
-      for (const [id, field] of this.fields) {
-        if (!id.startsWith("translate") && !id.startsWith("rotate")) continue;
-        const label = document.createElement("label");
-        label.className = "sketch-move-field";
-        const axis = document.createElement("span");
-        axis.textContent = (id.startsWith("rotate") ? "∠" : "") + id.slice(-1);
-        const input = document.createElement("textarea");
-        input.id = "move-canvas-" + id;
-        input.rows = 1;
-        input.setAttribute("aria-label", (id.startsWith("rotate") ? "Rotate " : "Translate ") + id.slice(-1));
-        label.append(axis, input);
-        this.moveFields.set(id, label);
-        field.bind(input, () => {});
-        field.input.onfocus = () => {
-          this.moveInput = id;
-          if (this.command) this.showHandles();
-        };
-      }
-      this.movePivot = document.createElement("button");
-      this.movePivot.type = "button";
-      this.movePivot.className = "sketch-move-pivot";
-      this.movePivot.innerHTML = pivotMarker;
-      const source = document.createElement("span");
-      source.innerHTML = pivotMarker;
-      this.movePivot.append(source);
-      this.movePivot.disabled = kind === "meshImport";
-      this.movePivot.setAttribute("aria-label", this.movePivot.disabled ? "Origin" : "Pick pivot");
-      this.movePivot.dataset.tooltip = this.movePivot.getAttribute("aria-label")!;
-      this.movePivot.onclick = () => this.panel.querySelector<HTMLButtonElement>("#pick-pivot")?.click();
+      this.moveHandles = new MoveHandles(this.fields, () => { if(this.command)this.showHandles(); }, () => this.change(true),
+        kind === "meshImport" ? undefined : () => this.panel.querySelector<HTMLButtonElement>("#pick-pivot")?.click());
       this.update();
       return;
     }
@@ -296,6 +268,7 @@ export class SolidPatternTool {
     section.className = "extrude-section";
     section.dataset.field = slot;
     GeometrySelector.populate(section, slot, label);
+    if (slot === "path") section.querySelector(".extrude-pick-label")!.textContent = "Pick a curve or double-click for a tangent chain";
     this.panel.querySelector(".tool-fields")!.append(section);
     this.picks.set(
       slot,
@@ -395,7 +368,8 @@ export class SolidPatternTool {
     this.items.source = sketches ? items.map(i=>i.kind==="region"?{kind:"sketch",id:i.ref.sketchId}:i) : items.filter((i) => i.kind === "body" && (this.bodies.get(i.id)?.meshName!==undefined)===(this.kind==="meshMove"));
     this.change();
   }
-  async select(item?: SelectionItem, additive = false) {
+  async select(pick?: SelectionItem | SelectionItem[], additive = false) {
+    let item = Array.isArray(pick) ? pick[0] : pick;
     if(item?.datum&&(!this.pickingPartPivot||item.datum!=="point"&&item.datum!=="frame"))return;
     if(item?.kind==="body" && (this.bodies.get(item.id)?.meshName!==undefined)!==(this.kind==="meshMove"))return;
     if (this.pickingFeatures || !item || !accepts(this.filter, item)) return;
@@ -403,9 +377,10 @@ export class SolidPatternTool {
       item={kind:"sketch",id:item.ref.sketchId};
     this.items[this.slot] = selectGeometry(
       this.selection,
-      [item],
+      Array.isArray(pick) ? pick : [item],
       additive,
       this.slot === "source" || this.slot === "path",
+      Array.isArray(pick),
     );
     this.savedAxes.delete(this.slot);
     if (this.slot === "path") this.savedPath = undefined;
@@ -641,7 +616,7 @@ export class SolidPatternTool {
         ["X","Y","Z"].forEach((axis,i)=>{
           this.fields.get("translate"+axis)!.load(transform.translation[i]);
           this.fields.get("rotate"+axis)!.load(transform.rotation[i]);
-          if (this.fields.get("rotate"+axis)!.value) this.moveInput = "rotate"+axis;
+          if (this.fields.get("rotate"+axis)!.value) this.moveHandles!.moveInput = "rotate"+axis;
         });
       }
       this.change();
@@ -763,7 +738,8 @@ export class SolidPatternTool {
           this.meshSource={...this.meshSource!,asset:op.inputs.asset};
           this.command={...op.inputs,base64:undefined};
         }else this.command = command;
-        this.callbacks.previewInstances(op.type==="part" && (op.inputs.action.type==="place" || op.inputs.action.type==="moveSketches") ? op.inputs.action : undefined);
+        this.callbacks.previewInstances(op.type==="part" && (op.inputs.action.type==="place" || op.inputs.action.type==="moveSketches") ? op.inputs.action : undefined,
+          op.type==="part" ? op.assembly : undefined);
         if(this.moving) this.showHandles();
         else if (op.type === "pattern" && pattern) this.showHandles(op.parameters,proxies);
         failure.textContent = "";
@@ -777,7 +753,7 @@ export class SolidPatternTool {
       if (this.version === version) {
         // Keep the inline editor mounted while the expression is incomplete.
         if (pattern?.layout.type === "line") this.showHandles(pattern);
-        else if (![...this.moveFields.values()].some(label => label.contains(document.activeElement)) &&
+        else if (!this.moveHandles?.focused &&
           ![...this.patternFields.values()].some(entry => entry.input === document.activeElement)) this.callbacks.handles();
         this.callbacks.previewInstances();
         this.callbacks.preview();
@@ -866,68 +842,9 @@ export class SolidPatternTool {
       origin=pivot.applyMatrix4(intoParent).toArray();
     }
     const source = origin;
-    const axes = ["X","Y","Z"];
     const space=first?this.input("space").value:"parent";
     const basis=space==="local"&&first?intoParent.multiply(first.world):space==="world"?intoParent:new Matrix4();
-    const directions=axes.map((_,i)=>new Vector3().setFromMatrixColumn(basis,i).normalize().toArray());
-    const position=new Vector3(...source);
-    for(const [i,axis] of axes.entries())position.addScaledVector(new Vector3(...directions[i]),this.fields.get("translate"+axis)!.value);
-    origin=position.toArray();
-    const activeAxis = this.moveInput.startsWith("plane")
-      ? axes.find(axis => !this.moveInput.includes(axis))! : this.moveInput.slice(-1);
-    const handles: ToolHandle[] = [];
-    for (const [i,axis] of axes.entries()) for (const kind of ["length","plane","angle"] as const) {
-      if (kind === "angle" && axis !== activeAxis) continue;
-      const j = (i+1)%3, k = (i+2)%3;
-      const pair = [Math.min(j,k),Math.max(j,k)];
-      const name = kind === "plane" ? pair.map(n => axes[n]).join("") : axis;
-      const id = (kind === "plane" ? "plane" : kind === "angle" ? "rotate" : "translate") + name;
-      const ids = kind === "plane" ? pair.map(n => "translate"+axes[n]) : [id];
-      const fields = ids.map(key => this.fields.get(key)!);
-      const direction = new Vector3(...directions[kind === "plane" ? pair[0] : kind === "angle" ? j : i]);
-      const tangent = new Vector3(...directions[kind === "plane" ? pair[1] : k]);
-      // The command applies X, then Y, then Z. Only later rotations move this ring's basis.
-      if (kind === "angle") for (let n = i+1; n < axes.length; n++) {
-        const turn = MathUtils.degToRad(this.fields.get("rotate"+axes[n])!.value);
-        const normal = new Vector3(...directions[n]).multiplyScalar(Math.sign(basis.determinant()));
-        direction.applyAxisAngle(normal, turn);
-        tangent.applyAxisAngle(normal, turn);
-      }
-      const labels = ids.map(key => this.moveFields.get(key)!);
-      let original: {expression:Formula<FormulaUnit>; value:number}[];
-      handles.push({
-        id, kind, style:"move", origin, rotationAxis:activeAxis, axisLabel:kind === "length" ? axis : undefined,
-        label:kind === "angle" ? "Rotate around "+axis : kind === "plane" ? "Move in "+name : "Move along "+axis,
-        direction:direction.toArray(), tangent:tangent.toArray(),
-        value:fields[0].value, value2:fields[1]?.value, unit:fields[0].unit,
-        inputs:this.moveInput === id ? labels.map(element => ({element,offset:[0,-40]})) : [],
-        begin:() => { original = fields.map(field => ({expression:field.expression, value:field.value})); },
-        activate:() => { this.moveInput = id; this.showHandles(); },
-        change:(value,second) => {
-          fields.forEach((field,index) => {
-            const next = index ? second! : value;
-            if (next !== field.value) field.setFromHandle(next, labels[index].querySelector("textarea")!);
-          });
-        },
-        finish:cancelled => {
-          if (!cancelled) {
-            const input = labels[0].querySelector("textarea")!;
-            if (!labels.some(label => label.contains(document.activeElement))) {
-              input.focus({preventScroll:true});
-              input.select();
-            }
-            return;
-          }
-          if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
-          fields.forEach((field,index) => field.load(original[index].expression, original[index].value));
-          this.change(true);
-        },
-      });
-    }
-    handles.push({ id:"move-pivot", style:"point", kind:"plane", label:"Pick pivot", origin, guideFrom:source,
-      direction:directions[0], tangent:directions[1], unit:this.scene.units.length, value:0,
-      inputs:[{element:this.movePivot!,offset:[0,0]}], change:()=>{} });
-    this.callbacks.handles(handles);
+    this.callbacks.handles(this.moveHandles!.handles(source,basis));
   }
   get reviewInputs() {
     return this.command && "type" in this.command ? {sceneId: this.scene.id, action: this.command} : this.command;

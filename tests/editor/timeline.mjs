@@ -124,8 +124,42 @@ export async function testTimeline(page) {
   await page.locator('.timeline-boundary[data-after="0"]').click(); await idle();
   await page.locator('.timeline-boundary[aria-current="true"]').focus(); await page.keyboard.press("End"); await idle();
   assert.equal(await page.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "6");
+  const grip = await page.locator('.timeline-boundary[aria-current="true"]').boundingBox();
+  const track = await page.locator(".timeline-track").boundingBox();
+  assert.equal(grip.width, 14);
+  await page.mouse.move(grip.x + 2, grip.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(track.x + 4, grip.y + 16);
+  await page.waitForFunction(() => document.querySelector(".timeline-track").scrollLeft === 0);
+  await page.mouse.up();
+  const start = page.locator('.timeline-boundary[data-after="0"][aria-current="true"]');
+  assert.ok((await start.boundingBox()).x >= track.x);
+  await page.waitForFunction(() => document.querySelector("#progress").hidden && !window.timelineViewport.bodies.children.length);
   await page.evaluate(() => { document.querySelector(".timeline-track").style.maxWidth = ""; });
   if (size) await page.setViewportSize(size);
+  const original = await page.locator("#features li").evaluateAll(items => items.map(item => item.dataset.feature));
+  await start.click({button:"right"});
+  await page.getByRole("menuitem", {name:"Branch from here…", exact:true}).click();
+  const create = page.getByRole("dialog", {name:"Create branch"});
+  await create.getByLabel("Branch name").fill("Independent");
+  await create.getByRole("button", {name:"Create branch", exact:true}).click();
+  await idle();
+  assert.equal(await page.locator("#features li").count(), 1);
+  assert.equal(await page.locator(".timeline-feature").getAttribute("data-icon"), "branch");
+  assert.equal(await page.evaluate(() => window.timelineViewport.bodies.children.length), 0);
+  await page.getByRole("button", {name:"Show all",exact:true}).click();
+  await page.locator('.timeline-branch-row[data-branch="main"]').press("Enter");
+  await idle();
+  const fork = await page.locator('.timeline-feature[data-icon="branch"]').boundingBox();
+  assert.ok((await start.boundingBox()).x < fork.x, "Start stays before the first fork");
+  await start.press("End"); await idle();
+  assert.deepEqual(await page.locator("#features li").evaluateAll(items => items.map(item => item.dataset.feature)), [await page.locator('.timeline-feature[data-icon="branch"]').getAttribute("data-feature"), ...original]);
+  assert.equal(await page.evaluate(() => window.timelineViewport.bodies.children.length), 1);
+  await lastFeature.click({button:"right"});
+  assert.equal(await page.getByRole("menuitem", {name:"View after feature", exact:true}).count(), 0);
+  assert.equal(await page.getByRole("menuitem", {name:"Branch from here…"}).count(), 0);
+  assert.ok(await page.getByRole("menuitem", {name:"Roll cursor here"}).isEnabled());
+  await page.keyboard.press("Escape");
   console.log("Timeline: shared icons, independent cursor/selection, keyboard navigation, document isolation, sketch editing, overflow and read-only inspectors passed");
 }
 
@@ -135,11 +169,13 @@ async function testTimelineRendering(page) {
   await fixture.route("**/timeline-render-fixture", route => route.fulfill({contentType:"text/html",body:`<!doctype html><link rel="stylesheet" href="/src/style.css"><style>body{min-width:0;min-height:0;height:500px;grid-template-rows:1fr calc(var(--timeline-height) + 6px)}main{background:white}</style><main></main><section class="timeline" aria-label="Timeline"><h2>Timeline</h2><ol id="features"></ol></section>`}));
   try {
     await fixture.setViewportSize({width:1100,height:550});
+    const now = Date.now();
+    await fixture.clock.install({ time: now });
     await fixture.goto(new URL("/timeline-render-fixture", page.url()).href);
     await fixture.evaluate(async () => {
       const {initTimeline} = await import("/src/timeline.ts");
-      const {themeVariables,lightTheme} = await import("/src/theme.ts");
-      for (const [name,value] of themeVariables(lightTheme)) document.documentElement.style.setProperty(name,value);
+      const {editorTheme} = await import("/src/theme.ts");
+      editorTheme.apply(document);
       const entries=Array.from({length:5000},(_,i)=>({id:`operation-${i+1}`,type:i%2?"extrude":"sketch"}));
       const alt=[...entries.slice(0,4995),{id:"alternative",type:"branch"},{id:"alternative-cut",type:"extrude"}];
       const child=[...alt,{id:"child",type:"branch"},{id:"child-sketch",type:"sketch"}];
@@ -149,13 +185,13 @@ async function testTimelineRendering(page) {
         branch("alternative","Alternative","main","operation-4995",alt,[{feature:"alternative-cut",kind:"missingReference",message:"Cached reference geometry",inputPath:"support"}]),
         branch("child","Child","alternative","alternative-cut",child)
       ]};
-      const calls={seek:[],activate:[],recompute:[],apply:[],edit:[]};let selection;
+      const calls={seek:[],activate:[],create:[],recompute:[],apply:[],edit:[]};let selection;
       const render=()=>ui.render("fixture",state.branches.find(branch=>branch.id===state.branch).entries,structuredClone(state),selection,false,["operation-4996"]);
       const ui=initTimeline({
         seek(after){calls.seek.push(after);state.cursor=after;render();},
         select(id){selection=id;render();},edit(id){calls.edit.push(id);},
         async activate(id){calls.activate.push(id);state.branch=id;state.head=state.branches.find(branch=>branch.id===id).entries.length;state.cursor=state.head;render();},
-        create:async()=>{},recompute(ids){calls.recompute.push(ids??null);return new Promise(resolve=>{window.timelineFixture.resolveRecompute=resolve;});},
+        create:async after=>{calls.create.push([after,state.cursor]);},recompute(ids){calls.recompute.push(ids??null);return new Promise(resolve=>{window.timelineFixture.resolveRecompute=resolve;});},
         replay:async()=>{},inspect:async()=>({allowed:true,revision:"3",conflicts:[],branches:[{branch:"alternative",features:["alternative","alternative-cut"]},{branch:"child",features:["child","child-sketch"]}]}),
         apply:async(...args)=>{calls.apply.push(args);},metadata:async()=>{},related(){},clearRelated(){}
       });
@@ -188,18 +224,78 @@ async function testTimelineRendering(page) {
     assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute('data-after'),'0');
     await fixture.keyboard.press('End');
     assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute('data-after'),'5000');
+    await fixture.clock.pauseAt(now + 60000);
+    const dragTo = async after => {
+      const current = await fixture.locator('.timeline-boundary[aria-current="true"]').boundingBox();
+      const target = await fixture.locator(`.timeline-boundary[data-after="${after}"]`).boundingBox();
+      await fixture.mouse.move(current.x + current.width / 2, current.y + 16);
+      await fixture.mouse.down();
+      await fixture.mouse.move(target.x + target.width / 2, target.y + 16);
+      assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), String(after));
+    };
+    const seeks = () => fixture.evaluate(() => window.timelineFixture.calls.seek.slice());
+    const initialSeeks = await seeks();
+    await dragTo(4994);
+    await fixture.mouse.up();
+    await fixture.clock.runFor(400);
+    await dragTo(4996);
+    await fixture.clock.runFor(550);
+    await fixture.mouse.up();
+    await fixture.clock.runFor(449);
+    assert.deepEqual(await seeks(), initialSeeks);
+    await fixture.clock.runFor(1);
+    assert.deepEqual(await seeks(), [...initialSeeks, 4996]);
+    await dragTo(4993);
+    await fixture.keyboard.press("Escape");
+    await fixture.mouse.up();
+    assert.equal(await fixture.locator('.timeline-boundary[aria-current="true"]').getAttribute("data-after"), "4996");
+    await dragTo(4992);
+    await fixture.mouse.up();
+    await fixture.evaluate(() => window.timelineFixture.empty());
+    await fixture.clock.runFor(500);
+    assert.deepEqual(await seeks(), [...initialSeeks, 4996]);
+    await fixture.evaluate(() => window.timelineFixture.render());
+    await fixture.clock.resume();
+    await fixture.locator('.timeline-boundary[aria-current="true"]').press("End");
     await fixture.getByRole('button',{name:'Show all',exact:true}).click();
     assert.equal(await fixture.locator('.timeline-branch-row').count(),3);
     assert.equal(await fixture.locator('.timeline-feature[data-feature="operation-4995"]').count(),1,'Shared history appears once');
     assert.equal(await fixture.locator('.timeline-feature[data-feature="alternative"]').count(),1);
+    assert.notEqual(await fixture.locator('.timeline-current-branch .icon-solid-edge').first().evaluate(el => getComputedStyle(el).stroke), "none");
+    assert.notEqual(await fixture.locator('.timeline-feature .icon-surface-fill').first().evaluate(el => getComputedStyle(el).fill), "rgb(0, 0, 0)");
     assert.equal(await fixture.locator('.timeline-edges path[data-branch="alternative"]').count(),1);
     await fixture.screenshot({path:'/private/tmp/pamatcad-timeline-states.png'});
+    const branchHere = fixture.getByRole("menuitem", {name:"Branch from here…"});
+    for (const selector of [".timeline-current-branch", '.timeline-branch-row[data-branch="main"]',
+        '.timeline-feature[data-feature="operation-4998"]', '.timeline-boundary[data-after="4997"]']) {
+      await fixture.locator(selector).click({button:"right"});
+      assert.equal(await branchHere.count(), 0);
+      await fixture.keyboard.press("Escape");
+    }
+    await fixture.locator('.timeline-feature[data-feature="operation-4996"]').click({button:"right"});
+    await fixture.getByRole("menuitem", {name:"Roll cursor here"}).click();
+    assert.equal((await seeks()).at(-1), 4996);
+    await fixture.locator('.timeline-boundary[aria-current="true"]').click({button:"right"});
+    assert.ok(await branchHere.isEnabled(), "A later failed feature does not block a fork");
+    await fixture.keyboard.press("Escape");
     await fixture.locator('.timeline-branch-row[data-branch="alternative"]').click();
     assert.deepEqual(await fixture.evaluate(()=>window.timelineFixture.calls.activate),[]);
     await fixture.getByRole('button',{name:'Switch branch',exact:true}).click();
     assert.equal(await fixture.locator('.timeline-current-branch').getAttribute('data-branch'),'alternative');
     await fixture.locator('.timeline-branch-row[data-branch="child"]').dblclick();
     assert.equal(await fixture.locator('.timeline-current-branch').getAttribute('data-branch'),'child');
+    await fixture.clock.pauseAt(now + 120000);
+    const beforeBranch = await seeks();
+    await dragTo(4993);
+    await fixture.mouse.up();
+    await fixture.locator('.timeline-boundary[aria-current="true"]').click({button:"right"});
+    await fixture.clock.runFor(500);
+    await fixture.getByRole("menuitem", {name:"Branch from here…"}).click();
+    await fixture.clock.runFor(500);
+    await fixture.getByRole("button", {name:"Create branch", exact:true}).click();
+    assert.deepEqual(await fixture.evaluate(() => window.timelineFixture.calls.create), [["operation-4993",4993]]);
+    assert.deepEqual(await seeks(), [...beforeBranch,4993]);
+    await fixture.clock.resume();
     await fixture.locator('.timeline-branch-row[data-branch="main"]').focus();await fixture.keyboard.press('Enter');
     assert.equal(await fixture.locator('.timeline-current-branch').getAttribute('data-branch'),'main');
     await fixture.locator('.timeline-branch-row[data-branch="alternative"]').click({button:'right'});

@@ -4,6 +4,8 @@ Use Extrude's compact tool window, geometry selectors, formula fields, preview s
 
 Select closed sketch regions or planar faces, then a connected path. Shift-click explicitly adds path curves; Reverse changes traversal. Orientation offers Corrected Frenet, Frenet, Fixed frame, Fixed binormal, Support surface, Guide and Discrete. Show the frame, axis, support faces or guide selectors only for their applicable modes. Guide adds contact and correspondence choices.
 
+In any path picker, double-click a sketch curve or body edge to select its tangent chain in both directions. Shift-double-click adds the chain. Selection stays in one sketch or body and stops at gaps, corners, ambiguous tangent branches or a closed loop. The editor estimates tangency within 1° from display samples. The first curve sets traversal direction.
+
 Placement offers perpendicular alignment or preserved inclination and an Initial rotation formula. Section offers Constant, Percentage taper and Multiple sections. Percentage taper shows End size (%) with default 100; 50 halves dimensions and 200 doubles them. Additional sections pair a profile selector with a path-position percentage. Sharp corners offers Transformed, Miter and Round. Explain incompatible combinations beside their controls; do not silently substitute modes.
 
 Reuse result/target controls, source-sketch hiding, document state and timeline editing. Acceptance cases are in the [command contract](../api/command/solid/sweep/spec.md).

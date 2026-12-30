@@ -15,9 +15,9 @@ import supportIcon from "./icons/support-3d.svg?url";
 import sheetIcon from "./icons/sheet-metal.svg?url";
 const workbenches = { solid: solidIcon, surface:surfaceIcon, sketch: sketchIcon, sheetMetal:sheetIcon, mesh:meshIcon, "3d":supportIcon, cam:camIcon };
 // Keep image-based commands isolated (pattern icons reuse local SVG IDs).
-const images = import.meta.glob<string>("./icons/{sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
+const images = import.meta.glob<string>("./icons/{assembly-*,origin,components,sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?raw", import: "default", eager: true });
-const urls = import.meta.glob<string>("./icons/{sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
+const urls = import.meta.glob<string>("./icons/{assembly-*,origin,components,sheet-*,support-3d,cam*,orthographic,perspective,part-*,solid-*,measure,mesh-import,mesh-body,surface-body,eye,sketch,scene}.svg",
   { query: "?url", import: "default", eager: true });
 export type Workbench = keyof typeof workbenches;
 const icons = import.meta.glob<string>("./icons/sketch-*.svg", { query: "?raw", import: "default", eager: true });
@@ -477,6 +477,9 @@ export function initRibbon(root: HTMLElement, changeWorkbench: (value: Workbench
       section.commands.forEach(command => command.hidden = false);
     }
     updateOverflowState();
+    // Keep the full Solid ribbon accessible before collapsing its Assembly commands.
+    root.classList.remove("compact-solid");
+    if (!solid.hidden && root.getBoundingClientRect().width > available) root.classList.add("compact-solid");
     // Reduce the largest sections together, retaining at least three icon columns.
     for (let columns = Math.max(3, ...active.map(section => section.columns)); columns > 3 && root.getBoundingClientRect().width > available;) {
       columns--;

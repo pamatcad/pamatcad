@@ -109,6 +109,20 @@
             <button data-part-command="create" data-tooltip-name="New Part" data-tooltip-description="Group selected bodies, sketches and construction geometry into a Part." data-tooltip-command="scene.parts" aria-label="New Part" data-tooltip="New Part" disabled><img src="./src/icons/part-create.svg" alt="" /><span class="ribbon-command-label">New Part</span></button>
             <button data-part-command="ground" data-tooltip-name="Ground / Unground" data-tooltip-description="Lock or release the selected instance’s placement relative to its parent." data-tooltip-command="scene.parts" aria-label="Ground / Unground" data-tooltip="Ground / Unground" disabled><img src="./src/icons/part-ground.svg" alt="" /><span class="ribbon-command-label">Ground / Unground</span></button>
           </div><span>Part</span></div>
+          <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Assembly">
+            <button id="assemblyJoint" data-assembly="joint" data-tooltip-name="Joint" data-tooltip-description="Set the permitted motion between two Parts." data-tooltip-command="assembly.joint" aria-label="Joint" data-tooltip="Joint" disabled><img src="./src/icons/assembly-joint.svg" alt="" /><span class="ribbon-command-label">Joint</span></button>
+            <button id="assemblyConstraint" data-assembly="constraint" data-tooltip-name="Constrain" data-tooltip-description="Keep two geometric references in the selected relationship." data-tooltip-command="assembly.constraint" aria-label="Constrain" data-tooltip="Constrain" disabled><img src="./src/icons/assembly-constraint.svg" alt="" /><span class="ribbon-command-label">Constrain</span></button>
+            <button id="assemblyConnector" data-assembly="connector" data-tooltip-name="Joint Origin" data-tooltip-description="Define a reusable origin and axes for a joint." data-tooltip-command="assembly.connector" aria-label="Joint Origin" data-tooltip="Joint Origin" disabled><img src="./src/icons/origin.svg" alt="" /><span class="ribbon-command-label">Joint Origin</span></button>
+            <button id="assemblyRigidGroup" data-assembly="rigidGroup" data-tooltip-name="Rigid Group" data-tooltip-description="Move several Parts together without changing their relative placement." data-tooltip-command="assembly.rigidGroup" aria-label="Rigid Group" data-tooltip="Rigid Group" disabled><img src="./src/icons/components.svg" alt="" /><span class="ribbon-command-label">Rigid Group</span></button>
+            <button id="assemblyFlexibility" data-assembly="flexibility" data-tooltip-name="Subassembly Flexibility" data-tooltip-description="Lock or release internal motion for one subassembly." data-tooltip-command="assembly.flexibility" aria-label="Subassembly Flexibility" data-tooltip="Subassembly Flexibility" disabled><img src="./src/icons/assembly-flexibility.svg" alt="" /><span class="ribbon-command-label">Subassembly Flexibility</span></button>
+            <button id="assemblyMove" data-assembly="move" data-tooltip-name="Assembly Move" data-tooltip-description="Move Parts while respecting joints and constraints." data-tooltip-command="assembly.move" aria-label="Assembly Move" data-tooltip="Assembly Move" disabled><img src="./src/icons/solid-move.svg" alt="" /><span class="ribbon-command-label">Assembly Move</span></button>
+            <button id="assemblyDrive" data-assembly="drive" data-tooltip-name="Drive" data-tooltip-description="Set one joint coordinate or return to its home position." data-tooltip-command="assembly.drive" aria-label="Drive" data-tooltip="Drive" disabled><img src="./src/icons/assembly-drive.svg" alt="" /><span class="ribbon-command-label">Drive</span></button>
+            <button id="assemblyMotionLink" data-assembly="motionLink" data-tooltip-name="Motion Link" data-tooltip-description="Couple two revolute joints with a signed ratio and phase." data-tooltip-command="assembly.motionLink" aria-label="Motion Link" data-tooltip="Motion Link" disabled><img src="./src/icons/assembly-motion-link.svg" alt="" /><span class="ribbon-command-label">Motion Link</span></button>
+            <button id="assemblyGuidedChain" data-assembly="guidedChain" data-tooltip-name="Guided Chain" data-tooltip-description="Guide rigid links around two wheels of equal pitch diameter." data-tooltip-command="assembly.guidedChain" aria-label="Guided Chain" data-tooltip="Guided Chain" disabled><img src="./src/icons/assembly-guided-chain.svg" alt="" /><span class="ribbon-command-label">Guided Chain</span></button>
+            <button id="assemblyPosition" data-assembly="position" data-tooltip-name="Position" data-tooltip-description="Capture or recall a named assembly position." data-tooltip-command="assembly.position" aria-label="Position" data-tooltip="Position" disabled><img src="./src/icons/assembly-position.svg" alt="" /><span class="ribbon-command-label">Position</span></button>
+            <button id="assemblyInterference" data-assembly="interference" data-tooltip-name="Interference" data-tooltip-description="Check solid contact, clearance and overlap." data-tooltip-command="assembly.interference" aria-label="Interference" data-tooltip="Interference" disabled><img src="./src/icons/assembly-interference.svg" alt="" /><span class="ribbon-command-label">Interference</span></button>
+            <button id="assemblyInspect" data-assembly="inspect" data-tooltip-name="Inspect Assembly" data-tooltip-description="Check remaining degrees of freedom and inspect joint coordinates." data-tooltip-command="assembly.inspect" aria-label="Inspect Assembly" data-tooltip="Inspect Assembly" disabled><img src="./src/icons/assembly-inspect.svg" alt="" /><span class="ribbon-command-label">Inspect Assembly</span></button>
+          </div><span>Assembly</span></div>
         </div>
         <div id="sheetMetal-ribbon" class="workbench-tools" hidden>
           <div class="tool-group"><div class="tools ribbon-icon-tools" role="toolbar" aria-label="Create">
@@ -401,6 +415,13 @@
 <section class="extrude-section"><h3>Objects</h3><div id="part-members"></div><p id="part-hint">Select bodies, sketches or construction geometry.</p></section>
 </div>
 <div class="actions"><button id="cancel" type="button">Cancel</button><button id="apply" type="button">OK</button></div>
+</template>
+<template id="assembly-fields">
+<h2 class="extrude-heading" tabindex="0"></h2>
+<div class="tool-fields extrude-fields">
+  <section id="assembly-report" class="extrude-section" role="status"></section>
+</div>
+<div class="actions"><p id="assembly-error" class="field-error" role="status"></p><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></div>
 </template>
 <template id="align-fields">
 <h2 class="extrude-heading" tabindex="0"><img src="./src/icons/solid-align.svg" width="24" height="24" alt="" />Align</h2>

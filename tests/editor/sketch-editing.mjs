@@ -71,6 +71,19 @@ export async function testConnectedSelection(page) {
     await clear();await page.mouse.dblclick(...await curveSample(f.c.id));await idle();assert.deepEqual(await selected(),f.splineIds);
     console.log("Connected selection: slots, rectangle corners/helpers, Shift-add, branched chains, explicit junctions and fit/control splines passed");
 
+    await clear();
+    for (const [xy, ids] of [[[13,-5], f.stacked.map(g => g.curves[0].id)], [[28,-12], f.dots.map(g => g.points[0].id)]]) {
+      const [x,y] = await screen(xy);
+      const hovered = new Set();
+      for (const dx of [-3,-1,0,1,3,0]) {
+        await page.mouse.move(x + dx, y);
+        await idle();
+        hovered.add(await page.evaluate(() => window.connectedCheck.tool.viewport.sketchDisplay.hovered?.id));
+      }
+      assert.equal(hovered.size, 1, "Coincident targets keep one highlight while the pointer moves");
+      assert.ok(ids.includes([...hovered][0]));
+    }
+
     for(const xy of [[13,-5],[8,-5],[28,-12],[-22,1.5]]){
       await clear();await double(xy);const choices=page.locator(".sketch-popup button");assert.ok(await choices.count()>=2,"Distinct layered targets keep the chooser");
       const text=await choices.first().textContent();await choices.first().click();await idle();assert.deepEqual(await selected(),[text.split(" · ")[1]],"Picker selects one item");

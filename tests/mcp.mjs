@@ -111,6 +111,27 @@ async function checkBox(client) {
   assert.deepEqual((await client.tool("list_timeline", {sceneId})).items.map(item => item.type), ["sketch", "extrude", "shell"]);
 }
 
+test("headless MCP drives and restores an assembly without altering its solids", async t => {
+  const client = await connect(t, true);
+  const {sceneId, body} = await extrudeBox(client);
+  const part = await client.tool("scene.parts.apply", {sceneId,
+    action:{type:"create", name:"Slide", parent:null, objects:[body.id]}});
+  const geometry={type:"datum",datum:"frame"};
+  const joint=await client.tool("assembly.joint", {sceneId,type:"slider",a:{path:[part.id],geometry},b:{geometry}});
+  await client.tool("assembly.drive",{sceneId,joint:joint.id,axis:"z",distance:7});
+  const directory=await mkdtemp(join(tmpdir(),"pamatcad-mcp-slide-"));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const path=join(directory,"slider.pamatcad");
+  await client.tool("save_document",{sceneId,path});
+  const opened=await client.tool("open_document",{path});
+  const current=await client.tool("assembly.inspect",{sceneId:opened.scene.id});
+  assert.equal(current.freedoms,1);
+  assert.equal(current.coordinates[joint.id].z,7);
+  const properties=await client.tool("get_body_properties",{body:{...body,sceneId:opened.scene.id}});
+  assert.ok(Math.abs(properties.volume.value-400)<1e-8);
+  await client.disconnect();
+});
+
 test("headless MCP builds the rounded box", async t => {
   await checkBox(await connect(t, true));
 });

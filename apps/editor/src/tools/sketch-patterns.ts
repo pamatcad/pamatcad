@@ -7,7 +7,7 @@ import pivot from "../icons/handle-sketch-pivot.svg?raw";
 import pathGuide from "../icons/handle-sweep-path.svg?raw";
 import { GeometrySelector } from "../geometry-selector";
 import type { SketchPick } from "../sketch-display";
-import type { SelectionItem } from "../selection";
+import { tangentChain, type SelectionItem } from "../selection";
 import type { SketchToolName } from "./sketch-geometry";
 
 export const patternTools = ["gridPattern", "circularPattern", "alongLinePattern"] as const;
@@ -21,6 +21,7 @@ export class PatternControls {
   id?: string;
   private type: SketchPatternParameters["type"] = "grid";
   private role?: Role;
+  private removedPathIndex = -1;
   private sources: SketchEntityRef[] = [];
   private refs: Record<Role, Reference[]> = { direction0: [], direction1: [], center: [], path: [] };
   private selectors = new Map<Role, GeometrySelector>();
@@ -114,7 +115,7 @@ export class PatternControls {
   }
   private get references() { return this.type === "grid" ? [...this.refs.direction0, ...(this.field("pattern-dimensions").value === "2" ? this.refs.direction1 : [])] : this.type === "circular" ? this.refs.center : this.refs.path; }
   get inputs() { return [...this.sources, ...this.references.filter(isSketch)].map(r => r.id); }
-  pick(picks: SketchPick[], state: SketchState, item?: SelectionItem): boolean {
+  pick(picks: SketchPick[], state: SketchState, item?: SelectionItem, chainSource?: SketchProxy, additive = false): boolean {
     if (!this.role) return false;
     let ref: Reference | undefined;
     if (this.pickingAxis && item?.kind === "axis") ref = item.ref;
@@ -122,7 +123,17 @@ export class PatternControls {
       .find(e => this.role === "center" ? e.geometry.type === "point" : this.pickingAxis ? e.geometry.type === "line" : e.geometry.type !== "point")?.reference;
     if (!ref) return false;
     const refs = this.refs[this.role], index = refs.findIndex(r => r.id === ref!.id);
-    if (this.role === "path") { if (index < 0) refs.push(ref); else refs.splice(index, 1); }
+    if (this.role === "path" && chainSource && isSketch(ref)) {
+      const chain = tangentChain({kind: "sketchCurve", ref}, chainSource);
+      if (!additive) refs.length = 0;
+      else if (index < 0 && this.removedPathIndex >= 0) refs.splice(this.removedPathIndex, 0, ref);
+      for (const curve of chain) {
+        if (curve.kind === "sketchCurve" && !refs.some(r => r.id === curve.ref.id)) refs.push(curve.ref);
+      }
+    } else if (this.role === "path") {
+      this.removedPathIndex = index;
+      if (index < 0) refs.push(ref); else refs.splice(index, 1);
+    }
     else { this.refs[this.role] = [ref]; this.role = undefined; }
     this.layout(); this.changed(); return true;
   }
@@ -142,14 +153,14 @@ export class PatternControls {
     if (this.type === "circular") {
       const mode = this.field("pattern-circular-mode").value as "full" | "partial";
       return { type: "circular", sources, center: required("center", "a center point") as SketchEntityRef, mode, count,
-        ...(mode === "partial" ? { startAngle: this.formula<AngleUnit>("pattern-start"), ...(this.oneCount() ? {} : { endAngle: this.formula<AngleUnit>("pattern-end") }) } : {}) };
+        ...(mode === "partial" ? { startAngle: this.formula<AngleUnit>("pattern-start"), endAngle: this.formula<AngleUnit>("pattern-end") } : {}) };
     }
     required("path", "a connected path");
     return { type: "alongLine", sources, path: [...this.refs.path] as SketchEntityRef[], reverse: this.checked("pattern-path-reverse"), mode, count, distance: this.formula<LengthUnit>("pattern-distance"), orientation: this.field("pattern-orientation").value as "keep" | "tangent" };
   }
   result(pattern?: SketchPattern) {
     this.preview = pattern?.parameters;
-    if (pattern?.parameters.type === "circular" && typeof pattern.parameters.count === "object") (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = pattern.parameters.count.computed.value === 1;
+    if (pattern?.parameters.type === "circular" && typeof pattern.parameters.count === "object") (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = pattern.parameters.count.computed.value <= 1;
     this.root.querySelector("#pattern-result")!.textContent = pattern ? `${pattern.generatedCount} new ${pattern.generatedCount === 1 ? "copy" : "copies"}` : "";
   }
   handles(proxy: SketchProxy, state: SketchState): ToolHandle[] {
@@ -196,7 +207,6 @@ export class PatternControls {
     marker.tangent = radial.toArray();
     return patternHandles(p,marker,this.formulas,this.canvasFields,{radius});
   }
-  private oneCount() { const f = this.formula<FormulaUnit>("pattern-count"); return typeof f === "object" ? f.computed.value === 1 : Number(f) === 1; }
   private layout() {
     for (const e of this.root.querySelectorAll<HTMLElement>("[data-pattern-type]")) e.hidden = !e.dataset.patternType!.split(" ").includes(this.type);
     this.root.querySelector<HTMLElement>("#pattern-direction-1")!.hidden = this.field("pattern-dimensions").value !== "2";
@@ -212,9 +222,10 @@ export class PatternControls {
       }
     }
     this.root.querySelector<HTMLElement>("#pattern-angles")!.hidden = this.type !== "circular" || this.field("pattern-circular-mode").value !== "partial";
-    (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = this.oneCount();
+    const count = this.formula<FormulaUnit>("pattern-count");
+    (this.root.querySelector("#pattern-end") as HTMLTextAreaElement).disabled = (typeof count === "object" ? count.computed.value : Number(count)) <= 1;
     for (const e of this.root.querySelectorAll("[data-pattern-length-label]")) e.textContent = this.field("pattern-distance-mode").value === "spacing" ? "Spacing" : "Total length";
     for (const [role, selector] of this.selectors) selector.show(this.refs[role].map(r => isSketch(r) ? r.id : this.scene.construction.axes.find(a => a.reference.id === r.id)?.name ?? r.id), this.role === role);
-    this.root.querySelector("#pattern-selection-hint")!.textContent = this.role === "path" ? "Select connected curves. Click Path again to return to source selection." : this.role === "center" ? "Select a center point." : this.pickingAxis ? "Select a sketch line or construction axis." : "Select source geometry. Shift-click to add or remove.";
+    this.root.querySelector("#pattern-selection-hint")!.textContent = this.role === "path" ? "Double-click a curve for its tangent chain. Click Path again to return to source selection." : this.role === "center" ? "Select a center point." : this.pickingAxis ? "Select a sketch line or construction axis." : "Select source geometry. Shift-click to add or remove.";
   }
 }

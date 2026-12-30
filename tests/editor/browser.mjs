@@ -14,6 +14,7 @@ import { testSceneBrowser } from "./scene-browser.mjs";
 import { testLoadingScreen } from "./loading.mjs";
 import { testNotices } from "./notices.mjs";
 import { testDocumentTabs } from "./document-tabs.mjs";
+import {testAssembly} from "./assembly.mjs";
 import {testAlign} from "./align.mjs";
 import {testParts} from "./parts.mjs";
 import { testSolidPatterns } from "./solid-pattern.mjs";
@@ -87,6 +88,7 @@ try {
   else if(process.env.PAMATCAD_EDITOR_TEST==="support") await testSlotSupport(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST==="sections") await testCrossSections(browser,"http://127.0.0.1:"+server.address().port);
   else if(process.env.PAMATCAD_EDITOR_TEST==="mesh"){await testMesh(browser,"http://127.0.0.1:"+server.address().port);}
+  else if(process.env.PAMATCAD_EDITOR_TEST === "assembly")await testAssembly(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST === "align")await testAlign(browser);
   else if(process.env.PAMATCAD_EDITOR_TEST === "parts"){
     await testParts(browser);
@@ -350,6 +352,7 @@ try {
   await testEditorTheme(browser);
   await testAlign(browser);
   await testParts(browser);
+  await testAssembly(browser);
   await testSceneBrowser(browser, "http://127.0.0.1:" + server.address().port);
   await testLoadingScreen(browser, "http://127.0.0.1:" + server.address().port);
   await testDocumentTabs(browser, "http://127.0.0.1:" + server.address().port);

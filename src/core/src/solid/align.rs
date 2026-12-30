@@ -28,7 +28,7 @@ fn along(v: V, axis: V) -> V {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Point,
     Center,
     Axis,
@@ -36,11 +36,11 @@ enum Kind {
     Frame,
 }
 
-struct Anchor {
-    point: V,
-    axis: Option<V>,
-    radial: Option<V>,
-    kind: Kind,
+pub(crate) struct Anchor {
+    pub(crate) point: V,
+    pub(crate) axis: Option<V>,
+    pub(crate) radial: Option<V>,
+    pub(crate) kind: Kind,
     body: Option<String>,
 }
 
@@ -82,7 +82,7 @@ impl AlignReference {
         Ok(anchor.point)
     }
 
-    fn resolve(&mut self, scene: &Scene, parts: &Parts, into: PlacementMatrix) -> Result<Anchor> {
+    pub(crate) fn resolve(&mut self, scene: &Scene, parts: &Parts, into: PlacementMatrix) -> Result<Anchor> {
         use AlignGeometry::*;
         let mut radial = None;
         let mut object = None;
@@ -567,6 +567,7 @@ impl ModelingCommand for SolidAlign {
     }
     fn operation(self) -> Operation {
         Operation::Align {
+            assembly:None,
             inputs: Box::new(self),
             resolved: None,
             guide: None,
@@ -578,15 +579,20 @@ impl ModelingCommand for SolidAlign {
         let (matrix, guide) = self.placement(scene)?;
         let objects = self.objects.clone();
         let copy = self.copy;
+        let assembly=if let AlignObjects::Instances {instances}=&objects {
+            if copy {None}else{scene.solve_placement(instances,&self.context,matrix,Some(&self.to.path))?}
+        }else{None};
         let mut operation = self.operation();
         if let Operation::Align {
             resolved,
             guide: out,
+            assembly: placements,
             ..
         } = &mut operation
         {
             *resolved = Some(matrix);
             *out = Some(guide);
+            *placements=assembly;
         }
         match objects {
             AlignObjects::Bodies { bodies } => place_bodies(scene, bodies, matrix, copy, operation),

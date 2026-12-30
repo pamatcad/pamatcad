@@ -3,7 +3,7 @@ import { FormulaInput } from "../formula-input";
 import type { ToolInput } from "../tool-window";
 import type { BodyProxy, Formula, ConstructionCurve, ConstructionPath, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, SurfaceLoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
-import { GeometrySelector } from "../geometry-selector";
+import { GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
 import loftGuides from "../icons/handle-loft.svg?raw";
 import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag";
@@ -17,6 +17,7 @@ type Callbacks = { project: ProjectLoftPoint; changed(live?: boolean): void; dis
 
 export class LoftTool {
   private sections: Section[] = [];
+  private shiftedSection?: { index: number; section: Section };
   private rails: ConstructionPath[] = [];
   private targets: SelectionItem[] = [];
   private index = -1;
@@ -159,7 +160,30 @@ export class LoftTool {
     this.selectField("target-scope").value=inputs.targets?"selected":"all";
     this.index=this.sections.length-1;this.railIndex=this.rails.length-1;this.change();
   }
-  async select(item?:SelectionItem,additive=false,seed=false) {
+  async select(item?:SelectionItem | SelectionItem[],additive=false,seed=false) {
+    const previous = this.shiftedSection;
+    this.shiftedSection = undefined;
+    if (Array.isArray(item)) {
+      if (this.disposed || !item.length || item.some(i => !accepts(this.filter, i))) return;
+      // The first Shift-click may have removed the section or a curve with a support face.
+      if (previous && this.slot === "profiles" && "curves" in previous.section) {
+        this.index = previous.index;
+        this.sections.splice(this.index, previous.section.curves.length === 1 ? 0 : 1, previous.section);
+      }
+      const section = this.slot === "profiles" ? this.sections[this.index] : undefined;
+      const row = this.slot === "curves" ? this.rails[this.railIndex] : section;
+      if (!row || !("curves" in row)) return;
+      const existing = new Map(row.curves.map((c, i) => [selectionKey(selectionForCurve(c)), i]));
+      const next = selectGeometry(row.curves.map(selectionForCurve), item, additive, true, true);
+      if (section && "curves" in section) {
+        const supports = section.supports;
+        if (supports) section.supports = next.map(i => supports[existing.get(selectionKey(i)) ?? -1] ?? null);
+        delete section.points;
+      }
+      row.curves = next.map(i => row.curves[existing.get(selectionKey(i)) ?? -1] ?? curveOf(i, this.scene.id));
+      this.change();
+      return;
+    }
     if(this.disposed || !item || !accepts(this.filter,item))return;
     if(this.slot==="faces") {
       const row=this.sections[this.index];
@@ -209,7 +233,10 @@ export class LoftTool {
             const key=selectionKey(selectionForCurve(curve));
             const j=row.curves.findIndex(c=>selectionKey(selectionForCurve(c))===key);
             if(j<0)row.curves.push(curve);
-            else {row.curves.splice(j,1);row.supports?.splice(j,1);}
+            else {
+              if (curves.length === 1) this.shiftedSection = {index: this.index, section: {...row, curves: [...row.curves], supports: row.supports?.slice()}};
+              row.curves.splice(j,1);row.supports?.splice(j,1);
+            }
           }
           delete row.points;
           if (!row.curves.length) {
@@ -388,7 +415,7 @@ export class LoftTool {
     this.button("loft-reverse").setAttribute("aria-pressed",String(!!section && "curves" in section && !!section.reverse));
     this.button("loft-auto").disabled=!(section?.points?.length || section?.offset!==undefined);
     this.button("loft-pick-profile").setAttribute("aria-pressed",String(this.slot==="profiles"));
-    this.field("selection-hint").textContent=this.slot==="points"?"Pick a sketch point, construction point or vertex for a sharp end.":this.slot==="faces" ? (this.surface?"Pick the adjoining face to follow at the highlighted edge.":"Select the walls adjoining the entire profile. Click again to remove a wall.") : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Shift-click to add or remove curves in a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Pick connected curves for this rail. Shift-click a curve to remove it.":"Pick target bodies. Shift-click to add or remove.";
+    this.field("selection-hint").textContent=this.slot==="points"?"Pick a sketch point, construction point or vertex for a sharp end.":this.slot==="faces" ? (this.surface?"Pick the adjoining face to follow at the highlighted edge.":"Select the walls adjoining the entire profile. Click again to remove a wall.") : this.slot==="profiles"?(this.surface?"Pick curves, regions or faces in order. Double-click for a tangent chain. Shift-click to edit a section.":"Pick closed planar profiles in order."):this.slot==="curves"?"Double-click for a tangent chain. Shift-click a curve to remove it from this rail.":"Pick target bodies. Shift-click to add or remove.";
   }
   private showConnections() {
     if(this.cancelDrag)return;

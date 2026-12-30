@@ -124,12 +124,48 @@ for (const fit of [true,false]) test(`pattern copies retain exact ${fit?"fit":"c
   await s.remove([p.id]);assert.ok((await s.state()).splines.every(c=>c.curve.id===seed.id));
 });
 
+test("sketch patterns retain formulas and sources at zero copies", async t => {
+  const {core,scene} = await startCore(t,"pattern-zero");
+  const total = await scene.parameters.add({name:"total",unit:"scalar",formula:"1"});
+  const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const seed = await s.primitives.add("point",{position:[10,0]});
+  const line = await s.primitives.add("line",{from:[0,0],to:[0,20],construction:true});
+  const sources = seed.points, count = "total - 1";
+  const inputs: SketchPatternParameters[] = [
+    {type:"grid",sources,mode:"total",directions:[{axis:scene.construction.builtin.axes.x,mode:"oneSided",positive:{count,length:8}}]},
+    {type:"circular",sources,center:s.origin,mode:"partial",count,startAngle:45,endAngle:90},
+    {type:"alongLine",sources,path:line.curves,mode:"total",count,distance:12,orientation:"keep"},
+  ];
+  const original = (await s.state()).entities;
+  for (const input of inputs) {
+    assert.equal((await s.patterns.add(input,{preview:true})).generatedCount,0);
+    assert.equal((await s.patterns.add(input)).generatedCount,0);
+  }
+  await s.complete();
+  for (const n of [3,2,1]) {
+    await scene.parameters.update(total.id,{formula:String(n)});
+    assert.deepEqual((await s.state()).patterns.map(p=>p.generatedCount),Array(3).fill(n-1));
+  }
+  assert.deepEqual((await s.state()).entities,original);
+  const {scene:opened} = await core.scene.open((await scene.save()).file.base64);
+  const restored = await opened.sketches.get(s.id);
+  await opened.parameters.update(total.id,{formula:"3"});
+  const state = await restored.state();
+  for (const p of state.patterns) {
+    assert.equal(p.generatedCount,2);
+    const grid = p.parameters.type === "grid";
+    xy(point(state,copy(p,grid ? "2,0" : "2",sources[0]!)),grid ? [18,0] : p.parameters.type === "circular" ? [0,10] : [10,12]);
+  }
+  assert.equal(state.patterns.length,3);
+  await opened.close();
+});
+
 test("pattern validation and dependency chains protect geometry and formula bindings",async t=>{
   const {scene}=await startCore(t,"pattern-validation"),s=await scene.sketches.create(scene.construction.builtin.planes.xy);
   const line=await s.primitives.add("line",{from:[0,0],to:[10,0]});const seed=await s.primitives.add("point",{position:[0,2]});
   const base:SketchPatternParameters={type:"grid",sources:seed.points,mode:"spacing",directions:[{line:line.curves[0]!,mode:"oneSided",positive:{count:2,length:5}}]};
   const before=await s.state();
-  for(const n of [-1,0,1.5,10001]){await assert.rejects(s.patterns.add({...base,directions:[{...base.directions[0]!,positive:{count:n,length:5}}]}));assert.deepEqual(await s.state(),before);}
+  for(const n of [-1,1.5,10001]){await assert.rejects(s.patterns.add({...base,directions:[{...base.directions[0]!,positive:{count:n,length:5}}]}));assert.deepEqual(await s.state(),before);}
   await assert.rejects(s.patterns.add({...base,directions:[base.directions[0]!,base.directions[0]!]}),/parallel/);
   await assert.rejects(s.patterns.add({...base,directions:[{...base.directions[0]!,positive:{count:"2 mm",length:5}}]}),/dimension/);
   await assert.rejects(s.patterns.add({...base,directions:[{...base.directions[0]!,positive:{count:2,length:0}}]}),/positive/);
@@ -160,7 +196,8 @@ test("native CLI host replays saved pattern commands with identical references a
   const recording:import("@pamatcad/sdk").Transport={async request(method,params){commands.push(JSON.parse(JSON.stringify({jsonrpc:"2.0",id:commands.length+1,method,params})));const result=await transport.request(method,params);responses.push(result);return result;},close(){transport.close();}};
   const core=new Core(recording),scene=await core.scene.create("Patterns replay"),s=await scene.sketches.create(scene.construction.builtin.planes.xy);
   const circle=await s.primitives.add("circle",{center:[10,0],diameter:2});
-  await s.patterns.add({type:"circular",sources:circle.curves,center:s.origin,mode:"full",count:3});
+  const pattern=await s.patterns.add({type:"circular",sources:circle.curves,center:s.origin,mode:"full",count:0});
+  await s.patterns.update(pattern.id,{type:"circular",sources:circle.curves,center:s.origin,mode:"full",count:3});
   const line=await s.primitives.add("line",{from:[0,20],to:[30,20],construction:true});
   const rectangle=await s.primitives.add("rectangle",{from:[0,20],to:[2,22]});
   const grid=await s.patterns.add({type:"grid",sources:rectangle.lines,mode:"total",directions:[{axis:scene.construction.builtin.axes.x,mode:"oneSided",positive:{count:2,length:10}}]});

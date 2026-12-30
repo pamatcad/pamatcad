@@ -33,6 +33,10 @@ export async function testMeasure(browser) {
       await s.primitives.add("rectangle", {from: [0, 0], to: [10, 10]});
       await s.complete();
       await core.solid.extrude(await s.regions.only(), {length1: 10});
+      const disk = await scene.sketches.create(scene.construction.builtin.planes.xy);
+      await disk.primitives.add("circle", {center: [18, 5], diameter: 8});
+      await disk.complete();
+      await core.solid.extrude(await disk.regions.only(), {length1: 10});
       return "measure fixture";
     `);
     await page.locator("#js").press("Enter");
@@ -66,6 +70,7 @@ export async function testMeasure(browser) {
     await panel.getByRole("heading", { name: /2 · Vertex/ }).waitFor();
     await pick([3, 3, 10]);
     await panel.getByRole("button", { name: "Copy Area: 100 mm²" }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: /^Copy (Radius|Diameter):/ }).count(), 0);
     const angle = panel.getByRole("button", { name: /Copy 3D angle: 45/ });
     await angle.click();
     const displayed = (await angle.textContent()).replace("°", "");
@@ -111,6 +116,15 @@ export async function testMeasure(browser) {
     assert.equal(await page.locator(".measure-overlay g").count(), 0);
     const cleared = await highlights();
     assert.deepEqual([cleared.edge, cleared.vertex, cleared.face], [null, null, null]);
+    for (const [z, property] of [[10, "Length"], [5, "Area"]]) {
+      await pick([18, 1, z]);
+      await panel.getByRole("button", { name: new RegExp(`^Copy ${property}:`) }).waitFor();
+      for (const [label, value] of [["Radius", "4"], ["Diameter", "8"]]) {
+        await panel.getByRole("button", { name: `Copy ${label}: ${value} mm`, exact: true }).click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), value);
+      }
+      await panel.getByRole("button", { name: "Clear", exact: true }).click();
+    }
     await pick([5, 0, 10]);
     await pick([0, 0, 10]);
     await page.locator(".measure-overlay [data-kind=shortest] text").waitFor();

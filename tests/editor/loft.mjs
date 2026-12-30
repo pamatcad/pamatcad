@@ -269,6 +269,14 @@ export async function testLoftEditor(browser) {
     assert.ok(await page.locator("#loft-mode").isHidden());
     await clickAt([-5,0,0]);await clickAt([6,0,0],true);
     assert.match(await page.locator("#loft-profiles").textContent(),/Sketch 1, 2 curves/);
+    await clickAt([6,0,0],true);
+    await page.keyboard.down("Shift");
+    await page.mouse.dblclick(...await screenPoint([-5,0,0]));
+    await page.keyboard.up("Shift"); await idle();
+    assert.match(await page.locator("#loft-profiles").textContent(),/Sketch 1, 2 curves/);
+    await page.mouse.dblclick(...await screenPoint([-5,0,0])); await idle();
+    assert.equal(await page.locator("#loft-profiles select").count(),1);
+    assert.match(await page.locator("#loft-profiles").textContent(),/Sketch 1, 2 curves/);
     await page.locator("#sketches-tab").click();
     for(const n of [2,3]){
       await page.locator("#object-list").getByRole("button",{name:"Sketch "+n,exact:true}).click();

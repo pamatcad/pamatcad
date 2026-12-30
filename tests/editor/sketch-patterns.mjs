@@ -41,6 +41,7 @@ export async function testSketchPatterns(page) {
       const t = window.patternCheck.tool, s = t.sketch;
       window.patternCheck.seed = await s.primitives.add("line", { from: [0,0], to: [4,0] });
       window.patternCheck.direction = await s.primitives.add("line", { from: [-5,-5], to: [5,-5], construction: true });
+      await s.primitives.add("line", { from: [8,-5], to: [5,-5], construction: true });
       window.patternCheck.extra = await s.primitives.add("line", { from: [0,4], to: [4,4] });
       window.patternCheck.rectangle = await s.primitives.add("rectangle", { from: [-12,5], to: [-8,9] });
       await t.reload();
@@ -114,11 +115,20 @@ export async function testSketchPatterns(page) {
     await page.locator("#pattern-count-0-positive").fill("2");await idle();assert.equal(await page.locator("#pattern-result").textContent(),"2 new copies");
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
     await page.locator("#sketch-pattern-cancel").click();await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),3);
+    await page.mouse.dblclick(...await icon()); await idle();
+    await page.locator("#pattern-count-0-positive").fill("1 - 1"); await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"0 new copies");
+    await page.locator("#sketch-action").click(); await idle();
+    assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),0);
     await page.mouse.dblclick(...await icon());await idle();await page.locator("#pattern-count-0-positive").fill("2");await idle();await page.locator("#sketch-action").click();await idle();
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns[0].generatedCount),2);
     await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length),0);
     await clickSketchCommand(page, "circularPattern");await click([2,0]);
     await page.locator('#pick-pattern-center').click();await click([0,0]);
+    await page.locator("#pattern-count").fill("1"); await idle();
+    await grip("pattern-count").press("ArrowDown"); await idle();
+    assert.equal(await page.locator("#pattern-result").textContent(),"0 new copies");
+    await page.locator("#pattern-count").fill("3"); await idle();
     await grip("pattern-count").press("ArrowUp"); await idle();
     assert.equal(await page.locator("#pattern-result").textContent(),"4 new copies");
     await drag("pattern-count",65,0);
@@ -139,7 +149,13 @@ export async function testSketchPatterns(page) {
     await page.locator("#sketch-pattern-cancel").click();await idle();await page.mouse.click(...await icon());await page.keyboard.press("Delete");await idle();
     await clickSketchCommand(page, "alongLinePattern");await click([2,0]);
     await page.locator("#pattern-count").fill("3"); await idle();
-    await page.locator('#pick-pattern-path').click();await click([0,-5]);
+    await page.locator('#pick-pattern-path').click();
+    await page.mouse.dblclick(...await screen([0,-5])); await idle();
+    assert.deepEqual(await page.evaluate(() => {
+      const { tool, seed, direction } = window.patternCheck, p = tool.patternControls.parameters();
+      return [p.path.length, p.path[0].id === direction.curves[0].id, p.sources[0].id === seed.curves[0].id];
+    }), [2, true, true]);
+    await click([6.5,-5]);
     assert.ok(await page.locator("#sketch-action").isDisabled());
     await drag("pattern-distance",-10,0);
     assert.ok(await page.locator("#sketch-action").isEnabled());

@@ -264,7 +264,7 @@ export class ToolHandles {
     if (drag.handle.revolve?.evenSpacing) {
       // The first copy sets the pitch. Keep one slot for the source and avoid a singularity at zero.
       const pitch = 360/(drag.value+1);
-      const count = Math.max(1,Math.round(360/Math.max(Math.min(pitch,1),pitch+delta))-1);
+      const count = Math.max(drag.handle.min ?? 0,Math.round(360/Math.max(Math.min(pitch,1),pitch+delta))-1);
       if (count !== (drag.requested ?? drag.value)) { drag.requested = count; drag.handle.change(count); }
       return;
     }

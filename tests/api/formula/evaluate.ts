@@ -168,3 +168,78 @@ test("modeling magnitudes are limited after unit conversion and final arithmetic
   assert.equal((await scene.evaluateFormula("5e23", { expectedDimension: "scalar" })).computed.value, 5e23);
   assert.deepEqual(await scene.timeline.list(), []);
 });
+
+test("conditional formulas compare quantities and short-circuit logical expressions", async t => {
+  const { scene } = await startCore(t, "conditional-formulas");
+  const length = { expectedDimension: "length" } as const;
+  for (const [source, expected] of [
+    ["if(1 cm == 10 mm, 3, 5)", 3],
+    ["if(1 != 1.000000000001, 3, 5)", 3],
+    ["if(2 cm <= 2, 3, 5 cm)", 30],
+    ["if(2 cm < 2, 1 cm, 5)", 50],
+    ["if((1 + 2) * 2 >= 6 and not 3 > 4, 2 mm, 4 mm) + 1", 3],
+    ["if(1 == 1 or 1 == 2 and 2 == 3, 3, 5)", 3],
+    ["if((1 == 1 or 1 == 2) and 2 == 3, 3, 5)", 5],
+    ["if(not (2 == 2 or 3 == 2), 3, 5)", 5],
+    ["if(not -2 > 1, 3, 5)", 3],
+    ["2 * if(2 > 3, 1 / 0, if(0 == 0, 3 mm, 1 mm / 0))", 6],
+    ["if(0 != 0 and 1 / 0 > 0, 1, 2)", 2],
+    ["if(0 == 0 or 1 / 0 > 0, 1, 2)", 1],
+    ["if(if(1 < 2, 3, 4) == 3, 2, 4) cm", 20],
+    ["if(1 == 0, 2, ".repeat(64) + "7" + ")".repeat(64), 7],
+  ] as const) {
+    const result = await scene.evaluateFormula(source, length);
+    assert.equal(result.expression, source);
+    near(result.computed.value, expected);
+  }
+  near((await scene.evaluateFormula("if(1 rad > 45 deg, 90 deg, 0)", { expectedDimension: "angle" })).computed.value, 90);
+  for (const source of [
+    "if(1, 2, 3)", "if(1 == 1, 2)", "if(1 == 1, 2, 3, 4)", "if(1 < 2 < 3, 2, 3)",
+    "if(1 == 1 and 2, 2, 3)", "if(1 == 1, 2, missing)", "if(1 == 1, 2 mm, 3 deg)",
+    "if(1 mm < 2 deg, 2, 3)", "if(1 mm + 1 cm < 2, 2, 3)", "if(1 == 1, 1 / 0, 2)",
+    "if(1 != 1 or 1 / 0 == 1, 2, 3)", "if(1 == 1, 2 < 3, 3)", "1 == 1",
+    "if(1 == 1 and2 == 2, 2, 3)", "if(1 == 1, 2, ".repeat(65) + "0" + ")".repeat(65),
+  ]) {
+    await assert.rejects(scene.evaluateFormula(source, length),
+      e => e instanceof CoreError && e.details?.code === "INVALID_PARAMETER", source);
+  }
+});
+
+test("conditional references survive keyword collisions, rename and removal in both branches", async t => {
+  const { scene } = await startCore(t, "conditional-references");
+  const params = scene.parameters;
+  const count = await params.add({ name: "if", unit: "scalar", formula: "0" });
+  const a = await params.add({ name: "and", unit: "mm", formula: "4" });
+  const b = await params.add({ name: "not", unit: "mm", formula: "8" });
+  const result = await params.add({ name: "output", unit: "mm",
+    formula: "if(and < not and not if != 0, and, not / if)" });
+  near(result.computed.value, 4);
+  await assert.rejects(params.update(result.id, { formula: "if(if == 0, and, output)" }), /cycl/i);
+  await params.update(count.id, { name: "count" });
+  await params.update(a.id, { name: "first" });
+  await params.update(b.id, { name: "second" });
+  await params.remove(b.id, { replaceUsed: true });
+  await params.update(count.id, { formula: "4" });
+  const updated = (await  
+  params.list()).parameters.find(p => p.id === result.id)!;
+  assert.ok(typeof updated.formula === "object");
+  assert.equal(updated.formula.expression, "if(first < (8 mm) and not count != 0, first, (8 mm) / count)");
+  near(updated.computed.value, 2);
+});
+
+test("conditional sketch equations switch active derivatives and skip invalid arithmetic", async t => {
+  const { scene } = await startCore(t, "conditional-sketch");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rect = await sketch.primitives.add("rectangle", { from: [0, 0], to: [40, 20] });
+  await sketch.constraints.add("coincident", { points: [rect.points[0]!, sketch.origin] });
+  const width = await sketch.dimensions.add("length", { line: rect.lines[0]!, name: "width", value: 40, mode: "driving" });
+  const height = await sketch.dimensions.add("length", { line: rect.lines[1]!, mode: "driving",
+    value: "if(width > 0 or 1 / 0 > 1, if(width <= 50, width / 2, width / 3), 1 mm / 0)" });
+  for (const value of [60, 30, 90, 40]) {
+    await sketch.dimensions.update(width.id, { value });
+    for (let i = 0; i < 2; i++) {
+      await sketch.recompute();
+      near((await sketch.dimensions.get(height.id)).computed.value, value <= 50 ? value / 2 : value / 3);
+    }
+  }
+});

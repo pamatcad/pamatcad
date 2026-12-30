@@ -29,7 +29,9 @@ struct Snapshot {
 #[derive(Clone, Default)]
 pub(super) struct TimelineHistory {
     states: Vec<Rc<Snapshot>>,
-    keys: BTreeMap<String, super::dependencies::EvaluationKey>,
+    // A retained result can follow a rebuilt prefix. Keep its original input
+    // so the difference between checkpoints describes only this feature.
+    keys: BTreeMap<String, (super::dependencies::EvaluationKey, Rc<Snapshot>)>,
     valid_through: usize,
     pub(super) revision: u64,
 }
@@ -425,7 +427,8 @@ impl Engine {
             if matches!(entry, TimelineEntry::Branch { .. }) || scene.sketches.contains_key(entry.id()) || scene.features.contains_key(entry.id()) {
                 let graph = Self::graph_for_scene(scene, Some(history));
                 let bodies = previous.bodies.iter().map(|b| (b.reference.id.clone(), b.revision)).collect();
-                history.keys.insert(entry.id().to_owned(), super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.features, &previous.sketches, &previous.face_topology, &previous.construction));
+                let key = super::dependencies::evaluation_key(scene, entry, &graph, &bodies, &previous.features, &previous.sketches, &previous.face_topology, &previous.construction);
+                history.keys.insert(entry.id().to_owned(), (key, Rc::clone(previous)));
             } else {
                 history.keys.remove(entry.id());
             }
@@ -512,7 +515,7 @@ impl Engine {
             branch: self.timelines.get(id).map_or_else(|| "main".into(), |d| d.active.clone()),
             branches: self.timelines.get(id).map_or_else(Vec::new, |d| d.branches.values().map(|b| b.info.clone()).collect()),
             pattern_kinds: self.timelines.get(id).into_iter().flat_map(|d| &d.operations).filter_map(|(id, operation)| {
-                if let Operation::Part {inputs}=operation {
+                if let Operation::Part { inputs, .. }=operation {
                     let kind=match &inputs.action {
                         PartAction::Place {transform:SpatialTransform::Mirror {..},..}=>"mirror",
                         PartAction::MoveSketches {..}|PartAction::Place {..}=>"move",
@@ -889,7 +892,7 @@ impl Engine {
     pub(super) fn evaluation_status(&self, scene: &str, entry: &TimelineEntry, graph: &DependencyGraph, definitions: &Scene, current: &Scene) -> (bool,String) {
         // The last occurrence and its owned objects depend on the complete evaluated prefix.
         if matches!(entry, TimelineEntry::Remove { .. }) { return (false, "resolve current removal targets".into()); }
-        let Some(previous) = self.histories.get(scene).and_then(|history| history.keys.get(entry.id())) else { return (false,"no retained result".into()); };
+        let Some((previous, _)) = self.histories.get(scene).and_then(|history| history.keys.get(entry.id())) else { return (false,"no retained result".into()); };
         let bodies = current.bodies.iter().map(|(id,b)| (id.clone(),b.revision)).collect();
         let sketches = current.timeline.iter().filter_map(|entry| match entry {
             TimelineEntry::Sketch {id} => current.sketches.get(id).map(|sketch| (id.clone(), Rc::new(sketch.clone()))), _ => None,
@@ -908,7 +911,7 @@ impl Engine {
         let history = &self.histories[scene];
         let index = history.states.iter().position(|s| s.timeline.last().is_some_and(|e| e.id() == entry.id()))
             .ok_or_else(|| CoreError::new(ErrorCode::InvalidState, "Retained evaluation is unavailable"))?;
-        let before = &history.states[index - 1];
+        let (_, before) = &history.keys[entry.id()];
         let after = &history.states[index];
         let target = rebuilt.scenes.get_mut(scene).unwrap();
         for body in &before.bodies {
@@ -927,7 +930,7 @@ impl Engine {
         for key in before.lineage.keys() { if !after.lineage.contains_key(key) { target.face_successors.remove(key); } }
         match entry {
             TimelineEntry::Sketch {id} => { target.sketches.insert(id.clone(), (*after.sketches[id]).clone()); },
-            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
+            TimelineEntry::Extrude {id} | TimelineEntry::Revolve {id} | TimelineEntry::Loft { id } | TimelineEntry::Helix {id} | TimelineEntry::Coil {id} | TimelineEntry::Thread {id} | TimelineEntry::Sweep { id } | TimelineEntry::Pattern { id } | TimelineEntry::Align { id } | TimelineEntry::Move { id } | TimelineEntry::Mirror { id } | TimelineEntry::Fillet {id} | TimelineEntry::Shell {id} | TimelineEntry::OffsetFace {id} | TimelineEntry::MeshFitFlatSurface {id} | TimelineEntry::MeshFitCurvedSurface {id} | TimelineEntry::BaseFlange {id} | TimelineEntry::EdgeFlange {id} | TimelineEntry::Bend {id} | TimelineEntry::Cutout {id} | TimelineEntry::SheetHole {id} | TimelineEntry::SheetSlot {id} | TimelineEntry::Punch {id} | TimelineEntry::SheetRectangularPattern {id} | TimelineEntry::SheetCircularPattern {id} | TimelineEntry::SheetMirror {id} | TimelineEntry::Unfold {id} | TimelineEntry::Refold {id} | TimelineEntry::ConvertToSolid {id} | TimelineEntry::SurfacePatch {id} | TimelineEntry::SurfaceExtrude {id} | TimelineEntry::SurfaceSweep {id} | TimelineEntry::SurfaceRevolve {id} | TimelineEntry::SurfaceLoft {id} | TimelineEntry::SurfaceTrim {id} | TimelineEntry::SurfaceStitch {id} | TimelineEntry::SurfaceUnstitch {id} | TimelineEntry::SurfaceMoveFaces {id} | TimelineEntry::SurfaceDeleteFaces {id} | TimelineEntry::SurfaceReverseNormals {id} | TimelineEntry::SurfaceExtend {id} | TimelineEntry::SurfaceCutByPlane {id} | TimelineEntry::SurfaceEditControlPoints {id} | TimelineEntry::SurfaceImport {id} | TimelineEntry::SplitBody {id} | TimelineEntry::Boolean {id} | TimelineEntry::Chamfer {id} | TimelineEntry::AssemblyConnector {id} | TimelineEntry::AssemblyJoint {id} | TimelineEntry::AssemblyConstraint {id} | TimelineEntry::AssemblyRigidGroup {id} | TimelineEntry::AssemblyMotionLink {id} | TimelineEntry::AssemblyGuidedChain {id} | TimelineEntry::AssemblyFlexibility {id} | TimelineEntry::AssemblyPosition {id} | TimelineEntry::AssemblyMove {id} | TimelineEntry::AssemblyDrive {id} | TimelineEntry::Part {id} | TimelineEntry::MeshImport {id} | TimelineEntry::MeshMove {id} | TimelineEntry::MeshRegions {id}
                 | TimelineEntry::MeshGenerateRegions {id}
                 | TimelineEntry::MeshRegenerateRegions {id}
                 | TimelineEntry::MeshCombineRegions {id}
@@ -1016,7 +1019,8 @@ impl TimelineHistory {
             let before = &self.states[index - 1];
             if let Some(entry) = self.states[index].timeline.last().filter(|entry| self.keys.contains_key(entry.id())) {
                 let bodies = before.bodies.iter().map(|b| (b.reference.id.clone(),b.revision)).collect();
-                self.keys.insert(entry.id().into(), super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.features, &before.sketches, &before.face_topology, &before.construction));
+                let key = super::dependencies::evaluation_key(definitions, entry, &graph, &bodies, &before.features, &before.sketches, &before.face_topology, &before.construction);
+                self.keys.insert(entry.id().into(), (key, Rc::clone(before)));
             }
         }
     }

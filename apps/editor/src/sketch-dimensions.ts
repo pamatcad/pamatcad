@@ -44,33 +44,39 @@ export function dimensionChoices(state: SketchState, ids: Set<string>): Dimensio
 
 /** Local inference/measurement is for annotation previews; the core validates and solves on commit. */
 export function inferDimension(state: SketchState, ids: Set<string>, position?: Point, override?: DimensionKind): { kind: DimensionKind; parameters: DimensionParameters; value: number } | undefined {
-  const choices = dimensionChoices(state, ids), kind = override && choices.includes(override) ? override : choices[0];
+  const choices = dimensionChoices(state, ids), manual = override && choices.includes(override);
+  let kind = manual ? override : choices[0];
   if (!kind) return;
   const entities = [...ids].map(id => state.entities.find(e => e.reference.id === id)).filter(e => !!e);
   const points = entities.filter(e => e.geometry.type === "point").map(e => e.reference);
   const curves = entities.filter(e => e.geometry.type !== "point").map(e => e.reference);
   const parameters: DimensionParameters = { mode: "driving", ...(position ? { annotation: { position } } : {}) };
   let value = 0;
-  if (entities.length === 1) {
+  const g = entities[0].geometry;
+  if ((entities.length === 1 && g.type === "line") || points.length === 2) {
+    const endpoints = g.type === "line" ? [g.from, g.to] : points.map(p => p.id);
+    const a = pointOf(state, endpoints[0]), b = pointOf(state, endpoints[1]), v = sub(b, a);
+    if (position && !manual) {
+      const [dx, dy] = sub(position, mul(add(a, b), 0.5)).map(Math.abs);
+      if (dx > 0 && dy <= dx * 0.2 && Math.abs(v[1]) > 1e-7) kind = "verticalDistance";
+      else if (dy > 0 && dx <= dy * 0.2 && Math.abs(v[0]) > 1e-7) kind = "horizontalDistance";
+    }
+    if (kind === "horizontalDistance" || kind === "verticalDistance") {
+      const span = v[kind === "horizontalDistance" ? 0 : 1];
+      parameters.points = points.length ? points : endpoints.map(id => state.entities.find(e => e.reference.id === id)!.reference);
+      if (span < 0) parameters.points.reverse();
+      value = Math.abs(span);
+    } else {
+      if (points.length) parameters.points = points;
+      else parameters.line = curves[0];
+      value = kind === "angle" ? Math.atan2(v[1], v[0]) * 180 / Math.PI : distance(a, b);
+    }
+  } else if (entities.length === 1) {
     const e = entities[0], g = e.geometry;
-    if (g.type === "line") {
-      parameters.line = e.reference;
-      const a = pointOf(state, g.from), b = pointOf(state, g.to), v = sub(b, a);
-      if (kind === "horizontalDistance" || kind === "verticalDistance") {
-        parameters.points = [g.from, g.to].map(id => state.entities.find(e => e.reference.id === id)!.reference);
-        delete parameters.line;
-        if (v[kind === "horizontalDistance" ? 0 : 1] < 0) parameters.points.reverse();
-        value = Math.abs(v[kind === "horizontalDistance" ? 0 : 1]);
-      } else value = kind === "angle" ? Math.atan2(v[1], v[0]) * 180 / Math.PI : distance(a, b);
-    } else if (g.type === "circle" || g.type === "arc" || g.type === "ellipse") {
+    if (g.type === "circle" || g.type === "arc" || g.type === "ellipse") {
       parameters.curve = e.reference;
       value = g.type === "ellipse" ? kind === "angle" ? g.angle * 180 / Math.PI : kind === "minorRadius" ? g.minor : g.major : kind === "angle" && g.type === "arc" ? (g.end - g.start) * 180 / Math.PI : g.radius * (kind === "diameter" ? 2 : 1);
     }
-  } else if (points.length === 2) {
-    parameters.points = points;
-    const a = pointOf(state, points[0].id), b = pointOf(state, points[1].id);
-    if (kind !== "distance" && b[kind === "horizontalDistance" ? 0 : 1] < a[kind === "horizontalDistance" ? 0 : 1]) parameters.points.reverse();
-    value = kind === "distance" ? distance(a, b) : Math.abs(b[kind === "horizontalDistance" ? 0 : 1] - a[kind === "horizontalDistance" ? 0 : 1]);
   } else if (points.length === 1) {
     parameters.points = points; parameters.line = curves[0];
     const [a, b] = line(state, curves[0])!;

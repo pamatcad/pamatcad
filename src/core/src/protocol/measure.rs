@@ -38,9 +38,22 @@ pub enum MeasureGeometry {
     rename_all_fields = "camelCase"
 )]
 pub enum MeasuredItem {
-    Point { position: [f64; 3] },
-    Edge { length_mm: f64 },
-    Face { area_mm2: f64, surface: SurfaceType },
+    Point {
+        position: [f64; 3],
+    },
+    Edge {
+        length_mm: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        radius_mm: Option<f64>,
+    },
+    Face {
+        area_mm2: f64,
+        surface: SurfaceType,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        radius_mm: Option<f64>,
+    },
 }
 
 #[derive(Debug, Serialize, TS)]

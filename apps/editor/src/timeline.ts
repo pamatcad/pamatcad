@@ -1,4 +1,13 @@
 import { bindRibbonPaints, editorTheme } from "./theme";
+import { assemblyLabels, isAssemblyTool } from "./tools/assembly";
+import assemblyJointIcon from "./icons/assembly-joint.svg?raw";
+import assemblyConstraintIcon from "./icons/assembly-constraint.svg?raw";
+import assemblyConnectorIcon from "./icons/origin.svg?raw";
+import assemblyFlexibilityIcon from "./icons/assembly-flexibility.svg?raw";
+import assemblyDriveIcon from "./icons/assembly-drive.svg?raw";
+import motionLinkIcon from "./icons/assembly-motion-link.svg?raw";
+import guidedChainIcon from "./icons/assembly-guided-chain.svg?raw";
+import assemblyPositionIcon from "./icons/assembly-position.svg?raw";
 import createPartIcon from "./icons/part-create.svg?raw";
 import insertPartIcon from "./icons/part-instance.svg?raw";
 import groundPartIcon from "./icons/part-ground.svg?raw";
@@ -97,7 +106,7 @@ export const featureIcons = {
     surfacePatch, surfaceExtrude, surfaceSweep, surfaceRevolve, surfaceLoft, surfaceTrim, surfaceStitch, surfaceUnstitch, surfaceMoveFaces, surfaceDeleteFaces, surfaceReverseNormals, surfaceExtend, surfaceCutByPlane, surfaceEditControlPoints, surfaceImport,
      cutWithPins, membraneSlot, branchedSlot, membraneBottom, branchedBottom, membraneSide, branchedSide, helix:helixIcon,coil:coilIcon,thread:threadIcon, remove: removeIcon, meshImport:meshImportIcon, meshMove:moveIcon, meshPointsToPlane:meshPointsToPlaneIcon, meshPointsToPerpendicularPlane:meshPointsToPerpendicularPlaneIcon, meshPointsToParallelPlane:meshPointsToParallelPlaneIcon, meshCrossSections:meshCrossSectionsIcon, meshParallelPlanes:meshParallelPlanesIcon, meshRegions:meshRegionsIcon,
     meshGenerateRegions:meshRegionsIcon, meshRegenerateRegions, meshCombineRegions, meshSplitRegion, meshCreateRegion, meshReassignTriangles, meshAssignSurface, meshRefitRegions, meshRemoveRegions,
-    meshFitFlatSurface:meshFitFlatSurfaceIcon, meshFitCurvedSurface:meshFitCurvedSurfaceIcon, meshScale:meshScaleIcon, meshCalibrate:meshCalibrateIcon, meshOrient:meshOrientIcon, meshSimplify:meshSimplifyIcon, meshTessellate:meshTessellateIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, align:alignIcon, mirror:mirrorIcon, sketch: sketchIcon, intersectSketch: intersectSketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
+    meshFitFlatSurface:meshFitFlatSurfaceIcon, meshFitCurvedSurface:meshFitCurvedSurfaceIcon, meshScale:meshScaleIcon, meshCalibrate:meshCalibrateIcon, meshOrient:meshOrientIcon, meshSimplify:meshSimplifyIcon, meshTessellate:meshTessellateIcon, assemblyJoint:assemblyJointIcon, assemblyConstraint:assemblyConstraintIcon, assemblyConnector:assemblyConnectorIcon, assemblyRigidGroup:partIcon, assemblyFlexibility:assemblyFlexibilityIcon, assemblyMove:moveIcon, assemblyDrive:assemblyDriveIcon, assemblyMotionLink:motionLinkIcon, assemblyGuidedChain:guidedChainIcon, assemblyPosition:assemblyPositionIcon, part:partIcon, importSolid: importSolidIcon, pattern:patternIcon, move:moveIcon, align:alignIcon, mirror:mirrorIcon, sketch: sketchIcon, intersectSketch: intersectSketchIcon, extrude: extrudeIcon, revolve: revolveIcon, loft: loftIcon, sweep: sweepIcon, fillet: filletIcon, chamfer: chamferIcon, shell: shellIcon, offsetFace: offsetFaceIcon, splitBody: splitBodyIcon, boolean: booleanIcon, branch: branchIcon, construction:constructionIcon };
 export const branchLabels = { upToDate: "✓ Up to date", stale: "△ Needs recalculation", failed: "× Failed", needsRepair: "! Needs repair" };
 type Actions = {
     undo(): void;
@@ -116,6 +125,7 @@ type Actions = {
     clearRelated(): void;
 };
 export function timelineCommandName(type: TimelineEntry["type"], patternKind?: string) {
+    if(isAssemblyTool(type))return assemblyLabels[type];
     return patternKind==="create"?"New Part":patternKind==="instance"?"Insert Instance":patternKind==="ground"?"Ground":patternKind==="transfer"?"Move to Part":patternKind==="edit"?"Rename Part":patternKind === "move" ? "Move" : patternKind === "mirror" ? "Mirror" : type==="cutWithPins" ? "Cut with Pins" : type==="membraneSlot" ? "Membrane Slot Support" : type==="branchedSlot" ? "Branched Slot Support" : type==="membraneBottom" ? "Membrane Bottom Support" : type==="branchedBottom" ? "Branched Bottom Support" : type==="membraneSide" ? "Membrane Side Support" : type==="branchedSide" ? "Branched Side Support" :  type==="meshImport" ? "Import Mesh" : type==="meshMove" ? "Mesh Move" : type==="meshCrossSections" ? "Cross Sections" : type==="meshParallelPlanes" ? "Parallel Planes" : type==="meshPointsToPlane" ? "Points to Plane" : type==="meshPointsToPerpendicularPlane" ? "Points to Perpendicular Plane" : type==="meshPointsToParallelPlane" ? "Points to Parallel Plane" : type==="meshRegions" ? "Regions" :
         type === "meshGenerateRegions" ? "Generate Regions" :
         type === "meshRegenerateRegions" ? "Regenerate Selected" :
@@ -162,7 +172,7 @@ export function initTimeline(actions: Actions) {
     const branchList = document.createElement("div"); branchList.className = "timeline-branches";
     branchList.setAttribute("aria-label", "All branches");
     const viewport = document.createElement("div"); viewport.className = "timeline-viewport";
-    const track = document.createElement("div"); track.className = "timeline-track";
+    const track = document.createElement("div"); track.className = "timeline-track"; track.tabIndex = -1;
     const content = document.createElement("div"); content.className = "timeline-content";
     const edges = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     edges.classList.add("timeline-edges"); edges.setAttribute("aria-hidden", "true");
@@ -187,7 +197,11 @@ export function initTimeline(actions: Actions) {
     let activeIndices = new Map<string, number>(), diagnostics = new Map<string, { kind: string; message: string }[]>(), changed = new Set<string>();
     let columns = 0, scrollFrame = 0, restoreFocus: { after?: string; feature?: string; branch?: string } | undefined;
     let layoutEntries: TimelineEntry[] | undefined, layoutStatus: TimelineStatus | undefined, layoutExpanded: boolean | undefined;
-    const cellWidth = 36, laneHeight = 36;
+    const cellWidth = 36, laneHeight = 36, inset = 8;
+    let stops: number[] = [];
+    let cursorDrag: { pointer: number; x: number; start: number; frame: number } | undefined;
+    let previewAfter: number | undefined, seekTimer = 0;
+    const cursor = () => previewAfter ?? status?.cursor ?? 0;
     const isExpanded = () => expanded.has(documentId);
     let partFilter:ReadonlySet<string>|undefined;
     let patternPicks:ReadonlyMap<string,string>|undefined, patternSelection:string[]=[];
@@ -204,6 +218,7 @@ export function initTimeline(actions: Actions) {
         while (next) { const remove = next; next = next.nextElementSibling; remove.remove(); }
     };
     const closeMenu = (focus = false) => {
+        if (!menu.hidden && previewAfter !== undefined && !cursorDrag) scheduleSeek();
         menu.hidden = true;
         if (focus) (menuBranch ? rows.get(menuBranch) ?? current : menuFeature ? cells.get(menuFeature)?.querySelector<HTMLButtonElement>("button") : current)?.focus({ preventScroll: true });
         menuFeature = menuBranch = undefined;
@@ -242,7 +257,7 @@ export function initTimeline(actions: Actions) {
                 convertToSolid:0, baseFlange:0, edgeFlange:0, bend:0, cutout:0, sheetHole:0, sheetSlot:0, punch:0, sheetRectangularPattern:0, sheetCircularPattern:0, sheetMirror:0,  unfold:0, refold:0, surfacePatch:0, surfaceExtrude:0, surfaceSweep:0, surfaceRevolve:0, surfaceLoft:0, surfaceTrim:0, surfaceStitch:0, surfaceUnstitch:0, surfaceMoveFaces:0, surfaceDeleteFaces:0, surfaceReverseNormals:0, surfaceExtend:0, surfaceCutByPlane:0, surfaceEditControlPoints:0, surfaceImport:0,
                 cutWithPins:0,membraneSlot:0,branchedSlot:0,membraneBottom:0,branchedBottom:0,membraneSide:0,branchedSide:0,helix:0,coil:0,thread:0,remove:0,meshImport:0,meshMove:0,meshPointsToPlane:0, meshPointsToPerpendicularPlane:0, meshPointsToParallelPlane:0,meshCrossSections:0,meshParallelPlanes:0,meshRegions:0,
                 meshGenerateRegions:0, meshRegenerateRegions:0, meshCombineRegions:0, meshSplitRegion:0, meshCreateRegion:0, meshReassignTriangles:0, meshAssignSurface:0, meshRefitRegions:0, meshRemoveRegions:0,
-               meshFitFlatSurface:0, meshFitCurvedSurface:0, meshScale:0, meshCalibrate:0, meshOrient:0, meshSimplify:0,meshTessellate:0, part:0, importSolid: 0, pattern:0, move:0, align:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
+               meshFitFlatSurface:0, meshFitCurvedSurface:0, meshScale:0, meshCalibrate:0, meshOrient:0, meshSimplify:0,meshTessellate:0, assemblyJoint:0, assemblyConstraint:0, assemblyConnector:0, assemblyRigidGroup:0, assemblyFlexibility:0, assemblyMove:0, assemblyDrive:0, assemblyMotionLink:0, assemblyGuidedChain:0, assemblyPosition:0, part:0, importSolid: 0, pattern:0, move:0, align:0, mirror:0, sketch: 0, intersectSketch: 0, extrude: 0, revolve: 0, loft: 0, sweep: 0, fillet: 0, chamfer: 0, shell: 0, offsetFace: 0, splitBody: 0, boolean: 0, branch: 0, construction: 0 };
             for (const [index, entry] of branch.entries.entries()) {
                 const number = ++counts[entry.type];
                 if (!nodes.has(entry.id)) nodes.set(entry.id, { entry, branch, column: 0, lane, number });
@@ -282,6 +297,9 @@ export function initTimeline(actions: Actions) {
             const node = isExpanded() ? source : { ...source, column: index, lane: 0 };
             shown.set(node.entry.id, node); laneNodes[node.lane]?.push(node);
         });
+        // Only active-path entries advance the cursor. Fork icons can take extra columns.
+        stops = [0];
+        entries.forEach((entry, index) => { if (shown.has(entry.id)) stops.push(index + 1); });
         columns = isExpanded() ? visible.reduce((count, node) => Math.max(count, node.column + 1), 0) : visible.length;
         diagnostics = new Map(); changed = new Set();
         for (const branch of ordered.filter(branch => isExpanded() || branch.id === status?.branch)) {
@@ -298,7 +316,7 @@ export function initTimeline(actions: Actions) {
         d.className = "timeline-dialog";
         const heading = document.createElement("h2");
         heading.textContent = title;
-        if (title === "Create branch") heading.insertAdjacentHTML("afterbegin", branchIcon);
+        if (title === "Create branch" || title === "Rename branch") heading.insertAdjacentHTML("afterbegin", branchIcon);
         d.setAttribute("aria-label", title);
         const form = document.createElement("form"), body = document.createElement("div"), error = document.createElement("p");
         error.className = "error";
@@ -354,9 +372,41 @@ export function initTimeline(actions: Actions) {
         try { await run(); }
         catch (error) { showFailure(title, error); }
     }
-    const seek = (after: number) => { void runAction("Could not evaluate timeline", () => actions.seek(after)); };
-    function createAt(after: string | null) {
-        dialog("Create branch", body => { const field = document.createElement("label"); field.textContent = "Branch name "; const input = document.createElement("input"); input.required = true; input.value = `Branch ${(status?.branches.length ?? 0) + 1}`; field.append(input); body.append(field); return () => actions.create(after, input.value); }, "Create branch");
+    const seek = (after: number) => {
+        clearCursorDrag();
+        void runAction("Could not evaluate timeline", () => actions.seek(after)).finally(paint);
+    };
+    function scheduleSeek() {
+        window.clearTimeout(seekTimer);
+        seekTimer = window.setTimeout(() => {
+            if (menu.hidden && previewAfter !== undefined && !locked()) seek(previewAfter);
+        }, 450);
+    }
+    function branchDialog(rename?: BranchInfo) {
+        const after = cursor(), doc = documentId, branch = status?.branch, fork = entries[after - 1]?.id ?? null;
+        // Keep a pending seek from competing with the dialog action.
+        window.clearTimeout(seekTimer);
+        const prompt = dialog(rename ? "Rename branch" : "Create branch", body => {
+            const field = document.createElement("label"); field.textContent = "Branch name ";
+            const input = document.createElement("input"); input.required = true;
+            input.value = rename?.name ?? `Branch ${(status?.branches.length ?? 0) + 1}`;
+            field.append(input); body.append(field);
+            return async () => {
+                if (documentId !== doc || status?.branch !== branch) throw new Error("The active branch changed.");
+                const name = input.value.trim();
+                if (!name) throw new Error("Enter a branch name.");
+                if (rename) {
+                    if (name === rename.name) return;
+                    return actions.metadata(rename.id, { name, color: status?.metadata[rename.id]?.color ?? null });
+                }
+                if (status?.cursor !== after) await actions.seek(after);
+                if (documentId !== doc || status?.branch !== branch || status?.cursor !== after ||
+                    (entries[after - 1]?.id ?? null) !== fork) throw new Error("The timeline no longer matches the chosen branch point.");
+                return actions.create(fork, name);
+            };
+        }, rename ? "Rename" : "Create branch");
+        if (rename) prompt.querySelector("input")?.select();
+        prompt.addEventListener("close", () => { if (previewAfter !== undefined) scheduleSeek(); });
     }
     async function mutation(id: string, action: TimelineAction) {
         try {
@@ -464,34 +514,34 @@ export function initTimeline(actions: Actions) {
         const button = makeButton(text); button.setAttribute("role", "menuitem"); button.disabled = unavailable;
         button.onclick = () => { closeMenu(true); run(); }; menu.append(button); return button;
     }
-    function openBranchMenu(id: string, x: number, y: number) {
+    function openBranchMenu(id: string, x: number, y: number, entryIndex?: number) {
         const branch = ordered.find(branch => branch.id === id); if (!branch || locked()) return;
         inspectBranch(id); menuBranch = id; menuFeature = undefined; menu.replaceChildren();
         menuItem(id === status?.branch ? "Current branch" : "Switch branch", () => { void activate(id); }, id === status?.branch);
-        if (id === status?.branch) {
-            menuItem("Go to end", () => seek(status!.head), status?.cursor === status?.head);
-            menuItem("Branch from here…", () => createAt(entries[(status?.cursor ?? 0) - 1]?.id ?? null), branch.state !== "upToDate");
-        }
+        if (entryIndex !== undefined) menuItem("Roll cursor here", () => seek(entryIndex + 1));
+        if (id === status?.branch) menuItem("Go to end", () => seek(status!.head), cursor() === status?.head);
+        menuItem("Rename branch…", () => branchDialog(branch));
         menuItem("Recalculate branch", () => { void recalc([id]); });
         const remove = menuItem("Delete branch…", () => { void mutation(id, { type: "delete" }); }, !branch.parent);
         remove.className = "timeline-danger";
         if (!branch.parent) remove.dataset.tooltip = "The document root branch cannot be deleted";
         showMenu("Branch actions", x, y);
     }
-    function openMenu(id: string | undefined, x: number, y: number) {
+    function openMenu(id: string | undefined, x: number, y: number, onCursor = false) {
         if (locked()) return;
         const node = id ? shown.get(id) : undefined;
-        if (node?.entry.type === "branch") { openBranchMenu(id!, x, y); return; }
+        const entryIndex = id === undefined ? undefined : activeIndices.get(id);
+        if (node?.entry.type === "branch") { openBranchMenu(node.entry.id, x, y, entryIndex); return; }
         if (id) actions.select(id);
         menuFeature = id; menuBranch = undefined; menu.replaceChildren();
-        const active = id === undefined || activeIndices.has(id);
+        const active = id === undefined || entryIndex !== undefined;
         if (node && !active && node.branch) menuItem("Switch branch", () => { void activate(node.branch!.id); });
         if (id) {
             if (node?.entry.type !== "surfaceImport" && node?.entry.type !== "importSolid" && node?.entry.type !== "remove") menuItem("Edit", () => actions.edit(id), !active);
-            menuItem("View after feature", () => seek(activeIndices.get(id)! + 1), !active);
         }
-        menuItem("Go to end", () => seek(status?.head ?? 0), status?.cursor === status?.head);
-        menuItem("Branch from here…", () => createAt(id ?? entries[(status?.cursor ?? 0) - 1]?.id ?? null), !active || ordered.find(branch => branch.id === status?.branch)?.state !== "upToDate");
+        if (entryIndex !== undefined) menuItem("Roll cursor here", () => seek(entryIndex + 1));
+        menuItem("Go to end", () => seek(status?.head ?? 0), cursor() === status?.head);
+        if (onCursor) menuItem("Branch from here…", () => branchDialog());
         if (id) menuItem("Name and color…", () => metadata(id));
         menuItem(id ? "Highlight related features" : "Related features", () => actions.related(id), !active);
         if (highlights.length) menuItem("Clear highlights", actions.clearRelated);
@@ -516,9 +566,9 @@ export function initTimeline(actions: Actions) {
         button.className = "timeline-boundary"; button.dataset.after = String(after);
         button.dataset.tooltip = after === 0 ? "Show empty scene" : `Show state after ${label(entries[after - 1]?.id ?? "")}`;
         button.setAttribute("aria-label", button.dataset.tooltip);
-        button.setAttribute("aria-current", String(status?.cursor === after));
-        button.tabIndex = status?.cursor === after ? 0 : -1;
-        button.disabled = locked(); button.onclick = () => seek(after);
+        button.setAttribute("aria-current", String(cursor() === after));
+        button.tabIndex = cursor() === after ? 0 : -1;
+        button.disabled = locked(); button.onclick = () => { if (after !== cursor()) seek(after); };
         if (after === entries.length) drop(button, null);
         return button;
     }
@@ -637,18 +687,98 @@ export function initTimeline(actions: Actions) {
         }
     }
     function position(after: number) {
-        const node = shown.get(entries[Math.max(0, after - 1)]?.id);
-        return { left: ((node?.column ?? 0) + (after > 0 ? 1 : 0)) * cellWidth, top: isExpanded() ? (node?.lane ?? 0) * laneHeight : 0 };
+        const node = shown.get(entries[after - 1]?.id);
+        const column = node ? node.column + 1 : 0;
+        return { left: inset + column * cellWidth, top: isExpanded() ? (node?.lane ?? 0) * laneHeight : 0 };
     }
-    function reveal(after: number) {
+    function reveal(after: number, horizontal = true) {
         const point = position(after);
-        if (point.left < track.scrollLeft) track.scrollLeft = point.left;
-        else if (point.left + 6 > track.scrollLeft + track.clientWidth) track.scrollLeft = point.left + 6 - track.clientWidth;
+        if (horizontal) {
+            if (point.left - inset < track.scrollLeft) track.scrollLeft = point.left - inset;
+            else if (point.left + inset + 6 > track.scrollLeft + track.clientWidth) track.scrollLeft = point.left + inset + 6 - track.clientWidth;
+        }
         if (point.top < track.scrollTop) track.scrollTop = point.top;
         else if (point.top + laneHeight > track.scrollTop + track.clientHeight) track.scrollTop = point.top + laneHeight - track.clientHeight;
     }
+    function clearCursorDrag() {
+        window.clearTimeout(seekTimer);
+        previewAfter = undefined;
+        if (!cursorDrag) return;
+        const { pointer, frame } = cursorDrag;
+        cursorDrag = undefined;
+        cancelAnimationFrame(frame);
+        track.classList.remove("dragging-cursor");
+        if (track.hasPointerCapture(pointer)) track.releasePointerCapture(pointer);
+    }
+    function moveCursor() {
+        if (!cursorDrag) return;
+        const x = cursorDrag.x - content.getBoundingClientRect().left - 3;
+        let low = 0, high = stops.length - 1;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            const halfway = (position(stops[mid]).left + position(stops[mid + 1]).left) / 2;
+            if (x < halfway) high = mid; else low = mid + 1;
+        }
+        const previous = cursor();
+        if (previous === stops[low]) return;
+        previewAfter = stops[low];
+        if (isExpanded()) reveal(previewAfter, false);
+        // Scrolling repaints the visible window. Snapping only moves the grip.
+        if (cursors.has(previous)) boundary(previous);
+        if (cursors.get(previewAfter)?.isConnected) boundary(previewAfter);
+        else paint();
+    }
+    function scrollCursor(previous: number) {
+        if (!cursorDrag) return;
+        cursorDrag.frame = requestAnimationFrame(now => {
+            if (!cursorDrag) return;
+            const bounds = track.getBoundingClientRect();
+            const direction = cursorDrag.x < bounds.left + 24 ? -1 : cursorDrag.x > bounds.right - 24 ? 1 : 0;
+            if (direction) {
+                track.scrollLeft += direction * Math.min(32, now - previous) * 0.6;
+                moveCursor();
+            }
+            scrollCursor(now);
+        });
+    }
+    track.onpointerdown = event => {
+        if (locked() || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element) ||
+            !event.target.matches('.timeline-boundary[aria-current="true"]')) return;
+        // Suppress native feature dragging under the wider grip.
+        event.preventDefault();
+        track.focus({ preventScroll: true });
+        window.clearTimeout(seekTimer);
+        cursorDrag = { pointer: event.pointerId, x: event.clientX, start: event.clientX, frame: 0 };
+        // The original button can scroll out of the virtualized window.
+        track.setPointerCapture(event.pointerId);
+        track.classList.add("dragging-cursor");
+    };
+    track.onpointermove = event => {
+        if (!cursorDrag || cursorDrag.pointer !== event.pointerId) return;
+        if (!cursorDrag.frame) {
+            if (Math.abs(event.clientX - cursorDrag.start) < 3) return;
+            scrollCursor(performance.now());
+        }
+        cursorDrag.x = event.clientX;
+        moveCursor();
+    };
+    track.onpointerup = event => {
+        if (!cursorDrag || cursorDrag.pointer !== event.pointerId) return;
+        const after = cursor();
+        clearCursorDrag();
+        if (after !== status?.cursor) {
+            previewAfter = after;
+            scheduleSeek();
+        }
+        reveal(after);
+        paint();
+        cursors.get(after)?.focus({ preventScroll: true });
+    };
+    track.onpointercancel = track.onlostpointercapture = event => {
+        if (cursorDrag?.pointer === event.pointerId) { clearCursorDrag(); reveal(cursor()); paint(); }
+    };
     function paint() {
-        left.hidden = right.hidden = columns * cellWidth + 12 <= viewport.clientWidth;
+        left.hidden = right.hidden = columns * cellWidth + 2 * inset + 6 <= viewport.clientWidth;
         left.setAttribute("aria-disabled", String(track.scrollLeft <= 0));
         right.setAttribute("aria-disabled", String(track.scrollLeft + track.clientWidth >= track.scrollWidth - 1));
         const first = Math.max(0, Math.floor(track.scrollLeft / cellWidth) - 2), last = Math.ceil((track.scrollLeft + track.clientWidth) / cellWidth) + 2;
@@ -665,7 +795,7 @@ export function initTimeline(actions: Actions) {
             if (!li) { li = document.createElement("li"); li.dataset.feature = node.entry.id; cells.set(node.entry.id, li); }
             const button = iconButton(node, li.querySelector<HTMLButtonElement>(".timeline-feature") ?? undefined);
             if (!button.parentElement) li.append(button);
-            li.style.left = `${node.column * cellWidth + 6}px`; li.style.top = `${isExpanded() ? node.lane * laneHeight + 2 : 0}px`;
+            li.style.left = `${inset + node.column * cellWidth + 6}px`; li.style.top = `${isExpanded() ? node.lane * laneHeight + 2 : 0}px`;
             li.dataset.lane = String(node.lane);
             li.classList.toggle("timeline-future", activeIndices.has(node.entry.id) && activeIndices.get(node.entry.id)! >= (status?.cursor ?? entries.length));
             return li;
@@ -677,7 +807,8 @@ export function initTimeline(actions: Actions) {
         // Only visible active-path boundaries are interactive, even where an
         // inherited feature is drawn in a parent's lane.
         for (const node of visible) { const index = activeIndices.get(node.entry.id); if (index !== undefined) { afters.add(index); afters.add(index + 1); } }
-        if (!entries.length) afters.add(0);
+        if (first === 0 && firstRow === 0) afters.add(0);
+        if (previewAfter !== undefined) afters.add(previewAfter);
         for (const after of afters) {
             const point = position(after);
             if (point.left < track.scrollLeft - cellWidth * 2 || point.left > track.scrollLeft + track.clientWidth + cellWidth * 2) continue;
@@ -691,7 +822,7 @@ export function initTimeline(actions: Actions) {
             const marker = shown.get(branch.id); if (!marker || marker.column < first - 1 || marker.column > last) continue;
             const lane = ordered.indexOf(branch), next = branch.entries[branch.entries.findIndex(entry => entry.id === branch.id) + 1];
             const target = next ? shown.get(next.id) : undefined;
-            const x1 = marker.column * cellWidth + 21, x2 = (target?.column ?? marker.column + 1) * cellWidth + 21;
+            const x1 = inset + marker.column * cellWidth + 21, x2 = inset + (target?.column ?? marker.column + 1) * cellWidth + 21;
             const y1 = marker.lane * laneHeight + 17, y2 = lane * laneHeight + 17;
             const path = document.createElementNS(edges.namespaceURI, "path");
             path.setAttribute("d", `M${x1} ${y1} C${x2} ${y1} ${x1} ${y2} ${x2} ${y2}`);
@@ -705,8 +836,9 @@ export function initTimeline(actions: Actions) {
         renderHeader(); renderBranchList(); renderNotice();
         branchList.hidden = !isExpanded(); root.classList.toggle("timeline-expanded", isExpanded());
         const height = isExpanded() ? Math.max(1, ordered.length) * laneHeight : 34;
-        content.style.width = `${Math.max(12, columns * cellWidth + 12)}px`; content.style.height = `${height}px`;
-        edges.setAttribute("width", String(columns * cellWidth + 12)); edges.setAttribute("height", String(height));
+        const width = columns * cellWidth + 2 * inset + 6;
+        content.style.width = `${width}px`; content.style.height = `${height}px`;
+        edges.setAttribute("width", String(width)); edges.setAttribute("height", String(height));
         document.body.style.setProperty("--timeline-height", `min(${34 + (isExpanded() ? Math.max(1, Math.min(7, ordered.length)) * laneHeight : 34) + (isExpanded() ? 3 : 2)}px, max(73px, calc(100vh - 310px - var(--output-height, 0px))))`);
         paint();
     }
@@ -728,7 +860,12 @@ export function initTimeline(actions: Actions) {
     };
     branchList.onscroll = () => { if (track.scrollTop !== branchList.scrollTop) track.scrollTop = branchList.scrollTop; };
     track.addEventListener("wheel", event => { if ((!isExpanded() || event.shiftKey) && event.deltaY && !event.deltaX) { event.preventDefault(); track.scrollLeft += event.deltaY; } }, { passive: false });
-    track.oncontextmenu = event => { if (!(event.target as Element).closest(".timeline-feature")) { event.preventDefault(); openMenu(undefined, event.clientX, event.clientY); } };
+    track.oncontextmenu = event => {
+        const target = event.target as Element;
+        if (target.closest(".timeline-feature")) return;
+        event.preventDefault();
+        openMenu(undefined, event.clientX, event.clientY, target.matches('.timeline-boundary[aria-current="true"]'));
+    };
     for (const control of [left, right]) control.onclick = () => {
         track.scrollLeft += (control === left ? -1 : 1) * Math.max(cellWidth, track.clientWidth - cellWidth);
         paint();
@@ -740,8 +877,19 @@ export function initTimeline(actions: Actions) {
         paint();
     };
     track.onkeydown = event => {
+        if (event.key === "Escape" && (cursorDrag || previewAfter !== undefined)) {
+            event.preventDefault(); clearCursorDrag(); reveal(cursor()); paint();
+            cursors.get(cursor())?.focus({ preventScroll: true });
+            return;
+        }
         if (!(event.target instanceof HTMLElement) || !event.target.matches(".timeline-boundary")) return;
-        let next = status?.cursor ?? 0;
+        if ((event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) && event.target.ariaCurrent === "true") {
+            event.preventDefault();
+            const rect = event.target.getBoundingClientRect();
+            openMenu(undefined, rect.left, rect.top, true);
+            return;
+        }
+        let next = cursor();
         if (event.key === "ArrowLeft") next--; else if (event.key === "ArrowRight") next++;
         else if (event.key === "Home") next = 0; else if (event.key === "End") next = status?.head ?? 0; else return;
         event.preventDefault(); if (!locked()) seek(Math.max(0, Math.min(status?.head ?? 0, next)));
@@ -759,14 +907,15 @@ export function initTimeline(actions: Actions) {
         undo.dataset.tooltip = undoLabel ? `Undo ${undoLabel}` : "Undo";
         redo.dataset.tooltip = redoLabel ? `Redo ${redoLabel}` : "Redo";
     }, render(id: string, items: TimelineEntry[], next: TimelineStatus | undefined, selection: string | undefined, locked: boolean, related: string[] = [], picks?:ReadonlyMap<string,string>, picked:string[]=[], filter?:ReadonlySet<string>) {
+        const switched = documentId !== id || status?.branch !== next?.branch;
+        const moved = status?.cursor !== next?.cursor;
+        if (locked || switched || moved || next?.revision !== status?.revision || filter !== partFilter) clearCursorDrag();
         if(filter!==partFilter) layoutEntries=undefined;
         partFilter=filter;clearPart.hidden=!filter;
         patternPicks=picks;patternSelection=picked;
         closeMenu();
         const focus = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset : undefined;
         if (focus?.after !== undefined || focus?.feature || focus?.branch) restoreFocus = { after: focus.after, feature: focus.feature, branch: focus.branch };
-        const switched = documentId !== id || status?.branch !== next?.branch;
-        const moved = status?.cursor !== next?.cursor;
         const wasEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
         if (switched) {
             scroll.set(scrollKey(), { left: track.scrollLeft, top: track.scrollTop });
@@ -782,9 +931,9 @@ export function initTimeline(actions: Actions) {
         else if (wasEnd) track.scrollLeft = track.scrollWidth;
         paint();
         if (restoreFocus && !disabled) {
-            if (restoreFocus.after !== undefined) reveal(status?.cursor ?? 0);
+            if (restoreFocus.after !== undefined) reveal(cursor());
             paint();
-            const target = restoreFocus.after !== undefined ? cursors.get(status?.cursor ?? 0) : restoreFocus.feature ? cells.get(restoreFocus.feature)?.querySelector<HTMLButtonElement>("button") : rows.get(restoreFocus.branch!);
+            const target = restoreFocus.after !== undefined ? cursors.get(cursor()) : restoreFocus.feature ? cells.get(restoreFocus.feature)?.querySelector<HTMLButtonElement>("button") : rows.get(restoreFocus.branch!);
             restoreFocus = undefined; target?.focus({ preventScroll: true });
         }
     } };

@@ -1,4 +1,5 @@
-import type { PointRef, SketchEntityRef, AxisRef, EdgeRef, LineRef, FaceRef, RegionRef, VertexRef } from "@pamatcad/sdk";
+import type { BodyProxy, SketchProxy, PointRef, SketchEntityRef, AxisRef, EdgeRef, LineRef, FaceRef, RegionRef, VertexRef } from "@pamatcad/sdk";
+import { Vector3 } from "three";
 
 export type SelectionItem = { partPath?: string; datum?: import("@pamatcad/sdk").PartDatum } & (
   | { kind: "helix"; id:string }
@@ -32,6 +33,61 @@ export function selectionKey(item: SelectionItem): string {
 
 export function selectionOwner(item: SelectionItem): string {
   return "id" in item ? item.id : (item.kind === "axis" || item.kind === "point") ? item.ref.id : (item.kind === "region" || item.kind === "sketchCurve" || item.kind === "sketchPoint") ? item.ref.sketchId : item.ref.bodyId;
+}
+
+/** Keep the picked curve first, as the kernel uses its direction to traverse the path. */
+export function tangentChain(seed: SelectionItem, source: SketchProxy | BodyProxy): SelectionItem[] {
+  const chain = [seed];
+  if (selectionOwner(seed) !== ("sketch" in source ? source.sketch.id : source.body.id)) return chain;
+  const toleranceSq = "sketch" in source ? 1e-14 : 1e-12, limit = -Math.cos(Math.PI / 180);
+  const curves: { item: SelectionItem; ends: { point: Vector3; tangent: Vector3 }[] }[] = [];
+  const append = (item: SelectionItem, count: number, sample: (i: number) => Vector3) => {
+    if (count < 2 || sample(0).distanceToSquared(sample(count - 1)) <= toleranceSq) return;
+    const ends = [1, -1].map(step => {
+      const i = step === 1 ? 0 : count - 1, point = sample(i);
+      const tangent = sample(i + step).sub(point);
+      if (count > 2) {
+        // The tangent of the circle through the first three samples also works for unequal spacing.
+        const chord = sample(i + 2 * step).sub(point);
+        if (chord.lengthSq()) tangent.addScaledVector(chord, -tangent.lengthSq() / chord.lengthSq());
+      }
+      return { point, tangent: tangent.normalize() };
+    });
+    curves.push({ item, ends });
+  };
+  if ("sketch" in source) {
+    for (const curve of source.curves) {
+      append({kind: "sketchCurve", ref: curve.entity, partPath: seed.partPath}, curve.points.length, i => new Vector3(...curve.points[i]));
+    }
+  } else {
+    for (const edge of source.edges) {
+      if (!edge.closed) append({kind: "edge", ref: edge.edge, partPath: seed.partPath}, edge.pointCount,
+        i => new Vector3().fromArray(source.edgePoints, (edge.firstPoint + i) * 3));
+    }
+  }
+  const first = curves.find(c => selectionKey(c.item) === selectionKey(seed));
+  if (!first) return chain;
+  const used = new Set([first]);
+  for (const start of first.ends) {
+    let end = start;
+    while (true) {
+      let next: typeof first | undefined, side = 0;
+      for (const curve of curves) {
+        if (used.has(curve)) continue;
+        const index = curve.ends.findIndex(e => e.point.distanceToSquared(end.point) <= toleranceSq && e.tangent.dot(end.tangent) <= limit);
+        if (index < 0) continue;
+        if (next) { next = undefined; break; }
+        next = curve;
+        side = index;
+      }
+      if (!next) break;
+      chain.push(next.item);
+      used.add(next);
+      end = next.ends[1 - side];
+      if (end.point.distanceToSquared(first.ends[1].point) <= toleranceSq && start === first.ends[0]) return chain;
+    }
+  }
+  return chain;
 }
 
 export function accepts(filter: SelectionFilter, item: SelectionItem): boolean {

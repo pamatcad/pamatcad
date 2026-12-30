@@ -11,6 +11,7 @@ mod action_history;
 mod import;
 mod mesh;
 mod remove;
+mod assembly;
 mod parts;
 mod measure;
 mod materials;
@@ -223,6 +224,18 @@ impl Engine {
             }
             Request::SceneRemove(input) => self.remove_objects(input).map(Response::SceneRemove),
             Request::PartsList(input) => Ok(Response::PartsList(self.scene(&input.scene_id)?.parts())),
+            Request::AssemblyConnector(input) => self.execute_modeling(session, input).map(Response::AssemblyConnector),
+            Request::AssemblyJoint(input) => self.execute_modeling(session, input).map(Response::AssemblyJoint),
+            Request::AssemblyConstraint(input) => self.execute_modeling(session, input).map(Response::AssemblyConstraint),
+            Request::AssemblyRigidGroup(input) => self.execute_modeling(session, input).map(Response::AssemblyRigidGroup),
+            Request::AssemblyMotionLink(input) => self.execute_modeling(session, input).map(Response::AssemblyMotionLink),
+            Request::AssemblyGuidedChain(input) => self.execute_modeling(session, input).map(Response::AssemblyGuidedChain),
+            Request::AssemblyFlexibility(input) => self.execute_modeling(session, input).map(Response::AssemblyFlexibility),
+            Request::AssemblyPosition(input) => self.execute_modeling(session, input).map(Response::AssemblyPosition),
+            Request::AssemblyMove(input) => self.execute_modeling(session, input).map(Response::AssemblyMove),
+            Request::AssemblyDrive(input) => self.execute_modeling(session, input).map(Response::AssemblyDrive),
+            Request::AssemblyInspect(input) => assembly::inspect(self.scene(&input.scene_id)?).map(Response::AssemblyInspect),
+            Request::AssemblyInterference(input) => assembly::interference(self.scene(&input.scene_id)?, input).map(Response::AssemblyInterference),
             Request::PartApply(input) => {
                 if matches!(&input.command.action, PartAction::Create { objects, .. } if objects.is_empty()) {
                     return Err(CoreError::new(ErrorCode::InvalidParameter, "Select at least one object for the Part"));

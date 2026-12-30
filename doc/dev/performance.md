@@ -44,6 +44,8 @@ See the [glyph-cache measurements](performance-glyph-cache.md) for the controlle
 
 JSON results are saved under `reports/performance/`; their paths are printed by the suite. Compare the same scenario, runtime, build and machine. Sketch scenarios have no timing pass/fail thresholds; the suite checks that operations succeed, drag targets are reached and regions remain valid. Set explicit budgets when undertaking performance work, using these baselines. Do not silently update budgets to accept a regression.
 
+`--test-name-pattern="Tracked Drive"` times the 36-shoe track with collision stopping enabled. It compares independent 30° previews, a single 360° preview, a drag to 360° in 15° steps, and 24 further 30° previews with matching Apply calls. Each series reports the first sample and the median and p95 of the last 20.
+
 `--test-name-pattern="taper saved"` measures the [overlapping-circle extrusion case](../api/command/solid/extrude/spec.md) at +5°, +10° and −5°, four times each. Each operation has a 5-second deadline enforced outside its worker, including when WASM blocks synchronously. Positive tapers must retain their reference volumes; the currently unsupported inward corner must return an atomic trimming error. Setup is excluded; results record the first and subsequent calls in order.
 
 `--test-name-pattern="taper validation"` compares a 21 mm circle with its intersection with a 20 × 20 mm square, extruded 15 mm at 0°, +5°, +10° and −5°. Controls cover two sides, YZ orientation, an annulus, a closed fit spline and natural cone termination. Four warm-ups precede 20 measured previews; reports separate construction/validation, display meshing and total time, and verify preview/commit volume agreement and unchanged committed state.

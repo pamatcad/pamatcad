@@ -14,7 +14,7 @@ const libraryKey = "pamatcad.materials.collections";
 const usesLibrary = (method: Method) => method === "materials.collections" || method === "materials.edit";
 
 const reads = new Set<Method>([
-  "surface.properties", "surface.controlNet",
+  "assembly.interference", "assembly.inspect", "surface.properties", "surface.controlNet",
   "scene.timeline.list", "scene.timeline.status", "scene.bodies.revisions", "scene.history.status",
   "scene.construction.list", "scene.parts.list", "scene.features.get", "scene.features.faces",
   "scene.features.related", "scene.dependencies", "scene.parameters.list", "scene.evaluateFormula",
@@ -37,6 +37,8 @@ const bodyPreviews: Partial<Record<Method, boolean>> = {
   "solid.boolean": true, "solid.splitBody": true, "solid.shell": true, "solid.offsetFace": true,
   "solid.fillet": true, "solid.chamfer": true, "solid.pattern": true, "solid.mirror": true,
   "solid.coil": true, "solid.thread": true, "solid.move": false, "solid.align": false,
+  "assembly.joint": false, "assembly.constraint": false, "assembly.connector": false, "assembly.rigidGroup": false, "assembly.flexibility": false, "assembly.move": false, "assembly.drive": false, "assembly.position": false,
+  "assembly.motionLink": false, "assembly.guidedChain": false,
   "scene.parts.apply": true, "scene.construction.create": false, "scene.construction.helix": false,
   "sketch.intersect": false, "mesh.import": true, "mesh.move": false,
   "mesh.pointsToPlane": false, "mesh.pointsToPerpendicularPlane": false, "mesh.pointsToParallelPlane": false,

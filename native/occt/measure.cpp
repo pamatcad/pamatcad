@@ -1,15 +1,27 @@
 #include "bridge_internal.hxx"
+#include "parallel.hxx"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <Bnd_Box.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepExtrema_ExtPC.hxx>
 #include <BRepExtrema_ExtPF.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Tool.hxx>
 #include <ElCLib.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <Precision.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -115,17 +127,27 @@ std::optional<gp_Pnt> farthest_on_face(const TopoDS_Vertex& vertex, const TopoDS
 }
 
 extern "C" int pamat_measure_shape(const PamatShape* body, int kind, size_t index,
-    const double* point, PamatShape** output, char* error, size_t error_size) {
+    const double* point, PamatShape** output, double* edge_length, double* radius,
+    char* error, size_t error_size) {
     return checked([&] {
         auto result = std::make_unique<PamatShape>();
+        *edge_length = 0.;
+        *radius = 0.;
         if (kind == 0) {
             result->value = BRepBuilderAPI_MakeVertex(gp_Pnt(point[0], point[1], point[2])).Vertex();
         } else if (kind == 3) {
             const auto& faces = body->named_faces.at(index);
             if (faces.Extent() != 1) throw std::invalid_argument("Select one face to measure");
             result->value = faces.FindKey(1);
+            const BRepAdaptor_Surface surface(TopoDS::Face(result->value));
+            if (surface.GetType() == GeomAbs_Cylinder) *radius = surface.Cylinder().Radius();
         } else {
             result->value = construction_subshape(body, kind == 1, index, nullptr, 0);
+            if (kind == 2) {
+                const BRepAdaptor_Curve curve(TopoDS::Edge(result->value));
+                *edge_length = GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(), curve.LastParameter(), 1e-8);
+                if (curve.GetType() == GeomAbs_Circle) *radius = curve.Circle().Radius();
+            }
         }
         *output = result.release();
     }, error, error_size);
@@ -140,14 +162,6 @@ extern "C" int pamat_measure_sample(const PamatShape* shape, const double* hit,
             const auto point = BRepBuilderAPI_MakeVertex(gp_Pnt(hit[0], hit[1], hit[2])).Vertex();
             write_point(closest(point, shape->value).PointOnShape2(1), output);
         }
-    }, error, error_size);
-}
-
-extern "C" int pamat_measure_edge_length(const PamatShape* shape, double* output,
-    char* error, size_t error_size) {
-    return checked([&] {
-        const BRepAdaptor_Curve curve(TopoDS::Edge(shape->value));
-        *output = GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(), curve.LastParameter(), 1e-8);
     }, error, error_size);
 }
 
@@ -201,5 +215,183 @@ extern "C" int pamat_measure_pair(const PamatShape* first, const PamatShape* sec
             }
         }
         *has_longest = square >= 0.;
+    }, error, error_size);
+}
+
+static double common_volume(const TopoDS_Shape& first, const TopoDS_Shape& second, bool complex) {
+    BRepAlgoAPI_Common common;
+    common.SetNonDestructive(true);
+    common.SetRunParallel(complex && pamat::parallel_enabled());
+    NCollection_List<TopoDS_Shape> arguments, tools;
+    arguments.Append(first);
+    tools.Append(second);
+    common.SetArguments(arguments);
+    common.SetTools(tools);
+    common.Build();
+    if (!common.IsDone() || common.HasErrors())
+        throw std::runtime_error("Could not establish the common solid volume");
+    double volume = 0.0;
+    for (TopExp_Explorer it(common.Shape(), TopAbs_SOLID); it.More(); it.Next())
+        volume += validated_volume(it.Current());
+    return volume;
+}
+
+struct PamatSolidPair {
+    const PamatShape* shapes[2];
+    const double* frames[2];
+    double points[6], gap, volume;
+    bool refine, done;
+};
+
+// A query needs the placed geometry only. Don't rebuild selectable face maps
+// or modify any of the shared definitions while measuring occurrences.
+static TopoDS_Shape placed_solid(const PamatShape& source, const double* m) {
+    if (!m) return source.value;
+    gp_Trsf transform;
+    transform.SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
+    BRepBuilderAPI_Transform builder(source.value, transform, false);
+    if (!builder.IsDone()) throw std::runtime_error("Solid transformation failed");
+    return builder.Shape();
+}
+
+// Neither a zero distance nor an intersection of the boundary faces alone
+// distinguishes touching, containment and positive material interference.
+static void measure_solid_pair(PamatSolidPair& pair, bool allow_inner_parallel) {
+    const auto first = placed_solid(*pair.shapes[0], pair.frames[0]);
+    const auto second = placed_solid(*pair.shapes[1], pair.frames[1]);
+    const auto distance = closest(first, second);
+    write_point(distance.PointOnShape1(1), pair.points);
+    write_point(distance.PointOnShape2(1), pair.points + 3);
+    pair.gap = distance.InnerSolution() ? 0.0 : distance.Value();
+    if (!std::isfinite(pair.gap)) throw std::runtime_error("Indeterminate solid distance");
+    // A broad interval only needs a lower bound. Build the exact common
+    // solid at the refined contact bracket or for static inspection.
+    if (!pair.refine || pair.gap > Precision::Confusion()) return;
+    if (first.IsSame(second)) {
+        pair.volume = positive_volume(first);
+        return;
+    }
+    pair.volume = common_volume(first, second, allow_inner_parallel &&
+        pair.shapes[0]->faces.Extent() + pair.shapes[1]->faces.Extent() >= 32);
+    if (distance.InnerSolution() && pair.volume == 0.0)
+        throw std::runtime_error("Indeterminate solid containment");
+    if (pair.volume > 0.0) pair.gap = 0.0;
+}
+
+extern "C" int pamat_solid_pairs(PamatSolidPair* pairs, size_t count, char* error, size_t error_size) {
+    return checked([&] {
+        // Keep a single expensive Boolean eligible for parallel execution, but
+        // never launch an inner pool when the outer ranges have been split.
+        constexpr size_t grain = 2;
+        pamat::parallel_ranges(count, grain, [&](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) {
+                measure_solid_pair(pairs[i], count < 2 * grain);
+                pairs[i].done = true;
+            }
+        });
+    }, error, error_size);
+}
+
+// A cylindrical shaft spinning or translating along its own axis can stay
+// in contact for the whole motion. Check the entire swept cylinder at once,
+// including end walls, instead of advancing by the zero radial gap.
+extern "C" int pamat_shaft_clear(const PamatShape* shaft, const PamatShape* obstacle,
+    const double* frames, double clearance, bool* clear, char* error, size_t error_size) {
+    return checked([&] {
+        *clear = false;
+        if (shaft->faces.Extent() != 3) {
+            // A crank can rest flush on the housing while its journal passes
+            // through a bore. Split off a cylinder enclosing the journal. In
+            // a pure spin, both its swept volume and every axial station of
+            // the remaining material are invariant.
+            if (clearance != 0.) return;
+            gp_Trsf poses[3];
+            for (int i = 0; i < 3; ++i) {
+                const double* m = frames + 12 * i;
+                poses[i].SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
+            }
+            for (const auto& face : shaft->faces) {
+                const BRepAdaptor_Surface surface(TopoDS::Face(face));
+                if (surface.GetType() != GeomAbs_Cylinder) continue;
+                const auto journal = surface.Cylinder();
+                const auto axis = journal.Axis();
+                const auto fixed = axis.Transformed(poses[0]);
+                bool coaxial = true;
+                for (int i = 1; i < 3; ++i) {
+                    const auto current = axis.Transformed(poses[i]);
+                    if (fixed.Location().Distance(current.Location()) > Precision::Confusion() * 0.1 ||
+                        !fixed.Direction().IsEqual(current.Direction(), Precision::Angular()))
+                        coaxial = false;
+                }
+                if (!coaxial) continue;
+                gp_Trsf local;
+                local.SetTransformation(gp_Ax3(fixed.Location(), fixed.Direction()));
+                const auto housing = BRepBuilderAPI_Transform(obstacle->value, local, true).Shape();
+                const auto rotor = BRepBuilderAPI_Transform(shaft->value, local * poses[0], true).Shape();
+                Bnd_Box plate, bounds;
+                BRepBndLib::AddOptimal(housing, plate, false, false);
+                BRepBndLib::AddOptimal(rotor, bounds, false, false);
+                const double z = bounds.CornerMin().Z();
+                const auto tube = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0,0,z), gp_Dir(0,0,1)),
+                    journal.Radius(), bounds.CornerMax().Z() - z).Shape();
+                if (common_volume(tube, housing, obstacle->faces.Extent() >= 32) != 0.) continue;
+                BRepAlgoAPI_Cut cut;
+                cut.SetNonDestructive(true);
+                cut.SetRunParallel(shaft->faces.Extent() >= 32 && pamat::parallel_enabled());
+                NCollection_List<TopoDS_Shape> objects, tools;
+                objects.Append(rotor);
+                tools.Append(tube);
+                cut.SetArguments(objects);
+                cut.SetTools(tools);
+                cut.Build();
+                if (!cut.IsDone() || cut.HasErrors() || cut.HasWarnings()) continue;
+                bool separated = true;
+                for (TopExp_Explorer it(cut.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+                    Bnd_Box rest;
+                    BRepBndLib::AddOptimal(it.Current(), rest, false, false);
+                    if (rest.CornerMin().Z() < plate.CornerMax().Z() - Precision::Confusion() &&
+                        rest.CornerMax().Z() > plate.CornerMin().Z() + Precision::Confusion()) {
+                        separated = false;
+                        break;
+                    }
+                }
+                if (separated) {
+                    *clear = true;
+                    return;
+                }
+            }
+            return;
+        }
+        std::optional<gp_Cylinder> cylinder;
+        std::vector<gp_Pln> caps;
+        for (const auto& face : shaft->faces) {
+            const BRepAdaptor_Surface surface(TopoDS::Face(face));
+            if (surface.GetType() == GeomAbs_Cylinder) cylinder = surface.Cylinder();
+            else if (surface.GetType() == GeomAbs_Plane) caps.push_back(surface.Plane());
+        }
+        if (!cylinder || caps.size() != 2) return;
+        const gp_Ax1 axis = cylinder->Axis();
+        gp_Lin line;
+        double low = INFINITY, high = -INFINITY;
+        for (int i = 0; i < 3; ++i) {
+            const double* m = frames + 12 * i;
+            gp_Trsf transform;
+            transform.SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
+            if (!i) line = gp_Lin(axis.Transformed(transform));
+            for (const auto& cap : caps) {
+                if (!cap.Axis().Direction().IsParallel(axis.Direction(), Precision::Angular())) return;
+                const double station = gp_Vec(axis.Location(), cap.Location()).Dot(axis.Direction());
+                const auto center = axis.Location().Translated(gp_Vec(axis.Direction()) * station)
+                                          .Transformed(transform);
+                if (line.Distance(center) > Precision::Confusion() * 0.1) return;
+                const double z = gp_Vec(line.Location(), center).Dot(line.Direction());
+                low = std::min(low, z);
+                high = std::max(high, z);
+            }
+        }
+        const auto start = line.Location().Translated(gp_Vec(line.Direction()) * (low - clearance));
+        const auto tube = BRepPrimAPI_MakeCylinder(gp_Ax2(start, line.Direction()),
+            cylinder->Radius() + clearance, high - low + 2. * clearance).Shape();
+        *clear = common_volume(tube, obstacle->value, obstacle->faces.Extent() >= 32) == 0.;
     }, error, error_size);
 }

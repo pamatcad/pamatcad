@@ -8,7 +8,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { SketchDisplay, type SketchDisplayOptions, type SketchPick } from "./sketch-display";
+import { clippedConstructionLines, SketchDisplay, type SketchDisplayOptions, type SketchPick } from "./sketch-display";
 import type { EdgeRef, FittedPlane, MeshPlaneSamples, ConstructionPlane, ConstructionPoint, ConstructionGeometry, PlaneDisplay, PlaneRef, ConstructionAxis, BodyProxy, SketchProxy, SketchState, PlaneFrame } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 import { accepts, selectionKey, selectionOwner, type SelectionItem, type SelectionFilter } from "./selection";
@@ -23,7 +23,7 @@ import planePivot from "./icons/handle-sketch-pivot.svg?raw";
 
 export type Point = [number, number];
 export type Rectangle = { from: Point; to: Point };
-export type Hit = { point: Point | null; item?: SelectionItem; additive: boolean; picks: SketchPick[]; client: Point; world?: WorldPoint; meshKey?: string; meshSample?: {proxy: BodyProxy; triangle: number; matrix: T.Matrix4} };
+export type Hit = { point: Point | null; item?: SelectionItem; additive: boolean; doubleClick?: boolean; picks: SketchPick[]; client: Point; world?: WorldPoint; meshKey?: string; meshSample?: {proxy: BodyProxy; triangle: number; matrix: T.Matrix4} };
 export type ViewState = {
   mode: "orthographic" | "perspective";
   position: [number, number, number];
@@ -747,7 +747,11 @@ export class Viewport {
     observer.observe(host);
     this.home();
     const clearHover = () => { this.hoverPointer = undefined; this.setHover(); this.render(); };
-    host.addEventListener("pointerdown", e=>{if(!this.align||e.button!==0)clearHover()}, true);
+    host.addEventListener("pointerdown", e => {
+      // The sketch click must resolve the same near-tie as the last hover.
+      if (e.button === 0 && (this.align || this.sketchDisplayState && e.target === canvas)) return;
+      clearHover();
+    }, true);
     host.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointerleave", clearHover);
     canvas.addEventListener("pointercancel", clearHover);
@@ -796,7 +800,11 @@ export class Viewport {
     });
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const)
       canvas.addEventListener(type, e => { if (brush === e.pointerId) brush = undefined; });
+    // Mouse events carry the platform click count. Pointer events report zero.
+    let doubleClick = false;
+    canvas.addEventListener("mousedown", e => { doubleClick = e.button === 0 && e.detail === 2; });
     canvas.addEventListener("pointerdown", (e) => {
+      doubleClick = false;
       if (brush === undefined && e.button === 0) this.down.set(e.clientX, e.clientY);
     });
     canvas.addEventListener("pointerup", (e) => {
@@ -820,7 +828,7 @@ export class Viewport {
       }
       const item = this.pick(e);
       if(this.pointedPart) {this.onPickPart?.(this.pointedPart,e.shiftKey);return;}
-      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, picks: this.filter === "measure" || this.filter === "calibration" || this.filter === "meshSamples" || this.filter === "slotSamples" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.surfaceHit, meshKey: this.sampleMeshKey, meshSample: this.meshSample });
+      if (this.sketchMode || !item || accepts(this.filter, item)) onClick({ point, item, additive: e.shiftKey, doubleClick, picks: this.filter === "measure" || this.filter === "calibration" || this.filter === "meshSamples" || this.filter === "slotSamples" ? [] : this.sketchPicks(e), client: [e.clientX, e.clientY], world: this.surfaceHit, meshKey: this.sampleMeshKey, meshSample: this.meshSample });
     });
     canvas.addEventListener("pointermove", (e) => {
       if (brush === e.pointerId && e.buttons === 1) { paint(e); return; }
@@ -924,7 +932,8 @@ export class Viewport {
     this.handles.group.updateMatrixWorld(true);
     const overHandle = this.ray.intersectObjects(this.handles.group.children, true).length > 0;
     if (this.sketchDisplayState && e === this.hoverPointer) {
-      const hit = overHandle || this.sketchDisplayState[4] !== undefined ? undefined : this.sketchDisplay.picks(this.ray, this.pixelLength)[0];
+      const hit = overHandle || this.sketchDisplayState[4] !== undefined ? undefined
+        : this.sketchDisplay.picks(this.ray, this.pixelLength, canvas.clientWidth, canvas.clientHeight)[0];
       this.sketchDisplay.hoverGeometry(hit, this.theme.colors.highlight);
     }
     if (overHandle) return;
@@ -1314,12 +1323,12 @@ export class Viewport {
     this.setSelection(this.selection);
   }
 
-  sketchPicks(e: {clientX: number; clientY: number}): SketchPick[] {
+  sketchPicks(e: {clientX: number; clientY: number}, includeCovered = false): SketchPick[] {
     if (this.orbitDrag || this.inGizmo(e)) return [];
     this.point(e);
     // Selection may rebuild icons between the two clicks, before the next frame.
     this.sketchDisplay.updateScale(this.pixelLength, this.camera, this.host.clientWidth, this.host.clientHeight);
-    return this.sketchDisplay.picks(this.ray, this.pixelLength);
+    return this.sketchDisplay.picks(this.ray, this.pixelLength, this.host.clientWidth, this.host.clientHeight, includeCovered);
   }
 
   get pixelLength() { return this.span / this.viewZoom / Math.max(1, this.host.clientHeight); }
@@ -1555,9 +1564,13 @@ export class Viewport {
     this.sketchDisplay.inputs = inputs;
     this.render();
   }
-  alignSketch(fit?: SketchProxy) {
+  alignSketch(fit?: SketchProxy, view = this.captureView()) {
     if (!this.sketchFrame) return;
     const normal = new T.Vector3(...this.sketchFrame.normal).normalize();
+    // Perspective rays meet at the eye. Orthographic rays are parallel, even for offset planes.
+    const from = view.mode === "perspective" ? this.sketchFrame.origin : view.target;
+    const towardCamera = new T.Vector3(...view.position).sub(new T.Vector3(...from)).normalize();
+    if (towardCamera.dot(normal) < -1e-12) normal.negate();
     const up = new T.Vector3(0, 0, 1).addScaledVector(normal, -normal.z);
     if (up.lengthSq() < 1e-12) up.set(0, 1, 0).addScaledVector(normal, -normal.y);
     up.normalize();
@@ -1884,15 +1897,20 @@ export class Viewport {
       this.place(this.sourcePoints.children.at(-1)!,occurrence);
     }
     for(const node of this.bodies.children)if(node instanceof SolidDisplay && !node.userData.contextOnly)for(const point of node.proxy.vertices)this.addPoint(this.sourcePoints,{kind:"vertex",ref:point.vertex},point.position);
-    for (const [id, proxy] of records) for (const occurrence of this.placements(proxy.sketch.id)) for (const curve of proxy.curves) {
-      const material = curve.construction
-        ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, visible: false})
-        : new T.LineBasicMaterial({color: this.theme.colors.sketchEdge});
-      const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.points.map(p => new T.Vector3(...p))), material);
-      line.userData.sketch = id; line.userData.entity = curve.entity; line.userData.spatial = proxy.spatial;
-      line.visible = !this.hidden.has(id) && id !== this.sketchDisplayState?.[1].sketch.id;
-      this.place(line,occurrence);
-      this.sketchCurves.add(line);
+    for (const [id, proxy] of records) {
+      const clipped = clippedConstructionLines(proxy.curves);
+      for (const occurrence of this.placements(proxy.sketch.id)) for (const curve of proxy.curves) {
+        for (const points of clipped.get(curve.entity.id) ?? [curve.points]) {
+          const material = curve.construction
+            ? new T.LineDashedMaterial({color: this.theme.colors.sketchEdge, visible: false})
+            : new T.LineBasicMaterial({color: this.theme.colors.sketchEdge});
+          const line = new T.Line(new T.BufferGeometry().setFromPoints(points.map(p => new T.Vector3(...p))), material);
+          line.userData.sketch = id; line.userData.entity = curve.entity; line.userData.spatial = proxy.spatial;
+          line.visible = !this.hidden.has(id) && id !== this.sketchDisplayState?.[1].sketch.id;
+          this.place(line,occurrence);
+          this.sketchCurves.add(line);
+        }
+      }
     }
     for (const [id, proxy] of records) for (const occurrence of this.placements(proxy.sketch.id)) for (const region of proxy.regions ?? []) {
       const origin = new T.Vector3(...proxy.frame.origin), u = new T.Vector3(...proxy.frame.u), v = new T.Vector3(...proxy.frame.v);
@@ -1999,13 +2017,32 @@ export class Viewport {
   }
   private assemblyToLocal = new T.Matrix4();
 
-  setPartContext(owners: Record<string,string|undefined> = {}, occurrences: PartOccurrence[] = [], activePath?: string) {
+  setPartContext(owners: Record<string,string|undefined> = {}, occurrences: PartOccurrence[] = [], activePath?: string, drivePreview = false) {
     this.owners = owners;
     this.occurrences = occurrences;
     this.activePath = activePath;
     this.assemblyToLocal.identity();
     const active = occurrences.find(item => item.path === activePath);
     if (active) this.assemblyToLocal.copy(active.world).invert();
+    if (drivePreview) {
+      // Drive changes only occurrence transforms. Retain the triangulations,
+      // materials and pick objects until the next document refresh.
+      this.setHover();
+      const placements = new Map(occurrences.map(o => [o.path, o.world]));
+      const matrix = new T.Matrix4();
+      for (const group of [this.bodies, this.sketches, this.sketchCurves, this.sourcePoints,
+          this.helices, this.axes, this.construction, this.constructionPoints]) {
+        for (const node of group.children) {
+          const world = placements.get(node.userData.partPath);
+          if (!world) continue;
+          matrix.copy(world);
+          if (node.userData.definitionMatrix) matrix.multiply(node.userData.definitionMatrix);
+          matrix.decompose(node.position, node.quaternion, node.scale);
+          node.updateMatrix();
+        }
+      }
+      this.render();
+    }
   }
 
   // Keep the datum geometry in definition coordinates. The whole group follows
@@ -2068,6 +2105,13 @@ export class Viewport {
   }
 
   private place(node: T.Object3D, occurrence?: PartOccurrence) {
+    // Points and construction planes can have their own local transform.
+    // Reapply it absolutely so repeated previews never accumulate drift.
+    if (occurrence && !(node instanceof SolidDisplay) &&
+        (node.position.lengthSq() || node.quaternion.w !== 1 || node.scale.x !== 1 || node.scale.y !== 1 || node.scale.z !== 1)) {
+      node.updateMatrix();
+      node.userData.definitionMatrix = node.matrix.clone();
+    }
     node.userData.partPath = occurrence?.path;
     node.userData.contextOnly = occurrence?.path !== this.activePath;
     node.userData.activePart = !!this.activePath && (occurrence?.path === this.activePath || occurrence?.path.startsWith(this.activePath + "|"));
@@ -2098,7 +2142,7 @@ export class Viewport {
     solid.showRegions(this.regionDisplay, this.regionPreview?.id === solid.proxy.body.id ? this.regionPreview.data : solid.proxy.regions);
     solid.userData.measureSelection = this.filter === "measure";
     solid.userData.sketchContext = this.sketchMode;
-    if(this.align) {
+    if(this.align || this.filter==="align") {
       const path=solid.userData.partPath;
       const selected=selection.filter(p=>p.partPath===path);
       if(this.partSelected(solid))selected.push({kind:"body",id:solid.proxy.body.id});

@@ -198,6 +198,12 @@ pub struct PartInstance {
 #[derive(Debug, Default, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Parts {
+    #[serde(skip_serializing_if="BTreeMap::is_empty")]
+    #[ts(optional, as="Option<_>")]
+    pub placements: BTreeMap<String, PlacementMatrix>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    #[ts(optional, as="Option<_>")]
+    pub flexible: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<_>")]
     pub removed_occurrences: Vec<String>,

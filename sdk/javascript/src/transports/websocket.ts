@@ -119,7 +119,7 @@ export class WebSocketTransport implements Transport {
         this.pending.delete(id);
         const elapsed = Math.round(performance.now() - started);
         // Commits can omit preview. Read-only proxy and face queries are not commits.
-        const modeling = /^(solid|mesh)\.[^.]+$/.test(method) || [
+        const modeling = /^(solid|mesh)\.[^.]+$/.test(method) || (method.startsWith("assembly.") && method!=="assembly.interference" && method!=="assembly.inspect") || [
           "scene.parts.apply", "scene.construction.create", "scene.parameters.change", "materials.edit",
           "sketch.intersect", "sketch.primitives.add", "sketch.texts.update", "sketch.patterns.add",
           "sketch.patterns.update", "sketch.transform", "sketch.curves.modify",

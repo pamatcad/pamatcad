@@ -1,7 +1,7 @@
 mod helical;
 pub(crate) mod thread;
 mod pattern;
-mod align;
+pub(crate) mod align;
 pub mod fillet;
 pub mod chamfer;
 mod offset_face;

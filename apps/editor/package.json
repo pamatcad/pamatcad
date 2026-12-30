@@ -1,12 +1,12 @@
 {
   "name": "@pamatcad/editor",
-  "version": "0.0.15",
+  "version": "0.0.16",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "dependencies": {
     "@noble/post-quantum": "0.8.1",
-    "@pamatcad/sdk": "0.0.15",
+    "@pamatcad/sdk": "0.0.16",
     "@tauri-apps/api": "^2.10.0",
     "fflate": "^0.8.2",
     "html-to-image": "1.11.13",

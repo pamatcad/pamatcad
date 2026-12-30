@@ -28,6 +28,7 @@ export class Scene {
   readonly sketches;
   readonly bodies;
   readonly cam;
+  readonly assembly;
   readonly parts;
   readonly timeline;
   readonly history;
@@ -47,6 +48,20 @@ export class Scene {
       edit: (input: Omit<Parameters<"cam.edit">, "sceneId">) => transport.request("cam.edit", {...input, sceneId:this.id}),
       generate: (input: Omit<Parameters<"cam.generate">, "sceneId">) => transport.request("cam.generate", {...input, sceneId:this.id}),
       generateGcode: (input: Omit<Parameters<"cam.generateGcode">, "sceneId">) => transport.request("cam.generateGcode", {...input, sceneId:this.id}),
+    };
+    this.assembly = {
+      connector: (input: Omit<Parameters<"assembly.connector">,"sceneId">) => transport.request("assembly.connector",{...input,sceneId:this.id}),
+      joint: (input: Omit<Parameters<"assembly.joint">,"sceneId">) => transport.request("assembly.joint",{...input,sceneId:this.id}),
+      constraint: (input: Omit<Parameters<"assembly.constraint">,"sceneId">) => transport.request("assembly.constraint",{...input,sceneId:this.id}),
+      rigidGroup: (input: Omit<Parameters<"assembly.rigidGroup">,"sceneId">) => transport.request("assembly.rigidGroup",{...input,sceneId:this.id}),
+      motionLink: (input: Omit<Parameters<"assembly.motionLink">,"sceneId">) => transport.request("assembly.motionLink",{...input,sceneId:this.id}),
+      guidedChain: (input: Omit<Parameters<"assembly.guidedChain">,"sceneId">) => transport.request("assembly.guidedChain",{...input,sceneId:this.id}),
+      flexibility: (input: Omit<Parameters<"assembly.flexibility">,"sceneId">) => transport.request("assembly.flexibility",{...input,sceneId:this.id}),
+      position: (input: Omit<Parameters<"assembly.position">,"sceneId">) => transport.request("assembly.position",{...input,sceneId:this.id}),
+      move: (input: Omit<Parameters<"assembly.move">,"sceneId">) => transport.request("assembly.move",{...input,sceneId:this.id}),
+      drive: (input: Omit<Parameters<"assembly.drive">,"sceneId">) => transport.request("assembly.drive",{...input,sceneId:this.id}),
+      inspect: () => transport.request("assembly.inspect", {sceneId:this.id}),
+      interference: (input: Omit<Parameters<"assembly.interference">,"sceneId"> = {}) => transport.request("assembly.interference",{...input,sceneId:this.id}),
     };
     this.parts = {
       list: () => transport.request("scene.parts.list", {sceneId:this.id}),

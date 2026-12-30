@@ -97,15 +97,16 @@ export class RevolveTool {
     if (axis) this.inputs.axis = [axis];
     this.change();
   }
-  async select(item?: SelectionItem, additive = false, seed = false) {
+  async select(pick?: SelectionItem | SelectionItem[], additive = false, seed = false) {
+    const item = Array.isArray(pick) ? pick[0] : pick;
     if (this.disposed || (item && !accepts(this.filter, item))) return;
-    let items: SelectionItem[] = item ? [item] : [];
+    let items: SelectionItem[] = Array.isArray(pick) ? pick : item ? [item] : [];
     if (this.slot === "profiles" && this.surface) {
       if (item?.kind === "sketch") {
         items = (this.sketches.get(item.id)?.curves ?? []).filter(c => !c.construction)
           .map(c => ({kind: "sketchCurve", ref: c.entity}));
       }
-      additive ||= !!item;
+      additive ||= !!item && !Array.isArray(pick);
     } else if (this.slot === "profiles") {
       if (item?.kind === "sketch") items = (this.sketches.get(item.id)?.regions ?? []).map(({ region }) => ({kind: "region", ref: region}));
       else if (item?.kind === "region" || item?.kind === "face") items = [item];
@@ -118,7 +119,7 @@ export class RevolveTool {
         this.callbacks.status("Select regions from one sketch."); return;
       }
     }
-    this.inputs[this.slot] = selectGeometry(this.inputs[this.slot], items, additive, this.slot === "profiles" || this.slot === "targets", seed);
+    this.inputs[this.slot] = selectGeometry(this.inputs[this.slot], items, additive, this.slot === "profiles" || this.slot === "targets", seed || Array.isArray(pick));
     if (this.slot === "axis") { this.savedAxis = undefined; this.resolvedAxis = undefined; }
     if (!seed) this.change();
   }
@@ -193,7 +194,7 @@ export class RevolveTool {
     for (const [slot, selector] of this.selectors) selector.update(this.inputs[slot], slot === this.slot, this.sketches, this.bodies,
       slot === "axis" && this.savedAxis?.type === "global" ? this.savedAxis.axis.toUpperCase() + " axis" : undefined,
       slot === "limit" ? this.value("limit-kind") === "body" ? "Select a body…" : "Select a face…" : undefined);
-    this.panel.querySelector("#selection-hint")!.textContent = {profiles: this.surface ? "Select curves, sketch regions or faces. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",axis: this.surface ? "Select an axis, straight sketch line or straight edge." : "Select a construction axis, straight sketch/construction line or body edge.",limit: "Select the bounded face or body to touch.",targets: "Select Boolean target bodies. Shift-click adds or removes."}[this.slot];
+    this.panel.querySelector("#selection-hint")!.textContent = {profiles: this.surface ? "Select curves, sketch regions or faces. Double-click for a tangent chain. Click again to remove a selection." : "Select sketch regions or coplanar faces. Shift-click adds or removes.",axis: this.surface ? "Select an axis, straight sketch line or straight edge." : "Select a construction axis, straight sketch/construction line or body edge.",limit: "Select the bounded face or body to touch.",targets: "Select Boolean target bodies. Shift-click adds or removes."}[this.slot];
   }
   private change(live = false) {
     this.version++; if (!this.handleInput) this.interaction++;

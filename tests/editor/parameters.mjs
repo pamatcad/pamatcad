@@ -81,6 +81,8 @@ export async function testParameterAutocomplete(page) {
   await formula.fill("panel_width_dimension");const longNameSize=await layout(formula);
   assert.ok(longNameSize.width>=longNameSize.character*63,"The dialog accommodates three copies of a long name");
   assert.equal(longNameSize.rows,1,"A wide parameter name alone stays single-line");
+  await formula.fill("if(not panel_width_dimension > 2, 3, 5)");
+  assert.equal((await layout(formula)).width, longNameSize.width);
   await formula.fill("wa");await suggestions.waitFor();
   assert.deepEqual(await suggestions.getByRole("option").allTextContents(),["wall2 mm","wall_width3 mm"]);
   const popup=await suggestions.evaluate(e=>({width:e.getBoundingClientRect().width,font:getComputedStyle(e).fontSize,shadow:getComputedStyle(e).boxShadow,row:e.firstElementChild.getBoundingClientRect().height}));
@@ -90,6 +92,12 @@ export async function testParameterAutocomplete(page) {
   assert.equal(await formula.evaluate(e=>document.activeElement===e),true);
   await formula.fill("wall_width + wa");await suggestions.waitFor();await formula.press("Enter");
   assert.equal(await formula.inputValue(),"wall_width + wall");assert.equal(await dialog.isVisible(),true,"Enter completion does not apply the dialog");
+  for (const start of ["if(wall_width > ", "if(wall > 0 and ", "if(not ", "if(wall > 0, ", "if(wall > 0, wall_width, "]) {
+    await formula.fill(start + "wa");await suggestions.waitFor();await formula.press("Tab");
+    assert.equal(await formula.inputValue(), start + "wall");
+  }
+  await formula.fill("if(wall_width > wall, wall_width, wall)");
+  await page.waitForFunction(()=>document.querySelectorAll('#parameters-dialog output')[2]?.textContent==="3 mm");
   const prefix="wall_width + ".repeat(4);
   await formula.fill(prefix+"wa");await suggestions.waitFor();await formula.press("Enter");
   assert.equal(await formula.inputValue(),prefix+"wall");assert.ok((await layout(formula)).rows>1);

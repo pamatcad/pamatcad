@@ -96,6 +96,58 @@ test("filleted rectangle remains exactly extrudable and radius edits preserve it
   near((await body.properties()).volume.value,2*(400-4*(4-Math.PI)),1e-5);
 });
 
+test("resizing a filleted grid preserves the origin offsets and quarter turns", async t => {
+  const { core, scene } = await startCore(t, "fillet-grid");
+  const counts = await scene.parameters.apply({
+    expectedRevision: (await scene.parameters.list()).revision, remove: [], replaceUsed: false,
+    parameters: ["cells_x", "cells_y"].map(name => ({ id: null, name, unit: "scalar", formula: 5 })),
+  });
+  const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const rect = await s.primitives.add("rectangle", { from: [0.25, 0.25], to: [209.75, 209.75] });
+  await s.modifyCurves(rect.lines, { type: "fillet", radius: 3.75 });
+  const initial = await s.state();
+  const [bottom, right, top, left] = rect.lines.map(line => initial.constraints.find(c =>
+    c.kind === "collinear" && c.parameters.curves?.some(r => r.id === line.id)
+  )!.parameters.curves!.find(r => r.id !== line.id)!);
+  await s.dimensions.add("distance", { curves: [left!, right!], value: "42 mm * cells_x - 0.5 mm", mode: "driving" });
+  for (const line of [left!, bottom!]) {
+    await s.dimensions.add("distance", { points: [s.origin], line, value: 0.25, mode: "driving" });
+  }
+  await s.dimensions.add("distance", { curves: [top!, bottom!], value: "42 mm * cells_y - 0.5 mm", mode: "driving" });
+  await s.complete();
+  const solid = await core.solid.extrude(await s.regions.only(), { length1: 1 });
+  for (const count of [2, 5, 2]) {
+    await scene.parameters.apply({
+      expectedRevision: (await scene.parameters.list()).revision, remove: [], replaceUsed: false,
+      parameters: counts.parameters.map(({ id, name, unit }) => ({ id, name, unit, formula: count })),
+    });
+    for (const replay of [false, true]) {
+      if (replay) assert.ok((await scene.timeline.replay({ branch: "main", after: null })).success);
+      const state = await s.state();
+      assert.equal(state.status.degreesOfFreedom, 0);
+      const corner = state.entities.find(e => e.reference.id === rect.points[0]!.id)!.geometry;
+      assert.ok(corner.type === "point");
+      for (const coordinate of corner.position) near(coordinate, 0.25);
+      const arcs = state.entities.map(e => e.geometry).filter(g => g.type === "arc");
+      assert.equal(arcs.length, 4);
+      for (const arc of arcs) {
+        near(arc.radius, 3.75);
+        near(Math.abs(arc.end - arc.start), Math.PI / 2);
+      }
+      assert.equal((await s.getProxy()).regions.length, 1);
+      const body = await scene.bodies.get(solid.newSolids[0]!.id);
+      near((await body.properties()).volume.value, (42 * count - 0.5) ** 2 - (4 - Math.PI) * 3.75 ** 2, 1e-5);
+    }
+  }
+  // The unsigned inset still allows the other side when a signed dimension requires it.
+  await s.edit();
+  const across = await s.dimensions.add("horizontalDistance", {
+    points: [s.origin, rect.points[0]!], value: -0.25, mode: "driving",
+  });
+  near(across.computed.value, -0.25);
+  await s.cancel();
+});
+
 test("saved Fillet units and bindings survive previews, updates and repeated shape evaluation", async t => {
   const { core, scene } = await startCore(t, "saved-fillet-formulas");
   const inches = await core.scene.create("fillet-inches", { length: "in", angle: "deg" });

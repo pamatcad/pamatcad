@@ -16,7 +16,7 @@ fn translation(origin: [f64; 3]) -> PlacementMatrix {
     m
 }
 
-fn shape_bounds(shape: &crate::kernel::Shape) -> Result<[[f64; 3]; 2]> {
+pub(super) fn shape_bounds(shape: &crate::kernel::Shape) -> Result<[[f64; 3]; 2]> {
     let mut corners = [[0.; 3]; 2];
     for (i, plane) in [Plane::Yz, Plane::Xz, Plane::Xy].into_iter().enumerate() {
         let frame = PlaneFrame::builtin(plane);
@@ -61,6 +61,24 @@ impl Scene {
     pub(crate) fn parts(&self) -> Parts {
         let mut parts = Parts::default();
         for entry in &self.timeline {
+            if let Some(feature)=self.features.get(entry.id()) {
+                if let Some(result)=feature.data.operation.assembly_result() {
+                    for (path,&m) in &result.placements {
+                        let Some((parent,id))=path.rsplit_once('|') else{continue};
+                        if let Some(item)=parts.instances.get_mut(id){
+                            if parent.is_empty(){item.placement=m;}
+                            else if m!=item.placement{parts.placements.insert(path.clone(),m);}
+                            else{parts.placements.remove(path);}
+                        }
+                    }
+                    if let Operation::AssemblyFlexibility {inputs,..}=&feature.data.operation{
+                        let key=format!("|{}",inputs.path.join("|"));
+                        parts.flexible.retain(|p|p!=&key);
+                        if inputs.flexible{parts.flexible.push(key);}
+                    }
+                    continue;
+                }
+            }
             if let TimelineEntry::Remove { id, target } = entry {
                 if let Some(feature) = self.features.get(id) {
                     if let Operation::Remove { objects, .. } = &feature.data.operation {
@@ -125,7 +143,7 @@ impl Scene {
             let Some(stored) = self.features.get(id) else {
                 continue;
             };
-            let Operation::Part { inputs } = &stored.data.operation else {
+            let Operation::Part { inputs, .. } = &stored.data.operation else {
                 continue;
             };
             let mut related = BTreeSet::new();
@@ -270,12 +288,15 @@ impl Parts {
                     return Err(invalid());
                 }
             }
+            let mut prefix = String::new();
             for id in path {
+                prefix.push('|');
+                prefix.push_str(id);
                 let item = self.instances.get(id).ok_or_else(invalid)?;
                 if item.parent.as_ref() != parent {
                     return Err(invalid());
                 }
-                world = compose(world, item.placement);
+                world = compose(world, self.placements.get(&prefix).copied().unwrap_or(item.placement));
                 parent = Some(&item.part);
             }
             if parent != owner {
@@ -285,12 +306,15 @@ impl Parts {
             let mut parent = owner;
             let mut default_path = String::new();
             while let Some(id) = parent {
-                if !self.removed_occurrences.is_empty() {
+                if !self.removed_occurrences.is_empty() || !self.placements.is_empty() {
                     default_path = format!("|{id}{default_path}");
                 }
                 let Some(item) = self.instances.get(id) else { break };
                 world = compose(item.placement, world);
                 parent = item.parent.as_ref();
+            }
+            if !self.placements.is_empty() && parent.is_none() {
+                if let Some(live) = occurrences(self).get(&default_path) {return Ok(live.world);}
             }
             // After removing the original occurrence, only infer a replacement
             // placement when there is exactly one surviving path.
@@ -424,7 +448,7 @@ impl Scene {
     }
 
     pub(crate) fn install_part_geometry(&mut self, feature: &Feature) -> Result<()> {
-        let Operation::Part { inputs } = &feature.operation else {
+        let Operation::Part { inputs, .. } = &feature.operation else {
             return Ok(());
         };
         let mut sketches = Vec::new();
@@ -475,7 +499,7 @@ impl ModelingCommand for PartCommand {
         Ok(&self.scene_id)
     }
     fn operation(self) -> Operation {
-        Operation::Part { inputs: self }
+        Operation::Part { inputs: self, assembly:None }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
         let parts = scene.parts();
@@ -676,9 +700,12 @@ impl ModelingCommand for PartCommand {
                 *placements = Some(deltas);
             }
         }
+        let assembly=if let PartAction::Place {instances,context,resolved:Some(matrix),copy:false,..}=&self.action {
+            scene.solve_placement(instances,context,*matrix,None)?
+        }else{None};
         Ok(ProposedChanges {
             intersection: None,
-            operation: self.operation(),
+            operation: Operation::Part {inputs:self,assembly},
             created: vec![],
             updated,
             removed: vec![],

@@ -29,8 +29,8 @@ fn pose(origin: [f64; 3], axis: [f64; 3], angle: f64, shift: [f64; 3]) -> CopyTr
         shift[2],
     ])
 }
-fn count(value: f64, minimum: usize) -> Result<usize> {
-    if value.fract() != 0. || !(minimum as f64..=COPY_LIMIT as f64).contains(&value) {
+fn count(value: f64) -> Result<usize> {
+    if value.fract() != 0. || !(0.0..=COPY_LIMIT as f64).contains(&value) {
         return Err(invalid(
             "Pattern count must be an integer within the copy limit",
         ));
@@ -85,7 +85,6 @@ impl SolidPatternLayout {
                         let n = count(
                             side.count
                                 .resolve_in_scene(scene, FormulaUnit::Scalar(ScalarUnit::Scalar))?,
-                            0,
                         )?;
                         if n == 0 {
                             continue;
@@ -115,9 +114,6 @@ impl SolidPatternLayout {
                         }
                     }
                 }
-                if result.is_empty() {
-                    return Err(invalid("Pattern must create a copy"));
-                }
                 Ok(result)
             }
             Self::Circular {
@@ -128,7 +124,7 @@ impl SolidPatternLayout {
                 end_angle,
             } => {
                 let frame = axis.resolve(scene)?;
-                let n = count(number.resolve_in_scene(scene, ScalarUnit::Scalar)?, 1)?;
+                let n = count(number.resolve_in_scene(scene, ScalarUnit::Scalar)?)?;
                 let (start, increment) = match mode {
                     PatternCircularMode::Full => {
                         if start_angle.is_some() || end_angle.is_some() {
@@ -142,18 +138,19 @@ impl SolidPatternLayout {
                             .as_mut()
                             .ok_or_else(|| invalid("Start angle required"))?
                             .resolve_in_scene(scene, units.angle)?;
-                        let b = if n == 1 {
-                            a
+                        let increment = if n <= 1 {
+                            0.
                         } else {
-                            end_angle
+                            let b = end_angle
                                 .as_mut()
                                 .ok_or_else(|| invalid("End angle required"))?
-                                .resolve_in_scene(scene, units.angle)?
+                                .resolve_in_scene(scene, units.angle)?;
+                            if (b - a).abs() > 360. + 1e-9 {
+                                return Err(invalid("Span exceeds a full turn"));
+                            }
+                            (b - a) / (n - 1) as f64
                         };
-                        if (b - a).abs() > 360. + 1e-9 {
-                            return Err(invalid("Span exceeds a full turn"));
-                        }
-                        (a, (b - a) / (n - 1).max(1) as f64)
+                        (a, increment)
                     }
                 };
                 let mut seen = BTreeSet::from([0i64]);
@@ -177,7 +174,7 @@ impl SolidPatternLayout {
                 distance,
                 orientation,
             } => {
-                let n = count(number.resolve_in_scene(scene, ScalarUnit::Scalar)?, 1)?;
+                let n = count(number.resolve_in_scene(scene, ScalarUnit::Scalar)?)?;
                 let spacing = step(*mode, distance.resolve_in_scene(scene, units.length)?, n)?;
                 let mut seen = BTreeSet::new();
                 for curve in &path.curves {

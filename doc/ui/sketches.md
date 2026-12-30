@@ -8,7 +8,7 @@ A sketch can be created on any flat surface of a solid body or a construction ge
 
 A screen orientation is remembered after the sketch is created, and returned after the sketch is complete or canceled.
 
-Sketch alignment looks along the plane normal with world Z projected upward; horizontal planes use world Y upward. Plane-local axes and geometry are unchanged. Orbit navigation follows the current camera up axis. Verify opposite-facing and tilted planes, repeated alignment after rotation, camera-mode changes, and Finish/Cancel restoration in both projections.
+Selecting or changing support and reopening a sketch align the camera perpendicular to the plane on the side currently in view. An edge-on view defaults to the plane's positive normal. World Z projects upward, or world Y for horizontal planes. Plane-local axes and geometry are unchanged. Orbit navigation follows the current camera up axis. Verify opposite-facing and tilted planes, repeated alignment after rotation, camera-mode changes, and Finish/Cancel restoration in both projections.
 
 Finish clears selection after creating or editing a sketch; it leaves the sketch visible without selecting its regions. Finishing a new sketch hides its supporting construction plane; cancellation and editing an existing sketch leave its visibility unchanged. In the 3D workspace, visible sketch curves support individual hover and selection, including open and construction geometry. Region interiors remain selectable, profile-only pickers ignore curves, and solid edges retain priority where geometry overlaps. Curve highlighting follows the [default palette](default_palette.md).
 
@@ -152,6 +152,8 @@ Circular projections retain circles/arcs and selectable centers/endpoints, suppo
 # Dimensions
 
 The Dimension tool (D) infers radius from a circle/arc, length from a line, distance from two points or a point and line, perpendicular distance from parallel lines, and angle from nonparallel lines. A driving parallel-line distance also maintains parallelism; removing it removes that equation. Cursor placement chooses the angle sector. Right-click offers other applicable measurements (diameter, horizontal/vertical distance, ellipse radii, orientation/span).
+
+For a line or two points, move left or right from the midpoint for vertical distance, or up or down for horizontal distance. The sideways deviation can be up to 20% of the movement along the chosen axis. Diagonal placement, the midpoint and zero projections keep the full length or distance. A right-click choice takes precedence.
 
 Clicking a visible axis while Dimension is active selects its linked projection, creating one if needed. The projection is a construction line or a point for a perpendicular axis.
 

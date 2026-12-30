@@ -118,29 +118,32 @@ export async function testNavigation(page) {
           const normal = new Vector3(...direction).normalize();
           const u = new Vector3(...(Math.abs(normal.x) > 0.9 ? [0, 1, 0] : [1, 0, 0]));
           u.addScaledVector(normal, -u.dot(normal)).normalize();
-          const frame = { origin: [3, 5, 7], normal: normal.toArray(), u: u.toArray(), v: normal.clone().cross(u).toArray() };
+          // Above the eye, so the horizontal plane shows opposite sides in the two projections.
+          const frame = { origin: [3, 5, 57], normal: normal.toArray(), u: u.toArray(), v: normal.clone().cross(u).toArray() };
           const beforeFrame = JSON.stringify(frame);
           viewport.restoreView({ mode, position: [35, -45, 50], target: [2, 3, 4], up: [0, -1, 0], span: 60, zoom: 1.3 });
           const before = viewport.captureView();
           viewport.setSketchFrame(frame);
-          viewport.alignSketch();
+          viewport.alignSketch(undefined, before);
           const aligned = viewport.captureView();
           const screenUp = new Vector3(0, 1, 0).applyQuaternion(viewport.camera.quaternion);
           const upright = Math.abs(normal.z) === 1 ? screenUp.y : screenUp.z;
-          const facing = viewport.camera.position.clone().sub(viewport.orbit.target).normalize().dot(normal);
+          const entry = mode === "perspective" ? new Vector3(...before.position).sub(new Vector3(...frame.origin)) : new Vector3(33, -48, 46);
+          const facing = viewport.camera.position.clone().sub(viewport.orbit.target).normalize().dot(normal) * Math.sign(entry.dot(normal));
           const expected = viewport.camera.position.clone().sub(viewport.orbit.target)
             .applyAxisAngle(viewport.camera.up, -Math.PI / 2).add(viewport.orbit.target);
           viewport.orbit.rotateLeft(Math.PI / 2);
           const orbitError = viewport.camera.position.distanceTo(expected);
           viewport.setCameraMode(mode === "orthographic" ? "perspective" : "orthographic");
-          viewport.alignSketch();
+          viewport.alignSketch(undefined, before);
+          const realigned = viewport.camera.position.clone().sub(viewport.orbit.target).normalize().toArray();
           const realignedUp = new Vector3(0, 1, 0).applyQuaternion(viewport.camera.quaternion).toArray();
           viewport.restoreView(before);
           const restored = viewport.captureView();
           const restoredExpected = viewport.camera.position.clone().sub(viewport.orbit.target)
             .applyAxisAngle(viewport.camera.up, -0.3).add(viewport.orbit.target);
           viewport.orbit.rotateLeft(0.3);
-          results.push({ mode, direction, upright, facing, orbitError, realignedUp, screenUp: screenUp.toArray(),
+          results.push({ mode, direction, upright, facing, orbitError, realigned, realignedUp, screenUp: screenUp.toArray(),
             restoredOrbitError: viewport.camera.position.distanceTo(restoredExpected), before, restored,
             frameUnchanged: JSON.stringify(frame) === beforeFrame, aligned });
         }
@@ -151,12 +154,14 @@ export async function testNavigation(page) {
     for (const result of alignment) {
       const label = `${result.mode} ${result.direction}`;
       assert.ok(result.upright > 0.5, label + " stays upright");
-      assert.ok(result.facing > 1 - 1e-10, label + " faces the sketch plane");
+      assert.ok(result.facing > 1 - 1e-10, label + " stays on the viewed side");
       assert.ok(result.orbitError < 1e-8, label + " orbits around the current up axis");
       assert.ok(result.restoredOrbitError < 1e-8, label + " restores the orbit axis across camera modes");
       near(result.realignedUp, result.screenUp);
+      const offset = delta(result.aligned.position, result.aligned.target);
+      near(result.realigned, offset.map(n => n / Math.hypot(...offset)));
       cameraUnchanged(result.before, result.restored);
-      near(result.aligned.target, [3, 5, 7]);
+      near(result.aligned.target, [3, 5, 57]);
       assert.ok(result.frameUnchanged, label + " preserves the sketch frame");
     }
 
@@ -392,20 +397,43 @@ export async function testNavigation(page) {
     await page.locator("#cancel").click();
     // Exercise the real workspace lifecycle after changing both camera mode and up axis.
     for (const mode of ["orthographic", "perspective"]) {
-      for (const action of ["apply", "cancel"]) {
+      for (const [action, reopen] of [["apply", false], ["cancel", false], ["cancel", true]]) {
         await reset(mode);
         const saved = await page.evaluate(() => window.navigationCheck.viewport.captureView());
-        await page.locator("#new-sketch").click();
-        await page.evaluate(() => chooseSketchPlane("XY"));
-        await page.waitForFunction(() => !document.querySelector("#apply").disabled);
+        if (!reopen) await page.locator("#new-sketch").click();
+        const back = await page.evaluate(view => {
+          const { viewport } = window.navigationCheck;
+          view.position[2] *= -1;
+          viewport.restoreView(view);
+          return viewport.captureView();
+        }, saved);
+        if (reopen) await page.locator("#features li").first().dblclick();
+        else await page.evaluate(() => chooseSketchPlane("XY"));
+        await page.waitForFunction(() => document.querySelector("#sketch-workspace") && !document.querySelector("#apply").disabled);
+        const aligned = await page.evaluate(() => window.navigationCheck.viewport.captureView());
+        assert.ok(aligned.position[2] < aligned.target[2], mode + (reopen ? " reopens" : " creates") + " from below");
         await page.evaluate(() => {
           const viewport = window.navigationCheck.viewport;
-          viewport.orbit.rotateLeft(0.4);
+          viewport.orbit.rotateLeft(Math.PI);
           viewport.setCameraMode(viewport.captureView().mode === "orthographic" ? "perspective" : "orthographic");
         });
+        await page.locator("#sketch-view").click();
+        const realigned = await page.evaluate(() => window.navigationCheck.viewport.captureView());
+        assert.ok(realigned.position[2] < realigned.target[2], mode + " returns to the entry side");
+        if (!reopen && action === "cancel") {
+          await page.evaluate(async view => {
+            document.querySelector("#sketch-repair-support").click();
+            view.position[0] *= -1;
+            window.navigationCheck.viewport.restoreView(view);
+            await chooseSketchPlane("YZ");
+          }, saved);
+          await page.waitForFunction(() => document.querySelector("#sketch-support").hidden && !document.querySelector("#apply").disabled);
+          const changed = await page.evaluate(() => window.navigationCheck.viewport.captureView());
+          assert.ok(changed.position[0] < changed.target[0], mode + " uses the new side after changing support");
+        }
         await page.locator(`#${action}`).click();
         await page.waitForFunction(() => !document.querySelector("#js").disabled);
-        cameraUnchanged(saved, await page.evaluate(() => window.navigationCheck.viewport.captureView()));
+        cameraUnchanged(reopen ? back : saved, await page.evaluate(() => window.navigationCheck.viewport.captureView()));
       }
     }
     console.log("Sketch camera: upright opposite/tilted planes, alignment after orbit, projection switches and Finish/Cancel restoration passed");

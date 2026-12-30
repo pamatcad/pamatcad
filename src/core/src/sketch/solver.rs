@@ -304,7 +304,7 @@ impl<'a> System<'a> {
             }
         }
     }
-    fn constraint(&self, c: &SketchConstraint) -> Result<Vec<E>> {
+    fn constraint(&self, c: &SketchConstraint, preferred: &mut Option<E>) -> Result<Vec<E>> {
         let p = &c.parameters;
         let points = |n| {
             if p.points.len() == n {
@@ -499,6 +499,18 @@ impl<'a> System<'a> {
                         if let Some(point) = shared {
                             let direction = sub(self.point(lt)?, self.point(lf)?);
                             let radius = sub(self.point(point)?, self.point(center)?);
+                            // Follow the line's rotation from the nearest tangent at the
+                            // current endpoint. Using the angle variable directly keeps
+                            // a distant solve from adding half or whole turns.
+                            let angle = self.variables(b)?[if point == af { 1 } else { 2 }].clone();
+                            let initial = angle.evaluate(&self.values)?;
+                            let (sin, cos) = initial.sin_cos();
+                            let tangent = [constant(-sin), constant(cos)];
+                            let along = dot(tangent.clone(), direction.clone());
+                            let sign = if along.evaluate(&self.values)? < 0. { -1. } else { 1. };
+                            let rotation = cross(tangent, direction.clone()).scale(sign)
+                                .atan2(along.scale(sign));
+                            *preferred = Some(angle.sub(constant(initial)).sub(rotation));
                             return Ok(vec![dot(direction.clone(), radius.clone())
                                 .div(length(direction).mul(length(radius)))]);
                         }
@@ -564,6 +576,62 @@ pub(crate) fn capture_line_distance_sides(sketch: &mut Sketch) -> Result<()> {
         sketch.dimensions.get_mut(&id).unwrap().parameters.line_distance_side = Some(side);
     }
     Ok(())
+}
+
+// Keep discontinuous tests outside each numerical solve. A candidate is
+// usable only when its own measurements select the same equations.
+fn solve_branches<T>(
+    values: &mut [f64],
+    residuals: &[(i32, E)],
+    conditional: &[usize],
+    instructions: &[Instruction],
+    equations: &[Equation],
+    mut run: impl FnMut(&mut [f64], &[Instruction], &[Equation]) -> Result<T>,
+) -> Result<T> {
+    let initial = values.to_vec();
+    let mut code = instructions.to_vec();
+    let mut active = equations.to_vec();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut choices = Vec::new();
+    let error = loop {
+        choices.clear();
+        code.truncate(instructions.len());
+        for &index in conditional {
+            let expression = residuals[index].1.resolve_branches(values, &mut choices)?;
+            let equation = &mut active[index];
+            equation.start = code.len();
+            expression.instructions(&mut code);
+            equation.count = code.len() - equation.start;
+        }
+        let selection: Vec<bool> = choices.iter().map(|(_, selected)| *selected).collect();
+        if !seen.insert(selection) {
+            break invalid("Sketch formula conditions oscillate between branches");
+        }
+        if seen.len() > 32 {
+            break invalid("Sketch formula conditions did not stabilize after 32 iterations");
+        }
+        let result = match run(values, &code, &active) {
+            Ok(result) => result,
+            Err(error) => break error,
+        };
+        // Stop at the first changed predicate. Later ones may belong to a
+        // branch which is now inactive and contains guarded arithmetic.
+        let mut stable = true;
+        for &(condition, selected) in &choices {
+            if (condition.evaluate(values)? != 0.) != selected {
+                stable = false;
+                break;
+            }
+        }
+        if stable {
+            return Ok(result);
+        }
+    };
+
+    // A frozen branch may be infeasible even when another branch works.
+    // Preserve the original live solve as a fallback from the original seed.
+    values.copy_from_slice(&initial);
+    run(values, instructions, equations).map_err(|_| error)
 }
 
 pub(super) fn solve(
@@ -784,11 +852,18 @@ pub(super) fn solve(
         }
     }
     let mut validation_only = Vec::new();
+    let mut fallback = Vec::new();
     for (index, constraint) in sketch.constraints.values().enumerate() {
         if constraint.kind == ConstraintKind::Fix {
             continue;
         }
-        let equations = system.constraint(constraint)?;
+        let mut branch = None;
+        let mut equations = system.constraint(constraint, &mut branch)?;
+        if drag.is_empty() {
+            if let Some(equation) = branch {
+                fallback.push((residuals.len(), std::mem::replace(&mut equations[0], equation)));
+            }
+        }
         if constraint.kind == ConstraintKind::PointOnCurve {
             let p = &constraint.parameters;
             if let SketchGeometry::Arc { from, to, .. } = system.geometry(&p.curves[0].id)? {
@@ -806,6 +881,7 @@ pub(super) fn solve(
                 .map(|e| (index as i32 + 1, e)),
         );
     }
+    let tangent_count = fallback.len();
     let mut bound = sketch.bindings.clone();
     let mut dependencies = BTreeMap::new();
     for (index, dim) in sketch.dimensions.values().enumerate() {
@@ -859,6 +935,16 @@ pub(super) fn solve(
                     LineDistanceSide::Negative => -1.,
                 };
                 system.line_pair_offset(&dim.parameters)?.scale(sign).sub(expression)
+            } else if drag.is_empty() && dim.kind == DimensionKind::Distance
+                && dim.parameters.points.len() == 1 && dim.parameters.line.is_some()
+            {
+                let p = &dim.parameters;
+                let line = &p.line.as_ref().unwrap().id;
+                system.line(line)?;
+                let offset = system.point_on_curve(&p.points[0].id, line)?;
+                let sign = if offset.evaluate(&system.values)? < -LINEAR_TOLERANCE { -1. } else { 1. };
+                fallback.push((residuals.len(), offset.clone().abs().sub(expression.clone())));
+                offset.scale(sign).sub(expression)
             } else {
                 system.measurement(dim)?.sub(expression)
             };
@@ -884,9 +970,12 @@ pub(super) fn solve(
     }
     let mut instructions = vec![];
     let mut equations = vec![];
+    let mut conditional = vec![];
     for (tag, e) in &residuals {
         let start = instructions.len();
-        e.instructions(&mut instructions);
+        if e.instructions(&mut instructions) {
+            conditional.push(equations.len());
+        }
         equations.push(Equation {
             start,
             count: instructions.len() - start,
@@ -952,22 +1041,71 @@ pub(super) fn solve(
         .flat_map(|(id, range)| (0..range.len()).map(move |axis| (id.clone(), axis)))
         .collect();
     let build_ms = started.map(|s| s.elapsed().as_secs_f64() * 1000.);
-    let (dof, solver_cache, statistics) = components::solve(
-        &mut values,
-        geometry_count,
-        &fixed,
-        &preferred,
-        &instructions,
-        &equations,
-        permanent_count,
-        &drag,
-        &group_indices,
-        &groups,
-        &mut group_dof,
-        &variable_ids,
-        &sketch.solver_cache,
-        started.map(|_| &mut profile),
-    )?;
+    let mut seed_equations: Option<Vec<Equation>> = None;
+    let (dof, solver_cache, statistics) = loop {
+        let active = seed_equations.as_ref().unwrap_or(&equations);
+        let mut run = |values: &mut [f64], code: &[Instruction], relations: &[Equation]| {
+            group_dof.fill(0);
+            components::solve(
+                values,
+                geometry_count,
+                &fixed,
+                &preferred,
+                code,
+                relations,
+                permanent_count.min(relations.len()),
+                &drag,
+                &group_indices,
+                &groups,
+                &mut group_dof,
+                &variable_ids,
+                &sketch.solver_cache,
+                started.map(|_| &mut profile),
+            )
+        };
+        let result = if conditional.is_empty() || seed_equations.is_some() {
+            run(&mut values, &instructions, active)
+        } else {
+            solve_branches(&mut values, &residuals, &conditional, &instructions, active, run)
+        };
+        if seed_equations.take().is_some() {
+            // Only use the seed as a starting point for the full system.
+            if result.is_err() {
+                values.clone_from(&system.values);
+            }
+            continue;
+        }
+        // Check the original equations too. In particular a signed offset
+        // must never satisfy a negative distance formula by changing sides.
+        if fallback.is_empty() || (result.is_ok() && fallback.iter().all(|(_, equation)| {
+            equation.evaluate(&values).is_ok_and(|v| v.abs() <= LINEAR_TOLERANCE)
+        })) {
+            break result?;
+        }
+        // Starting on the old side can trap abs(offset) at zero when a signed
+        // constraint forces a crossing. Let the remaining equations seed the
+        // retry, then require every original equation before accepting it.
+        values.clone_from(&system.values);
+        if fallback.len() > tangent_count {
+            let mut seed = equations.clone();
+            for &(index, _) in fallback[tangent_count..].iter().rev() {
+                seed.remove(index);
+            }
+            seed_equations = Some(seed);
+        }
+        for (index, residual) in fallback.drain(..) {
+            let equation = &mut equations[index];
+            equation.start = instructions.len();
+            residual.instructions(&mut instructions);
+            equation.count = instructions.len() - equation.start;
+            residuals[index].1 = residual;
+        }
+    };
+    for index in conditional {
+        if residuals[index].1.evaluate(&values)?.abs() > LINEAR_TOLERANCE {
+            return Err(invalid("Sketch formula does not match the solved geometry"));
+        }
+    }
     for (id, equation) in validation_only {
         if equation.evaluate(&values)?.abs() > LINEAR_TOLERANCE {
             return Err(invalid(format!("Constraint {id} is not satisfied after solving")));

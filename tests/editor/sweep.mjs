@@ -12,17 +12,51 @@ export async function testSweepEditor(browser) {
   try {
     await page.goto("http://127.0.0.1:"+server.httpServer.address().port);
     await page.waitForFunction(()=>document.querySelector("#sweep")&&!document.querySelector("#sweep").disabled);
+    const chains = await page.evaluate(async sdk => {
+      const { Core } = await import(sdk);
+      const { editorTransport } = await import("/src/runtime/transport.ts");
+      const { tangentChain } = await import("/src/selection.ts");
+      const core = new Core(editorTransport(() => {})), scene = await core.scene.create("Path picking");
+      try {
+        const s = await scene.sketches.create(scene.construction.builtin.planes.xy);
+        const slot = await s.primitives.add("slot", {from: [0, 0], to: [12, 0], radius: 3});
+        await s.complete();
+        const loop = tangentChain({kind: "sketchCurve", ref: slot.curves[0]}, await s.getProxy());
+        const solid = await core.solid.extrude(await s.regions.only(), {length1: 5});
+        const body = await scene.getProxyFor(solid.newSolids[0]);
+        const edges = body.edges.map(e => tangentChain({kind: "edge", ref: e.edge}, body).length);
+        const p = await scene.sketches.create(scene.construction.builtin.planes.xy);
+        const seeds = [];
+        for (const [y, angles, gap] of [[0, [0.99], 0], [5, [1.01], 0], [10, [0, 0.5], 0], [15, [0], 0.001]]) {
+          seeds.push((await p.primitives.add("line", {from: [0, y], to: [5, y]})).curves[0]);
+          for (const angle of angles) await p.primitives.add("line", {from: [5 + gap, y], to: [10, y + 5 * Math.tan(angle * Math.PI / 180)]});
+        }
+        const proxy = await p.getProxy({regions: false});
+        return {loop: new Set(loop.map(i => i.ref.id)).size, edges: Math.max(...edges),
+          joins: seeds.map(ref => tangentChain({kind: "sketchCurve", ref}, proxy).length)};
+      } finally { await scene.close(); core.close(); }
+    }, "/@fs" + resolve("sdk/javascript/dist/index.js"));
+    assert.deepEqual(chains, {loop: 4, edges: 4, joins: [2, 1, 1, 1]});
     await page.addScriptTag({content:await readFile(new URL("./sweep.js",import.meta.url),"utf8")});
     console.log(await page.evaluate(()=>testSweepEditorControls()));
     await page.evaluate(async()=>{const {Viewport}=await import("/src/viewport.ts"),original=Viewport.prototype.setSketches;Viewport.prototype.setSketches=function(...args){window.sweepViewport=this;return original.apply(this,args);};});
     await page.evaluate(()=>document.querySelector("#menu-new").click());await page.waitForFunction(()=>document.querySelector("#progress").hidden);
-    await page.locator("#js").fill('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[-2,-1],to:[2,1]});await s.complete();const p=await scene.sketches.create(scene.construction.builtin.planes.xz);await p.primitives.add("line",{from:[0,0],to:[0,20]});await p.complete();');await page.locator("#js").press("Enter");
+    await page.locator("#js").fill('const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[-2,-1],to:[2,1]});await s.complete();const p=await scene.sketches.create(scene.construction.builtin.planes.xz);for(const [from,to] of [[[0,6],[0,0]],[[0,6],[0,14]],[[0,14],[0,20]],[[0,20],[5,20]]])await p.primitives.add("line",{from,to});await p.complete();');await page.locator("#js").press("Enter");
     await page.waitForFunction(()=>!document.querySelector("#js").disabled&&document.querySelectorAll(".timeline-feature").length===2);
     await page.locator("#toggle-output").click();await page.locator("#sketches-tab").click();await page.locator("#object-list").getByRole("button",{name:"Sketch 1",exact:true}).click();await page.locator("#sweep").click();
     await page.waitForFunction(()=>document.querySelector("#progress").hidden,undefined,{polling:50});await page.locator("#home").click();
     const p=await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const v=window.sweepViewport;v.camera.updateMatrixWorld();const r=document.querySelector("#model-canvas").getBoundingClientRect(),p=v.camera.position.clone().set(0,0,10).project(v.camera);return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};});
     await page.mouse.click(p.x,p.y);await page.waitForFunction(()=>document.querySelector("#apply")&&!document.querySelector("#apply").disabled&&document.querySelector("#progress").hidden,undefined,{polling:50});
     assert.match(await page.locator("#pick-path").textContent(),/Sketch 2/);
+    const seedLabel = await page.locator("#pick-path").getAttribute("data-tooltip");
+    await page.mouse.dblclick(p.x,p.y);
+    await page.waitForFunction(()=>!document.querySelector("#apply").disabled && document.querySelector("#progress").hidden);
+    assert.match(await page.locator("#pick-path").textContent(),/3 items selected/);
+    assert.ok((await page.locator("#pick-path").getAttribute("data-tooltip")).startsWith(seedLabel + ","));
+    await page.keyboard.down("Shift"); await page.mouse.dblclick(p.x,p.y); await page.keyboard.up("Shift");
+    await page.waitForFunction(()=>!document.querySelector("#apply").disabled && document.querySelector("#progress").hidden);
+    assert.match(await page.locator("#pick-path").textContent(),/3 items selected/);
+    assert.ok((await page.locator("#pick-path").getAttribute("data-tooltip")).startsWith(seedLabel + ","));
     await page.locator('[data-handle="sweep-rotation"]').press("ArrowLeft");
     await page.waitForFunction(()=>!document.querySelector("#apply").disabled);
     assert.equal(parseFloat(await page.locator("#rotation").inputValue()),-5);
