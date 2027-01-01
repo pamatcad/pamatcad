@@ -4,7 +4,7 @@ import type { ToolInput } from "../tool-window";
 import { fileBase64 } from "../files/browser-file";
 import type {AlignReference, MeshImport, MoveSpace} from "@pamatcad/sdk";
 import {pathIds, type PartOccurrence} from "../parts";
-import {alignmentItem, alignmentPick} from "./align";
+import {alignmentItem, alignmentPick} from "./origin-picker";
 import type {ToolHandle} from "../tool-handles";
 import { Box3, Matrix4, Vector3 } from "three";
 import pivotMarker from "../icons/handle-sketch-pivot.svg?raw";

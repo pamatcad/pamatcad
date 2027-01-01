@@ -2,7 +2,7 @@ import type { ToolInput } from "../tool-window";
 import type { AlignReference, BodyProxy, PartOrigin, Parts, Scene, SketchProxy } from "@pamatcad/sdk";
 import { datumNames, pathIds } from "../parts";
 import { GeometrySelector } from "../geometry-selector";
-import { alignmentItem, alignmentPick } from "./align";
+import { alignmentItem, alignmentPick } from "./origin-picker";
 import { selectionOwner, type SelectionItem } from "../selection";
 
 type FrameSlot="point"|"z"|"x";

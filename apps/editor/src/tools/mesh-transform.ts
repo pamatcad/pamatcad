@@ -3,7 +3,7 @@ import { Vector3 } from "three";
 import { edgeDimension, edgeField } from "./edge-handles";
 import type { ToolHandle } from "../tool-handles";
 import { FormulaInput } from "../formula-input";
-import { GeometrySelector } from "../geometry-selector";
+import { bodyLabel, GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
 import type { ToolInput } from "../tool-window";
 import type { MeasureAnnotation, WorldPoint } from "../measure-overlay";
@@ -276,7 +276,7 @@ export class MeshTransformTool {
         ? "The original planes will be hidden. Only their copies move with the mesh."
         : "Existing construction geometry stays in place.";
     }
-    this.selector.show(this.body ? [this.body.meshName ?? this.body.body.id] : [], this.pickingBody);
+    this.selector.show(this.body ? [bodyLabel(this.body.body.id, this.bodies)] : [], this.pickingBody);
     if (this.kind === "meshCalibrate") {
       const add = this.panel.querySelector<HTMLButtonElement>("#distance-add")!;
       add.disabled = !this.body;

@@ -373,6 +373,11 @@ impl Build<'_> {
                     0.
                 };
                 let base = motion([0., 0., offset, flip, 0., rotation]);
+                if let Some(c) = &mut j.collision {
+                    if number(&mut c.clearance, scene, scene.data.units.length, 0.)? < 0. {
+                        return Err(invalid("Clearance must be nonnegative"));
+                    }
+                }
                 let mut limits = joint_limits(j, scene)?;
                 let max_swing = j
                     .max_swing
@@ -591,8 +596,7 @@ impl Build<'_> {
 enum Travel {
     Drive {
         j: usize,
-        n: usize,
-        delta: f64,
+        deltas: [Option<f64>; 6],
     },
     Move {
         nodes: Vec<usize>,
@@ -606,10 +610,14 @@ impl Build<'_> {
         let mut pose = sys.start.clone();
         let mut targets = vec![];
         match travel {
-            Travel::Drive { j, n, delta } => {
-                let value = sys.start.travel[*j][*n] + delta * fraction;
-                pose.travel[*j][*n] = value;
-                targets.push(Target::Coordinate(*j, *n, value));
+            Travel::Drive { j, deltas } => {
+                for (n, delta) in deltas.iter().enumerate() {
+                    if let Some(delta) = delta {
+                        let value = sys.start.travel[*j][n] + delta * fraction;
+                        pose.travel[*j][n] = value;
+                        targets.push(Target::Coordinate(*j, n, value));
+                    }
+                }
                 for rule in &sys.rules {
                     if let Rule::Joint {
                         a,
@@ -707,14 +715,15 @@ impl Build<'_> {
         Ok(pose)
     }
 }
-// A signed, certified prefix of a Drive path from the committed pose.
-// The preview overlay owns it for one session, scene and document revision.
+// The preview overlay owns these proofs for one session, scene and document
+// revision. Solid indices follow the ordered body and occurrence maps.
 pub(super) struct DrivePreview {
     joint: usize,
-    axis: usize,
     mode: CollisionMode,
     clearance: f64,
-    delta: f64,
+    prefix: Option<(usize, f64)>,
+    intervals: BTreeMap<(usize, usize), [f64; 2]>,
+    shoe_radii: BTreeMap<String, Option<f64>>,
 }
 
 fn evaluate(
@@ -767,55 +776,135 @@ fn evaluate(
                 .iter()
                 .position(|joint| joint.id == d.joint)
                 .ok_or_else(|| invalid("Select an active joint to drive"))?;
-            let n = d.axis as usize;
-            let l = sys.joints[j].limits[n]
-                .ok_or_else(|| invalid("This joint does not allow the selected motion"))?;
-            if l.low == l.high {
-                return Err(invalid("The selected joint coordinate is locked"));
+            // Capture the selected defaults with the operation. Later edits to
+            // the joint must not silently change a recorded Drive on replay.
+            if d.collision.is_none() {
+                if let Operation::AssemblyJoint { inputs, .. } =
+                    &scene.features[&d.joint].data.operation
+                {
+                    d.collision = inputs.collision.clone();
+                }
             }
-            let desired = match (&mut d.angle, &mut d.distance, d.home.unwrap_or(false)) {
-                (Some(a), None, false) if n >= 3 => a
-                    .resolve_in_scene(scene, scene.data.units.angle)?
-                    .to_radians(),
-                (None, Some(l), false) if n < 3 => {
-                    l.resolve_in_scene(scene, scene.data.units.length)?
+            let limits = sys.joints[j].limits;
+            let mut deltas = [None; 6];
+            let home = d.home.unwrap_or(false);
+            if let Some(c) = &mut d.coordinates {
+                if d.axis.is_some() || d.distance.is_some() || d.angle.is_some() || home {
+                    return Err(invalid("Choose coordinates or a single axis or Home"));
                 }
-                (None, None, true) => l.home,
-                _ => {
-                    return Err(invalid(
-                        "Enter the corresponding angle or distance, or choose Home",
-                    ))
+                for (i, f) in [&mut c.x, &mut c.y, &mut c.z].into_iter().enumerate() {
+                    if let Some(f) = f {
+                        deltas[i] = Some(f.resolve_in_scene(scene, scene.data.units.length)?);
+                    }
                 }
+                for (i, f) in [&mut c.rx, &mut c.ry, &mut c.rz].into_iter().enumerate() {
+                    if let Some(f) = f {
+                        deltas[i + 3] = Some(
+                            f.resolve_in_scene(scene, scene.data.units.angle)?
+                                .to_radians(),
+                        );
+                    }
+                }
+            } else if let Some(axis) = d.axis {
+                let n = axis as usize;
+                deltas[n] = match (&mut d.angle, &mut d.distance, home) {
+                    (Some(a), None, false) if n >= 3 => Some(
+                        a.resolve_in_scene(scene, scene.data.units.angle)?
+                            .to_radians(),
+                    ),
+                    (None, Some(l), false) if n < 3 => {
+                        Some(l.resolve_in_scene(scene, scene.data.units.length)?)
+                    }
+                    (None, None, true) => limits[n].map(|l| l.home),
+                    _ => {
+                        return Err(invalid(
+                            "Enter the corresponding angle or distance, or choose Home",
+                        ))
+                    }
+                };
+            } else if home && d.angle.is_none() && d.distance.is_none() {
+                deltas = limits.map(|l| l.filter(|l| l.low != l.high).map(|l| l.home));
+            }
+            if deltas.iter().all(Option::is_none) {
+                return Err(invalid("Select at least one available joint coordinate"));
+            }
+            let adjust = match d.adjust_tilt {
+                Some(BallTilt::Rx) => Some(3),
+                Some(BallTilt::Ry) => Some(4),
+                None => None,
             };
-            let mut target = desired.clamp(l.low, l.high);
-            if n == 5 && !sys.links.is_empty() {
-                target = sys.clamp_linked(j, target);
-            }
-            if let Some(max) = sys.joints[j].max_swing.filter(|_| n == 3 || n == 4) {
-                // With one swing angle driven, cos(tilt) = cos(rx) cos(ry).
-                // Choose the connected allowed interval containing the current
-                // angle to avoid jumping through the forbidden band on a full turn.
-                let other = sys.start.travel[j][7 - n].cos();
-                if other.abs() > 1e-12 && max.cos() > -other.abs() {
-                    let half_width = (max.cos() / other.abs()).clamp(-1., 1.).acos();
-                    let phase = if other < 0. { std::f64::consts::PI } else { 0. };
-                    let tau = std::f64::consts::TAU;
-                    let center = phase + tau * ((sys.start.travel[j][n] - phase) / tau).round();
-                    target = target.clamp(center - half_width, center + half_width);
+            if let Some(axis) = adjust {
+                if sys.joints[j].kind != JointKind::Ball
+                    || d.coordinates.is_none()
+                    || deltas[axis].is_none()
+                {
+                    return Err(invalid("Select a requested ball tilt to adjust"));
                 }
             }
-            if desired != target {
-                if d.reach != Some(AssemblyReach::StopAtBoundary) {
-                    return Err(invalid("Drive target exceeds the joint limit"));
+            // Read the held tilt before converting either target to a delta.
+            let initial = sys.start.travel[j];
+            let held = adjust.map(|axis| deltas[7 - axis].unwrap_or(initial[7 - axis]));
+            // Interpolate the resulting targets together, including at a physical stop.
+            let mut fraction = 1_f64;
+            let compound = [3, 4]
+                .iter()
+                .all(|&n| deltas[n].is_some_and(|v| v != sys.start.travel[j][n]));
+            for (n, value) in deltas.iter_mut().enumerate() {
+                let Some(desired) = *value else { continue };
+                let l = limits[n]
+                    .ok_or_else(|| invalid("This joint does not allow the selected motion"))?;
+                if l.low == l.high {
+                    return Err(invalid("The selected joint coordinate is locked"));
                 }
-                stop = Some("limit".into());
+                let start = sys.start.travel[j][n];
+                let mut target = desired.clamp(l.low, l.high);
+                if n == 5 && !sys.links.is_empty() {
+                    target = sys.clamp_linked(j, target);
+                }
+                if let Some(max) = sys.joints[j].max_swing {
+                    if adjust == Some(n) || (adjust.is_none() && !compound && (n == 3 || n == 4)) {
+                        let other = held.unwrap_or(initial[7 - n]);
+                        target =
+                            constraints::limit_tilt(start, target, other, max).clamp(l.low, l.high);
+                    }
+                }
+                if desired != target && (desired != start || adjust == Some(n)) {
+                    if d.reach != Some(AssemblyReach::StopAtBoundary) {
+                        return Err(invalid("Drive target exceeds the joint limit"));
+                    }
+                    stop = Some("limit".into());
+                    if adjust == Some(n) {
+                        *value = Some(target - start);
+                        continue;
+                    }
+                    fraction = fraction.min(((target - start) / (desired - start)).max(0.));
+                }
+                *value = Some(desired - start);
             }
-            let delta = target - sys.start.travel[j][n];
-            if n >= 3 {
-                angular = delta.abs();
+            if let Some(max) = sys.joints[j]
+                .max_swing
+                .filter(|_| compound || adjust.is_some())
+            {
+                let tilt = [3, 4].map(|n| (initial[n], deltas[n].unwrap_or(0.) * fraction));
+                let progress = constraints::swing_fraction(tilt, max)?;
+                if progress < 1. {
+                    if d.reach != Some(AssemblyReach::StopAtBoundary) {
+                        return Err(invalid("Drive target exceeds the joint swing limit"));
+                    }
+                    stop = Some("constraint".into());
+                    fraction *= progress;
+                }
+            }
+            for (n, delta) in deltas.iter_mut().enumerate() {
+                if let Some(v) = delta {
+                    *v *= fraction;
+                    if n >= 3 {
+                        angular += v.abs();
+                    }
+                }
             }
             reference = Some(sys.joints[j].reference);
-            travel = Some((Travel::Drive { j, n, delta }, d.reach, &mut d.collision));
+            travel = Some((Travel::Drive { j, deltas }, d.reach, &mut d.collision));
         }
         Operation::AssemblyMove { inputs: m, .. } => {
             let nodes = build.paths(&m.paths)?;
@@ -921,30 +1010,47 @@ fn evaluate(
             // any coordinate is solved from the committed pose, independent
             // of earlier samples. General placement moves do not share this key.
             let mut from = 0.;
-            if let Travel::Drive { j, n, delta } = travel {
-                if fraction == 1. && delta != 0. {
-                    if let Some(old) = previous.filter(|old| {
-                        old.joint == j
-                            && old.axis == n
-                            && old.mode == mode
-                            && old.clearance == clearance
-                            && old.delta.signum() == delta.signum()
-                    }) {
-                        from = (old.delta / delta).min(1.);
-                        if from == 1. {
-                            *preview = Some(old);
-                        }
-                    }
-                    if from < 1. {
-                        *preview = Some(DrivePreview {
+            let mut sweep = None;
+            if let Travel::Drive { j, deltas } = travel {
+                let mut axes = deltas
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(n, v)| v.map(|d| (n, d)));
+                let single = axes
+                    .next()
+                    .filter(|(_, delta)| fraction == 1. && *delta != 0. && axes.next().is_none());
+                let cache = preview.insert(
+                    previous
+                        .filter(|old| {
+                            old.joint == j && old.mode == mode && old.clearance == clearance
+                        })
+                        .unwrap_or_else(|| DrivePreview {
                             joint: j,
-                            axis: n,
                             mode,
                             clearance,
-                            delta,
-                        });
+                            prefix: None,
+                            intervals: BTreeMap::new(),
+                            shoe_radii: BTreeMap::new(),
+                        }),
+                );
+                let prior = cache.prefix.take();
+                if let Some((n, delta)) = single {
+                    let mut certified = delta;
+                    if let Some((_, old)) =
+                        prior.filter(|&(axis, old)| axis == n && old.signum() == delta.signum())
+                    {
+                        from = (old / delta).min(1.);
+                        if from == 1. {
+                            certified = old;
+                        }
                     }
+                    cache.prefix = Some((n, certified));
                 }
+                sweep = Some(collision::JointSweep::new(
+                    sys,
+                    cache,
+                    deltas.map(|d| d.map(|v| v * fraction)),
+                ));
             }
             let end_parts = sys.apply(&parts, &end);
             if let Some((t, pairs)) = collision::sweep(
@@ -954,6 +1060,7 @@ fn evaluate(
                 angular * fraction,
                 sys.handoffs(&end)?,
                 from,
+                sweep,
                 |t| Ok(sys.apply(&parts, &build.at(&travel, t * fraction)?)),
             )? {
                 *preview = None;

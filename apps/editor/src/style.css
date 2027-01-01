@@ -1889,6 +1889,27 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 #tool-panel [id^="assembly-"] > select:not(.align-snap) { width: 100%; min-height: 28px; margin-top: 4px; }
 #assembly-freedom, #assembly-report { display: block; margin-top: 5px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 #assembly-report:empty { display: none; }
+[data-motion="0"] { --drive-tone: light-dark(#006a5f, #62e5cb); }
+[data-motion="1"] { --drive-tone: light-dark(#a74a04, #ffbb73); }
+[data-motion="2"] { --drive-tone: light-dark(#6741ba, #cfadff); }
+#tool-panel .drive-coordinate { margin-top: 10px; }
+#tool-panel .drive-coordinate .extrude-row { grid-template-columns: 108px minmax(0, 1fr); }
+#tool-panel .drive-coordinate label > span::before {
+  content: "↗"; color: var(--drive-tone); font-size: 18px; margin-right: 7px; vertical-align: middle;
+}
+#tool-panel .drive-coordinate[data-turn="true"] label > span::before { content: "↻"; }
+#tool-panel .drive-coordinate.active label > span { color: var(--foreground); font-weight: 600; }
+#tool-panel .drive-coordinate.active textarea { border-color: var(--drive-tone); }
+#tool-panel .drive-coordinate input[type="range"] {
+  display: block; width: 100%; margin: 4px 0 0; padding: 0; height: 18px; accent-color: var(--drive-tone);
+}
+.drive-limits { display: flex; justify-content: space-between; font: 11px/14px var(--font-family); color: var(--foreground-muted); }
+#assembly-home { width: 100%; margin-top: 10px; min-height: 28px; border: 1px solid var(--field-border); }
+#viewport .drive-grip, #viewport .edge-field[data-motion] { color: var(--drive-tone); border-color: currentColor; }
+#viewport .drive-grip { overflow: visible; z-index: 2; }
+.drive-grip svg { position: absolute; left: 50%; top: 50%; overflow: visible; pointer-events: none; }
+.drive-grip .drive-hit { pointer-events: stroke; }
+.drive-grip.active .drive-ink { stroke-width: 3.75; }
 #assembly-report button { white-space: pre-line; display: block; width: 100%; margin-top: 6px; padding: 5px 7px; border: 1px solid var(--field-border); text-align: left; }
 #assembly-report button[aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
 #part-custom > div { margin-bottom: 6px; }
@@ -1896,6 +1917,31 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 #tool-panel .align-snap, #tool-panel .align-percent { width: calc(50% - 5px); margin: 4px 4px 0 0; min-height: 28px; }
 #tool-panel .align-buttons { display: flex; justify-content: flex-end; gap: 4px; margin-block: 4px; }
 #align-flip[aria-pressed="true"] { background: var(--selection-background); color: var(--selection-foreground); }
+#viewport .joint-marker {
+  --joint-steel: light-dark(#b6d4eb, #456780);
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  color: light-dark(#294e66, #e2f1ff);
+  background: var(--field-background);
+  box-shadow: 0 1px 5px #091a2b4a;
+  opacity: .38;
+  transition: opacity .12s, transform .12s;
+}
+.joint-marker svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+#viewport .joint-marker:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  opacity: 1;
+  border-color: var(--highlight);
+  transform: translate(-50%, -50%) scale(1.1);
+}
+#viewport .joint-marker[aria-pressed="true"] {
+  box-shadow: 0 0 0 1.5px var(--background), 0 0 0 3.5px var(--accent-border);
+}
 .align-markers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .align-markers::before {
   content: ""; position: fixed; left: var(--from-x); top: var(--from-y); width: var(--length, 0);
@@ -1903,10 +1949,10 @@ main:not(.browser-collapsed):has(#mcp-panel:not([hidden])) {
 }
 .align-marker { position: fixed; font: 500 12px/18px var(--font-family); color: var(--on-accent); padding: 1px 5px; margin: -32px 0 0 10px; white-space: nowrap; border-radius: 3px; background: var(--panel-background); }
 .align-marker:empty { padding: 0; }
-.align-marker[data-role^="From"] { color: var(--success); }
-.align-marker[data-role^="To"] { margin-top: 12px; color: var(--highlight); }
+.align-marker:is([data-role^="From"],[data-role="A"],[data-role="Origin"]) { color: var(--success); }
+.align-marker:is([data-role^="To"],[data-role="B"]) { margin-top: 12px; color: var(--highlight); }
 .align-marker::before, .align-marker::after { position: absolute; content: ""; width: 20px; height: 20px; left: -20px; top: 22px; background: var(--panel-background); border-radius: 50%; }
-.align-marker[data-role^="To"]::before, .align-marker[data-role^="To"]::after { top: -22px; }
+.align-marker:is([data-role^="To"],[data-role="B"])::before, .align-marker:is([data-role^="To"],[data-role="B"])::after { top: -22px; }
 .align-marker::after { background: currentColor; mask: var(--align-symbol) center / contain no-repeat; }
 .align-marker:not(.chosen,.snapped)::before, .align-marker:not(.chosen,.snapped)::after { transform: scale(.75); }
 .align-marker.snapped::before { outline: 2px solid currentColor; }

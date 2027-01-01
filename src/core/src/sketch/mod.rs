@@ -280,10 +280,27 @@ impl Sketch {
         kind: ConstraintKind,
         parameters: &ConstraintParameters,
     ) -> Result<Option<SketchConstraint>> {
+        let mut has_output = false;
+        let mut has_editable = false;
         for r in parameters.points.iter().chain(&parameters.curves) {
             self.check_reference(r)?;
-            self.ensure_pattern_editable(&r.id)?;
             self.ensure_text_outline_editable(&r.id)?;
+            if self.pattern_owner(&r.id).is_some() {
+                has_output = true;
+            } else if r.id != "origin"
+                && !self.entities[&r.id].projected
+                && self.offset_owner(&r.id).is_none()
+            {
+                has_editable = true;
+            }
+        }
+        let line_orientation = matches!(kind, ConstraintKind::Horizontal | ConstraintKind::Vertical)
+            && !parameters.curves.is_empty();
+        if has_output && (!has_editable || kind == ConstraintKind::Fix || line_orientation) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidParameter,
+                "Pattern geometry is read-only. Constrain editable geometry to it.",
+            ));
         }
         // Current constraint kinds are unordered within each reference role.
         // Keep points and curves separate, and preserve the stored input order.

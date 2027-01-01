@@ -320,8 +320,10 @@ impl Engine {
         else {
             let scene = self.scene(&query.body.scene_id)?;
             let mut proxy = self.artifacts.proxy(self.body(&query.body)?, query.body, revision)?;
-            proxy.surface_number = self.timelines.get(&proxy.body.scene_id)
-                .and_then(|doc| doc.surface_numbers.get(&proxy.body.id)).copied();
+            if let Some(doc) = self.timelines.get(&proxy.body.scene_id) {
+                proxy.body_number = doc.body_numbers.get(&proxy.body.id).copied();
+                proxy.surface_number = doc.surface_numbers.get(&proxy.body.id).copied();
+            }
             for face in &mut proxy.faces {
                 if let crate::protocol::FaceRef::Selected{body_id,face_id,..} = &face.face {
                     face.face_keys = scene.face_topology.aliases(&(body_id.clone(),*face_id));

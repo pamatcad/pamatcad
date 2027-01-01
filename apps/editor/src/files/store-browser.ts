@@ -27,7 +27,7 @@ function formatSpace(bytes:number) {
 export function storeColor(id:string):string {
   return readUiSetting<Record<string,string>>("store-colors",{})[id] ?? ({autosave:"#d66b9c",local:"#50966a",recents:"#798999"}[id] ?? "#8e79b8");
 }
-export function promptName(title:string, initial="", stripExtension=true):Promise<string|null> {
+export function promptName(title:string, initial="", stripExtension=true, objectName=false):Promise<string|null> {
   return new Promise(resolve=>{
     const dialog=document.createElement("dialog");dialog.className="store-name-dialog";
     const heading=document.createElement("h2");
@@ -41,7 +41,9 @@ export function promptName(title:string, initial="", stripExtension=true):Promis
     const label=document.createElement("label");label.append(title==="Folder name"?title:"Name",input);
     const footer=document.createElement("footer");footer.append(cancel,accept);
     form.append(label,footer);dialog.append(heading,form);document.body.append(dialog);
-    let value:string|null=null;form.onsubmit=e=>{e.preventDefault();try{value=documentName(input.value,stripExtension);dialog.close();}catch(error){input.setCustomValidity(String(error));input.reportValidity();}};
+    let value:string|null=null;form.onsubmit=e=>{e.preventDefault();try{value=objectName ? input.value.trim() : documentName(input.value,stripExtension);
+      if(!value)throw new Error("Enter a name.");
+      dialog.close();}catch(error){input.setCustomValidity(String(error));input.reportValidity();}};
     input.oninput=()=>input.setCustomValidity("");dialog.onclose=()=>{dialog.remove();resolve(value);};dialog.showModal();input.focus();input.select();
   });
 }

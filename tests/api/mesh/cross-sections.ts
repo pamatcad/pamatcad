@@ -34,6 +34,8 @@ test("Cross Sections persist as construction planes and Fit Geometry adds indepe
   await scene.history.undo();
   assert.equal((await sections()).length,0);
   await scene.history.redo();
+  await scene.features.metadata(body.id,{name:"Scan",color:null});
+  await scene.features.metadata(cut[1]!.reference.id,{name:"Midsection",color:null});
   await core.mesh.crossSections({...input,spacing:4},{editFeature:feature.id});
   assert.deepEqual((await sections()).map(s=>s.reference),cut.map(s=>s.reference));
   const sketch=await scene.sketches.create(cut[1]!.reference);
@@ -87,6 +89,10 @@ test("Cross Sections persist as construction planes and Fit Geometry adds indepe
   const archive=unzipSync(Buffer.from(file,"base64"));
   delete archive["scene.json"];
   const rebuilt=(await core.scene.open(Buffer.from(zipSync(archive)).toString("base64"))).scene;
+  const names=(await rebuilt.timeline.status()).metadata;
+  assert.equal(names[body.id]?.name,"Scan");
+  assert.equal(names[cut[1]!.reference.id]?.name,"Midsection");
+  assert.equal(names[cut[0]!.reference.id],undefined);
   assert.deepEqual((await rebuilt.construction.list()).planes.map(p=>p.contours),(await scene.construction.list()).planes.map(p=>p.contours));
   near(await volume(await rebuilt.bodies.get(id)),300);
   const radial={body,mode:"radial" as const,plane:xz,axis:axes.z,count:3,angle:30};

@@ -26,6 +26,7 @@ const dimensions = {
 type Dimension = typeof dimensions[keyof typeof dimensions][number];
 export class ChamferTool {
   private edges: ChamferEdge[] = [];
+  private removed?: { selected: ChamferEdge; index: number };
   private selector: GeometrySelector;
   private fields: Record<Dimension, FormulaInput>;
   private canvasFields = new Map<Dimension,ReturnType<typeof edgeField>>();
@@ -95,7 +96,21 @@ export class ChamferTool {
   get ready() { return !this.running && !!this.request; }
 
   async seed(selection: SelectionItem[]) {
-    for (const item of selection) this.addEdge(item, false);
+    const first = selection[0];
+    const removed = this.removed;
+    this.removed = undefined;
+    if (first?.kind === "edge" && removed && removed.selected.edge.bodyId === first.ref.bodyId &&
+        removed.selected.edge.edgeId === first.ref.edgeId) {
+      // Restore the reference face and order lost on the first click.
+      this.edges.splice(removed.index, 0, removed.selected);
+    }
+    if (this.edgeScope === "tangentChain" && first?.kind === "edge") {
+      // Older chamfers already expand a single seed per contour in the kernel.
+      const rest = new Set(selection.slice(1).map(selectionKey));
+      if (this.edgeSelection.some(item => rest.has(selectionKey(item)))) {
+        this.edges = this.edges.filter(({edge}) => edge.bodyId !== first.ref.bodyId || edge.edgeId !== first.ref.edgeId);
+      } else this.addEdge(first, false);
+    } else for (const item of selection) this.addEdge(item, false);
     this.change();
   }
 
@@ -103,11 +118,12 @@ export class ChamferTool {
     if (item.kind !== "edge") return false;
     const index = this.edges.findIndex(({edge}) => edge.bodyId === item.ref.bodyId && edge.edgeId === item.ref.edgeId);
     if (index < 0) this.edges.push({ edge: item.ref });
-    else if (toggle) this.edges.splice(index, 1);
+    else if (toggle) this.removed = { selected: this.edges.splice(index, 1)[0], index };
     return true;
   }
 
   async select(item?: SelectionItem) {
+    this.removed = undefined;
     if (!item || this.disposed) return;
     if (this.addEdge(item, true)) this.change();
   }

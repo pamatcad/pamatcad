@@ -161,6 +161,30 @@ test("sweep Boolean modes preserve explicit targets and body identities",async t
   await core.solid.sweep(a.profile,spine,{mode:"intersect",targets:[body]});near(await volume(body),320-20*Math.PI);
 });
 
+for (const drift of [8e-11, 1e-6]) test(`sweep Join respects planar wall tolerance at ${drift} mm drift`, async t => {
+  const {core,scene}=await startCore(t,"Sweep wall seams");
+  const {profile,lines}=await rectangle(scene);
+  const base=await core.solid.extrude(profile,{length1:-20});
+  const body=await scene.bodies.get(base.newSolids[0]!.id);
+  const wall=await base.faces.sideFaces1({profile,edge:lines[1]!}).only();
+  // Both tilts are below 1e-7 radians. Only the first stays within 1e-7 mm.
+  const spine=await path(scene,[[0,0],[drift,20]]);
+  const options={mode:"join",orientation:{type:"fixedFrame"},placement:{alignment:"preserve"}} as const;
+  const preview=await core.solid.sweep(profile,spine,{...options,targets:[body]},{preview:true});
+  const mesh=await scene.getProxyFor(body,{preview:true,revision:preview.revision});
+  const merged=drift<1e-7;
+  assert.equal(mesh.faces.length,merged?6:8);
+  await core.solid.sweep(profile,spine,{...options,targets:[body]});
+  const keys=(await scene.getProxyFor(body)).faces.map(face=>face.faceKeys).sort();
+  assert.equal(keys.length,mesh.faces.length);
+  for(let i=0;i<2;i++){
+    near(await volume(body),4000);
+    near((await body.faces.properties(wall)).areaMm2,merged?400:200);
+    assert.equal((await scene.timeline.replay({branch:"main",after:null})).success,true);
+    assert.deepEqual((await scene.getProxyFor(body)).faces.map(face=>face.faceKeys).sort(),keys);
+  }
+});
+
 test("sweep feature edits, formulas, downstream supports, branches and saved models replay",async t=>{
   const {core,scene}=await startCore(t,"Sweep lifecycle");const scale=await scene.parameters.add({name:"size",unit:"scalar",formula:"100"});
   const {profile}=await circle(scene,2),spine=await path(scene);const options:SweepParameters={section:{type:"scale",endPercent:"size"}};

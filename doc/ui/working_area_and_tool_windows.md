@@ -26,6 +26,8 @@ Verify preview-to-mesh transitions, commits, overlapping requests, failures and 
 
 # The selection context
 
+In Solid, double-click a solid edge to select its tangent chain. Shift-double-click adds it without duplicates. Follow both ends on the same body within 1° of tangency, stopping at sharp corners and ambiguous joins. Fillet and Chamfer add the chain to their existing picks.
+
 If there is no active tool and user selects something in the working area (click to select, shift+click to add or remove from the current selection), the editor should keep this selection and present it to a tool should it activate. The tool then decides whether to use or discard the selection. For example, if a user selects a face and starts a fillet operation, the face becomes an input for a fillet, but if a current selection is an edge and user starts an extrude operation, the selection is discarded by the tool.
 
 If a tool is active it should provide a filter of valid selection targets - bodies, faces, edges, meshes, mesh triangles etc. The filter may change dynamically - for example if a tool requires a plane and a mesh as inputs, the working area should react accordingly, dropping existing selection if needed.

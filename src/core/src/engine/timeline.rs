@@ -128,6 +128,7 @@ pub(super) struct ArtifactCache {
     display_mesh: std::cell::RefCell<crate::kernel::DisplayMeshCache>,
     entries: BTreeMap<String, CachedShape>,
     budget: usize,
+    pub(super) document_mib: u32,
     clock: u64,
     hits: u64,
     restores: u64,
@@ -135,6 +136,13 @@ pub(super) struct ArtifactCache {
     warning: Option<String>,
 }
 impl CachedShape {
+    fn restore(&self) -> Result<Shape> {
+        let bytes = self.backing.read()?;
+        if bytes.len() != self.bytes || checksum(&bytes) != self.checksum {
+            return Err(CoreError::new(ErrorCode::InvalidState, "Shape cache integrity check failed"));
+        }
+        Shape::from_cache(&bytes)
+    }
     fn proxy_bytes(&self) -> usize {
         self.proxy.borrow().as_ref().map_or(0, |p| {
             (p.positions.capacity()
@@ -161,6 +169,7 @@ impl Default for ArtifactCache {
             display_mesh: Default::default(),
             entries: BTreeMap::new(),
             budget: 64 * 1024 * 1024,
+            document_mib: 50,
             clock: 0,
             hits: 0,
             restores: 0,
@@ -249,22 +258,20 @@ impl ArtifactCache {
             self.hits += 1;
             return Ok(shape.clone());
         }
-        let bytes = e.backing.read()?;
-        if bytes.len() != e.bytes || checksum(&bytes) != e.checksum {
-            return Err(CoreError::new(
-                ErrorCode::InvalidState,
-                "Shape cache integrity check failed",
-            ));
-        }
-        let shape = Shape::from_cache(&bytes)?;
+        let shape = e.restore()?;
         e.shape = Some(shape.clone());
         self.restores += 1;
         Ok(shape)
     }
+    pub(super) fn document_budget(&self) -> usize {
+        self.document_mib as usize * 1024 * 1024
+    }
+
     fn evict(&mut self, pins: &BTreeSet<String>) {
         let mut bytes: usize = self.entries.values().map(CachedShape::resident_bytes).sum();
         let mesh_bytes = self.display_mesh.get_mut().bytes();
-        if bytes.saturating_add(mesh_bytes) > self.budget {
+        let limit = self.document_budget();
+        if mesh_bytes > limit || bytes.saturating_add(mesh_bytes) > self.budget {
             self.clear_display_mesh();
         }
         let mut candidates: Vec<_> = self
@@ -274,20 +281,38 @@ impl ArtifactCache {
             .map(|(k, e)| (e.used, k.clone()))
             .collect();
         candidates.sort();
-        for (_, key) in candidates {
-            if bytes <= self.budget {
-                break;
+        // BodyVersion keys start with the engine-generated scene ID. Trim each
+        // document first so a large one does not displace unrelated entries.
+        let mut totals = BTreeMap::new();
+        for (_, key) in &candidates {
+            let owner = key.split(':').next().unwrap();
+            *totals.entry(owner).or_insert(0usize) += self.entries[key].resident_bytes();
+        }
+        for per_document in [true, false] {
+            for (_, key) in &candidates {
+                if !per_document && bytes <= self.budget {
+                    break;
+                }
+                let total = totals.get_mut(key.split(':').next().unwrap()).unwrap();
+                if per_document && *total <= limit {
+                    continue;
+                }
+                let e = self.entries.get_mut(key).unwrap();
+                if e.shape.is_none() {
+                    continue;
+                }
+                #[cfg(not(target_os = "emscripten"))]
+                if let Err(error) = e.backing.spill() {
+                    self.warning = Some(error.message);
+                    continue;
+                }
+                let size = e.resident_bytes();
+                bytes -= size;
+                *total -= size;
+                e.shape = None;
+                *e.proxy.borrow_mut() = None;
+                self.evictions += 1;
             }
-            let e = self.entries.get_mut(&key).unwrap();
-            #[cfg(not(target_os = "emscripten"))]
-            if let Err(error) = e.backing.spill() {
-                self.warning = Some(error.message);
-                continue;
-            }
-            bytes -= e.resident_bytes();
-            e.shape = None;
-            *e.proxy.borrow_mut() = None;
-            self.evictions += 1;
         }
     }
 }
@@ -704,6 +729,7 @@ impl Engine {
         let stored_shapes = c.entries.keys().filter(|key| model_keys.contains(*key)).count();
         let retained_for_actions = c.entries.len() - stored_shapes;
         let mut notes = vec!["Engine-wide totals across open scenes. Shape resident bytes use serialized BRep size, not OCCT heap usage.".to_owned(), "Branch heads, displayed shapes, and pending-edit return states are pinned and may exceed the configured budget. Kernel working memory, renderer/GPU buffers and sketch internal caches are not included in the byte totals.".to_owned()];
+        notes.push(format!("Unpinned shapes and proxies are limited to {} MiB per document before applying the shared budget.", c.document_mib));
         if retained_for_actions > 0 {
             notes.push(format!("Undo/Redo retains {retained_for_actions} additional shapes. Byte totals include their backing and resident data."));
         }
@@ -841,6 +867,26 @@ mod tests {
             })
             .unwrap();
         (engine, id)
+    }
+    #[test]
+    fn per_document_lru_keeps_older_shapes_from_other_documents() {
+        let (engine, id) = fixture();
+        let body = engine.scenes[&id].bodies.values().next().unwrap();
+        let mut cache = ArtifactCache { document_mib: 1, ..Default::default() };
+        // Each proxy fits in one document alone. Two cannot coexist there.
+        for key in ["scene-2:b:1", "scene-1:b:1", "scene-1:b:2"] {
+            cache.insert(key.to_owned(), &body.shape).unwrap();
+            let mut proxy = cache.display_proxy(&body.shape, body.reference.clone(), "1".into(), None).unwrap();
+            proxy.positions.reserve_exact(150_000);
+            *cache.entries[key].proxy.borrow_mut() = Some(proxy);
+        }
+        cache.get("scene-1:b:1").unwrap();
+        cache.evict(&BTreeSet::new());
+        assert_eq!(cache.evictions, 1);
+        assert!(cache.entries["scene-2:b:1"].shape.is_some());
+        assert!(cache.entries["scene-1:b:1"].shape.is_some());
+        assert!(cache.entries["scene-1:b:2"].shape.is_none());
+        assert!(cache.entries["scene-1:b:2"].proxy.borrow().is_none());
     }
     #[test]
     fn corrupt_backing_does_not_publish_a_partial_cursor() {
@@ -984,8 +1030,10 @@ impl TimelineHistory {
         index.checked_sub(1).map(|before| &self.states[before].face_topology)
     }
 
-    pub(super) fn archived_scenes(&self, source: &Scene, artifacts: &mut ArtifactCache) -> Result<Vec<Scene>> {
-        self.states.iter().take(self.valid_through + 1).map(|snapshot| {
+    pub(super) fn archived_scenes<'a>(&'a self, source: &'a Scene, artifacts: &'a ArtifactCache)
+        -> impl ExactSizeIterator<Item = Result<Scene>> + 'a
+    {
+        self.states.iter().take(self.valid_through + 1).map(move |snapshot| {
             let mut scene = Scene::new(source.data.id.clone(), source.data.name.clone(), source.data.units);
             scene.data = source.data.clone();
             scene.data.construction = snapshot.construction.clone();
@@ -997,13 +1045,19 @@ impl TimelineHistory {
             scene.face_successors = snapshot.lineage.clone();
             scene.face_topology = snapshot.face_topology.clone();
             for body in &snapshot.bodies {
+                // Saving cold history must not repopulate the LRU or change its order.
+                let entry = artifacts.entries.get(&body.key()).ok_or_else(||
+                    CoreError::new(ErrorCode::InvalidState, "Checkpoint shape is unavailable"))?;
                 scene.bodies.insert(body.reference.id.clone(), Body {
                     reference: body.reference.clone(), created_at: body.created_at,
-                    revision: body.revision, shape: artifacts.get(&body.key())?,
+                    revision: body.revision, shape: match &entry.shape {
+                        Some(shape) => shape.clone(),
+                        None => entry.restore()?,
+                    },
                 });
             }
             Ok(scene)
-        }).collect()
+        })
     }
 
     pub(super) fn sketch_revision(&self, id: &str) -> Option<u64> {

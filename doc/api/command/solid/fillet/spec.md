@@ -14,7 +14,7 @@ Choose Radius type: Constant, Per edge, Start–end or Variable. Length inputs a
 
 # Scope
 
-Solid edge fillets with circular sections and editable radius profiles. Round only explicitly selected edges, with sharp stops where a selection ends at a tangent junction. Start–end and Variable measure the profile by arc length. Chaining defaults to Tangent chain, spanning each connected selected tangent chain; Every edge restarts the profile on each selected edge. Disconnected chains receive the same profile independently. Tangent-chain selection is deferred. Unsupported terminations fail atomically rather than rounding unselected edges.
+Solid edge fillets with circular sections and editable radius profiles. Round only explicitly selected edges, with sharp stops where a selection ends at a tangent junction. Double-click an edge to add its tangent chain to the selection. Start–end and Variable measure the profile by arc length. Chaining defaults to Tangent chain, spanning each connected selected tangent chain; Every edge restarts the profile on each selected edge. Disconnected chains receive the same profile independently. Unsupported terminations fail atomically rather than rounding unselected edges.
 
 When direct construction fails, straight through-cutouts between opposing parallel planar caps may use temporary removal and restoration. Use the actual cutout boundaries, including circular holes and slots, to round selected rims on wider temporary support and intersect with independently rounded convex outer edges. Preserve the requested radius; overlapping rounds may meet along a crease rather than a tangent join. Unsupported configurations fail atomically.
 
@@ -56,6 +56,8 @@ In the editor, show formula validation beside its field without repeating the sa
 `INVALID_PARAMETER`: empty/mixed-scene selection, nonpositive or incompatible radius, stale input edge, unsupported seed edge or impossible fillet. `NOT_FOUND`: missing body. Missing or ambiguous saved edge supports fail with a reference diagnostic. Kernel failures never publish partial shapes.
 
 # Test cases
+
+- Double-click a sharp plate edge, then Shift-double-click a slot rim. Verify one outer edge and all four rim edges. Double-click the rim alone, open Fillet, and check the four preselected edges. Repeat inside Fillet, preserving existing picks and per-edge radii without duplicates.
 
 - Drag the viewport radius and verify the panel and canvas formulas agree. Check the grip count in each radius mode. Move an interior diamond along the edge, check the panel percentage and fixed endpoints, then delete the point and cancel.
 

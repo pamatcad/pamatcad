@@ -90,25 +90,45 @@ export async function testSketchPatterns(page) {
     await page.locator("#sketch-pattern-cancel").click();await idle();
     assert.equal(await page.evaluate(() => window.patternCheck.tool.state.patterns.length), 1);
     await click([12,0]);
-    const selected = await page.evaluate(() => { const t = window.patternCheck.tool; return { selected: [...t.selected], id: t.state.patterns[0].id, highlight: t.options.patternHighlight }; });
-    assert.deepEqual(selected.selected,[selected.id]);assert.equal(selected.highlight,undefined);
+    const selected = await page.evaluate(() => {
+      const {tool:t,seed}=window.patternCheck, pattern=t.state.patterns[0], refs=pattern.instances[0].entities;
+      return {selected:[...t.selected],id:pattern.id,line:refs[seed.id].id,end:refs[seed.points[1].id].id,all:Object.values(refs).map(r=>r.id).sort(),highlight:t.options.patternHighlight};
+    });
+    assert.deepEqual(selected.selected,[selected.line]);assert.equal(selected.highlight,undefined);
+    assert.equal(await page.evaluate(()=>window.patternCheck.tool.constraintState("fix")),"invalid");
     const before = await page.evaluate(() => window.patternCheck.tool.state.entities);
     const out = await screen([12,0]);await page.mouse.move(...out);await page.mouse.down();await page.mouse.move(out[0]+25,out[1]+20,{steps:3});await page.mouse.up();await idle();
     assert.deepEqual(await page.evaluate(() => window.patternCheck.tool.state.entities),before);
     await page.mouse.dblclick(...await screen([12,0]));await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.tool),"select");
+    assert.deepEqual(await page.evaluate(()=>[...window.patternCheck.tool.selected].sort()),selected.all);
+    for (const construction of [true,false]) {
+      await page.locator('#sketch-construction button[data-construction="'+construction+'"]').click();await idle();
+      const changed=await page.evaluate(()=>window.patternCheck.tool.state.entities.filter(e=>e.construction).map(e=>e.reference.id));
+      assert.deepEqual(changed.filter(id=>selected.all.includes(id)).sort(),construction?selected.all:[]);
+    }
+    await click([12,0]);await page.keyboard.down("Shift");await click([2,4]);await page.keyboard.up("Shift");
+    await clickSketchCommand(page,"parallel","constraint");await idle();
+    const parallel=await page.evaluate(id=>window.patternCheck.tool.state.constraints.find(c=>c.kind==="parallel"&&c.parameters.curves.some(r=>r.id===id)),selected.line);
+    assert.ok(parallel);
+    await page.keyboard.press("Escape");await idle();
+    await clickSketchCommand(page,"coincident","constraint");await click([14,0]);await click([4,4]);
+    const coincident=await page.evaluate(id=>window.patternCheck.tool.state.constraints.find(c=>c.kind==="coincident"&&c.parameters.points.some(r=>r.id===id)),selected.end);
+    assert.ok(coincident);
+    await page.keyboard.press("Escape");await idle();
+    await page.evaluate(async ids=>{const t=window.patternCheck.tool;await t.sketch.remove(ids);await t.reload();},[parallel.id,coincident.id]);await idle();
     await page.mouse.click(...await icon());await idle();
     const colors = await page.evaluate(async () => {
       const t=window.patternCheck.tool, {editorTheme}=await import("/src/theme.ts");
       const input=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.id===window.patternCheck.seed.id);
-      const output=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.kind==="patternOutput");
+      const output=t.viewport.sketchDisplay.children.find(o=>o.isLineSegments2&&o.userData.pick?.id===t.state.patterns[0].instances[0].entities[window.patternCheck.seed.id].id);
       return {input:input.material.color.getHexString(),output:output.material.color.getHexString(),highlight:t.options.patternHighlight};
     });assert.equal(colors.highlight,selected.id);assert.equal(colors.input,"315e8b");assert.equal(colors.output,"45678b");
     const hidden=await page.evaluate(()=>{
       const t=window.patternCheck.tool;t.options.lines=false;t.options.points=false;t.options.constraints=false;t.display();
       const children=t.viewport.sketchDisplay.children;
-      return {icon:children.some(o=>o.userData.pick?.kind==="pattern"),input:children.some(o=>o.isPoints&&o.userData.pick?.id===window.patternCheck.seed.points[1].id),output:children.some(o=>o.isPoints&&o.userData.pick?.kind==="patternOutput")};
+      return {icon:children.some(o=>o.userData.pick?.kind==="pattern"),input:children.some(o=>o.isPoints&&o.userData.pick?.id===window.patternCheck.seed.points[1].id),output:children.some(o=>o.isPoints&&o.userData.pick?.id===t.state.patterns[0].instances[0].entities[window.patternCheck.seed.points[1].id].id)};
     });assert.deepEqual(hidden,{icon:true,input:true,output:true});
-    await click([14,0]);assert.deepEqual(await page.evaluate(()=>{const t=window.patternCheck.tool;return {selected:[...t.selected],highlight:t.options.patternHighlight,geometry:t.viewport.sketchDisplay.children.some(o=>o.userData.pick?.kind==="geometry"||o.userData.pick?.kind==="patternOutput")};}),{selected:[selected.id],highlight:undefined,geometry:false});
+    await click([14,0]);assert.deepEqual(await page.evaluate(()=>{const t=window.patternCheck.tool;return {selected:[...t.selected],highlight:t.options.patternHighlight,geometry:t.viewport.sketchDisplay.children.some(o=>o.userData.pick?.kind==="geometry")};}),{selected:[selected.end],highlight:undefined,geometry:false});
     await page.evaluate(()=>{const t=window.patternCheck.tool;t.options.lines=true;t.options.points=true;t.options.constraints=true;t.display();});await idle();
     await page.mouse.dblclick(...await icon());await idle();assert.equal(await page.evaluate(() => window.patternCheck.tool.tool),"gridPattern",JSON.stringify(await page.evaluate(()=>window.patternCheck.events)));
     assert.ok(await canvasLength.isVisible());
@@ -213,7 +233,19 @@ export async function testSketchPatterns(page) {
     assert.ok((await grip("pattern-distance").boundingBox()).x > cx);
     await page.locator("#sketch-pattern-cancel").click(); await idle();
     assert.equal(await grip("pattern-distance").count(),0);
-    console.log("Sketch pattern grips, formulas, panels, previews, icon-only editing, ownership, distinct highlights and deletion passed");
+    const touching=await page.evaluate(async()=>{
+      const {tool:t,rectangle}=window.patternCheck;
+      const pattern=await t.sketch.patterns.add({type:"grid",sources:rectangle.lines,mode:"spacing",
+        directions:[{axis:t.scene.construction.builtin.axes.x,mode:"oneSided",positive:{count:2,length:4}}]});
+      await t.reload();
+      return pattern.instances.map(i=>Object.values(i.entities).map(r=>r.id).sort());
+    });await idle();
+    await page.mouse.dblclick(...await screen([-6,9]));await idle();
+    assert.deepEqual(await page.evaluate(()=>[...window.patternCheck.tool.selected].sort()),touching[0]);
+    await page.locator('#sketch-construction button[data-construction="true"]').click();await idle();
+    const guides=await page.evaluate(()=>window.patternCheck.tool.state.entities.filter(e=>e.construction).map(e=>e.reference.id));
+    assert.ok(touching[0].every(id=>guides.includes(id)) && touching[1].every(id=>!guides.includes(id)));
+    console.log("Sketch pattern previews, editing, constraint picks, isolated construction overrides and deletion passed");
   } finally { await page.evaluate(() => window.patternCheck.restore()); }
 }
 

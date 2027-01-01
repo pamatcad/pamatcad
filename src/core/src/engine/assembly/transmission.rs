@@ -20,6 +20,16 @@ pub(super) struct Guide {
 }
 
 impl Guide {
+    // Neighbours share a pin. Their half-pitch vectors bend by at most
+    // one tooth angle, including the transition onto either straight run.
+    pub(super) fn neighbours(&self) -> impl Iterator<Item = (usize, usize, f64)> + '_ {
+        let minimum = self.pitch * (self.step * 0.5).cos();
+        self.paths
+            .iter()
+            .zip(self.paths.iter().cycle().skip(1))
+            .map(move |(&a, &b)| (a, b, minimum))
+    }
+
     // At a tooth handoff the last pin on the run becomes the first pin
     // on the wheel. Both descriptions give the same point since the chord
     // subtended by one tooth angle is exactly one pitch.

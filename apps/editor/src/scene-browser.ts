@@ -18,6 +18,7 @@ export type TreeNode = {
 };
 type Callbacks = {
   properties?(key:string): (()=>void) | undefined;
+  renameAction?(node: TreeNode): (() => void) | undefined;
   removeAction?(id: string): (() => void) | undefined;
   partActions?(id:string):{label:string;run:()=>void}[];
   exportActions?(id:string):{label:string;run:()=>void}[];
@@ -129,6 +130,8 @@ export function initSceneBrowser(callbacks: Callbacks) {
       ["Highlight in timeline", () => callbacks.onHighlightTimeline(node.id), callbacks.canHighlightTimeline(node.id)],
     ] as const;
     const actions = [...callbacks.partActions?.(node.id) ?? [], ...callbacks.exportActions?.(node.id) ?? []];
+    const rename = callbacks.renameAction?.(node);
+    if (rename) actions.unshift({ label: "Rename", run: rename });
     const remove = callbacks.removeAction?.(node.id);
     if (remove) actions.push({ label: "Remove", run: remove });
     const properties = node.kind==="body" && !node.mesh && callbacks.properties?.(node.id);

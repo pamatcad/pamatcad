@@ -34,13 +34,15 @@ Apply X, Y and Z rotations around the pivot in order, then translate. Edit resto
 
 # Topology and references
 
-Preserve surviving body identities and references through timeline edits.
+Preserve surviving body identities, names and numbers through timeline edits. A solid copy gets the next document-wide body number. Removing a body leaves its number reserved.
 
 # Errors
 
 Reject missing references, grounded instance moves and construction geometry.
 
 # Test cases
+
+Copy a named solid across the single-digit ID boundary. Check numbers and placement after edit, removal, undo, redo, replay and reopening with and without saved numbers.
 
 Move a rotated Part along local X. Compare Parent and World inside a rotated parent. Rotate around a different occurrence's origin and verify the resulting placement, linked copies, gizmo axes and timeline replay.
 

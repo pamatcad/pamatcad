@@ -3,6 +3,7 @@ import { dashedLine, updateDashOffsets } from "./dashed-line";
 import type { FitDiagnostics, GuidePanel, MeshRegionData, SolidMaterial } from "@pamatcad/sdk";
 import { studioMap, shadeSolid } from "./solid-shading";
 import type { MoveDisplay } from "./tools/solid-pattern";
+import type { jointMarkers } from "./tools/assembly";
 import {datumItem, type PartOccurrence} from "./parts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -918,7 +919,8 @@ export class Viewport {
     return e.clientX >= right - gizmoSize && e.clientX <= right && e.clientY >= top && e.clientY < top + gizmoSize;
   }
   onPickPart?: (path:string,additive:boolean)=>void;
-  align?: import("./tools/align").AlignTool;
+  onPickJoint?: (id:string,drive?:boolean)=>void;
+  align?: import("./tools/align").AlignTool | import("./tools/assembly").AssemblyTool;
   private pointedPart?:string;
   private pick(e: PointerEvent): SelectionItem | undefined {
     this.pointedPart=undefined;
@@ -1006,7 +1008,7 @@ export class Viewport {
         this.occurrenceVisible(body) && !this.hidden.has(body.proxy.body.id)));
     const tolerance = (4 * this.span) / (this.viewZoom * canvas.clientHeight);
     this.ray.params.Line.threshold = tolerance;
-    if(this.pickPartPivot || this.filter==="align"&&!this.align){
+    if(this.pickPartPivot || this.filter==="align"&&this.align?.kind!=="align"){
       // Grab actual vertices in the picked occurrence before reducing edges to midpoints.
       const candidates=bodies.filter((b):b is SolidDisplay=>b instanceof SolidDisplay&&b.proxy.kind==="solid"&&!b.userData.partPath?.includes("|preview/"));
       const nearest=this.ray.intersectObjects(candidates,false)[0]?.distance??Infinity;
@@ -1020,7 +1022,7 @@ export class Viewport {
           depth=distance;
         }
       }
-      if(best)return best;
+      if(best)return this.align?this.align.hover(e,best):best;
     }
     if (this.filter === "align") {
       // Keep the occurrence path alongside the definition-local reference.
@@ -2016,9 +2018,60 @@ export class Viewport {
     this.orbit.update();
   }
   private assemblyToLocal = new T.Matrix4();
+  private joints?:ReturnType<typeof jointMarkers>;
+  private jointButtons:HTMLButtonElement[]=[];
+  private jointWorlds?:Map<string,T.Matrix4>;
+
+  setJointMarkers(joints:ReturnType<typeof jointMarkers>|undefined,selected:string|undefined,mode:"select"|"drive"|"passive"){
+    if(this.joints!==joints){
+      for(const button of this.jointButtons)button.remove();
+      this.joints=joints;
+      this.jointButtons=(joints??[]).map(joint=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="joint-marker";
+        button.dataset.joint=joint.id;
+        button.dataset.kind=joint.kind;
+        button.dataset.tooltip=joint.label;
+        button.setAttribute("aria-label",joint.label);
+        button.innerHTML=joint.icon;
+        button.onclick=()=>this.onPickJoint?.(joint.id);
+        if(joint.drivable)button.ondblclick=()=>this.onPickJoint?.(joint.id,true);
+        button.hidden=true;
+        this.host.append(button);
+        return button;
+      });
+    }
+    joints?.forEach((joint,i)=>{
+      const button=this.jointButtons[i];
+      button.setAttribute("aria-pressed",String(joint.id===selected));
+      button.disabled=mode==="passive"||mode==="drive"&&!joint.drivable;
+      // Let the active grip and geometry tools receive pointer events beneath the marker.
+      button.style.pointerEvents=mode==="passive"||mode==="drive"&&joint.id===selected?"none":"";
+    });
+  }
+
+  private drawJointMarkers(width:number,height:number){
+    if(!this.joints?.length)return;
+    this.jointWorlds??=new Map(this.occurrences.map(o=>[o.path,o.world]));
+    const p=new T.Vector3();
+    for(const [i,joint] of this.joints.entries()){
+      const button=this.jointButtons[i],world=this.jointWorlds.get(joint.path);
+      if(joint.path&&!world){button.hidden=true;continue}
+      p.copy(joint.origin);
+      if(world)p.applyMatrix4(world);
+      p.applyMatrix4(this.assemblyToLocal).project(this.camera);
+      button.hidden=Math.abs(p.z)>1||Math.abs(p.x)>1||Math.abs(p.y)>1;
+      if(!button.hidden){
+        button.style.left=(1+p.x)*width/2+"px";
+        button.style.top=(1-p.y)*height/2+"px";
+      }
+    }
+  }
 
   setPartContext(owners: Record<string,string|undefined> = {}, occurrences: PartOccurrence[] = [], activePath?: string, drivePreview = false) {
     this.owners = owners;
+    this.jointWorlds=undefined;
     this.occurrences = occurrences;
     this.activePath = activePath;
     this.assemblyToLocal.identity();
@@ -2029,6 +2082,7 @@ export class Viewport {
       // materials and pick objects until the next document refresh.
       this.setHover();
       const placements = new Map(occurrences.map(o => [o.path, o.world]));
+      this.jointWorlds=placements;
       const matrix = new T.Matrix4();
       for (const group of [this.bodies, this.sketches, this.sketchCurves, this.sourcePoints,
           this.helices, this.axes, this.construction, this.constructionPoints]) {
@@ -2547,6 +2601,7 @@ export class Viewport {
       this.handles.group.visible = handlesVisible;
     }
     if (!includeUi) return;
+    this.drawJointMarkers(w,h);
     this.align?.drawMarkers(!!this.hoverPointer);
     this.measureOverlay.update(point => this.projectToClient(point));
     this.gizmoCamera.quaternion.copy(this.camera.quaternion);

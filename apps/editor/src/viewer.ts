@@ -131,7 +131,7 @@ function display(viewport: Viewport, preview: Preview, defaults: boolean, change
     for (const item of owner ? occurrences.filter(o => o.part === owner) : [undefined]) {
       const key = item ? item.path + "#" + id : id;
       const target: ExportTarget = { type: "body", id, occurrence: item?.path };
-      const name = (item ? item.qualifiedName + " / " : "") + (proxy.meshName || body.name || "Body " + index);
+      const name = (item ? item.qualifiedName + " / " : "") + (body.name || proxy.meshName || "Body " + (proxy.bodyNumber ?? index));
       if (defaults && (originalHidden.has(id) || originalHidden.has(key) || item &&
         [...originalHidden].some(h => item.path === h || item.path.startsWith(h + "|")))) hidden.add(key);
       const row = document.createElement("div");

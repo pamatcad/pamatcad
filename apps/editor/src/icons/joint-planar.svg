@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+  <path fill="var(--joint-steel, #b6d4eb)" d="M3 22l10-15h16L19 22z" opacity=".8"/>
+  <path stroke="var(--handle-edge, #ad4808)" stroke-width="2.5" d="M3 16h26M6 13l-3 3 3 3m20-6 3 3-3 3M11 28 21 4m-5 2 5-2 2 5M9 23l2 5 5-2"/>
+  <path d="M20 27q7-1 9-6m-4 1 4-1v4"/>
+</svg>

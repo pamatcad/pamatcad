@@ -12,6 +12,12 @@ For a Windows comparison, manually run [the release workflow](../../.github/work
 
 After building the web editor, use `PAMATCAD_EDITOR_TEST=diagnostics npm run test:editor:web` or `PAMATCAD_EDITOR_TEST=diagnostics npm run test:editor:desktop` to check the report, rerun, cancellation and document preservation. The desktop check enables the optional probes.
 
+## Document cache
+
+Performance settings apply a separate cache limit to each document (0–512 MiB, default 50). Zero disables optional saved checkpoints and evicts unpinned resident shapes. Live shapes also share the engine budget. Active shapes, undo backing and source data are retained. The web archive cache is capped at 64 MiB. The editor checks for cleanup every 30 seconds by default (1–3600 seconds), skipping busy intervals. Save and autosave also collect unused entries.
+
+Use `core.performance(undefined, {cacheMiB: 50})` to set the budget or `core.performance(undefined, {collectCache: true})` for one cleanup. These options leave the CPU policy unchanged.
+
 ## Scenario benchmarks
 
 Native geometry shares one OCCT pool per process. General → Performance defaults to multithreading with two spare logical CPUs. The caller counts toward the limit. Disabling multithreading or reserving all CPUs gives serial geometry. `PAMATCAD_THREADS` sets an optional positive integer ceiling at launch. WASM uses one thread.

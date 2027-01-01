@@ -6,7 +6,7 @@ import { initSettings, type ViewportSettings } from "./settings";
 declare const __PAMATCAD_VERSION__: string;
 declare const __OCCT_VERSION__: string;
 
-export function initMenu(actions: { diagnostics: () => void; performance: Core["performance"]; materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importSurface:()=>void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
+export function initMenu(actions: { diagnostics: () => void; performance: Core["performance"]; scheduleCacheCleanup: (seconds: number) => void; materials: Core["materials"]; undo: () => void; redo: () => void; open: () => void; importSolid: () => void; importSurface:()=>void; importMesh: () => void; exportSolid: () => void; exportMesh: () => void; exportWeb: () => void; save: () => void; saveAs: () => void; upload: () => void; rename: () => void; delete: () => void; close: () => void; download: () => void; graph: () => void; cache: () => void; newScene: () => void; resetUi: () => void; screenshot: (mode: ScreenshotMode) => Promise<void>; evaluateLength: (expression: string) => Promise<number>; applyViewport: (settings: ViewportSettings) => void }) {
   const native = import.meta.env.MODE === "desktop";
   const nav = document.querySelector<HTMLElement>("#web-menu")!;
   nav.innerHTML = `
@@ -103,7 +103,7 @@ export function initMenu(actions: { diagnostics: () => void; performance: Core["
   const importMesh = nav.querySelector<HTMLButtonElement>("#menu-import-mesh")!;
   const resetUi = nav.querySelector<HTMLButtonElement>("#menu-reset-ui")!;
   const settings = nav.querySelector<HTMLButtonElement>("#menu-settings")!;
-  const showSettings = initSettings(actions.performance, actions.materials, actions.evaluateLength, actions.applyViewport);
+  const showSettings = initSettings(actions.performance, actions.materials, actions.evaluateLength, actions.applyViewport, actions.scheduleCacheCleanup);
   const about = document.createElement("dialog");
   about.id = "about";
   about.setAttribute("aria-labelledby", "about-title");

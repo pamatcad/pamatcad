@@ -19,7 +19,7 @@ test("grid patterns preserve oblique two-sided copies, formulas, identity and tr
   let state=await s.state();xy(point(state,copy(p,"2,1",seed.points[0]!)),[24,6]);xy(point(state,copy(p,"-1,0",seed.points[1]!)),[-1,2]);
   const generated=copy(p,"1,0",seed.curves[0]!),generatedPoint=copy(p,"1,0",seed.points[0]!);
   const before=await s.state();
-  for(const action of [()=>s.drag(generatedPoint,[8,8]),()=>s.transform({entities:[generated],translation:[1,1],copy:true}),()=>s.construction([generated],true),()=>s.remove([generated.id]),()=>s.constraints.add("fix",{curves:[generated]}),()=>s.dimensions.add("length",{line:generated,value:4,mode:"driving"}),()=>s.modifyCurves([generated],{type:"split"}),()=>s.remove([x.id])]){
+  for(const action of [()=>s.drag(generatedPoint,[8,8]),()=>s.transform({entities:[generated],translation:[1,1],copy:true}),()=>s.remove([generated.id]),()=>s.constraints.add("fix",{curves:[generated]}),()=>s.dimensions.add("length",{line:generated,value:4,mode:"driving"}),()=>s.modifyCurves([generated],{type:"split"}),()=>s.remove([x.id])]){
     await assert.rejects(action);assert.deepEqual(await s.state(),before);
   }
   await s.patterns.update(p.id,{...params,mode:"total"},{preview:true});assert.deepEqual(await s.state(),before);await scene.discardPreview();
@@ -30,6 +30,113 @@ test("grid patterns preserve oblique two-sided copies, formulas, identity and tr
   const measured=await s.dimensions.add("length",{line:generated,mode:"driven"});near(measured.computed.value,2);
   await assert.rejects(s.dimensions.update(measured.id,{mode:"driving",value:2}),/read-only/);
   await assert.rejects(s.remove([p.id]),/referenced/);await s.remove([measured.id]);await s.remove([p.id]);assert.equal((await s.state()).patterns.length,0);assert.ok((await s.state()).entities.some(e=>e.reference.id===seed.id));
+});
+
+test("grid slots support construction per curve and per copy, undo, save and count changes",async t=>{
+  const {core,scene}=await startCore(t,"pattern-slot"),s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const slot=await s.primitives.add("slot",{from:[0,0],to:[0,18],radius:5});
+  const sources=slot.curves.slice(0,4);
+  const grid=(count:number,length=19.5):SketchPatternParameters=>({type:"grid",sources,mode:"spacing",directions:[
+    {axis:scene.construction.builtin.axes.x,mode:"twoSided",positive:{count,length},negative:{count:1,length}}]});
+  const p=await s.patterns.add(grid(2)), curves=sources.map(r=>copy(p,"2,0",r));
+  const flags=async(refs:SketchEntityRef[])=>{
+    const state=await s.state();
+    return refs.map(r=>state.entities.find(e=>e.reference.id===r.id)!.construction);
+  };
+  assert.equal((await s.getProxy()).regions.length,4);
+  await s.construction([curves[0]!],true);
+  assert.deepEqual(await flags(curves),[true,false,false,false]);
+  assert.equal((await s.getProxy()).regions.length,3);
+  await scene.history.undo();assert.equal((await s.getProxy()).regions.length,4);
+  await scene.history.redo();assert.equal((await s.getProxy()).regions.length,3);
+  await s.construction(curves,true);
+  await s.patterns.update(p.id,grid(2,22));
+  await s.recompute();await s.recompute();
+  assert.ok((await flags(curves)).every(Boolean));
+  assert.ok(!(await flags([...sources,...sources.map(r=>copy(p,"-1,0",r))])).some(Boolean));
+  await s.complete();
+  const {scene:opened}=await core.scene.open((await scene.save()).file.base64);
+  const restored=await opened.sketches.get(s.id);
+  await restored.edit();await restored.recompute();
+  const saved=(await s.patterns.get(p.id)).instances;
+  for(const instance of saved) for(const ref of Object.values(instance.entities)) ref!.sceneId=opened.id;
+  assert.deepEqual((await restored.patterns.get(p.id)).instances,saved);
+  await restored.complete();
+  const solid=await core.solid.extrude(await restored.regions.all(),{length1:2});
+  const volumes=await Promise.all(solid.newSolids.map(async b=>(await (await opened.bodies.get(b.id)).properties()).volume.value));
+  near(volumes.reduce((a,b)=>a+b,0),6*(180+25*Math.PI),1e-5);
+  await opened.close();
+  await s.edit();
+  await s.construction([curves[0]!],false);
+  await s.construction([sources[0]!],true);
+  assert.deepEqual(await flags([curves[0]!,copy(p,"1,0",sources[0]!)]),[false,true]);
+  await s.construction([sources[0]!],false);
+  await s.patterns.update(p.id,grid(1));
+  const regrown=await s.patterns.update(p.id,grid(2));
+  assert.ok(!(await flags(sources.map(r=>copy(regrown,"2,0",r)))).some(Boolean));
+  assert.equal((await s.getProxy()).regions.length,4);
+});
+
+test("constraints follow generated endpoints across edits and reject feedback and output removal",async t=>{
+  const {scene}=await startCore(t,"pattern-references"),s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const seed=await s.primitives.add("line",{from:[1,2],to:[5,2]});
+  const grid=(count:number,length:number):SketchPatternParameters=>({type:"grid",sources:seed.curves,mode:"spacing",directions:[
+    {axis:scene.construction.builtin.axes.x,mode:"oneSided",positive:{count,length}}]});
+  // Create the dependent pattern first so creation order cannot mask a stale copy.
+  const follower=(await s.primitives.add("point",{position:[20,3]})).points[0]!;
+  const child=await s.patterns.add({type:"circular",sources:[follower],center:s.origin,mode:"full",count:1});
+  const p=await s.patterns.add(grid(2,10)),end=copy(p,"2,0",seed.points[0]!),line=copy(p,"2,0",seed.curves[0]!);
+  const c=await s.constraints.add("coincident",{points:[end,follower]});
+  xy(point(await s.state(),follower),[21,2]);
+  await s.construction([line],true);
+  await s.patterns.update(p.id,grid(2,15));
+  await s.transform({entities:seed.curves,translation:[1,3]});
+  const state=await s.state();
+  xy(point(state,follower),[32,5]);xy(point(state,copy(child,"1",follower)),[-32,-5]);
+  await assert.rejects(s.constraints.add("coincident",{points:[end,copy(p,"1,0",seed.points[0]!)]}),/read-only/);
+  await assert.rejects(s.constraints.add("horizontal",{curves:[line,seed.curves[0]!]}),/read-only/);
+  await assert.rejects(s.constraints.add("parallel",{curves:[line,seed.curves[0]!]}),/cycle/);
+  await assert.rejects(s.patterns.update(p.id,grid(1,10)),/referenced/);
+  await assert.rejects(s.remove([p.id]),/referenced/);
+  assert.deepEqual(await s.state(),state);
+  await s.remove([c.id]);await s.patterns.update(p.id,grid(1,10));
+});
+
+test("along-line and circular copies act as fixed references for geometric relations",async t=>{
+  const {scene}=await startCore(t,"pattern-relations"),s=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const seed=await s.primitives.add("line",{from:[1,2],to:[5,2]});
+  const path=await s.primitives.add("line",{from:[0,0],to:[30,0],construction:true});
+  const along=await s.patterns.add({type:"alongLine",sources:seed.curves,path:path.curves,mode:"spacing",count:1,distance:10,orientation:"keep"});
+  const axis=copy(along,"1",seed.curves[0]!),end=copy(along,"1",seed.points[0]!);
+  const arc=await s.primitives.add("arc",{center:[-12,-6],radius:2,start:0,end:180});
+  const circular=await s.patterns.add({type:"circular",sources:arc.curves,center:s.origin,mode:"full",count:1});
+  const rim=copy(circular,"1",arc.curves[0]!);
+  await s.construction([axis,rim],true);
+  for(const kind of ["parallel","perpendicular","collinear","equal","tangent"] as const){
+    const line=await s.primitives.add("line",{from:[10,4.2],to:kind==="perpendicular"?[10.1,8]:[15,4.3]});
+    await s.constraints.add(kind,{curves:[line.curves[0]!,kind==="tangent"?rim:axis]});
+    const state=await s.state(),[x,y]=point(state,line.points[0]!),[u,v]=point(state,line.points[1]!);
+    if(kind==="parallel") near(v!,y!);
+    if(kind==="perpendicular") near(u!,x!);
+    if(kind==="collinear") {near(y!,2);near(v!,2);}
+    if(kind==="equal") near(Math.hypot(u!-x!,v!-y!),4);
+    if(kind==="tangent") near(Math.abs((12-x!)*(v!-y!)-(6-y!)*(u!-x!))/Math.hypot(u!-x!,v!-y!),2);
+  }
+  const circle=await s.primitives.add("circle",{center:[12.3,6.1],diameter:2});
+  await s.constraints.add("concentric",{curves:[rim,circle.curves[0]!]});
+  xy(point(await s.state(),circle.points[0]!),[12,6]);
+  for(const kind of ["horizontal","vertical","midpoint","pointOnCurve","symmetric"] as const){
+    const target=(await s.primitives.add("point",{position:[12,3]})).points[0]!;
+    if(kind==="symmetric") await s.constraints.add(kind,{points:[target,copy(circular,"1",arc.points[0]!)],curves:[axis]});
+    else if(kind==="horizontal"||kind==="vertical") await s.constraints.add(kind,{points:[target,end]});
+    else await s.constraints.add(kind,{points:[target],curves:[axis]});
+    const expected={horizontal:[12,2],vertical:[11,3],midpoint:[13,2],pointOnCurve:[12,2],symmetric:[12,-2]};
+    xy(point(await s.state(),target),expected[kind]!);
+  }
+  await s.recompute();
+  const state=await s.state();
+  xy(point(state,end),[11,2]);
+  for(const r of [axis,rim]) assert.ok(state.entities.find(e=>e.reference.id===r.id)!.construction);
 });
 
 test("circular patterns rotate exact geometry and reuse original/closing placements",async t=>{
@@ -201,6 +308,10 @@ test("native CLI host replays saved pattern commands with identical references a
   const line=await s.primitives.add("line",{from:[0,20],to:[30,20],construction:true});
   const rectangle=await s.primitives.add("rectangle",{from:[0,20],to:[2,22]});
   const grid=await s.patterns.add({type:"grid",sources:rectangle.lines,mode:"total",directions:[{axis:scene.construction.builtin.axes.x,mode:"oneSided",positive:{count:2,length:10}}]});
+  const reference=copy(grid,"1,0",rectangle.lines[0]!);
+  await s.construction([reference],true);
+  const follower=await s.primitives.add("point",{position:[6,19]});
+  await s.constraints.add("midpoint",{points:follower.points,curves:[reference]});
   await s.patterns.add({type:"alongLine",sources:[copy(grid,"2,0",rectangle.lines[0]!)],path:line.curves,mode:"spacing",count:2,distance:5,orientation:"keep"});
   await s.recompute();await s.state();await s.complete();
   const solids=await core.solid.extrude(await s.regions.all(),{length1:3});for(const b of solids.newSolids)await (await scene.bodies.get(b.id)).properties();

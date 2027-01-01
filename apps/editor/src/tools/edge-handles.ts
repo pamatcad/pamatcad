@@ -48,7 +48,7 @@ export function faceStation(body:BodyProxy, face:ProxyFace, rim?:Vector3) {
     tangent.subVectors(triangle.b,triangle.a).projectOnPlane(normal).normalize();
     if(distance<1e-14)break;
   }
-  if(Number.isFinite(best))return {origin,normal,tangent};
+  if(Number.isFinite(best))return {origin,normal,tangent,center};
 }
 
 /** Source-edge samples, before the preview replaces the corner. */

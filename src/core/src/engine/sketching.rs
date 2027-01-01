@@ -1251,7 +1251,14 @@ impl super::modeling::ModelingCommand for Operation {
             Operation::AssemblyFlexibility { inputs, .. } => inputs.evaluate(scene),
             Operation::AssemblyPosition { inputs, .. } => inputs.evaluate(scene),
             Operation::AssemblyMove { inputs, .. } => inputs.evaluate(scene),
-            Operation::AssemblyDrive { inputs, .. } => inputs.evaluate(scene),
+            Operation::AssemblyDrive { mut inputs, result } => {
+                // A recorded Drive with no policy used the original implicit
+                // stop at zero clearance. Only a new request inherits defaults.
+                if result.is_some() && inputs.collision.is_none() {
+                    inputs.collision = Some(AssemblyCollision { mode: CollisionMode::Stop, clearance: None });
+                }
+                inputs.evaluate(scene)
+            }
             Operation::Part { inputs, .. } => inputs.evaluate(scene),
             Operation::MeshImport { inputs,.. } => inputs.evaluate(scene),
             Operation::MeshMove { inputs,.. } => inputs.evaluate(scene),

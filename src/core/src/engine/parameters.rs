@@ -211,6 +211,7 @@ fn rewrite_operation(
             if let Some(value) = &mut inputs.offset { rewrite_formula(value,None,old,next); }
             if let Some(value) = &mut inputs.rotation { rewrite_formula(value,None,old,next); }
             if let Some(value) = &mut inputs.max_swing { rewrite_formula(value,None,old,next); }
+            if let Some(f)=inputs.collision.as_mut().and_then(|c|c.clearance.as_mut()) { rewrite_formula(f,None,old,next); }
             if let Some(c) = &mut inputs.coordinates {
                 for q in [&mut c.x,&mut c.y,&mut c.z].into_iter().flatten() {
                     for f in [&mut q.initial,&mut q.min,&mut q.max,&mut q.home,&mut q.lock].into_iter().flatten() { rewrite_formula(f,None,old,next); }
@@ -234,6 +235,14 @@ fn rewrite_operation(
             return;
         }
         Operation::AssemblyDrive { inputs, .. } => {
+            if let Some(c) = &mut inputs.coordinates {
+                for f in [&mut c.x, &mut c.y, &mut c.z].into_iter().flatten() {
+                    rewrite_formula(f, None, old, next);
+                }
+                for f in [&mut c.rx, &mut c.ry, &mut c.rz].into_iter().flatten() {
+                    rewrite_formula(f, None, old, next);
+                }
+            }
             if let Some(f)=&mut inputs.angle { rewrite_formula(f,None,old,next); }
             if let Some(f)=&mut inputs.distance { rewrite_formula(f,None,old,next); }
             if let Some(f)=inputs.collision.as_mut().and_then(|c|c.clearance.as_mut()) { rewrite_formula(f,None,old,next); }

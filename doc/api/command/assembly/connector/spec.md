@@ -42,6 +42,8 @@ Reject coincident defining points, parallel axes and unresolved picks.
 
 # Test cases
 
+Pick an origin using Align's face, hole and edge markers. Verify the selected origin remains visible while setting directions and disappears on cancel.
+
 Check rotated datum, edge center, cylindrical face, planar face, flipped orientation, invalid axes and reuse after reopening. Include the shared checks.
 
 # History

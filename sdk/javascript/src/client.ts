@@ -65,8 +65,9 @@ export class Core {
   readonly solid;
 
   constructor(private readonly transport: Transport) {
-    this.performance = (settings?: import("./generated/protocol.js").ThreadSettings) =>
-      transport.request("core.performance", settings ? {settings} : {});
+    this.performance = (settings?: import("./generated/protocol.js").ThreadSettings,
+      cache?: Omit<import("./generated/protocol.js").PerformanceRequest, "settings">) =>
+      transport.request("core.performance", { ...(settings ? {settings} : {}), ...cache });
     this.materials = {
       collections: () => transport.request("materials.collections", {}),
       edit: (changes: MaterialChange[], options: Partial<Pick<MaterialEdits,"preview"|"revision">> = {}) =>

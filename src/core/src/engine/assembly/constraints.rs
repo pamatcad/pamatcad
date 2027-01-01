@@ -418,6 +418,95 @@ pub(super) fn seed(
     frame(goal.position.unwrap_or_else(|| origin(a)), z, Some(x)).unwrap_or(a)
 }
 
+// cos(swing) = cos(rx) * cos(ry). Twist does not change the swing.
+// Stay in the connected interval nearest the committed angle, even for
+// targets containing whole turns. A negative held cosine shifts it by pi.
+pub(super) fn limit_tilt(start: f64, target: f64, other: f64, max: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    let c = other.cos();
+    let limit = max.cos();
+    if c.abs() <= 1e-14 || limit <= -c.abs() || limit > c.abs() + 1e-14 {
+        // Unrestricted, or no feasible angle at this held tilt. In the
+        // latter case the joint path will stop at its first crossing.
+        return target;
+    }
+    let half = (limit / c.abs()).clamp(-1., 1.).acos();
+    let phase = if c < 0. { PI } else { 0. };
+    let center = phase + TAU * ((start - phase) / TAU).round();
+    let bounded = target.clamp(center - half, center + half);
+    if (target - bounded).abs() <= 1e-12 {
+        target
+    } else {
+        bounded
+    }
+}
+
+// Find the first cone crossing without repeatedly solving the entire
+// mechanism at impossible poses. Between consecutive cosine zeros,
+// log |cos(x) cos(y)| is concave. A positive product has its minimum
+// at an endpoint. A negative product has one possible interior minimum.
+pub(super) fn swing_fraction([(x, dx), (y, dy)]: [(f64, f64); 2], max: f64) -> Result<f64> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    if max >= PI {
+        return Ok(1.);
+    }
+    if dx.abs() + dy.abs() > 4096. * 15_f64.to_radians() {
+        return Err(invalid(
+            "Split this rotation into shorter moves to check its geometric limits",
+        ));
+    }
+    let mut cuts = vec![1.];
+    for (a, delta) in [(x, dx), (y, dy)] {
+        if delta == 0. {
+            continue;
+        }
+        let first = ((a.min(a + delta) - FRAC_PI_2) / PI).ceil();
+        for i in 0..=(delta.abs() / PI).ceil() as usize {
+            let t = (FRAC_PI_2 + (first + i as f64) * PI - a) / delta;
+            if t > 0. && t < 1. {
+                cuts.push(t);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let angles = |t: f64| (x + dx * t, y + dy * t);
+    let swing = |t| {
+        let (a, b) = angles(t);
+        a.sin().hypot(a.cos() * b.sin()).atan2(a.cos() * b.cos())
+    };
+    let mut lo = 0.;
+    for end in cuts {
+        let mut hi = end;
+        let (a, b) = angles((lo + end) * 0.5);
+        if a.cos() * b.cos() < 0. {
+            // Search the peak magnitude even when both ends are allowed.
+            let mut left = lo;
+            for _ in 0..52 {
+                let mid = (left + hi) * 0.5;
+                let (a, b) = angles(mid);
+                if dx * a.tan() + dy * b.tan() < 0. {
+                    left = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+        }
+        if swing(hi) > max + 1e-12 {
+            for _ in 0..52 {
+                let mid = (lo + hi) * 0.5;
+                if swing(mid) <= max {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            return Ok(lo);
+        }
+        lo = end;
+    }
+    Ok(1.)
+}
+
 // Checking only the endpoint would allow a full turn through an angle stop
 // or a translation through the excluded interior of a distance sphere.
 pub(super) fn reachable(
@@ -450,7 +539,14 @@ pub(super) fn reachable(
     let mut checkpoints = vec![1.];
     // A ring can return to a valid orientation after crossing a joint stop.
     // Include extrema of the cone angle even for a very narrow excluded arc.
-    let ring = angular > 0. && matches!(travel, super::Travel::Move { .. });
+    let ring = angular > 0.
+        && match travel {
+            super::Travel::Move { .. } => true,
+            super::Travel::Drive { j, deltas } => {
+                build.system.joints[*j].max_swing.is_some()
+                    && [3, 4].iter().all(|&i| deltas[i].is_some_and(|d| d != 0.))
+            }
+        };
     let cones: Vec<_> = build
         .system
         .rules
@@ -466,11 +562,18 @@ pub(super) fn reachable(
             else {
                 return None;
             };
-            (ring && build.system.joints[*index].max_swing.is_some())
-                .then(|| (a, b, *base, super::inverse(*tail)))
+            // The driven ball was checked directly in tilt space. Retain
+            // sampling for indirect motion and other geometric limits.
+            (ring
+                && !matches!(travel, super::Travel::Drive { j, .. } if j == index)
+                && build.system.joints[*index].max_swing.is_some())
+            .then(|| (a, b, *base, super::inverse(*tail)))
         })
         .collect();
-    if !limits.is_empty() || (ring && !build.system.rules.is_empty()) {
+    if !limits.is_empty()
+        || !cones.is_empty()
+        || (ring && matches!(travel, super::Travel::Move { .. }) && !build.system.rules.is_empty())
+    {
         let intervals = (angular / 15_f64.to_radians()).ceil().max(1.) as usize;
         if intervals > 4096 {
             return Err(invalid(

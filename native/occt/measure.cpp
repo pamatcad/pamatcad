@@ -11,6 +11,7 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepExtrema_ExtPC.hxx>
 #include <BRepExtrema_ExtPF.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Tool.hxx>
 #include <ElCLib.hxx>
@@ -22,6 +23,7 @@
 #include <gp_Cylinder.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Sphere.hxx>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -218,7 +220,8 @@ extern "C" int pamat_measure_pair(const PamatShape* first, const PamatShape* sec
     }, error, error_size);
 }
 
-static double common_volume(const TopoDS_Shape& first, const TopoDS_Shape& second, bool complex) {
+static double common_volume(const TopoDS_Shape& first, const TopoDS_Shape& second, bool complex,
+                            bool require_clean = false) {
     BRepAlgoAPI_Common common;
     common.SetNonDestructive(true);
     common.SetRunParallel(complex && pamat::parallel_enabled());
@@ -228,7 +231,7 @@ static double common_volume(const TopoDS_Shape& first, const TopoDS_Shape& secon
     common.SetArguments(arguments);
     common.SetTools(tools);
     common.Build();
-    if (!common.IsDone() || common.HasErrors())
+    if (!common.IsDone() || common.HasErrors() || (require_clean && common.HasWarnings()))
         throw std::runtime_error("Could not establish the common solid volume");
     double volume = 0.0;
     for (TopExp_Explorer it(common.Shape(), TopAbs_SOLID); it.More(); it.Next())
@@ -292,14 +295,50 @@ extern "C" int pamat_solid_pairs(PamatSolidPair* pairs, size_t count, char* erro
     }, error, error_size);
 }
 
-// A cylindrical shaft spinning or translating along its own axis can stay
-// in contact for the whole motion. Check the entire swept cylinder at once,
-// including end walls, instead of advancing by the zero radial gap.
-extern "C" int pamat_shaft_clear(const PamatShape* shaft, const PamatShape* obstacle,
-    const double* frames, double clearance, bool* clear, char* error, size_t error_size) {
+// Match the optional joint envelope in Shape::sweep_clear. Ordinary contact
+// checks have no joint and supply three actual relative poses.
+enum class Envelope : int { Axial, Ball, Slider, Slot };
+extern "C" int pamat_sweep_clear(const PamatShape* shaft, const PamatShape* obstacle,
+    const double* frames, const double* joint, Envelope envelope, double clearance,
+    bool* clear, char* error, size_t error_size) {
     return checked([&] {
         *clear = false;
+        const auto empty = [&](const TopoDS_Shape& volume) {
+            return common_volume(volume, obstacle->value, obstacle->faces.Extent() >= 32, joint != nullptr) == 0.;
+        };
+        if (envelope == Envelope::Ball) {
+            // All rotations preserve a ball about the actual pivot. Include
+            // any center offset in the enclosing radius.
+            const gp_Pnt pivot(joint[3], joint[7], joint[11]);
+            double radius = 0.;
+            for (const auto& face : shaft->faces) {
+                const BRepAdaptor_Surface surface(TopoDS::Face(face));
+                if (surface.GetType() != GeomAbs_Sphere) return;
+                const auto ball = surface.Sphere();
+                radius = std::max(radius, ball.Radius() + pivot.Distance(ball.Location()));
+            }
+            const double* m = frames;
+            gp_Trsf pose;
+            pose.SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
+            const auto center = BRepBuilderAPI_MakeVertex(pivot.Transformed(pose)).Vertex();
+            const auto gap = closest(center, obstacle->value);
+            *clear = radius > 0. && !gap.InnerSolution() &&
+                     gap.Value() > radius + clearance + Precision::Confusion();
+            return;
+        }
+        if (envelope == Envelope::Slider && shaft->faces.Extent() == 6) {
+            // Pure translation stays inside the box of both endpoints.
+            Bnd_Box box;
+            for (int i : {0, 2})
+                BRepBndLib::AddOptimal(placed_solid(*shaft, frames + 12*i), box, false, false);
+            box.Enlarge(clearance);
+            *clear = empty(BRepPrimAPI_MakeBox(box.CornerMin(), box.CornerMax()).Shape());
+            return;
+        }
         if (shaft->faces.Extent() != 3) {
+            // The joint proof omits spin from the frames. A compound crank
+            // needs the actual poses from the general contact check below.
+            if (joint) return;
             // A crank can rest flush on the housing while its journal passes
             // through a bore. Split off a cylinder enclosing the journal. In
             // a pure spin, both its swept volume and every axial station of
@@ -371,9 +410,20 @@ extern "C" int pamat_shaft_clear(const PamatShape* shaft, const PamatShape* obst
         }
         if (!cylinder || caps.size() != 2) return;
         const gp_Ax1 axis = cylinder->Axis();
+        if (joint) {
+            const gp_Lin guide(gp_Pnt(joint[3], joint[7], joint[11]),
+                               gp_Dir(joint[2], joint[6], joint[10]));
+            if (!axis.Direction().IsParallel(guide.Direction(), Precision::Angular())) return;
+            for (const auto& cap : caps) {
+                const double station = gp_Vec(axis.Location(), cap.Location()).Dot(axis.Direction());
+                const auto center = axis.Location().Translated(gp_Vec(axis.Direction()) * station);
+                if (guide.Distance(center) > Precision::Confusion() * 0.1) return;
+            }
+        }
         gp_Lin line;
         double low = INFINITY, high = -INFINITY;
-        for (int i = 0; i < 3; ++i) {
+        const int poses = envelope == Envelope::Slot ? 1 : 3;
+        for (int i = 0; i < poses; ++i) {
             const double* m = frames + 12 * i;
             gp_Trsf transform;
             transform.SetValues(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
@@ -390,8 +440,25 @@ extern "C" int pamat_shaft_clear(const PamatShape* shaft, const PamatShape* obst
             }
         }
         const auto start = line.Location().Translated(gp_Vec(line.Direction()) * (low - clearance));
-        const auto tube = BRepPrimAPI_MakeCylinder(gp_Ax2(start, line.Direction()),
-            cylinder->Radius() + clearance, high - low + 2. * clearance).Shape();
-        *clear = common_volume(tube, obstacle->value, obstacle->faces.Extent() >= 32) == 0.;
+        const double radius = cylinder->Radius() + clearance, height = high - low + 2. * clearance;
+        const auto tube = [&](const gp_Pnt& p) {
+            return BRepPrimAPI_MakeCylinder(gp_Ax2(p, line.Direction()), radius, height).Shape();
+        };
+        if (!empty(tube(start))) return;
+        if (envelope == Envelope::Slot) {
+            // The pin sweeps two round ends and the prism between them.
+            const double* end = frames + 2 * 12;
+            const gp_Vec shift(end[3]-frames[3], end[7]-frames[7], end[11]-frames[11]);
+            if (shift.SquareMagnitude() == 0.) {
+                *clear = true;
+                return;
+            }
+            if (shift.Magnitude() <= Precision::Confusion()) return;
+            gp_Ax2 axes(start, line.Direction(), gp_Dir(shift));
+            axes.SetLocation(start.Translated(gp_Vec(axes.YDirection()) * -radius));
+            if (!empty(tube(start.Translated(shift))) ||
+                !empty(BRepPrimAPI_MakeBox(axes, shift.Magnitude(), 2.*radius, height).Shape())) return;
+        }
+        *clear = true;
     }, error, error_size);
 }

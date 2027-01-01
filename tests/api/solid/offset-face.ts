@@ -92,3 +92,57 @@ test("Offset Face applies multiple bodies atomically",async t=>{
   near(await volume(a.body),1200);near(await volume(b.body),500);
   await assert.rejects(core.solid.offsetFace({faces:[],distance:1}),/at least one face/);
 });
+
+test("Offset Face preserves a chamfered blind bore interrupted by four ribs",async t=>{
+  const {core,scene}=await startCore(t,"Interrupted bore");
+  const plane=scene.construction.builtin.planes.xy;
+  const ribs=await scene.sketches.create(plane);
+  const reach=2.4+Math.sqrt(1.2**2-0.8**2);
+  for(const angle of [45,-45]){
+    await ribs.primitives.add("rectangle",{from:[0,0],to:[reach,0.8],centered:true,angle});
+  }
+  for(const x of [-1,1])for(const y of [-1,1]){
+    await ribs.primitives.add("circle",{center:[x*reach/Math.SQRT2,y*reach/Math.SQRT2],diameter:2.4});
+  }
+  await ribs.complete();
+  const shaft=await core.solid.extrude(await ribs.regions.all(),{length1:40});
+  const ref=shaft.newSolids[0]!,body=await scene.bodies.get(ref.id);
+  const flange=await scene.sketches.create(plane);
+  const rim=await flange.primitives.add("rectangle",{from:[-4,-4],to:[4,4]});
+  await flange.modifyCurves(rim.lines,{type:"fillet",radius:1});
+  await flange.complete();
+  await core.solid.extrude(await flange.regions.only(),{length1:5,mode:"join"});
+  await core.solid.extrude((await circle(scene,1.75)).profile,{length1:30,mode:"cut"});
+  const proxy=await scene.getProxyFor(ref);
+  const {edge}=proxy.edges.find(e=>e.closed && Math.abs(proxy.edgePoints[3*e.firstPoint+2]!)<1e-7)!;
+  await core.solid.chamfer([{edge}],{type:"equalDistance",distance:1.5});
+  const all=await body.faces.all();
+  const props=await Promise.all(all.map(f=>body.faces.properties(f)));
+  const faces=all.filter((_,i)=>{
+    const {centroid:[x,y,z],surface}=props[i]!;
+    return z>1e-6 && Math.abs(z-30)>1e-6 && surface!=="cone" &&
+      (surface!=="cylinder" || Math.hypot(x,y)>1);
+  });
+  assert.equal(faces.length,22);
+  const input={faces,distance:0.1},initial=await volume(body);
+  const preview=await core.solid.offsetFace(input,{preview:true});
+  const after=await scene.getProxyFor(ref,{preview:true,revision:preview.revision});
+  assert.equal(after.faces.length,26);
+  for(const f of all)assert.ok("faceKey" in f && after.faces.some(face=>face.faceKeys.includes(f.faceKey)));
+  near(await volume(body),initial);
+  await core.solid.offsetFace(input);
+  // Independent reference from offsetting the exterior before cutting the bore.
+  const expected=1215.00347114;
+  near(await volume(body),expected);
+  const floor=all[props.findIndex(p=>Math.abs(p.centroid[2]-30)<1e-6)]!;
+  near((await body.faces.properties(floor)).centroid[2],30);
+  const chamfer=props.findIndex(p=>p.surface==="cone");
+  near((await body.faces.properties(all[chamfer]!)).areaMm2,props[chamfer]!.areaMm2);
+  const wall=all[props.findIndex(p=>p.surface==="cylinder" && Math.hypot(p.centroid[0],p.centroid[1])<1)]!;
+  // Full wall up to the shoulder, then four arcs bounded by the widened ribs.
+  near((await body.faces.properties(wall)).areaMm2,
+    1.75*(2*Math.PI*(5.1-1.5)+8*Math.asin(0.9/1.75)*(30-5.1)));
+  const reopened=(await core.scene.open((await scene.save()).file.base64)).scene;
+  assert.ok((await reopened.timeline.replay({branch:"main",after:null})).success);
+  near(await volume(await reopened.bodies.get(ref.id)),expected);
+});

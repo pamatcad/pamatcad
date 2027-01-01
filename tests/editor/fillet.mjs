@@ -32,7 +32,7 @@ export async function testFilletEditor(browser) {
       const v=window.filletViewport,r=document.querySelector("#model-canvas").getBoundingClientRect();v.camera.updateMatrixWorld();
       const p=v.camera.position.clone().set(...world).project(v.camera);return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};
     },world);
-    const click=async world=>{const p=await point(world);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);await idle();};
+    const click=async (world,clickCount=1)=>{const p=await point(world);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y,{clickCount});await idle();};
     await run('await scene.parameters.add({name:"gridfinity_rounding",unit:"mm",formula:"2"});const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();await core.solid.extrude(await s.regions.only(),{length1:10});');
     await page.locator("#toggle-output").click();
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[24,-32,23],target:[5,5,5],span:30,zoom:1});});
@@ -234,7 +234,28 @@ export async function testFilletEditor(browser) {
     await page.waitForFunction(()=>window.filletViewport.bodies.children[0]?.proxy.edges.length===24&&
       !window.filletViewport.bodies.children[0].proxy.edges.some(e=>e.closed)&&document.querySelector("#progress").hidden);
     await page.evaluate(()=>{const v=window.filletViewport;v.restoreView({...v.captureView(),position:[-45,-60,55],target:[0,0,2.5],span:55,zoom:1});});
-    await page.locator("#fillet").click();await idle();
+    const rim=[-10.949952036,-2.5,5], outer=[6,-8.5915731,5];
+    await click(outer,2);
+    assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),1);
+    await page.keyboard.down("Shift");await click(rim,2);await page.keyboard.up("Shift");
+    assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),5);
+    await click(rim,2);
+    const rimIds=await page.evaluate(()=>window.filletViewport.selection.map(item=>item.ref.edgeId));
+    assert.equal(new Set(rimIds).size,4);
+    await page.locator("#fillet").click();await ready();
+    assert.deepEqual(await page.evaluate(()=>window.filletViewport.selection.map(item=>item.ref.edgeId)),rimIds);
+    await page.locator("#clear-edges").click();await idle();
+    await click(outer);await ready();
+    await click(rim,2);await ready();
+    assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),5);
+    await page.locator("#fillet-radius-type").selectOption("perEdge");await ready();
+    const customRadius=page.locator("#fillet-edge-radii textarea").nth(1);
+    await customRadius.fill("0.75 mm");await ready();
+    await click(rim,2);await ready();
+    assert.equal(await customRadius.inputValue(),"0.75 mm");
+    assert.deepEqual(await page.evaluate(()=>window.filletViewport.selection.slice(1).map(item=>item.ref.edgeId)),rimIds);
+    await page.locator("#clear-edges").click();await idle();
+    await page.locator("#fillet-radius-type").selectOption("constant");await idle();
     await page.locator("#fillet-radius").fill("3 mm");await idle();
     await click([-10.949952036,-1.050294261,5]);await ready();
     assert.equal(await page.evaluate(()=>window.filletViewport.selection.length),1);

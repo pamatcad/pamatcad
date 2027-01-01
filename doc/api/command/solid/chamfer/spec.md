@@ -8,7 +8,7 @@ Bevel selected solid edges by distance, angle, or throat.
 
 # Description
 
-Open Solid → Edit → Chamfer, select the edges, and choose a sizing mode. Asymmetric modes highlight the reference faces. **Flip side** reverses the reference face for every selected edge while keeping the dimensions. Timeline Edit restores the selections, edge scope, sides, and formulas.
+Open Solid → Edit → Chamfer, select the edges, and choose a sizing mode. Double-click an edge to add its tangent chain. Asymmetric modes highlight the reference faces. **Flip side** reverses the reference face for every selected edge while keeping the dimensions. Timeline Edit restores the selections, edge scope, sides, and formulas.
 
 # Scope
 
@@ -47,6 +47,8 @@ Track modified and surviving faces through OCCT history. Name generated bevel an
 Report invalid formulas, distances, selections and incompatible chamfer geometry without publishing partial output. Surface the feature error in the editor and timeline.
 
 # Test cases
+
+- Double-click a slot rim and verify Preview and Apply use four explicit edges without duplicates. Repeat a double-click after Flip side and retain the reference face. When editing a tangent-chain chamfer, keep one seed per contour.
 
 - Drag a distance and an angle in the viewport. Check synchronized formulas, the active grips for each sizing mode, and reversal of both distance controls on Flip side. Reopen and cancel to check handle cleanup.
 

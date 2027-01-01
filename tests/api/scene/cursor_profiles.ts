@@ -61,7 +61,7 @@ test("finishing a subdivided circle stays at the cursor and preserves its tapere
   assert.deepEqual(await scene.bodies.all(),[]);
 });
 
-test("parameters and branch recalculation stop at each cursor and retained selections follow dimensions",async t=>{
+test("parameter edits rebuild the shared extrusion once per change and preserve branch cursors and profile selection",async t=>{
   const {core,scene}=await startCore(t,"cursor-parameters");
   const size=await scene.parameters.add({name:"size",unit:"mm",formula:"20"});
   const depth=await scene.parameters.add({name:"depth",unit:"mm",formula:"5"});
@@ -77,19 +77,23 @@ test("parameters and branch recalculation stop at each cursor and retained selec
   await s.edit();await s.primitives.add("line",{from:[-50,0],to:[50,0]});await s.complete();
   const count=(await scene.cache.breakdown()).modelingEvaluations;
   await scene.parameters.update(depth.id,{formula:"8"});
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count+1);
   await scene.parameters.update(size.id,{formula:"30"});
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count+2);
+  assert.equal((await scene.timeline.status()).cursor,1);
+  assert.deepEqual(await scene.bodies.all(),[]);
   const reports=await scene.timeline.recompute({scope:"all"});
   assert.ok(reports.every(r=>r.success));
-  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count);
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count+2);
   await scene.timeline.branches.activate(branch.id);
   assert.equal((await scene.timeline.status()).cursor,1);
   assert.deepEqual(await scene.bodies.all(),[]);
   await scene.timeline.branches.activate("main");
   await scene.timeline.seek(head);
   near(await volume(await scene.bodies.get(feature.newSolids[0]!.id)),Math.PI*225*8);
-  const after=(await scene.cache.breakdown()).modelingEvaluations;
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count+2);
   await scene.timeline.seek(1);await scene.timeline.seek(head);
-  assert.equal((await scene.cache.breakdown()).modelingEvaluations,after);
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations,count+2);
 });
 
 test("retained region selections preserve holes and selected halves after subdivision",async t=>{

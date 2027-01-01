@@ -317,6 +317,9 @@ pub struct PatternInstance {
     pub key: String,
     // Source entity ID to generated reference, including defining points/helpers.
     pub entities: std::collections::BTreeMap<String, SketchEntityRef>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub construction_overrides: std::collections::BTreeMap<String, bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

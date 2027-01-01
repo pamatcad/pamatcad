@@ -1593,6 +1593,9 @@ pub struct BodyProxy {
     pub kind: BodyKind,
     #[serde(skip_serializing_if="Option::is_none")]
     #[ts(optional)]
+    pub body_number: Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[ts(optional)]
     pub surface_number: Option<usize>,
     #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)]
     pub mesh_name: Option<String>,
@@ -1847,6 +1850,12 @@ pub struct RemoveObjects {
 pub struct PerformanceRequest {
     #[ts(optional)]
     pub settings: Option<ThreadSettings>,
+    #[serde(rename = "cacheMiB")]
+    #[ts(optional)]
+    pub cache_mib: Option<u32>,
+    #[serde(rename = "collectCache")]
+    #[ts(optional)]
+    pub collect_cache: Option<bool>,
 }
 
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -1860,6 +1869,8 @@ pub struct ThreadSettings {
 #[derive(Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadStatus {
+    #[serde(rename = "cacheMiB")]
+    pub cache_mib: u32,
     pub settings: ThreadSettings,
     pub logical_cpus: u32,
     pub ceiling: u32,
@@ -2140,6 +2151,7 @@ pub fn typescript() -> String {
         JointKind::decl(),
         JointPlacement::decl(),
         AssemblyAxis::decl(),
+        BallTilt::decl(),
         AssemblyConstraintKind::decl(),
         CollisionMode::decl(),
         AssemblyReach::decl(),
@@ -2157,6 +2169,7 @@ pub fn typescript() -> String {
         AssemblyPosition::decl(),
         AssemblyCollision::decl(),
         AssemblyMove::decl(),
+        DriveCoordinates::decl(),
         AssemblyDrive::decl(),
         AssemblyInterference::decl(),
         AssemblyPair::decl(),

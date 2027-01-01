@@ -346,32 +346,62 @@ extern "C" int pamat_partition_result(PamatPartition* p, size_t index, size_t su
             simplify.AllowInternalEdges(false);
             simplify.Build();
             result->value = simplify.Shape();
-            // Same-domain faces can still have straight boundary segments that turn
-            // slightly at a join. Allow that angular noise only for lines, with
-            // OCCT's accumulated straight-line deflection capped by the linear tolerance.
-            constexpr double straight_edge_angle_tolerance = 1e-7; // radians
-            ShapeUpgrade_UnifySameDomain straighten(result->value, true, false, false);
-            straighten.SetLinearTolerance(Precision::Confusion());
-            straighten.SetAngularTolerance(straight_edge_angle_tolerance);
-            straighten.SetSafeInputMode(true);
+            // Independently solved sketches can leave tiny turns at a join.
+            // Relax angles only for planes and lines, preserving curved boundaries.
+            constexpr double straight_angle_tolerance = 1e-7; // radians
             TopTools_IndexedMapOfShape edges;
             TopExp::MapShapes(result->value, TopAbs_EDGE, edges);
-            for (const auto& shape : edges) {
-                const auto edge = TopoDS::Edge(shape);
-                if (!BRep_Tool::Degenerated(edge) &&
-                    BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line) continue;
-                for (TopExp_Explorer vertex(edge, TopAbs_VERTEX); vertex.More(); vertex.Next())
-                    straighten.KeepShape(vertex.Current());
-            }
-            straighten.Build();
-            const auto& straightened = straighten.Shape();
             double result_volume;
-            try {
-                result_volume = validated_volume(straightened);
-                simplify.History()->Merge(straighten.History());
-                result->value = straightened;
-            } catch (const std::runtime_error&) {
-                // Keep the first pass when removing a junction would invalidate the solid.
+            for (bool merge_planes : {true, false}) {
+                ShapeUpgrade_UnifySameDomain straighten(result->value, true, merge_planes, false);
+                straighten.SetLinearTolerance(Precision::Confusion());
+                straighten.SetAngularTolerance(straight_angle_tolerance);
+                straighten.SetSafeInputMode(true);
+                straighten.AllowInternalEdges(false);
+                TopTools_IndexedMapOfShape planes;
+                if (merge_planes) {
+                    for (TopExp_Explorer it(result->value, TopAbs_FACE); it.More(); it.Next()) {
+                        const auto& face = TopoDS::Face(it.Current());
+                        if (BRepAdaptor_Surface(face, false).GetType() == GeomAbs_Plane)
+                            planes.Add(face);
+                        else for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next())
+                            straighten.KeepShape(edge.Current());
+                    }
+                }
+                for (const auto& shape : edges) {
+                    const auto edge = TopoDS::Edge(shape);
+                    if (!BRep_Tool::Degenerated(edge) &&
+                        BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line) continue;
+                    for (TopExp_Explorer vertex(edge, TopAbs_VERTEX); vertex.More(); vertex.Next())
+                        straighten.KeepShape(vertex.Current());
+                }
+                try {
+                    straighten.Build();
+                    // OCCT bounds line deflection, but its plane test can accept
+                    // intersecting planes. Bound each original patch against the
+                    // final plane, including chains of several small turns.
+                    for (const auto& source : planes) {
+                        for (const auto& target : straighten.History()->Modified(source)) {
+                            const auto plane = BRepAdaptor_Surface(TopoDS::Face(target), false).Plane();
+                            const BRepAdaptor_Surface patch(TopoDS::Face(source));
+                            // Signed distance is affine over the planar UV box.
+                            for (double u : {patch.FirstUParameter(), patch.LastUParameter()})
+                                for (double v : {patch.FirstVParameter(), patch.LastVParameter()})
+                                    if (plane.Distance(patch.Value(u, v)) > Precision::Confusion())
+                                        throw std::runtime_error("Planar merge exceeds linear tolerance");
+                        }
+                    }
+                    result_volume = validated_volume(straighten.Shape());
+                    simplify.History()->Merge(straighten.History());
+                    result->value = straighten.Shape();
+                    break;
+                } catch (const Standard_Failure&) {
+                    if (!merge_planes) throw;
+                    continue;
+                } catch (const std::runtime_error&) {
+                    // Retry edge-only cleanup before falling back to the strict pass.
+                    if (merge_planes) continue;
+                }
                 result_volume = validated_volume(result->value);
             }
             volumes.push_back(result_volume);

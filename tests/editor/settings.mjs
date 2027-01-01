@@ -36,12 +36,31 @@ export async function testSettings(browser, url) {
     };
     const defaults = {length: "mm", angle: "deg", weight: "g", currency: "EUR"};
     const saved = {length: "ft", angle: "rad", weight: "lb", currency: "USD"};
+    await page.addInitScript(() => {
+      const post = Worker.prototype.postMessage;
+      window.cacheTicks = 0;
+      Worker.prototype.postMessage = function(...args) {
+        const request = args[0]?.request;
+        if (request?.method === "core.performance" && request.params.collectCache) window.cacheTicks++;
+        return post.apply(this, args);
+      };
+    });
     await page.goto(url);
     await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
     assert.deepEqual(await documentUnits(), defaults);
     await openSettings();
     assert.equal(await dialog.locator("[data-search-match], mark").count(), 0, "Empty search has no search highlights");
     await dialog.getByRole("button", {name: "Performance", exact: true}).click();
+    const budget = dialog.getByRole("spinbutton", {name: "Cache per document (MiB)"});
+    const interval = dialog.getByRole("spinbutton", {name: "Cleanup interval (seconds)"});
+    assert.equal(await budget.inputValue(), "50");
+    assert.equal(await interval.inputValue(), "30");
+    await budget.fill("513");
+    await interval.fill("0");
+    assert.ok(await budget.evaluate(el=>!el.validity.valid));
+    assert.ok(await interval.evaluate(el=>!el.validity.valid));
+    await budget.fill("7");
+    await interval.fill("1");
     const enabled = dialog.getByRole("checkbox", {name: "Use multithreading"});
     const spare = dialog.getByRole("spinbutton", {name: "CPU threads to keep spare"});
     assert.equal(await spare.inputValue(), "2");
@@ -136,6 +155,11 @@ export async function testSettings(browser, url) {
     await openSettings();
     assert.deepEqual(await selected(), defaults);
     await select(saved);
+    await dialog.getByRole("button", {name:"Performance",exact:true}).click();
+    assert.equal(await budget.inputValue(),"50");
+    assert.equal(await interval.inputValue(),"30");
+    await budget.fill("7");
+    await interval.fill("1");
     await dialog.getByRole("button", {name: "Save", exact: true}).click();
     await dialog.waitFor({state: "hidden"});
     assert.deepEqual(await documentUnits(), defaults);
@@ -150,6 +174,11 @@ export async function testSettings(browser, url) {
     assert.deepEqual(await documentUnits(), saved);
     await openSettings();
     assert.deepEqual(await selected(), saved);
+    await dialog.getByRole("button", {name:"Performance",exact:true}).click();
+    assert.equal(await budget.inputValue(),"7");
+    assert.equal(await interval.inputValue(),"1");
+    if (await enabled.isDisabled()) await page.waitForFunction(()=>window.cacheTicks > 0, null, {timeout: 5000});
+    await dialog.getByRole("button",{name:"Units",exact:true}).click();
 
     await search.fill("zzzzz");
     await noMatches.waitFor();
@@ -167,6 +196,11 @@ export async function testSettings(browser, url) {
     await page.waitForFunction(() => document.getElementById("loading-screen").hidden);
     assert.deepEqual(await documentUnits(), defaults);
 
+    await openSettings();
+    await dialog.getByRole("button", {name:"Performance",exact:true}).click();
+    assert.equal(await budget.inputValue(),"50");
+    assert.equal(await interval.inputValue(),"30");
+    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
     const themes = async () => {
       await openSettings();
       await dialog.getByRole("button", { name: "Themes", exact: true }).click();

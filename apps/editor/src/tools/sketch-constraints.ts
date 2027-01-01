@@ -17,13 +17,23 @@ const signatures: Record<Exclude<ConstraintKind, "fix">, readonly (readonly Oper
   symmetric: [["point", "point", "line"]],
 };
 
-export function constraintSelection(kind: ConstraintKind, entities: readonly SketchEntity[]): "invalid" | "incomplete" | "ready" {
+export function constraintSelection(
+  kind: ConstraintKind, entities: readonly SketchEntity[], patternIds?: ReadonlySet<string>, offsets: SketchState["offsets"] = [],
+): "invalid" | "incomplete" | "ready" {
+  if (patternIds && entities.some(e => patternIds.has(e.reference.id))) {
+    const lineOrientation = (kind === "horizontal" || kind === "vertical") && entities.some(e => e.geometry.type === "line");
+    if (kind === "fix" || lineOrientation) return "invalid";
+    const editable = entities.some(e => !patternIds.has(e.reference.id) && !e.projected && e.reference.id !== "origin" &&
+      !offsets.some(o => o.sides.some(side => side.some(r => r.id === e.reference.id))));
+    if (!editable && entities.length >= (kind === "symmetric" ? 3 : 2)) return "invalid";
+  }
   if (kind === "fix") {
     if (entities.some(e => e.projected || e.reference.id === "origin")) return "invalid";
     return entities.length ? "ready" : "incomplete";
   }
   if ((kind === "horizontal" || kind === "vertical") && entities.length && entities.every(entity => entity.geometry.type === "line")) return "ready";
   if (entities.length > 2 && ["equal", "parallel", "collinear", "concentric", "horizontal", "vertical"].includes(kind)) {
+    // Eligibility applies to the whole selection. Each pair only checks the geometry types.
     return entities.slice(1).every(entity => constraintSelection(kind, [entities[0], entity]) === "ready") ? "ready" : "invalid";
   }
   const matches = signatures[kind].filter(signature => {
@@ -44,8 +54,9 @@ export function constraintSelection(kind: ConstraintKind, entities: readonly Ske
 /** Actual selection, including owned helpers; unrelated constraint relationships do not connect curves. */
 export function connectedSelection(state: SketchState, seed: string): Set<string> {
   const text = new Set(state.texts.flatMap(t => [...t.geometry.points, ...t.geometry.curves, ...Object.values(t.frame ?? {})].map(r => r.id)));
-  const generated = new Set(state.patterns.flatMap(p => p.instances.flatMap(i => Object.values(i.entities).map(r => r!.id))));
-  const entities = new Map(state.entities.filter(e => !text.has(e.reference.id) && !generated.has(e.reference.id)).map(e => [e.reference.id, e]));
+  const instances = new Map(state.patterns.flatMap(p => p.instances.flatMap(i => Object.values(i.entities).map(r => [r!.id, i] as const))));
+  const instance = instances.get(seed);
+  const entities = new Map(state.entities.filter(e => !text.has(e.reference.id) && instances.get(e.reference.id) === instance).map(e => [e.reference.id, e]));
   const splineHelpers = new Set(state.splines.flatMap(s => s.envelope.map(r => r.id)));
   const links = new Map<string, Set<string>>(), endpoints = new Set<string>();
   const link = (a: string, b: string) => {
@@ -87,6 +98,14 @@ export function connectedSelection(state: SketchState, seed: string): Set<string
     for (const next of links.get(id) ?? []) if (!result.has(next)) pending.push(next);
   }
   result.delete("origin");
+  if (instance) {
+    // Construction toggles on a spline must leave its control polygon and handles alone.
+    for (const id of splineHelpers) result.delete(id);
+    for (const spline of state.splines) for (const node of spline.fitPoints) {
+      if (node.incoming) result.delete(node.incoming.id);
+      if (node.outgoing) result.delete(node.outgoing.id);
+    }
+  }
   return result;
 }
 

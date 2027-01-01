@@ -36,17 +36,23 @@ extern "C" {
 type Endpoints = [[f64; 3]; 2];
 
 impl Shape {
-    pub(crate) fn shaft_clear(
+    pub(crate) fn sweep_clear(
         &self,
         obstacle: &Self,
         frames: &[crate::protocol::PlacementMatrix; 3],
+        joint: Option<(
+            &crate::protocol::PlacementMatrix,
+            crate::protocol::JointKind,
+        )>,
         clearance: f64,
     ) -> Result<bool> {
         extern "C" {
-            fn pamat_shaft_clear(
+            fn pamat_sweep_clear(
                 shaft: *const c_void,
                 obstacle: *const c_void,
                 frames: *const f64,
+                joint: *const f64,
+                envelope: c_int,
                 clearance: f64,
                 clear: *mut bool,
                 error: *mut c_char,
@@ -56,10 +62,19 @@ impl Shape {
         let mut clear = false;
         let mut error = [0; 1024];
         let status = unsafe {
-            pamat_shaft_clear(
+            use crate::protocol::JointKind::*;
+            pamat_sweep_clear(
                 self.raw.as_ptr(),
                 obstacle.raw.as_ptr(),
                 frames.as_ptr().cast(),
+                joint.map_or(std::ptr::null(), |(m, _)| m.as_ptr().cast()),
+                match joint.map(|(_, kind)| kind) {
+                    Some(Ball) => 1,
+                    Some(Slider) => 2,
+                    Some(PinSlot) => 3,
+                    Some(Cylindrical | Revolute) | None => 0,
+                    _ => return Ok(false),
+                },
                 clearance,
                 &mut clear,
                 error.as_mut_ptr(),

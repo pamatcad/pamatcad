@@ -36,7 +36,7 @@ use std::{
     ptr::NonNull,
 };
 
-pub(crate) fn performance(request: crate::protocol::PerformanceRequest) -> Result<crate::protocol::ThreadStatus> {
+pub(crate) fn performance(request: crate::protocol::PerformanceRequest, cache_mib: u32) -> Result<crate::protocol::ThreadStatus> {
     use crate::protocol::{ThreadSettings, ThreadStatus};
     extern "C" {
         fn pamat_performance(update: bool, enabled: bool, spare: u32, info: *mut u32, error: *mut c_char, size: usize) -> i32;
@@ -51,7 +51,7 @@ pub(crate) fn performance(request: crate::protocol::PerformanceRequest) -> Resul
     if status != 0 { return Err(failure(&error)); }
     let [logical_cpus, ceiling, threads, enabled, spare_threads] = info;
     Ok(ThreadStatus {
-        logical_cpus, ceiling, threads,
+        cache_mib, logical_cpus, ceiling, threads,
         settings: ThreadSettings { multithreading: enabled != 0, spare_threads },
     })
 }
@@ -717,6 +717,7 @@ impl Shape {
             }
         }
         let mut p = BodyProxy {
+            body_number: None,
             surface_number: None,
             kind: self.kind(),
             mesh_name: None,

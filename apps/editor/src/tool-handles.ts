@@ -9,6 +9,7 @@ import sketchPivot from "./icons/handle-sketch-pivot.svg?raw";
 import moveAxis from "./icons/handle-move-axis.svg?raw";
 import moveRotate from "./icons/handle-move-rotate.svg?raw";
 import movePlane from "./icons/handle-move-plane.svg?raw";
+import driveHandle from "./icons/handle-drive.svg?raw";
 import type { FormulaUnit } from "@pamatcad/sdk";
 import { lengthStep } from "./formula-input";
 import { dashedLine } from "./dashed-line";
@@ -26,6 +27,7 @@ export type ToolHandle = {
   unit: FormulaUnit;
   /** World travel per input unit (one half for symmetric total length). */
   factor?: number;
+  drive?: {tone:string; active:boolean; radius:number; arc?:{center:T.Vector2; a:T.Vector2; b:T.Vector2}};
   style?: "move" | "label" | "point";
   artwork?: string;
   axisLabel?: string;
@@ -156,7 +158,7 @@ export class ToolHandles {
     event.stopImmediatePropagation();
     const origin = new T.Vector3(...handle.origin);
     const direction = new T.Vector3(...handle.direction);
-    const tip = origin.clone().addScaledVector(direction, handle.style !== "move" && handle.kind === "length" ? handle.value * (handle.factor ?? 1) : 0);
+    const tip = origin.clone().addScaledVector(direction, !handle.drive && handle.style !== "move" && handle.kind === "length" ? handle.value * (handle.factor ?? 1) : 0);
     const mm = this.mmPerPixel(tip);
     let axis = this.project(tip.clone().addScaledVector(direction, mm * 100)).sub(this.project(tip));
     // Looking along the axis, follow the same fallback direction as the arrow.
@@ -191,7 +193,7 @@ export class ToolHandles {
     }
     if (handle.kind === "angle") {
       const bounds = this.canvas.getBoundingClientRect();
-      const arc = handle.extrude?.arc ?? handle.edge?.arc;
+      const arc = handle.extrude?.arc ?? handle.edge?.arc ?? handle.drive?.arc;
       const center = (arc?.center.clone() ?? this.project(origin)).add(new T.Vector2(bounds.left, bounds.top));
       const a = arc?.a ?? this.project(origin.clone().addScaledVector(direction, mm * 42)).sub(this.project(origin));
       const b = arc?.b ?? this.project(origin.clone().addScaledVector(new T.Vector3(...handle.tangent), mm * 42)).sub(this.project(origin));
@@ -268,7 +270,7 @@ export class ToolHandles {
       if (count !== (drag.requested ?? drag.value)) { drag.requested = count; drag.handle.change(count); }
       return;
     }
-    if ((drag.handle.revolve || drag.handle.edge) && !delta && drag.value === drag.handle.value) return;
+    if ((drag.handle.revolve || drag.handle.edge || drag.handle.drive) && !delta && drag.value === drag.handle.value) return;
     let value = drag.handle.style === "move" ? drag.value + Math.round(delta / drag.step) * drag.step : Math.round((drag.value + delta * (drag.handle.dragSign ?? 1)) / drag.step) * drag.step;
     if (drag.handle.kind === "angle" && drag.handle.style !== "move") value = Math.max(drag.handle.min ?? -85, Math.min(drag.handle.max ?? 85, value));
     if (drag.handle.min !== undefined) value = Math.max(drag.handle.min, value);
@@ -291,6 +293,81 @@ export class ToolHandles {
   private angle(point: T.Vector2, a: T.Vector2, b: T.Vector2) {
     const determinant = a.cross(b);
     return Math.atan2(a.cross(point) / determinant, point.cross(b) / determinant);
+  }
+
+  private updateDrive(item: ToolHandle) {
+    let label=this.labels.get(item.id);
+    if(!label){
+      label=document.createElement("button");
+      label.type="button";
+      label.className="tool-move-access drive-grip";
+      label.dataset.handle=item.id;
+      label.innerHTML=driveHandle;
+      const current=()=>this.items.find(h=>h.id===item.id);
+      label.onpointerdown=e=>{const h=current();if(h)this.start(e,h)};
+      label.onfocus=()=>current()?.activate?.();
+      label.onpointerenter=()=>{if(!this.drag)current()?.activate?.()};
+      label.onkeydown=e=>{
+        const h=current();if(!h)return;
+        if(e.key==="Enter"||e.key===" "){
+          e.preventDefault();h.inputs?.[0]?.element.querySelector("textarea")?.focus();
+        }else if(["ArrowDown","ArrowUp","ArrowLeft","ArrowRight"].includes(e.key)){
+          e.preventDefault();e.stopPropagation();
+          const sign=e.key==="ArrowLeft"||e.key==="ArrowDown"?-1:1;
+          h.change(T.MathUtils.clamp(h.value+sign*(h.kind==="angle"?5:1),h.min!,h.max!));
+        }
+      };
+      this.labels.set(item.id,label);this.host.append(label);
+    }
+    const {tone,active,radius}=item.drive!;
+    label.dataset.motion=tone;
+    label.classList.toggle("active",active);
+    label.setAttribute("aria-label",item.label);
+    const origin=new T.Vector3(...item.origin),center=this.project(origin),mm=this.mmPerPixel(origin);
+    const project=(v:XYZ)=>{
+      const point=origin.clone().addScaledVector(new T.Vector3(...v),mm*42);
+      const view=this.camera().matrixWorldInverse;
+      const delta=this.project(point).sub(center).divideScalar(42);
+      if(this.camera() instanceof T.PerspectiveCamera)
+        delta.multiplyScalar(point.applyMatrix4(view).z/origin.clone().applyMatrix4(view).z);
+      return delta;
+    };
+    const a=project(item.direction),b=project(item.tangent),turn=item.kind==="angle";
+    if(turn){
+      // Keep an edge-on ring aligned with the joint but wide enough to pick.
+      // Use this same ellipse to recover angles during the drag.
+      const area=a.cross(b);
+      if(Math.abs(area)<.14){
+        const change=(area>0?.14:-.14)-area;
+        if(a.lengthSq()>b.lengthSq())b.addScaledVector(new T.Vector2(-a.y,a.x),change/a.lengthSq());
+        else a.addScaledVector(new T.Vector2(b.y,-b.x),change/b.lengthSq());
+      }
+      item.drive!.arc={center,a:a.clone().multiplyScalar(radius),b:b.clone().multiplyScalar(radius)};
+    }
+    if(!turn&&a.length()<.1)a.set(0,-1);
+    const ring=(angle:number)=>a.clone().multiplyScalar(radius*Math.cos(angle)).addScaledVector(b,radius*Math.sin(angle));
+    const angle=T.MathUtils.degToRad(item.value);
+    const end=turn?ring(angle):a.clone().normalize().multiplyScalar(128);
+    const p=center.clone().add(end);
+    const point=(v:T.Vector2)=>(v.x-end.x).toFixed(2)+" "+(v.y-end.y).toFixed(2);
+    const from=T.MathUtils.degToRad(item.min!),to=T.MathUtils.degToRad(item.max!);
+    const limited=to-from<2*Math.PI;
+    const track=turn?"M"+Array.from({length:97},(_,i)=>point(ring(limited?from+(to-from)*i/96:i*Math.PI/48))).join(" L"):
+      "M"+point(new T.Vector2())+" L0 0";
+    const svg=label.querySelector("svg")!;
+    for(const path of svg.querySelectorAll(".drive-track"))path.setAttribute("d",track);
+    svg.querySelector(".drive-stops")!.setAttribute("d",turn&&limited?[from,to].map(t=>
+      "M"+point(ring(t).multiplyScalar(.94))+" L"+point(ring(t).multiplyScalar(1.08))).join(" "):"");
+    const pivot=svg.querySelector("circle")!;
+    pivot.setAttribute("cx",String(-end.x));pivot.setAttribute("cy",String(-end.y));
+    pivot.style.display=active?"":"none";
+    svg.querySelector(".drive-back")!.setAttribute("d",turn?"":"M"+point(new T.Vector2())+" L"+point(end.clone().negate()));
+    const forward=turn?ring(angle+Math.PI/2):end;
+    svg.querySelector(".drive-tip")!.setAttribute("transform","rotate("+T.MathUtils.radToDeg(forward.angle())+")");
+    label.hidden=Math.abs(origin.project(this.camera()).z)>1;
+    label.style.left=p.x+"px";label.style.top=p.y+"px";
+    if(item.inputs?.length)item.inputs[0].element.hidden=label.hidden;
+    return {item,label,p,tip:undefined,mirror:undefined};
   }
 
   private updateMove(item: ToolHandle, knob?: T.Vector2) {
@@ -704,6 +781,7 @@ export class ToolHandles {
     if (ring) grips.push(this.updateMove(ring));
     for (const supplied of this.items) {
       if (supplied === ring) continue;
+      if (supplied.drive) { grips.push(this.updateDrive(supplied)); continue; }
       if (supplied.style === "point") {
         const origin = new T.Vector3(...supplied.origin), p = this.project(origin);
         if (supplied.outline?.length) {

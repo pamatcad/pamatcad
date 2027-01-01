@@ -64,6 +64,8 @@ Branch statuses use symbols with text in tooltips and accessible labels: Up to d
 
 Selecting a branch row only inspects it. Switch branch, double-click, or Enter activates it. Branch context menus provide switching, branch-only recalculation, and Delete branch; the header recalculates all branches even in a single-branch document. Branch creation, editing, replay, related highlighting/clearing, and feature mutations remain context actions. Subtree deletion confirmation names the removed branches and the surviving parent when switching is necessary. It uses the existing inspected revision before applying the mutation.
 
+Navigator Rename uses `scene.features.metadata` for bodies, surfaces, meshes, sketches, regions, construction objects, individual mesh sections and assembly relationships. Use the object ID, or `<sketchId>/<regionId>` for a region. Names are shared across occurrences. Part definitions retain Rename Part. Origin groups and their contents are read-only.
+
 Rename branch is available on the current branch name, branch rows and fork icons. `scene.features.metadata` accepts branch IDs including `main`. Branch names are trimmed, nonempty and unique within the document. Renaming preserves IDs, paths, active branch, cursor and evaluated geometry.
 
 Deleting a branch entry removes that branch and its descendants, preserves the shared prefix in surviving branches, and activates the nearest surviving parent if needed. Moving a feature validates every affected branch and blocks conflicting dependencies or inconsistent fork prefixes. Deletion first reports the feature and dependent features removed in each branch; confirmation includes the inspected revision and is rejected if the impact changed. Failed mutations leave definitions and evaluated results intact. Related-feature queries accept a body, feature, or dimension and include producer/consumer paths.
@@ -79,6 +81,10 @@ Checkpoints retain each boundary's face-successor mapping. Shape cache serializa
 InvalidParameter for an out-of-range boundary or cache limit. InvalidState for navigation during editing/preview or creation from an invalid current prefix. NotFound for an extrusion edit target outside the scene's solid features. Missing/corrupt cache data returns an error without changing the displayed state. Unresolved named-face support or projection marks its feature failed during replay. Legacy and revision-bound fallback warnings remain visible.
 
 ## Test cases
+
+- Check the Performance cache limit per document, idle cleanup interval, settings persistence and reset. Verify eviction with two documents, pinned states, undo and replay. Changing the budget or collecting unused shapes must leave geometry and history unchanged.
+
+- Rename navigator items, including identical regions in different sketches and individual mesh sections. Check origin protection, name and color preservation, undo, redo, timeline changes, replay and reopening.
 
 - Insert sketches, extrusions, revolves, fillets and construction features at the start, middle and end. Use the displayed body versions; preserve later feature IDs/order and advance only through the insertion. Successive insertions remain available while the suffix is stale. Cancel and invalid previews leave paths, geometry and cursor unchanged. Finishing a new sketch inserts it; cancellation restores the historical view. Forward geometry/formula references fail atomically. A downstream failure is recorded when advancing through that feature. The inserted operation remains and the cursor reaches the requested boundary.
 - Insert within shared prefixes, including from a child branch before its marker; update inheriting paths/forks and retain branch-local paths. Verify branches forked earlier remain unchanged. Save/open with and without caches before evaluating the suffix; verify native/WASM shape results, stable references, editor ribbon availability and viewport picking, and desktop behavior.

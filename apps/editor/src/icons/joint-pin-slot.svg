@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+  <rect fill="var(--joint-steel, #b6d4eb)" x="3" y="13" width="26" height="10" rx="5"/>
+  <path d="M12 10v8c0 4 8 4 8 0v-8" fill="var(--field-background, #fff)"/>
+  <ellipse cx="16" cy="10" rx="4" ry="2" fill="var(--field-background, #fff)"/>
+  <path stroke="var(--handle-edge, #ad4808)" stroke-width="2.5" d="M7 9C9 2 22 2 25 9m-4-1 4 1 1-4M5 27h22m-19-3-3 3 3 3m16-6 3 3-3 3"/>
+</svg>

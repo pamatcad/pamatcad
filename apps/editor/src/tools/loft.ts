@@ -3,7 +3,7 @@ import { FormulaInput } from "../formula-input";
 import type { ToolInput } from "../tool-window";
 import type { BodyProxy, Formula, ConstructionCurve, ConstructionPath, Loft, LoftContinuity, LoftEnd, LoftConnection, LoftSection, SurfaceLoftSection, Parameters, Scene, SketchProxy, Transport } from "@pamatcad/sdk";
 import { accepts, changeSelection, selectionKey, type SelectionFilter, type SelectionItem } from "../selection";
-import { GeometrySelector, selectGeometry } from "../geometry-selector";
+import { bodyLabel, bodyMetadata, GeometrySelector, selectGeometry } from "../geometry-selector";
 import type { ToolHandle } from "../tool-handles";
 import loftGuides from "../icons/handle-loft.svg?raw";
 import { draggedPairing, profileTrack, type ProjectLoftPoint } from "./loft-drag";
@@ -277,6 +277,7 @@ export class LoftTool {
     if(!selectedTargets && this.slot==="bodies")this.slot="profiles";
     this.field("targets-section").hidden=!bodyMode;this.field("targets-selection").hidden=!selectedTargets;
     this.targetSelector.update(this.targets,this.slot==="bodies",this.sketches,this.bodies);
+    const names=bodyMetadata.get(this.bodies);
     const labels=this.sections.map((section,i)=>{
       if("curves" in section) {
         const n=section.curves.length, item=this.profileItem(section);
@@ -284,18 +285,17 @@ export class LoftTool {
         if (item.kind==="sketchCurve" && section.curves.every(c=>c.type==="sketch" && c.curve.sketchId===item.ref.sketchId)) {
           const index=[...this.sketches.keys()].indexOf(item.ref.sketchId)+1;
           const curve=this.sketches.get(item.ref.sketchId)?.curves.findIndex(c=>c.entity.id===item.ref.id) ?? -1;
-          return prefix+"Sketch "+index+", "+(n===1 ? (curve>=0 ? "curve "+(curve+1) : "1 curve") : n+" curves");
+          return prefix+(names?.[item.ref.sketchId]?.name??"Sketch "+index)+", "+(n===1 ? (curve>=0 ? "curve "+(curve+1) : "1 curve") : n+" curves");
         }
         if (n===1 && item.kind==="edge") {
-          const body=[...this.bodies.keys()].indexOf(item.ref.bodyId)+1;
-          return prefix+(surfaceLabel(item,this.bodies) ?? "Body "+body+", edge "+(item.ref.edgeId+1));
+          return prefix+(surfaceLabel(item,this.bodies) ?? bodyLabel(item.ref.bodyId,this.bodies)+", edge "+(item.ref.edgeId+1));
         }
-        return prefix+(n===1 ? "Helix" : n+" curves");
+        return prefix+(n===1 && item.kind==="helix" ? names?.[item.id]?.name ?? "Helix" : n+" curves");
       }
       if("point" in section){
         const p=section.point;
-        const name=p.type==="construction"?"Point "+p.point.id:p.type==="vertex"?"Vertex "+p.vertex.vertexId:
-          "Sketch "+([...this.sketches.keys()].indexOf(p.point.sketchId)+1)+", point "+((this.sketches.get(p.point.sketchId)?.points.findIndex(q=>q.entity.id===p.point.id)??-1)+1);
+        const name=p.type==="construction"?(names?.[p.point.id]?.name??"Point "+p.point.id):p.type==="vertex"?"Vertex "+p.vertex.vertexId:
+          (names?.[p.point.sketchId]?.name??"Sketch "+([...this.sketches.keys()].indexOf(p.point.sketchId)+1))+", point "+((this.sketches.get(p.point.sketchId)?.points.findIndex(q=>q.entity.id===p.point.id)??-1)+1);
         return (i+1)+". "+name;
       }
       const {profile}=section;
@@ -304,9 +304,9 @@ export class LoftTool {
       if("sketchId" in profile) {
         const index=[...this.sketches.keys()].indexOf(profile.sketchId)+1;
         const region=(this.sketches.get(profile.sketchId)?.regions??[]).findIndex(r=>r.region.id===profile.id)+1;
-        return (i+1)+". Sketch "+index+" · Region "+region;
+        return (i+1)+". "+(names?.[profile.sketchId]?.name??"Sketch "+index)+", "+(names?.[profile.sketchId+"/"+profile.id]?.name??"Region "+region);
       }
-      return (i+1)+". Body "+([...this.bodies.keys()].indexOf(profile.bodyId)+1)+" · Face "+("faceId" in profile?profile.faceId:((this.bodies.get(profile.bodyId)?.faces.findIndex(f=>"faceKey" in profile && f.faceKeys.includes(profile.faceKey))??-1)+1));
+      return (i+1)+". "+bodyLabel(profile.bodyId,this.bodies)+", Face "+("faceId" in profile?profile.faceId:((this.bodies.get(profile.bodyId)?.faces.findIndex(f=>"faceKey" in profile && f.faceKeys.includes(profile.faceKey))??-1)+1));
     });
     let pickingSupport=false;
     this.field("loft-profiles").replaceChildren(...labels.map((label, i) => {

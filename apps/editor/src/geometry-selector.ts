@@ -6,12 +6,13 @@ export const bodyMetadata = new WeakMap<Map<string, BodyProxy>, TimelineStatus["
 
 export function bodyLabel(id: string, bodies: Map<string, BodyProxy>, fallback?: string) {
   const proxy = bodies.get(id);
-  const name = proxy?.meshName || bodyMetadata.get(bodies)?.[id]?.name;
+  const name = bodyMetadata.get(bodies)?.[id]?.name || proxy?.meshName;
   if (name) return name;
   if (proxy?.kind === "surface") {
     const number = proxy.surfaceNumber ?? [...bodies.values()].filter(p => p.kind === "surface").indexOf(proxy) + 1;
     return "Surface " + number;
   }
+  if (proxy?.bodyNumber != null) return "Body " + proxy.bodyNumber;
   return fallback ?? (proxy ? "Body " + ([...bodies.keys()].indexOf(id) + 1) : "Missing body");
 }
 
@@ -42,20 +43,26 @@ export class GeometrySelector {
   }
 
   update(items: SelectionItem[], active: boolean, sketches: Map<string, SketchProxy>, bodies: Map<string, BodyProxy>, savedLabel?: string, empty = this.empty) {
+    const metadata = bodyMetadata.get(bodies);
+    const sketchLabel = (id: string) => metadata?.[id]?.name ??
+      (sketches.get(id)?.spatial ? "3D Sketch " : "Sketch ") + ([...sketches.keys()].indexOf(id) + 1);
     const labels = items.map(item => {
-      const label = this.label?.(item);
+      const name = item.kind === "axis" || item.kind === "point" ? metadata?.[item.ref.id]?.name :
+        item.kind === "plane" || item.kind === "helix" ? metadata?.[item.id]?.name : undefined;
+      const label = name ?? this.label?.(item);
       if (label) return label;
-      if (item.kind === "helix") return "Helix "+item.id;
+      if (item.kind === "helix") return "Helix " + item.id;
       if (item.kind === "plane") return "Plane " + item.id;
       if (item.kind === "axis") return "Axis " + item.ref.id;
       if (item.kind === "point") return "Point " + item.ref.id;
-      if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "sketchPoint") return `Point ${(sketches.get(item.ref.sketchId)?.points ?? []).findIndex(p => p.entity.id === item.ref.id) + 1}, ${sketchLabel(item.ref.sketchId)}`;
       if (item.kind === "vertex") return `Vertex ${item.ref.vertexId}, ${bodyLabel(item.ref.bodyId, bodies)}`;
       if (item.kind === "region") {
         const index = (sketches.get(item.ref.sketchId)?.regions ?? []).findIndex(r => r.region.id === item.ref.id);
-        return `${index < 0 ? "Selected area" : `Region ${index + 1}`}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+        const name = metadata?.[item.ref.sketchId + "/" + item.ref.id]?.name;
+        return `${name ?? (index < 0 ? "Selected area" : `Region ${index + 1}`)}, ${sketchLabel(item.ref.sketchId)}`;
       }
-      if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1}, Sketch ${[...sketches.keys()].indexOf(item.ref.sketchId) + 1}`;
+      if (item.kind === "sketchCurve") return `Line ${(sketches.get(item.ref.sketchId)?.curves ?? []).findIndex(c => c.entity.id === item.ref.id) + 1}, ${sketchLabel(item.ref.sketchId)}`;
       if (item.kind === "face") {
         const ref = item.ref;
         const proxy = "faceKey" in ref ? [...bodies.values()].find(p => p.faces.some(f => f.faceKeys.includes(ref.faceKey))) : bodies.get(ref.bodyId);
@@ -63,14 +70,15 @@ export class GeometrySelector {
         return `Face ${number || ""}, ${bodyLabel(proxy?.body.id ?? ref.bodyId, bodies)}`;
       }
       if (item.kind === "edge") return `Edge ${item.ref.edgeId}, ${bodyLabel(item.ref.bodyId, bodies)}`;
-      if (item.kind === "sketch") return (sketches.get(item.id)?.spatial ? "3D Sketch " : "Sketch ") + ([...sketches.keys()].indexOf(item.id) + 1);
+      if (item.kind === "sketch") return sketchLabel(item.id);
       return item.kind === "body" ? bodyLabel(item.id, bodies) : "";
     });
     if (!labels.length && savedLabel) labels.push(savedLabel);
     const count = labels.length, first = items[0];
     let label = empty;
     const oneSketch = first?.kind === "region" && items.every(i => i.kind === "region" && i.ref.sketchId === first.ref.sketchId);
-    if (oneSketch) label = `${count} ${count === 1 ? "region" : "regions"}, Sketch ${[...sketches.keys()].indexOf(first.ref.sketchId) + 1}`;
+    if (oneSketch && count === 1 && metadata?.[first.ref.sketchId + "/" + first.ref.id]?.name) label = labels[0];
+    else if (oneSketch) label = `${count} ${count === 1 ? "region" : "regions"}, ${sketchLabel(first.ref.sketchId)}`;
     else if (count === 1) label = labels[0];
     else if (count) label = `${count} ${first?.kind === "body" ? "bodies selected" : "items selected"}`;
     this.show(labels, active, label);

@@ -256,22 +256,12 @@ impl Sketch {
         self.refresh_derived(units, external, self.auto_recompute)?;
         Ok(id)
     }
-    pub(super) fn bind_pattern(
-        &self,
-        p: &mut SketchPatternParameters,
-        units: SceneUnits,
-        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
-    ) -> Result<BTreeSet<String>> {
+    fn input_dependencies(&self, references: &[SketchEntityRef]) -> Result<BTreeSet<String>> {
         let mut deps = BTreeSet::new();
-        for r in p.inputs() {
-            self.check_reference(&r)?;
-            if let Some(owner) = self.derived_owner(&r.id) {
-                deps.insert(owner.to_owned());
-            }
-        }
-        // Driving formulas on input geometry also participate in the dependency graph.
-        // Follow permanent relational equations, but not independent fixed values.
-        let mut inputs = self.selected_entities(&p.inputs())?;
+        let mut inputs = self.selected_entities(references)?;
+        // Stop at fixed references so independent followers of the same copy
+        // or origin do not become dependencies of each other.
+        let movable = |id: &String| !self.fixed.values().any(|values| values.contains_key(id));
         loop {
             let before = inputs.len();
             for c in self
@@ -287,7 +277,7 @@ impl Sketch {
                     .cloned()
                     .collect::<Vec<_>>();
                 let ids = self.selected_entities(&refs)?;
-                if ids.iter().any(|id| inputs.contains(id)) {
+                if ids.iter().any(|id| inputs.contains(id) && movable(id)) {
                     inputs.extend(ids);
                 }
             }
@@ -306,7 +296,7 @@ impl Sketch {
                     .cloned()
                     .collect::<Vec<_>>();
                 let ids = self.selected_entities(&refs)?;
-                if ids.iter().any(|id| inputs.contains(id)) {
+                if ids.iter().any(|id| inputs.contains(id) && movable(id)) {
                     inputs.extend(ids);
                     self.derived_dimension_dependencies(&d.id, &mut deps);
                 }
@@ -315,6 +305,25 @@ impl Sketch {
                 break;
             }
         }
+        for pattern in self.patterns.values() {
+            if pattern.instances.iter().any(|i| i.entities.values().any(|r| inputs.contains(&r.id))) {
+                deps.insert(pattern.id.clone());
+            }
+        }
+        for offset in self.offsets.values() {
+            if offset.sides.iter().flatten().any(|r| inputs.contains(&r.id)) {
+                deps.insert(offset.id.clone());
+            }
+        }
+        Ok(deps)
+    }
+    pub(super) fn bind_pattern(
+        &self,
+        p: &mut SketchPatternParameters,
+        units: SceneUnits,
+        external: &BTreeMap<String, (FormulaValueRef, FormulaQuantity<FormulaUnit>)>,
+    ) -> Result<BTreeSet<String>> {
+        let mut deps = self.input_dependencies(&p.inputs())?;
         for f in p.counts_mut() {
             self.bind_derived_formula(
                 f,
@@ -375,6 +384,12 @@ impl Sketch {
                         .iter()
                         .filter_map(|r| self.derived_owner(&r.id).map(str::to_owned))
                         .collect::<BTreeSet<_>>();
+                    // Offset feedback has its own validation. Only add the
+                    // patterns that can move these sources through constraints.
+                    if !self.patterns.is_empty() {
+                        deps.extend(self.input_dependencies(&o.sources)?.into_iter()
+                            .filter(|dependency| self.patterns.contains_key(dependency)));
+                    }
                     self.bind_derived_formula(&mut o.distance1, units.length, external, &mut deps)?;
                     if let Some(f) = &mut o.distance2 {
                         self.bind_derived_formula(f, units.length, external, &mut deps)?;
@@ -626,9 +641,18 @@ impl Sketch {
             for entity in self.transformed_entities(&remap, pivot, translation, angle, 1., true) {
                 self.entities.insert(entity.reference.id.clone(), entity);
             }
+            let mut construction_overrides = previous
+                .map(|i| i.construction_overrides.clone())
+                .unwrap_or_default();
+            construction_overrides.retain(|source, construction| {
+                let Some(output) = remap.get(source) else { return false };
+                self.entities.get_mut(output).unwrap().construction = *construction;
+                true
+            });
             self.copy_geometry_helpers(&remap);
             instances.push(PatternInstance {
                 key,
+                construction_overrides,
                 entities: remap
                     .into_iter()
                     .map(|(s, g)| (s, self.entity_ref(&g)))

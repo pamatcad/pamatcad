@@ -575,11 +575,17 @@ test("timeline move/delete validates dependencies and stale impact tokens; metad
   assert.ok(deletion.branches[0]!.features.includes(first.id)); assert.ok(!deletion.branches[0]!.features.includes(second.id));
   const evaluations = (await scene.cache.breakdown()).modelingEvaluations;
   await scene.features.metadata(first.id,{name:"Base block",color:"#aabbcc"});
+  await scene.features.metadata(first.newSolids[0]!.id,{name:"Stock",color:null});
+  await scene.features.metadata(second.newSolids[0]!.id,{name:"Bracket",color:null});
   assert.equal((await scene.cache.breakdown()).modelingEvaluations,evaluations);
   await assert.rejects(scene.timeline.applyChange(a.profile.sketchId,{type:"delete"},deletion.revision),/changed/);
   const current = await scene.timeline.inspectChange(a.profile.sketchId,{type:"delete"});
   await scene.timeline.applyChange(a.profile.sketchId,{type:"delete"},current.revision);
   assert.deepEqual(await scene.bodies.all(),second.newSolids);
+  const names=(await scene.timeline.status()).metadata;
+  assert.equal(names[first.newSolids[0]!.id],undefined);
+  assert.equal(names[second.newSolids[0]!.id]?.name,"Bracket");
+  assert.equal((await scene.getProxyFor(second.newSolids[0]!)).bodyNumber,2);
 });
 
 test("implicit membership changes after reordering and forces all newly affected bodies to update",async t=>{
@@ -802,4 +808,43 @@ test("timeline inserts a revolve and rejects forward sketch formulas atomically"
   await working.cancel();assert.equal((await scene.timeline.status()).canCreate,true);
   await scene.timeline.seek(3);
   near((await(await scene.bodies.get(revolve.newSolids[0]!.id)).properties()).volume.value,210*Math.PI);
+});
+
+test("Cache cleanup leaves both documents' pinned shapes, undo and timelines intact", async t=>{
+  const {core,scene}=await startCore(t,"Cache A");
+  const other=await core.scene.create("Cache B");
+  const before=await core.performance();
+  const shared=await scene.cache.breakdown();
+  try{
+    // WASM tests share an engine. Earlier eviction tests can leave its global limit at zero.
+    await scene.cache.configure(64*1024*1024);
+    for(const doc of [scene,other]){
+      const {profile}=await rectangle(doc);
+      await core.solid.extrude(profile,{length1:10});
+      await core.solid.extrude(profile,{mode:"cut",length1:2});
+    }
+    const warm=await scene.cache.breakdown();
+    assert.ok(warm.evictableBytes>0);
+    await core.performance(undefined,{cacheMiB:0});
+    const result=await core.performance(undefined,{collectCache:true});
+    assert.deepEqual(result.settings,before.settings);
+    const trimmed=await scene.cache.breakdown();
+    assert.equal(trimmed.evictableBytes,0);
+    assert.equal(trimmed.pinnedShapes,shared.pinnedShapes+2);
+    assert.equal(trimmed.checkpoints,warm.checkpoints);
+    assert.ok(trimmed.evictions>=warm.evictions+2);
+    for(const doc of [scene,other]){
+      const body=await doc.bodies.get((await doc.bodies.all())[0]!.id);
+      near((await body.properties()).volume.value,800);
+      await doc.history.undo();
+      near((await body.properties()).volume.value,1000);
+      await doc.history.redo();
+      near((await body.properties()).volume.value,800);
+    }
+    assert.equal((await other.cache.breakdown()).modelingEvaluations,warm.modelingEvaluations);
+  }finally{
+    await core.performance(undefined,{cacheMiB:before.cacheMiB});
+    await scene.cache.configure(shared.budgetBytes);
+    await other.close();
+  }
 });

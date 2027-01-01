@@ -142,7 +142,7 @@
 }
 #settings-performance label { grid-template-columns: minmax(0, 1fr) 76px; }
 #settings-performance input[type="checkbox"] { justify-self: start; margin: 0; }
-#settings-thread-count { color: var(--foreground-muted); font-size: 12px; }
+#settings-performance small, #settings-thread-count { color: var(--foreground-muted); font-size: 12px; }
 .settings-layout label[data-search-match] > span {
   font-weight: 600;
   color: var(--foreground);

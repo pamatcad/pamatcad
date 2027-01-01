@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { type Scene } from "@pamatcad/sdk";
 import { startCore } from "../../support/core.js";
-import { rectangle, near } from "../../support/extrude.js";
+import { block, rectangle, near } from "../../support/extrude.js";
 import { reportedSweep } from "../../support/sweep.js";
 
 function editArchive(base64: string, edit: (files: Record<string, Uint8Array>) => void) {
@@ -213,6 +213,36 @@ test("pamatcad archives restore and rebuild multiple extrusions, revolves, param
     await again.scene.close();await restored.close();
   }
   assert.deepEqual(await geometry(scene),before,"Opening/editing copies leaves the original unchanged");
+});
+
+test("archive thumbnails fit colored Part instances in the saved camera orientation", async t => {
+  const {core,scene}=await startCore(t,"Thumbnail placements");
+  const {ref,body}=await block(core,scene,0,6);
+  const part=await scene.parts.apply({type:"create",name:"Base",parent:null,objects:[ref.id]});
+  assert.ok("id" in part);
+  const view={mode:"orthographic",position:[0,0,1],target:[0,0,0],up:[0,1,0]};
+  const preview=async (settings:object)=> (await scene.save(JSON.stringify(settings))).thumbnail.base64;
+  const steel=await preview({view});
+  await body.setMaterial((await scene.materials.list()).find(m=>m.name==="PLA Orange")!);
+  const orange=await preview({view});
+  assert.notEqual(orange,steel);
+  const copy=await scene.parts.apply({type:"instance",part:part.id,parent:null});
+  assert.ok("id" in copy);
+  await scene.parts.apply({type:"place",instances:[copy.id],copy:false,
+    transform:{type:"move",translation:[35,0,0],rotation:[0,0,0]}});
+  const saved=await scene.save(JSON.stringify({view}));
+  const pair=saved.thumbnail.base64;
+  assert.notEqual(pair,orange,"The linked copy must be drawn at its own position");
+  assert.equal(await preview({view,hiddenObjects:["|"+copy.id]}),orange);
+  assert.equal(await preview({view,hiddenObjects:["|"+part.id+"#"+ref.id]}),orange);
+  assert.equal(await preview({view:{...view,target:[9,7,0],position:[9,7,20],zoom:50,span:1}}),pair);
+  assert.notEqual(await preview({view:{...view,up:[1,0,0]}}),pair);
+  assert.notEqual(await preview({view:{...view,mode:"perspective"}}),pair);
+  const iso=await preview({view:{...view,position:[1,-1,1],up:[0,0,1]}});
+  assert.equal((await scene.save()).thumbnail.base64,iso);
+  assert.equal((await scene.save("opaque presentation")).thumbnail.base64,iso);
+  const opened=await core.scene.open(saved.file.base64);
+  assert.equal((await opened.scene.save(opened.presentation!)).thumbnail.base64,pair);
 });
 
 test("archives retain branch states, committed heads, empty previews and validate damaged inputs",async t=>{
@@ -510,4 +540,54 @@ test("edge and vertex projections survive legacy recovery, cache-free rebuild an
       await copy.close();
     }
   }
+});
+
+test("Document cache budget skips oversized checkpoints and preserves source, imports and view", async t => {
+  const {core,scene}=await startCore(t,"Budget");
+  const initial=await core.performance();
+  assert.equal(initial.cacheMiB,50);
+  await assert.rejects(core.performance(undefined,{cacheMiB:513}),/cache/i);
+  assert.deepEqual(await core.performance(),initial);
+  const {ref,feature,profile}=await block(core,scene,0,10);
+  const cap=await feature.faces.endCap1({profile}).only();
+  const mesh=await core.mesh.import({sceneId:scene.id,filename:"panel.obj",format:"obj",
+    base64:Buffer.from("o Panel\nv 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3").toString("base64")});
+  assert.ok("id" in mesh);
+  await scene.timeline.branches.create({name:"View",after:mesh.id});
+  await scene.timeline.seek(2);
+  const status=await scene.timeline.status();
+  const presentation=JSON.stringify({view:{position:[42,10,5]},hiddenObjects:[profile.sketchId]});
+  const archive=(await scene.save(presentation)).file.base64;
+  const cached=await core.scene.open(archive);
+  assert.equal(cached.rebuilt,false);
+  await cached.scene.close();
+  const oversized=editArchive(archive,files=>{
+    const data=JSON.parse(strFromU8(files["scene.json"]!));
+    files["scene.json"]=strToU8(JSON.stringify(data,null,2)+" ".repeat(1024*1024));
+  });
+  assert.equal((await core.performance(undefined,{cacheMiB:1})).cacheMiB,1);
+  let input=oversized;
+  for(let i=0;i<3;i++){
+    const opened=await core.scene.open(input);
+    assert.ok(opened.rebuilt);
+    assert.deepEqual(JSON.parse(opened.presentation!),JSON.parse(presentation));
+    const restored=opened.scene;
+    const state=await restored.timeline.status();
+    assert.equal(state.branch,status.branch);
+    assert.equal(state.cursor,status.cursor);
+    const body=await restored.bodies.get(ref.id);
+    near((await body.properties()).volume.value,1000);
+    near((await body.faces.properties({...cap,sceneId:restored.id})).centroid[2],10);
+    await restored.timeline.seek(state.head);
+    assert.ok((await restored.bodies.all()).some(item=>item.id===mesh.newMeshes![0]!.id));
+    await restored.timeline.seek(status.cursor);
+    await core.performance(undefined,{cacheMiB:0});
+    input=(await restored.save(presentation)).file.base64;
+    const files=unzipSync(Buffer.from(input,"base64"));
+    assert.deepEqual(JSON.parse(strFromU8(files["scene.json"]!)).branches,{});
+    assert.ok(Object.keys(files).some(path=>path.startsWith("imports/")));
+    assert.ok(!Object.keys(files).some(path=>/^(brep\/|meshes\/|references.json)/.test(path)));
+    await restored.close();
+  }
+  await core.performance(undefined,{cacheMiB:initial.cacheMiB});
 });

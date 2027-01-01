@@ -1,4 +1,4 @@
-use super::{column, invalid, origin, Build, Rule};
+use super::{column, invalid, origin, Build, DrivePreview, Rule, System};
 use crate::{
     engine::parts::shape_bounds,
     error::{CoreError, ErrorCode, Result},
@@ -11,7 +11,7 @@ use crate::{
     },
     protocol::{AssemblyInterference, AssemblyPair, JointKind, Parts, PlacementMatrix},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // All distances below are millimetres. Match OCCT's Precision::Confusion()
 // for touching, with a larger spatial bracket when locating a moving stop.
@@ -39,6 +39,21 @@ struct Rotor {
     radius: std::cell::OnceCell<Option<f64>>,
 }
 
+// Eight diameters bound a regular 16-gon. Every radial direction is
+// within pi/16 of a support normal, including eccentric features.
+fn radial_bound(shape: &Shape, local: PlacementMatrix) -> Option<f64> {
+    let mut support = 0_f64;
+    for i in 0..8 {
+        let (s, c) = (i as f64 * std::f64::consts::FRAC_PI_8).sin_cos();
+        let direction = vector(local, [c, s, 0.], false);
+        let frame = plane(origin(local), direction, None).ok()?;
+        let [lo, hi] = shape.axial_bounds(None, frame).ok()?;
+        support = support.max(lo.abs()).max(hi.abs());
+    }
+    let radius = support / (std::f64::consts::PI / 16.).cos();
+    Some(radius + TOUCH * (1. + radius))
+}
+
 fn rotationally_separated(a: &Solid, b: &Solid, clearance: f64) -> bool {
     if a.rotor.is_none() || b.rotor.is_none() {
         return false;
@@ -46,22 +61,10 @@ fn rotationally_separated(a: &Solid, b: &Solid, clearance: f64) -> bool {
     let enclosing = |solid: &Solid| {
         let rotor = solid.rotor.as_ref()?;
         let radius = rotor.radius.get_or_init(|| {
-            let extent = |direction| {
-                let frame = plane(origin(rotor.local), direction, None).ok()?;
-                let [lo, hi] = solid.shape.axial_bounds(None, frame).ok()?;
-                Some(lo.abs().max(hi.abs()))
-            };
-            // Four diameters bound an octagon. Every radial direction is
-            // within pi/8 of a measured support normal, including tooth tips.
-            let x = column(rotor.local, 0);
-            let y = column(rotor.local, 1);
-            let diagonal = std::array::from_fn(|i| x[i] + y[i]);
-            let radial = extent(x)?
-                .max(extent(y)?)
-                .max(extent(diagonal)?)
-                .max(extent(sub(x, y))?)
-                / std::f64::consts::FRAC_PI_8.cos();
-            let radius = radial.hypot(extent(column(rotor.local, 2))?);
+            let radial = radial_bound(solid.shape, rotor.local)?;
+            let frame = plane(origin(rotor.local), column(rotor.local, 2), None).ok()?;
+            let [lo, hi] = solid.shape.axial_bounds(None, frame).ok()?;
+            let radius = radial.hypot(lo.abs().max(hi.abs()));
             Some(radius + TOUCH * (1. + radius))
         });
         radius.map(|r| (rotor.center, r))
@@ -314,7 +317,148 @@ fn excursion(bounds: Bounds, relative: [PlacementMatrix; 3]) -> f64 {
     2. * max
 }
 
+// Proofs are keyed by solid occurrence, never by Part alone. A directly
+// driven joint bounds its travel. A revolute bearing also has a known
+// envelope when a motion link or a chain drives it indirectly.
+pub(super) struct JointSweep<'a> {
+    sys: &'a System,
+    cache: &'a mut DrivePreview,
+    deltas: [Option<f64>; 6],
+    neighbours: BTreeMap<(&'a str, &'a str), f64>,
+    attempted: BTreeSet<(usize, usize)>,
+}
+
+impl<'a> JointSweep<'a> {
+    pub(super) fn new(
+        sys: &'a System,
+        cache: &'a mut DrivePreview,
+        deltas: [Option<f64>; 6],
+    ) -> Self {
+        let mut neighbours = BTreeMap::new();
+        for guide in &sys.guides {
+            for (i, j, minimum) in guide.neighbours() {
+                let paths = (sys.nodes[i].path.as_str(), sys.nodes[j].path.as_str());
+                neighbours.insert(paths, minimum);
+                neighbours.insert((paths.1, paths.0), minimum);
+            }
+        }
+        Self {
+            sys,
+            cache,
+            deltas,
+            neighbours,
+            attempted: BTreeSet::new(),
+        }
+    }
+
+    fn clear(&mut self, pair: (usize, usize), a: &Solid, b: &Solid) -> bool {
+        let gap = self.cache.clearance;
+        let paths = (a.path.as_str(), b.path.as_str());
+        if let Some(minimum) = self.neighbours.get(&paths) {
+            let mut radius = |solid: &Solid| {
+                *self
+                    .cache
+                    .shoe_radii
+                    .entry(solid.body.to_owned())
+                    .or_insert_with(|| radial_bound(solid.shape, IDENTITY))
+            };
+            return radius(a)
+                .zip(radius(b))
+                .is_some_and(|(x, y)| x + y + gap + TOUCH < *minimum);
+        }
+        for rule in &self.sys.rules {
+            let Rule::Joint {
+                a: left,
+                b: right,
+                base,
+                tail,
+                index,
+            } = rule
+            else {
+                continue;
+            };
+            let j = *index;
+            let joint = &self.sys.joints[j];
+            if j != self.cache.joint && joint.kind != JointKind::Revolute {
+                continue;
+            }
+            let pa = self.sys.nodes[left.node].path.as_str();
+            let pb = self.sys.nodes[right.node].path.as_str();
+            let (a, b) = if paths == (pa, pb) {
+                (a, b)
+            } else if paths == (pb, pa) {
+                (b, a)
+            } else {
+                continue;
+            };
+            let axis = match joint.kind {
+                JointKind::PinSlot => 0,
+                JointKind::Slider
+                | JointKind::Cylindrical
+                | JointKind::Revolute
+                | JointKind::Ball => 2,
+                _ => continue,
+            };
+            let stroke = joint.limits[axis].map_or(Some([0., 0.]), |l| {
+                (l.low.is_finite() && l.high.is_finite()).then_some([l.low, l.high])
+            });
+            // An undriven slide may float during a solve. Only its limits bound it.
+            let span = match (joint.limits[axis], self.deltas[axis]) {
+                (Some(_), Some(d)) => {
+                    let start = self.sys.start.travel[j][axis];
+                    [start.min(start + d), start.max(start + d)]
+                }
+                _ => match stroke {
+                    Some(s) => s,
+                    None => return false,
+                },
+            };
+            let covers = |[lo, hi]: [f64; 2]| lo <= span[0] && hi >= span[1];
+            if self.cache.intervals.get(&pair).copied().is_some_and(covers) {
+                return true;
+            }
+            if !self.attempted.insert(pair) {
+                return false;
+            }
+            // A in B = fb * translation * rotation * inverse(fa). The kernel
+            // verifies symmetry before omitting rotation from the envelope.
+            let fa = compose(left.local, inverse(*tail));
+            let fb = compose(right.local, *base);
+            let full = stroke.filter(|&s| covers(s) && s != span);
+            for range in full.into_iter().chain([span]) {
+                let [lo, hi] = range;
+                let frames = [lo, lo * 0.5 + hi * 0.5, hi].map(|value| {
+                    let mut slide = IDENTITY;
+                    slide[axis][3] = value;
+                    compose(fb, compose(slide, inverse(fa)))
+                });
+                // A slot's translation precedes its spin, so only A's pin
+                // has a straight path in B. Inverting that path is unsafe.
+                if a.shape
+                    .sweep_clear(b.shape, &frames, Some((&fa, joint.kind)), gap)
+                    .unwrap_or(false)
+                    || (joint.kind != JointKind::PinSlot
+                        && b.shape
+                            .sweep_clear(
+                                a.shape,
+                                &frames.map(inverse),
+                                Some((&fb, joint.kind)),
+                                gap,
+                            )
+                            .unwrap_or(false))
+                {
+                    self.cache.intervals.insert(pair, range);
+                    return true;
+                }
+            }
+            return false;
+        }
+        false
+    }
+}
+
 struct Sweep<'a, F> {
+    joint: Option<JointSweep<'a>>,
     solids: &'a [Solid<'a>],
     clearance: f64,
     pose: F,
@@ -370,7 +514,12 @@ impl<F: FnMut(f64) -> Result<Parts>> Sweep<'_, F> {
             if travel <= 1e-10 {
                 continue;
             }
-            if rotationally_separated(a, b, self.clearance) {
+            if rotationally_separated(a, b, self.clearance)
+                || self
+                    .joint
+                    .as_mut()
+                    .is_some_and(|axis| axis.clear((i, j), a, b))
+            {
                 continue;
             }
             queries.push((i, j, travel));
@@ -386,9 +535,10 @@ impl<F: FnMut(f64) -> Result<Parts>> Sweep<'_, F> {
             let (a, b) = (&self.solids[i], &self.solids[j]);
             if travel > RESOLUTION && sample.gap <= self.clearance + TOUCH {
                 let relative = [start.1, &mid, end.1].map(|p| compose(inverse(p[i]), p[j]));
-                if b.shape.shaft_clear(a.shape, &relative, self.clearance)?
+                if b.shape
+                    .sweep_clear(a.shape, &relative, None, self.clearance)?
                     || a.shape
-                        .shaft_clear(b.shape, &relative.map(inverse), self.clearance)?
+                        .sweep_clear(b.shape, &relative.map(inverse), None, self.clearance)?
                 {
                     continue;
                 }
@@ -442,6 +592,7 @@ pub(super) fn sweep(
     angular_travel: f64,
     mut breaks: Vec<f64>,
     mut from: f64,
+    joint: Option<JointSweep<'_>>,
     pose: impl FnMut(f64) -> Result<Parts>,
 ) -> Result<Option<Hit>> {
     if !clearance.is_finite() || clearance < 0. || !angular_travel.is_finite() {
@@ -501,6 +652,7 @@ pub(super) fn sweep(
         }
     }
     let mut check = Sweep {
+        joint,
         solids: &solids,
         clearance,
         pose,

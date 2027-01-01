@@ -173,6 +173,9 @@ pub struct AssemblyJoint {
     pub max_swing: Option<Formula<AngleUnit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub collision: Option<AssemblyCollision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub suppressed: Option<bool>,
 }
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
@@ -327,10 +330,48 @@ pub struct AssemblyMove {
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriveCoordinates {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub x: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub y: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub z: Option<Formula<LengthUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rx: Option<Formula<AngleUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ry: Option<Formula<AngleUnit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rz: Option<Formula<AngleUnit>>,
+}
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BallTilt {
+    Rx,
+    Ry,
+}
+#[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssemblyDrive {
     pub scene_id: String,
     pub joint: String,
-    pub axis: AssemblyAxis,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub axis: Option<AssemblyAxis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub coordinates: Option<DriveCoordinates>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adjust_tilt: Option<BallTilt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub angle: Option<Formula<AngleUnit>>,

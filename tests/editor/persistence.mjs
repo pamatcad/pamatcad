@@ -21,9 +21,18 @@ export async function testPersistence(browser,url) {
       canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
       const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
       const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
-      return [canvas.width,canvas.height,pixels[3],pixels.some((v,i)=>i%4===3&&v===255)];
+      const {width,height}=canvas;
+      let left=width,right=0,top=height,bottom=0;
+      for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+        if(!pixels[4*(y*width+x)+3])continue;
+        left=Math.min(left,x);right=Math.max(right,x);
+        top=Math.min(top,y);bottom=Math.max(bottom,y);
+      }
+      const coverage=Math.max((right-left+1)/width,(bottom-top+1)/height);
+      return {image:[width,height,pixels[3],pixels.some((v,i)=>i%4===3&&v===255)],coverage};
     });
-    assert.deepEqual(preview,[512,384,0,true],"Saved thumbnail has visible geometry and a transparent background");
+    assert.deepEqual(preview.image,[512,384,0,true],"Saved thumbnail has visible geometry and a transparent background");
+    assert.ok(Math.abs(preview.coverage-0.9)<0.01,"Projected geometry fills 90% of the limiting dimension");
     await card.locator(".recent-open").click();
     await page.waitForFunction(()=>document.getElementById("document-home-panel").hidden&&!document.getElementById("js").disabled);
     if (!await page.locator("#js").isVisible()) await page.locator("#toggle-output").click();

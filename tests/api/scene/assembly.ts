@@ -308,3 +308,127 @@ test("Ball joint cone stops full turns, leaves twist free and validates initial 
   near((await scene.assembly.inspect()).coordinates[joint.id]!.rz!,360);
 });
 
+
+test("Inclined Drive interpolates travel and angle as one editable operation",async t=>{
+  const {core,scene}=await startCore(t,"Inclined Drive");
+  const b=await part(scene,"Bracket"),a=await part(scene,"Spindle");
+  await scene.parts.activate(a);
+  const {ref}=await block(core,scene,0,10);
+  await scene.parts.activate(null);
+  await scene.parts.apply({type:"place",instances:[b],copy:false,transform:{type:"move",rotation:[0,45,0],translation:zero}});
+  await scene.parts.apply({type:"ground",instance:b,grounded:true});
+  const p=await scene.parameters.add({name:"stroke",unit:"mm",formula:"20"});
+  const f=await scene.assembly.joint({type:"cylindrical",a:frame(a),b:frame(b),coordinates:{z:{max:10}}});
+  assert.ok("id" in f);
+  const joint=f.id;
+  const target={joint,coordinates:{z:"stroke",rz:"90 deg"}};
+  await assert.rejects(scene.assembly.drive({joint,coordinates:{}}));
+  await assert.rejects(scene.assembly.drive({...target,axis:"z",distance:1}));
+  await assert.rejects(scene.assembly.drive({joint,coordinates:{x:1}}));
+  await assert.rejects(scene.assembly.drive(target),/limit/i);
+  const before=await scene.timeline.list();
+  const drive={...target,reach:"stopAtBoundary" as const};
+  const preview=await scene.assembly.drive({...drive,preview:true});
+  assert.equal(preview.operation.type,"assemblyDrive");
+  const r=preview.operation.result!;
+  assert.equal(r.stop,"limit");
+  near(r.coordinates[joint]!.z!,10);
+  near(r.coordinates[joint]!.rz!,45);
+  const m=r.placements["|"+a]!;
+  near(m[0][3],10*Math.SQRT1_2);
+  near(m[2][3],10*Math.SQRT1_2);
+  near(m[1][0],Math.SQRT1_2);
+  await scene.discardPreview();
+  assert.deepEqual(await scene.timeline.list(),before);
+  const op=await scene.assembly.drive(drive);
+  assert.ok("id" in op);
+  assert.equal((await scene.timeline.list()).length,before.length+1);
+  await scene.history.undo();
+  near((await scene.parts.list()).instances[a]!.placement[0][3],0);
+  await scene.history.redo();
+  near((await scene.parts.list()).instances[a]!.placement[0][3],m[0][3]);
+  await scene.assembly.drive({...drive,editFeature:op.id,coordinates:{z:"stroke / 4",rz:30}});
+  await scene.parameters.update(p.id,{name:"height",formula:"24"});
+  const {scene:restored}=await core.scene.open((await scene.save()).file.base64);
+  const replay=await restored.timeline.replay({branch:(await restored.timeline.status()).branch,after:null});
+  assert.ok(replay.success,JSON.stringify(replay.diagnostics));
+  const pose=(await restored.assembly.inspect()).coordinates[joint]!;
+  near(pose.z!,6);near(pose.rz!,30);
+  near((await (await restored.bodies.get(ref.id)).properties()).volume.value,1000);
+  await restored.assembly.drive({joint,home:true});
+  const home=(await restored.assembly.inspect()).coordinates[joint]!;
+  near(home.z!,0);near(home.rz!,0);
+});
+
+test("An edited ball tilt stops independently and survives Apply, undo and replay",async t=>{
+  const {core,scene}=await startCore(t,"Ball tilt priority");
+  const a=await part(scene,"Handle");
+  const p=await scene.parameters.add({name:"inclination",unit:"deg",formula:"25 deg"});
+  const f=await scene.assembly.joint({type:"ball",a:frame(a),b:frame(),maxSwing:35});
+  assert.ok("id" in f);
+  const joint=f.id;
+  const bound=(held:number)=>Math.acos(Math.cos(35*Math.PI/180)/Math.cos(held*Math.PI/180))*180/Math.PI;
+  const target={joint,coordinates:{rz:90,rx:"inclination",ry:30},adjustTilt:"ry" as const};
+  await assert.rejects(scene.assembly.drive(target),/limit/i);
+  await assert.rejects(scene.assembly.drive({...target,coordinates:{rx:20}}),/tilt/i);
+  const drive={...target,reach:"stopAtBoundary" as const};
+  for(const [adjustTilt,rx,ry,rz] of [["rx",-45,25,90],["ry",25,30,90],["ry",25,-30,180]] as const){
+    const preview=await scene.assembly.drive({...drive,coordinates:{rx,ry,rz},adjustTilt,preview:true});
+    assert.ok(preview.operation.type==="assemblyDrive"&&preview.operation.result?.stop==="limit");
+    const q=preview.operation.result.coordinates[joint]!;
+    near(q.rx!,adjustTilt==="rx"?-bound(ry):rx);
+    near(q.ry!,adjustTilt==="ry"?Math.sign(ry)*bound(rx):ry);
+    near(q.rz!,rz);
+  }
+  const simultaneous=await scene.assembly.drive({...drive,adjustTilt:undefined,preview:true});
+  assert.ok(simultaneous.operation.type==="assemblyDrive"&&simultaneous.operation.result?.stop==="constraint");
+  const scaled=simultaneous.operation.result.coordinates[joint]!;
+  near(scaled.rx!/25,scaled.ry!/30);
+  near(scaled.rz!/90,scaled.ry!/30);
+  const preview=await scene.assembly.drive({...drive,preview:true});
+  const applied=await scene.assembly.drive(drive);
+  assert.ok(applied.operation.type==="assemblyDrive");
+  assert.equal(applied.operation.inputs.adjustTilt,"ry");
+  assert.deepEqual(applied.operation,preview.operation);
+  await scene.history.undo();
+  near((await scene.assembly.inspect()).coordinates[joint]!.ry!,0);
+  await scene.history.redo();
+  near((await scene.assembly.inspect()).coordinates[joint]!.ry!,bound(25));
+  await scene.parameters.update(p.id,{name:"slope",formula:"27 deg"});
+  const {scene:restored}=await core.scene.open((await scene.save()).file.base64);
+  const replay=await restored.timeline.replay({branch:(await restored.timeline.status()).branch,after:null});
+  assert.ok(replay.success,JSON.stringify(replay.diagnostics));
+  const q=(await restored.assembly.inspect()).coordinates[joint]!;
+  near(q.rx!,27);near(q.ry!,bound(27));near(q.rz!,90);
+});
+
+test("A wide swing cone stops a compound turn at the first interior violation",async t=>{
+  const {scene}=await startCore(t,"Wide cone");
+  const a=await part(scene,"Handle");
+  const joint=await scene.assembly.joint({type:"ball",a:frame(a),b:frame(),maxSwing:120});
+  assert.ok("id" in joint);
+  const move={joint:joint.id,coordinates:{rx:360,ry:720,rz:60}};
+  await assert.rejects(scene.assembly.drive(move),/limit/i);
+  const partial=await scene.assembly.drive({...move,reach:"stopAtBoundary"});
+  assert.ok(partial.operation.type==="assemblyDrive"&&partial.operation.result?.stop==="constraint");
+  const q=partial.operation.result.coordinates[joint.id]!;
+  assert.ok(q.rx!>135&&q.rx!<180);
+  near(q.ry!,2*q.rx!);near(q.rz!,q.rx!/6);
+  near(Math.cos(q.rx!*Math.PI/180)*Math.cos(q.ry!*Math.PI/180),-0.5);
+});
+
+test("Combined ball tilt cannot pass through a swing stop between valid endpoints",async t=>{
+  const {scene}=await startCore(t,"Ball tilt");
+  const a=await part(scene,"Wrist");
+  const f=await scene.assembly.joint({type:"ball",a:frame(a),b:frame(),maxSwing:30,coordinates:{rz:{lock:0}}});
+  assert.ok("id" in f);
+  const target={joint:f.id,coordinates:{rx:360,ry:360}};
+  await assert.rejects(scene.assembly.drive({joint:f.id,coordinates:{rx:1,rz:10}}),/lock/i);
+  await assert.rejects(scene.assembly.drive(target));
+  const op=await scene.assembly.drive({...target,reach:"stopAtBoundary"});
+  assert.equal(op.operation.type,"assemblyDrive");
+  const pose=op.operation.result!.coordinates[f.id]!;
+  near(pose.rx!,pose.ry!);
+  assert.ok(pose.rx!>0&&pose.rx!<30);
+  near(Math.cos(pose.rx!*Math.PI/180)**2,Math.cos(Math.PI/6),1e-5);
+});

@@ -14,6 +14,7 @@ type ControlPoint = RadiusField & { position: number; stop: HTMLButtonElement };
 
 export class FilletTool {
   private edges: FilletEdge[] = [];
+  private removed?: { edge: FilletEdge; index: number; radius: RadiusField };
   private selector: GeometrySelector;
   private radius: FormulaInput;
   private endRadius: FormulaInput;
@@ -81,10 +82,20 @@ export class FilletTool {
   private edgeKey(edge: FilletEdge) { return edge.bodyId+":"+edge.edgeId; }
 
   async seed(selection: SelectionItem[]) {
+    // The first click of a double-click may have toggled off the seed and its formula.
+    const removed = this.removed;
+    this.removed = undefined;
+    if (removed && selection[0]?.kind === "edge" && this.edgeKey(removed.edge) === this.edgeKey(selection[0].ref)) {
+      this.edges.splice(removed.index, 0, removed.edge);
+      this.edgeFields.set(this.edgeKey(removed.edge), removed.radius);
+      const rows = this.panel.querySelector("#fillet-edge-radii")!;
+      rows.insertBefore(removed.radius.row, rows.children.item(removed.index));
+    }
     for (const item of selection) await this.select(item, true, true);
     this.change();
   }
   async select(item?: SelectionItem, _additive = false, seed = false) {
+    this.removed = undefined;
     if (this.disposed || !item || (item.kind !== "edge" && item.kind !== "face")) return;
     let edges: FilletEdge[];
     if (item.kind === "face") {
@@ -98,7 +109,10 @@ export class FilletTool {
     for (const edge of edges) {
       const index = this.edges.findIndex(e => e.bodyId === edge.bodyId && e.edgeId === edge.edgeId);
       if (index < 0) this.edges.push(edge);
-      else if (item.kind === "edge" && !seed) this.edges.splice(index, 1);
+      else if (item.kind === "edge" && !seed) {
+        this.removed = { edge: this.edges[index], index, radius: this.edgeFields.get(this.edgeKey(edge))! };
+        this.edges.splice(index, 1);
+      }
     }
     this.chains = [];
     if (!seed) this.change();

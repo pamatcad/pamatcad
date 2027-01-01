@@ -149,6 +149,12 @@ export async function testParts(browser) {
     assert.deepEqual(await roots.locator(":scope > ul > li").evaluateAll(rows=>rows.map(r=>r.getAttribute("aria-label"))),["Origin","Body 1"]);
     assert.equal(await roots.locator('li[aria-label="Origin"]').getAttribute("aria-expanded"),"false");
     assert.equal(await source.getAttribute("aria-pressed"), "true");
+    const origin=roots.locator('li[aria-label="Origin"]');
+    await origin.getByRole("button",{name:"Expand Origin",exact:true}).click();
+    await origin.locator(".object-row").nth(1).click({button:"right"});
+    assert.equal(await page.getByRole("menuitem",{name:"Rename",exact:true}).count(),0);
+    await page.keyboard.press("Escape");
+    await origin.getByRole("button",{name:"Collapse Origin",exact:true}).click();
     await page.locator("#bodies-tab").click();
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);
     const move=page.locator('.timeline-feature[data-icon="move"], .timeline-feature[data-icon="pattern-move"]');
@@ -289,8 +295,15 @@ export async function testParts(browser) {
     await removals.nth(2).waitFor();
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),2);
     await tree.getByRole("button",{name:"Body 1",exact:true}).first().click({button:"right"});
+    await page.getByRole("menuitem",{name:"Rename",exact:true}).click();
+    await page.getByRole("dialog",{name:"Rename"}).getByRole("textbox").fill("Mount");
+    await page.getByRole("dialog",{name:"Rename"}).getByRole("button",{name:"Rename"}).click();
+    const mounts=tree.getByRole("button",{name:"Mount",exact:true});
+    await mounts.nth(1).waitFor();
+    await mounts.first().click({button:"right"});
     await remove.click();
     await removals.nth(3).waitFor();
+    assert.equal(await mounts.count(),0);
     assert.equal(await tree.getByRole("button",{name:"Body 1",exact:true}).count(),0);
     assert.deepEqual(errors,[]);
     console.log("Parts navigator, linked placement, gizmo drag, numeric timeline Edit, grounding, timeline search, Mirror and membership transfer through a chosen instance passed");

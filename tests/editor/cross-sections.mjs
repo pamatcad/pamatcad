@@ -193,6 +193,13 @@ export async function testCrossSections(browser,url) {
     await page.locator("#apply").click();
     await page.locator("#tool-panel").waitFor({state:"hidden"});
     await object("Cross Section 3").waitFor();
+    await object("Cross Section 2").click({button:"right"});
+    await page.getByRole("menuitem",{name:"Rename",exact:true}).click();
+    const rename=page.getByRole("dialog",{name:"Rename"});
+    await rename.getByRole("textbox").fill("Midsection");
+    await rename.getByRole("button",{name:"Rename"}).click();
+    await object("Midsection").waitFor();
+    await object("Cross Section 3").waitFor();
     await page.locator('.timeline-feature[data-icon="meshCrossSections"]').last().click({button:"right"});
     await page.getByRole("menuitem",{name:"Edit",exact:true}).click();
     await grip("spacing").waitFor();
@@ -204,7 +211,7 @@ export async function testCrossSections(browser,url) {
     await workbench("Solid");
     await page.locator("#new-sketch").click();
     await page.locator("#construction-tab").click();
-    await object("Cross Section 2").click();
+    await object("Midsection").click();
     await idle();
     await page.locator('[data-tool="fitGeometry"]').click();
     await page.waitForFunction(()=>document.querySelector("#fit-result")?.textContent.includes("4 lines"));

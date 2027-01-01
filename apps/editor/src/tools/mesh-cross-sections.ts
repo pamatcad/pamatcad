@@ -8,7 +8,7 @@ import radial from "../icons/section-radial.svg?raw";
 import depthArrow from "../icons/handle-extrude-depth.svg?raw";
 import { edgeField } from "./edge-handles";
 import { FormulaInput } from "../formula-input";
-import { bodyLabel, GeometrySelector } from "../geometry-selector";
+import { bodyLabel, bodyMetadata, GeometrySelector } from "../geometry-selector";
 import type { SelectionItem } from "../selection";
 import type { ToolInput } from "../tool-window";
 
@@ -239,7 +239,7 @@ export class MeshCrossSectionsTool {
     const existing=radial && this.source.value==="existing";
     this.panel.querySelector<HTMLElement>("#section-axis")!.hidden=!existing;
     const axis = this.scene.construction.axes.find(a => a.reference.id === this.axis?.id);
-    this.axisPicker.show(this.axis ? [axis?.name ?? "Missing axis"] : [],this.picking==="axis");
+    this.axisPicker.show(this.axis ? [bodyMetadata.get(this.bodies)?.[this.axis.id]?.name ?? axis?.name ?? "Missing axis"] : [],this.picking==="axis");
     this.repick.hidden=!radial || this.source.value!=="points";
     this.repick.textContent=this.picking==="points"?"Restart axis":"Pick points again";
     this.offset.input.parentElement!.hidden=this.center.hidden=existing;

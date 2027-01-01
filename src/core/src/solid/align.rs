@@ -142,6 +142,14 @@ impl AlignReference {
                     )
                 }
             }
+            FaceCenter { face } => {
+                let (solid, slot) = scene.resolve_face(face)?;
+                let properties = solid.shape.face_properties(slot)?;
+                let frame = properties.frame.ok_or_else(|| invalid("Pick a planar face for a face center"))?;
+                body = Some(solid.reference.id.clone());
+                radial = Some(frame.u);
+                (properties.centroid, Some(frame.normal), Kind::Center)
+            }
             Plane { plane } => {
                 let mut frame = scene.support_frame(plane)?;
                 match plane {

@@ -35,6 +35,7 @@ type Hooks = {
 export class SketchTool {
   sketch?: Sketch;
   state?: SketchState;
+  private patternIds = new Set<string>();
   proxy?: SketchProxy;
   readonly previousView: ViewState;
   alignmentView: ViewState;
@@ -395,6 +396,7 @@ export class SketchTool {
     const state = results[0].value, proxy = results[1].value;
     this.regionsPending = !regions;
     this.state = state;
+    this.patternIds = new Set(state.patterns.flatMap(p => p.instances.flatMap(i => Object.values(i.entities).map(r => r!.id))));
     this.textControls.remember(state.texts.map(text => text.parameters));
     this.proxy = proxy;
     if (!this.active) {
@@ -654,7 +656,7 @@ export class SketchTool {
   constraintState(kind: ConstraintKind) {
     // Annotation selections are not constraint operands.
     const entities = this.geometry();
-    return entities.length !== this.selected.size ? "invalid" : constraintSelection(kind, entities);
+    return entities.length !== this.selected.size ? "invalid" : constraintSelection(kind, entities, this.patternIds, this.state?.offsets);
   }
   chooseConstraint(kind: ConstraintKind) {
     if (this.constraint === kind) {
@@ -842,7 +844,7 @@ export class SketchTool {
   click(hit: Hit) {
     if (this.creating || this.editingText !== undefined) return;
     if (this.tool === "fitGeometry") { if (hit.point) this.fitControls.pick(hit.point); return; }
-    if (hit.picks[0]?.kind === "pattern" || hit.picks[0]?.kind === "patternOutput") { this.pick(hit.picks[0],hit.additive); return; }
+    if (hit.picks[0]?.kind === "pattern") { this.pick(hit.picks[0],hit.additive); return; }
     if (isPatternTool(this.tool) && this.state && this.patternControls.picking) {
       if (!this.patternControls.pick(hit.picks, this.state, hit.item, hit.doubleClick ? this.proxy : undefined, hit.additive)) this.hooks.status("Select compatible geometry for the active pattern selector.");
       return;
@@ -854,7 +856,7 @@ export class SketchTool {
       const kind = this.constraint, entities = this.geometry();
       const picks = hit.picks.filter(p => p.kind === "geometry");
       const pick = picks.find(p => this.selected.has(p.id) || this.state?.entities.some(entity =>
-        entity.reference.id === p.id && constraintSelection(kind, [...entities, entity]) !== "invalid"));
+        entity.reference.id === p.id && constraintSelection(kind, [...entities, entity], this.patternIds, this.state?.offsets) !== "invalid"));
       if (pick) {
         if (this.selected.has(pick.id)) this.selected.delete(pick.id);
         else this.selected.add(pick.id);
@@ -1123,7 +1125,7 @@ export class SketchTool {
       }
     }
     this.seedFilletRadius();
-    this.selectionChanged(pick?.kind === "pattern" || pick?.kind === "patternOutput");
+    this.selectionChanged(pick?.kind === "pattern");
   }
   private setNumericField(id: string, value: number, suffix?: string) {
     const field = this.formulas.get(id)!;
@@ -1444,7 +1446,7 @@ export class SketchTool {
     });
   }
   private splineEndpoint(id?: string) {
-    if (!id || !this.state) return false;
+    if (!id || !this.state || this.patternIds.has(id)) return false;
     const curves = this.state.entities.filter(e => e.geometry.type === "spline" && e.geometry.points.includes(id) && this.state!.splines.some(s => s.curve.id === e.reference.id));
     return curves.length === 1 && curves[0].geometry.type === "spline" && !curves[0].geometry.closed && [curves[0].geometry.points[0], curves[0].geometry.points.at(-1)].includes(id);
   }
@@ -1790,8 +1792,7 @@ export class SketchTool {
   private splitHover(point: Point | null) {
     if (!this.state || !this.proxy || this.pending) return;
     const state = this.state, frame = state.frame, helpers = new Set([...state.splines.flatMap(s => s.envelope.map(r=>r.id)), ...state.texts.flatMap(t => [...Object.values(t.frame ?? {}).map(r=>r.id), ...t.geometry.curves.map(r=>r.id)])]);
-    const patternIds=new Set(state.patterns.flatMap(p=>p.instances.flatMap(i=>Object.values(i.entities).map(r=>r!.id))));
-    const curves = this.proxy.curves.filter(c => !patternIds.has(c.entity.id) && !c.projected && !helpers.has(c.entity.id) && !state.offsets.some(o => o.sources.some(r => r.id === c.entity.id) || o.sides.flat().some(r => r.id === c.entity.id)));
+    const curves = this.proxy.curves.filter(c => !this.patternIds.has(c.entity.id) && !c.projected && !helpers.has(c.entity.id) && !state.offsets.some(o => o.sources.some(r => r.id === c.entity.id) || o.sides.flat().some(r => r.id === c.entity.id)));
     const local = (p: number[]): Point => [frame.u.reduce((s,v,j)=>s+v*(p[j]-frame.origin[j]),0), frame.v.reduce((s,v,j)=>s+v*(p[j]-frame.origin[j]),0)];
     let best = this.viewport.pixelLength * 8;
     this.splitTarget = undefined;
@@ -2045,7 +2046,6 @@ export class SketchTool {
       e.preventDefault();
       const picks = this.viewport.sketchPicks(e, true);
       if(picks[0]?.kind === "pattern") { this.editPattern(picks[0].id); return; }
-      if(picks[0]?.kind === "patternOutput") { this.pick(picks[0]); return; }
       if (this.tool === "alongLinePattern" && this.patternControls.picking) return;
       const offset = picks[0]?.kind === "geometry" && this.state?.offsets.find(o => o.sides.flat().some(r => r.id === picks[0].id));
       if (offset) { this.editOffset(offset.id); return; }
@@ -2103,7 +2103,7 @@ export class SketchTool {
       const fitPoints = points.filter(p => state.splines.some(s => s.fitPoints.some(n => n.point.id === p.reference.id)));
       const ambiguous = picks.some(p => p.kind !== "geometry") || fitPoints.length>1 || geometry.length>1 && (!junction || layered);
       const fitPoint = fitPoints[0];
-      if (!ambiguous && fitPoint && !isPatternTool(this.tool)) {
+      if (!ambiguous && fitPoint && !this.patternIds.has(fitPoint.reference.id) && !isPatternTool(this.tool)) {
         if (this.pending) return;
         const node = state.splines.flatMap(s => s.fitPoints).find(p => p.point.id === fitPoint.reference.id)!;
         void this.run(() => this.sketch!.splines.setHandleMode(node.point,node.mode === "aligned" ? "independent" : "aligned"));
@@ -2284,7 +2284,7 @@ export class SketchTool {
       const entity = pick?.kind === "geometry" ? this.state?.entities.find(entity => entity.reference.id === pick.id) : undefined;
       const frameOwner = entity && this.state?.texts.find(t => Object.values(t.frame ?? {}).some(r => r.id === entity.reference.id));
       if (frameOwner && entity.reference.id !== frameOwner.frame!.center.id) return;
-      if (!entity || entity.projected || this.state?.offsets.some(o => o.sides.flat().some(r => r.id === entity.reference.id)) || !["point", "line", "circle", "arc", "spline"].includes(entity.geometry.type)) {
+      if (!entity || entity.projected || this.patternIds.has(entity.reference.id) || this.state?.offsets.some(o => o.sides.flat().some(r => r.id === entity.reference.id)) || !["point", "line", "circle", "arc", "spline"].includes(entity.geometry.type)) {
         return;
       }
       const cursor = this.viewport.point(e);

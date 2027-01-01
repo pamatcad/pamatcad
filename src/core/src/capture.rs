@@ -1,71 +1,351 @@
-//! Orthographic, headless rendering of committed B-reps for scene.capture.
+//! Headless rendering of committed geometry for archive previews and scene.capture.
 use crate::{
     error::{CoreError, ErrorCode, Result},
     kernel::Shape,
-    protocol::CaptureScene,
+    model::{
+        output::{occurrences, within},
+        placement::{vector, IDENTITY},
+        Body, Scene,
+    },
+    protocol::{BodyKind, BodyProxy, BodyRef, CaptureScene, MaterialAppearance, PlacementMatrix},
 };
 use jpeg_encoder::{ColorType, Encoder};
+use std::collections::{BTreeMap, BTreeSet};
 
 type Point = [f64; 3];
 type Triangle = [Point; 3];
 
-/// A headless, fitted preview of the committed scene, including sketch-only documents.
-pub(crate) fn thumbnail(scene: &crate::model::Scene) -> Result<Vec<u8>> {
-    let mut triangles = Vec::new();
-    for body in scene.bodies.values() { body.shape.mesh(&mut triangles)?; }
-    let solid_count = triangles.len();
-    for mesh in scene.mesh_bodies().values(){triangles.extend(mesh.triangles().triangles);}
-    // Fit finished bodies without drawing their source profiles over them.
-    let sketch_only = triangles.is_empty();
+const WIDTH: usize = 512;
+const HEIGHT: usize = 384;
+
+// Read only optional display hints. Arbitrary presentation data remains opaque to modeling.
+#[derive(serde::Deserialize)]
+struct View {
+    position: Point,
+    target: Point,
+    up: Option<Point>,
+    mode: Option<String>,
+}
+
+struct Camera {
+    axes: Triangle,
+    center: Point,
+    offset: PixelPoint,
+    scale: f64,
+    focal: f64,
+}
+
+impl Camera {
+    fn new(view: Option<View>, [lo, hi]: [Point; 2]) -> Self {
+        let eye = view
+            .as_ref()
+            .and_then(|v| unit(minus(v.position, v.target)))
+            .unwrap_or_else(|| unit([1., -1., 1.]).unwrap());
+        let up = view.as_ref().and_then(|v| v.up).unwrap_or([0., 0., 1.]);
+        let right = unit(cross(up, eye))
+            .or_else(|| unit(cross([0., 0., 1.], eye)))
+            .unwrap_or([1., 0., 0.]);
+        let diagonal = minus(hi, lo);
+        // Start at Viewport.home(true)'s perspective distance. Fit the projected
+        // geometry below without changing that perspective or the saved roll.
+        let span = (dot(diagonal, diagonal).sqrt() * 1.4).max(12.);
+        let perspective = view.is_some_and(|v| v.mode.as_deref() == Some("perspective"));
+        Self {
+            axes: [right, cross(eye, right), eye],
+            center: std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5),
+            offset: [0.; 2],
+            scale: 2. * HEIGHT as f64 / span,
+            focal: if perspective {
+                HEIGHT as f64 / (std::f64::consts::PI / 8.).tan()
+            } else {
+                f64::INFINITY
+            },
+        }
+    }
+
+    fn rotate(&self, p: Point) -> Point {
+        self.axes.map(|axis| dot(p, axis))
+    }
+
+    fn project(&self, p: Point) -> Point {
+        let [x, y, z] = self.rotate(minus(p, self.center));
+        // Project depth too, so both rasterized edges and faces interpolate it linearly.
+        let s = self.scale / (1. - z * self.scale / self.focal);
+        [self.offset[0] + x * s, self.offset[1] - y * s, z * s]
+    }
+
+    fn fit(&mut self, points: impl Iterator<Item = Point>) {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for p in points {
+            let q = self.project(p);
+            for i in 0..2 {
+                lo[i] = lo[i].min(q[i]);
+                hi[i] = hi[i].max(q[i]);
+            }
+        }
+        // Leave 5% on each side of the limiting dimension, in supersampled pixels.
+        let half = [WIDTH as f64, HEIGHT as f64];
+        let zoom = 1.8 * (half[0] / (hi[0] - lo[0])).min(half[1] / (hi[1] - lo[1]));
+        if zoom.is_finite() && zoom > 0. {
+            self.scale *= zoom;
+            self.focal *= zoom;
+            self.offset = std::array::from_fn(|i| half[i] - (lo[i] + hi[i]) * 0.5 * zoom);
+        } else {
+            self.offset = half;
+        }
+    }
+}
+
+// A fixed studio in camera space keeps the material readable on any Home theme.
+struct Finish {
+    color: Point,
+    metal: f64,
+    roughness: f64,
+    brushing: f64,
+    coat: f64,
+    reflectance: f64,
+    opacity: f64,
+}
+
+impl Finish {
+    fn new(kind: BodyKind, a: &MaterialAppearance) -> Self {
+        let rgb = match kind {
+            BodyKind::Mesh => 0x9ba6d3,
+            BodyKind::Surface => 0x79b6cd,
+            BodyKind::Solid => {
+                u32::from_str_radix(a.color.trim_start_matches('#'), 16).unwrap_or(0xc8ced2)
+            }
+        };
+        let color = [16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64);
+        if kind != BodyKind::Solid {
+            return Self {
+                color,
+                metal: 0.,
+                roughness: 0.94,
+                brushing: 0.,
+                coat: 0.,
+                reflectance: 0.04,
+                opacity: 1.,
+            };
+        }
+        Self {
+            color,
+            metal: a.metalness,
+            roughness: a.roughness,
+            brushing: a.anisotropy,
+            coat: a.clearcoat,
+            reflectance: ((a.ior - 1.) / (a.ior + 1.)).powi(2),
+            opacity: 1. - 0.68 * a.transmission,
+        }
+    }
+
+    fn shade(&self, n: Point) -> [u8; 3] {
+        let key = dot(n, [-0.42, 0.74, 0.52]).max(0.);
+        let fill = dot(n, [0.83, 0.28, 0.48]).max(0.);
+        let diffuse = 0.72 + 0.38 * key + 0.18 * fill;
+        // An elongated softbox reflection, with a tighter clearcoat highlight.
+        let [x, y, z] = n;
+        let width = 0.035 + 0.38 * self.roughness;
+        let d = ((x + 0.24).powi(2) / (1. + 5. * self.brushing)
+            + (y - 0.42).powi(2)
+            + (z - 0.875).powi(2))
+            / (width * width);
+        let spec = (1. - 0.65 * self.roughness) / (1. + d).powi(2);
+        let rim = (1. - z.abs()).powi(4);
+        let studio = 0.62 + 0.24 * key + 0.12 * fill + 0.34 * spec + 0.15 * rim;
+        let gloss = (1. - self.metal) * (self.reflectance * 3. * spec + 0.06 * rim)
+            + self.coat * 0.18 / (1. + d * 4.).powi(2);
+        self.color
+            .map(|c| (c * (diffuse + self.metal * (studio - diffuse)) + 255. * gloss).round() as u8)
+    }
+}
+
+fn point(v: &[f32]) -> Point {
+    [v[0] as f64, v[1] as f64, v[2] as f64]
+}
+
+pub(crate) fn thumbnail<'a>(
+    scene: &Scene,
+    presentation: Option<&str>,
+    originals: impl Iterator<Item = String>,
+    proxy: impl Fn(&Body) -> Result<BodyProxy>,
+    material: impl Fn(&str) -> &'a MaterialAppearance,
+) -> Result<Vec<u8>> {
+    let hints: serde_json::Value = presentation
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let ids = |key: &str| {
+        hints[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str())
+            .collect::<BTreeSet<_>>()
+    };
+    let shown = ids("shownOriginals");
+    let mut hidden = ids("hiddenObjects");
+    let originals: Vec<_> = originals.filter(|s| !shown.contains(s.as_str())).collect();
+    hidden.extend(originals.iter().map(String::as_str));
+    let parts = scene.parts();
+    let instances = occurrences(&parts);
+    let mut placed = BTreeMap::<&str, Vec<_>>::new();
+    for (path, item) in &instances {
+        if !hidden.iter().any(|id| within(path, id)) {
+            placed
+                .entry(item.part)
+                .or_default()
+                .push((path, item.world));
+        }
+    }
+    let placements = |id: &str| -> Vec<PlacementMatrix> {
+        if hidden.contains(id) {
+            return vec![];
+        }
+        let Some(owner) = parts.owners.get(id) else {
+            return vec![IDENTITY];
+        };
+        placed
+            .get(owner.as_str())
+            .into_iter()
+            .flatten()
+            .filter(|(path, _)| !hidden.contains(format!("{path}#{id}").as_str()))
+            .map(|(_, m)| *m)
+            .collect()
+    };
+
+    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    let mut expand = |p: Point| {
+        for (i, v) in p.into_iter().enumerate() {
+            bounds[0][i] = bounds[0][i].min(v);
+            bounds[1][i] = bounds[1][i].max(v);
+        }
+    };
+    let meshes = scene.mesh_bodies();
+    let mut bodies = Vec::new();
+    for id in scene.bodies.keys().chain(meshes.keys()) {
+        let transforms = placements(id);
+        if transforms.is_empty() {
+            continue;
+        }
+        let geometry = if let Some(body) = scene.bodies.get(id) {
+            proxy(body)?
+        } else {
+            let mesh = &meshes[id];
+            mesh.proxy(
+                BodyRef {
+                    scene_id: scene.data.id.clone(),
+                    id: id.clone(),
+                },
+                mesh.revision.clone(),
+            )
+        };
+        for &m in &transforms {
+            for p in geometry.positions.chunks_exact(3) {
+                expand(vector(m, point(p), true));
+            }
+        }
+        bodies.push((
+            Finish::new(geometry.kind, material(id)),
+            geometry,
+            transforms,
+        ));
+    }
     let mut lines = Vec::new();
-    for sketch in scene.sketches.values().filter(|s| sketch_only && s.data.completed) {
-        for curve in sketch.proxy(false)?.curves {
-            for pair in curve.points.windows(2) { lines.push([pair[0], pair[1]]); }
+    if bodies.is_empty() {
+        for sketch in scene.sketches.values().filter(|s| s.data.completed) {
+            let transforms = placements(&sketch.data.id);
+            if transforms.is_empty() {
+                continue;
+            }
+            for curve in sketch.proxy(false)?.curves {
+                for &m in &transforms {
+                    for pair in curve.points.windows(2) {
+                        let line = [pair[0], pair[1]].map(|p| vector(m, p, true));
+                        for p in line {
+                            expand(p);
+                        }
+                        lines.push(line);
+                    }
+                }
+            }
         }
     }
-    let eye = unit([1., 1., 1.]).unwrap();
-    let right = unit(cross([0., 0., 1.], eye)).unwrap();
-    let vertical = cross(eye, right);
-    let project = |p: Point| [dot(p, right), dot(p, vertical), dot(p, eye)];
-    for p in triangles.iter_mut().flatten().chain(lines.iter_mut().flatten()) { *p = project(*p); }
-    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for p in triangles.iter().flatten().chain(lines.iter().flatten()) {
-        for i in 0..2 { bounds[0][i] = bounds[0][i].min(p[i]); bounds[1][i] = bounds[1][i].max(p[i]); }
-    }
-    let mut raster = Raster::new(512, 384);
-    raster.rgb.fill(0);
+    let mut raster = Raster::new(WIDTH * 2, HEIGHT * 2);
+    let mut alpha = vec![0u8; raster.depth.len()];
     if bounds[0][0].is_finite() {
-        let center: [f64; 2] = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) / 2.);
-        let scale = (464. / (bounds[1][0] - bounds[0][0]).max(1e-9))
-            .min(336. / (bounds[1][1] - bounds[0][1]).max(1e-9));
-        for p in triangles.iter_mut().flatten().chain(lines.iter_mut().flatten()) {
-            p[0] -= center[0]; p[1] -= center[1];
+        let mut camera = Camera::new(serde_json::from_value(hints["view"].clone()).ok(), bounds);
+        let vertices = bodies.iter().flat_map(|(_, geometry, transforms)| {
+            transforms.iter().flat_map(move |&m| {
+                geometry
+                    .positions
+                    .chunks_exact(3)
+                    .map(move |p| vector(m, point(p), true))
+            })
+        });
+        camera.fit(vertices.chain(lines.iter().flatten().copied()));
+        // Resolve opaque depth first. Glass is a tinted layer over that image.
+        bodies.sort_by_key(|(finish, _, _)| finish.opacity < 1.);
+        for (finish, geometry, transforms) in &bodies {
+            for &m in transforms {
+                raster.body(&camera, geometry, m, finish, &mut alpha);
+            }
         }
-        for (index, triangle) in triangles.into_iter().enumerate() {
-            let base = if index < solid_count { [208., 219., 229.] } else { [155., 166., 211.] };
-            raster.draw(triangle, scale, base);
+        for (_, geometry, transforms) in &bodies {
+            for &m in transforms {
+                for edge in &geometry.edges {
+                    let points = &geometry.edge_points
+                        [3 * edge.first_point..3 * (edge.first_point + edge.point_count)];
+                    let mut points = points
+                        .chunks_exact(3)
+                        .map(|p| camera.project(vector(m, point(p), true)));
+                    let Some(mut a) = points.next() else { continue };
+                    for b in points {
+                        raster.line(a, b, 0.65, [32, 46, 59], Some(&mut alpha));
+                        a = b;
+                    }
+                }
+            }
         }
-        for [a, b] in lines {
-            raster.stroke(raster.screen(a[0], a[1], scale), raster.screen(b[0], b[1], scale), 1.15, [255; 3]);
+        for line in lines {
+            let [a, b] = line.map(|p| camera.project(p));
+            raster.line(a, b, 2.3, [94, 132, 168], Some(&mut alpha));
+        }
+    }
+    // Average premultiplied samples, then return straight alpha for PNG.
+    let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
+    for (y, row) in pixels.chunks_exact_mut(WIDTH * 4).enumerate() {
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            let i = y * 2 * raster.width + x * 2;
+            let samples = [i, i + 1, i + raster.width, i + raster.width + 1];
+            if alpha[i] | alpha[i + 1] | alpha[i + raster.width] | alpha[i + raster.width + 1] == 0
+            {
+                continue;
+            }
+            let coverage = samples.map(|j| u32::from(alpha[j]));
+            let sum = coverage.iter().sum::<u32>();
+            pixel[3] = ((sum + 2) / 4) as u8;
+            for k in 0..3 {
+                let rgb = samples
+                    .iter()
+                    .zip(coverage)
+                    .map(|(j, a)| u32::from(raster.rgb[3 * j + k]) * a)
+                    .sum::<u32>();
+                pixel[k] = ((rgb + sum / 2) / sum) as u8;
+            }
         }
     }
     let mut bytes = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut bytes, 512, 384);
+        let mut encoder = png::Encoder::new(&mut bytes, WIDTH as u32, HEIGHT as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| invalid(&e.to_string()))?;
-        // The archive is independent of the editor theme. Preserve antialiased
-        // sketch coverage so strokes have no light fringe on dark backgrounds.
-        let mut pixels = Vec::with_capacity(raster.depth.len() * 4);
-        for (rgb, depth) in raster.rgb.chunks_exact(3).zip(raster.depth) {
-            if sketch_only {
-                pixels.extend_from_slice(&[94, 132, 168, rgb[0]]);
-            } else {
-                pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], if depth.is_finite() { 255 } else { 0 }]);
-            }
-        }
-        writer.write_image_data(&pixels).map_err(|e| invalid(&e.to_string()))?;
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| invalid(&e.to_string()))?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|e| invalid(&e.to_string()))?;
     }
     Ok(bytes)
 }
@@ -239,6 +519,17 @@ impl Raster {
 
     // Paint a round-ended stroke, clipping its pixel bounds to the image.
     fn stroke(&mut self, a: PixelPoint, b: PixelPoint, radius: f64, color: [u8; 3]) {
+        self.line([a[0], a[1], 0.], [b[0], b[1], 0.], radius, color, None);
+    }
+
+    fn line(
+        &mut self,
+        a: Point,
+        b: Point,
+        radius: f64,
+        color: [u8; 3],
+        mut alpha: Option<&mut [u8]>,
+    ) {
         let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
         let squared = dx * dx + dy * dy;
         let bounds = |start: f64, end: f64, limit| {
@@ -248,16 +539,36 @@ impl Raster {
         };
         let columns = bounds(a[0], b[0], self.width);
         for y in bounds(a[1], b[1], self.height) {
-            for x in columns.clone() {
+            let py = y as f64 + 0.5 - a[1];
+            // Keep long diagonal edges linear in their length.
+            let mut span = columns.clone();
+            if dy.abs() > 1. {
+                let center = a[0] + dx * (py / dy);
+                let reach = (radius + 0.5) * squared.sqrt() / dy.abs() + 1.;
+                span.start = span.start.max((center - reach) as usize);
+                span.end = span.end.min((center + reach).ceil() as usize);
+            }
+            for x in span {
                 let px = x as f64 + 0.5 - a[0];
-                let py = y as f64 + 0.5 - a[1];
                 let t = if squared == 0. {
                     0.
                 } else {
                     ((px * dx + py * dy) / squared).clamp(0., 1.)
                 };
                 let coverage = (radius + 0.5 - (px - t * dx).hypot(py - t * dy)).clamp(0., 1.);
-                let index = 3 * (y * self.width + x);
+                let i = y * self.width + x;
+                let coverage = if let Some(mask) = alpha.as_deref_mut() {
+                    // A subpixel bias keeps a face from obscuring its own boundary.
+                    if coverage == 0. || a[2] + t * (b[2] - a[2]) + 1.25 < self.depth[i] {
+                        continue;
+                    }
+                    let opacity = coverage + (1. - coverage) * f64::from(mask[i]) / 255.;
+                    mask[i] = (255. * opacity).round() as u8;
+                    coverage / opacity
+                } else {
+                    coverage
+                };
+                let index = 3 * i;
                 for (dst, src) in self.rgb[index..index + 3].iter_mut().zip(color) {
                     *dst = (f64::from(*dst) + coverage * (f64::from(src) - f64::from(*dst))).round()
                         as u8;
@@ -282,7 +593,98 @@ impl Raster {
             let [px, py] = self.screen(x, y, scale);
             [px, py, z]
         });
-        let [a, b, c] = points;
+        self.triangle(points, |_, _, _| color);
+    }
+
+    fn body(
+        &mut self,
+        camera: &Camera,
+        geometry: &BodyProxy,
+        m: PlacementMatrix,
+        finish: &Finish,
+        alpha: &mut [u8],
+    ) {
+        let positions: Vec<_> = geometry
+            .positions
+            .chunks_exact(3)
+            .map(|p| camera.project(vector(m, point(p), true)))
+            .collect();
+        let flat = geometry.kind == BodyKind::Mesh;
+        let normals: Vec<_> = if flat {
+            Vec::new()
+        } else {
+            geometry
+                .normals
+                .chunks_exact(3)
+                .map(|n| camera.rotate(vector(m, point(n), false)))
+                .collect()
+        };
+        for tri in geometry.triangles.chunks_exact(3) {
+            let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            let points = ids.map(|i| positions[i]);
+            if flat {
+                let [a, b, c] = ids.map(|i| point(&geometry.positions[3 * i..]));
+                let normal = cross(minus(b, a), minus(c, a));
+                let Some(mut n) = unit(camera.rotate(vector(m, normal, false))) else {
+                    continue;
+                };
+                if n[2] < 0. {
+                    n = n.map(|v| -v);
+                }
+                let rgb = finish.shade(n);
+                self.triangle(points, |i, _, _| {
+                    alpha[i] = 255;
+                    rgb
+                });
+                continue;
+            }
+            let mut ns = ids.map(|i| normals[i]);
+            if finish.opacity == 1. && ns[0] == ns[1] && ns[1] == ns[2] {
+                let mut n = unit(ns[0]).unwrap_or([0., 0., 1.]);
+                if n[2] < 0. {
+                    n = n.map(|v| -v);
+                }
+                let rgb = finish.shade(n);
+                self.triangle(points, |i, _, _| {
+                    alpha[i] = 255;
+                    rgb
+                });
+                continue;
+            }
+            // Smooth normals remain perspective correct under projection.
+            if camera.focal.is_finite() {
+                for (n, p) in ns.iter_mut().zip(points) {
+                    *n = n.map(|c| c * (1. + p[2] / camera.focal));
+                }
+            }
+            self.triangle(points, |i, [u, v, w], behind| {
+                let [a, b, c] = ns;
+                let mut n = unit(std::array::from_fn(|k| u * a[k] + v * b[k] + w * c[k]))
+                    .unwrap_or([0., 0., 1.]);
+                if n[2] < 0. {
+                    n = n.map(|v| -v);
+                }
+                let rgb = finish.shade(n);
+                if finish.opacity >= 1. {
+                    alpha[i] = 255;
+                    return rgb;
+                }
+                let bg = (1. - finish.opacity) * f64::from(alpha[i]) / 255.;
+                let opacity = finish.opacity + bg;
+                alpha[i] = (opacity * 255.).round() as u8;
+                std::array::from_fn(|k| {
+                    ((finish.opacity * f64::from(rgb[k]) + bg * f64::from(behind[k])) / opacity)
+                        .round() as u8
+                })
+            });
+        }
+    }
+
+    fn triangle(
+        &mut self,
+        [a, b, c]: Triangle,
+        mut shade: impl FnMut(usize, Point, &[u8]) -> [u8; 3],
+    ) {
         let edge = |a: Point, b: Point, x: f64, y: f64| {
             (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
         };
@@ -307,7 +709,9 @@ impl Raster {
                 let i = y * self.width + x;
                 if z > self.depth[i] {
                     self.depth[i] = z;
-                    self.rgb[3 * i..3 * i + 3].copy_from_slice(&color);
+                    let pixel = &mut self.rgb[3 * i..3 * i + 3];
+                    let color = shade(i, [u, v, w], pixel);
+                    pixel.copy_from_slice(&color);
                 }
             }
         }

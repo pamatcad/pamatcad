@@ -11,7 +11,7 @@ import { constraintHighlights } from "./tools/sketch-constraints";
 import type { ConstraintKind, SketchProxy, SketchState, LengthUnit, PatternDirection, ConstructionAxis } from "@pamatcad/sdk";
 import type { ThemeDefinition } from "./theme";
 export type SketchPick = {
-  kind: "geometry" | "dimension" | "constraint" | "text" | "pattern" | "patternOutput";
+  kind: "geometry" | "dimension" | "constraint" | "text" | "pattern";
   id: string;
 };
 export type SketchDisplayOptions = {
@@ -192,7 +192,6 @@ export class SketchDisplay extends T.Group {
       }
       return [geometry.center];
     };
-    const patternOwners = new Map(state.patterns.flatMap(p => p.instances.flatMap(i => Object.values(i.entities).map(r => [r!.id,p.id] as const))));
     const activePattern = state.patterns.find(p => p.id === options.patternHighlight);
     const parameterInputs = activePattern ? [ ...activePattern.parameters.sources, ...(activePattern.parameters.type === "grid" ? activePattern.parameters.directions.flatMap(d=>d.line?[d.line]:[]) : activePattern.parameters.type === "circular" ? [activePattern.parameters.center] : activePattern.parameters.path) ].map(r=>r.id) : [];
     const patternInputs = new Set([...parameterInputs, ...options.patternInputs ?? []]);
@@ -271,7 +270,7 @@ export class SketchDisplay extends T.Group {
         // Keep native curve picking independent of the visible stroke width in CSS pixels.
         material.visible = false;
         const owner = textOwners.get(id);
-        line.userData.pick = patternOwners.has(id) ? { kind: "patternOutput", id: patternOwners.get(id)! } : owner ? { kind: "text", id: owner } : { kind: "geometry", id };
+        line.userData.pick = owner ? { kind: "text", id: owner } : { kind: "geometry", id };
         line.renderOrder = emphasized(id) ? 10.5 : related.geometry.has(id) ? 10.25 : 10;
         // Only double-click queries the original guide. Use disconnected segments
         // for regular hits so the gap between two visible ends stays unpickable.
@@ -333,7 +332,7 @@ export class SketchDisplay extends T.Group {
         const marker = new T.Points(new T.BufferGeometry().setFromPoints([position]), new T.PointsMaterial({
           color: color(id, point.projected), size, map: square || fit?.mode === "independent" ? this.squarePointTexture : this.pointTexture,
           alphaTest: 0.4, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
-        marker.userData.pick = patternOwners.has(point.entity.id) ? {kind:"patternOutput",id:patternOwners.get(point.entity.id)!} : { kind: "geometry", id: point.entity.id };
+        marker.userData.pick = { kind: "geometry", id: point.entity.id };
         marker.userData.hoverable = !emphasized(point.entity.id) && !moved(point.entity.id);
         marker.renderOrder = emphasized(point.entity.id) ? 11.5 : related.geometry.has(point.entity.id) ? 11.25 : 11;
         this.add(marker);

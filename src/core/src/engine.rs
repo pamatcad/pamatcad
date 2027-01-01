@@ -153,8 +153,20 @@ impl Engine {
         // same process. Resize the shared OCCT pool only between operations.
         static POOL: std::sync::RwLock<()> = std::sync::RwLock::new(());
         if let Request::Performance(query) = request {
-            let _idle = POOL.write().unwrap_or_else(|e| e.into_inner());
-            return crate::kernel::performance(query).map(Response::Performance);
+            let mib = query.cache_mib.unwrap_or(self.artifacts.document_mib);
+            if mib > 512 {
+                return Err(CoreError::new(ErrorCode::InvalidParameter, "Cache per document must be 0 to 512 MiB"));
+            }
+            let collect = query.collect_cache == Some(true) || mib != self.artifacts.document_mib;
+            let status = {
+                let _idle = POOL.write().unwrap_or_else(|e| e.into_inner());
+                crate::kernel::performance(query, mib)?
+            };
+            self.artifacts.document_mib = mib;
+            if collect {
+                self.trim_cache();
+            }
+            return Ok(Response::Performance(status));
         }
         let _active = POOL.read().unwrap_or_else(|e| e.into_inner());
         self.execute_with_history(session, request, progress)
@@ -485,9 +497,11 @@ impl Engine {
             Request::SketchConstruction(input) => {
                 self.update_sketch(&input.sketch, |s| {
                     let mut entities = input.entities.clone();
-                    for id in s.selected_entities(&entities)? { s.ensure_pattern_editable(&id)?; }
                     for reference in &entities {
                         s.ensure_text_frame_editable(&reference.id)?;
+                        if s.spline_helper(&reference.id) {
+                            s.ensure_pattern_editable(&reference.id)?;
+                        }
                         if !input.construction {
                             s.ensure_spline_helper_editable(&reference.id)?;
                         }
@@ -507,9 +521,16 @@ impl Engine {
                                 .cloned(),
                         );
                     }
-                    for id in s.selected_entities(&entities)? {
-                        if id != "origin" && !s.spline_helper(&id) {
-                            s.entities.get_mut(&id).unwrap().construction = input.construction;
+                    let mut selected = s.selected_entities(&entities)?;
+                    selected.retain(|id| id != "origin" && !s.spline_helper(id));
+                    for id in &selected {
+                        s.entities.get_mut(id).unwrap().construction = input.construction;
+                    }
+                    for instance in s.patterns.values_mut().flat_map(|p| &mut p.instances) {
+                        for (source, output) in &instance.entities {
+                            if selected.contains(&output.id) {
+                                instance.construction_overrides.insert(source.clone(), input.construction);
+                            }
                         }
                     }
                     Ok(())

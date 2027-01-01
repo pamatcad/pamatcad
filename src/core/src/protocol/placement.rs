@@ -80,6 +80,7 @@ pub enum AlignSnap {
 pub enum AlignGeometry {
     Point { point: ConstructionPointInput },
     Curve { curve: ConstructionCurve, at: AlignSnap },
+    FaceCenter { face: FaceRef },
     Plane { plane: SketchSupport },
     Cylinder { face: FaceRef },
     Axis { axis: AxisRef },

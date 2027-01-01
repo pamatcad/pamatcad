@@ -44,6 +44,7 @@ A missing face, invalid expression, collapsed radius, or offset that cannot form
 - On an R3 through slot, reverse the drag and toggle a straight wall, a rounded end and the plate top. Repeat distances and reverse pick order. Check slot width, plate height, volume, references and replay. Reject radius collapse even when only a straight wall is picked.
 - Offset the top and side of a box together. Verify preview isolation, signed dimensions, stable face references, parameter edits and save/open replay.
 - Offset a hole wall in both directions. Check volume and reject a distance that reaches or exceeds its radius.
+- Offset the 22 exterior faces of a four-rib shaft by 0.1 mm after a chamfered blind bore breaks through the ribs. Check preview isolation, face references, bore depth, volume and save/open replay.
 - Offset faces on two bodies. Verify one feature updates both and a failed edit preserves both.
 - Open the editor tool before the pattern buttons, check its illustration, select faces, enter a formula, apply and edit the timeline entry.
 

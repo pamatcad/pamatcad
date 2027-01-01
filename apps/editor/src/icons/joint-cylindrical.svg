@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+  <path fill="var(--joint-steel, #b6d4eb)" d="M7 7v18c0 3 7 3 7 0V7"/>
+  <ellipse fill="var(--joint-steel, #b6d4eb)" cx="10.5" cy="7" rx="3.5" ry="2"/>
+  <path stroke="var(--handle-edge, #ad4808)" stroke-width="2.5" d="M17 12c6 4 1 8-7 8-6 0-9-3-7-6M2 13l3 1-1 3M25 3v26M22 6l3-3 3 3M22 26l3 3 3-3"/>
+</svg>

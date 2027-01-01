@@ -21,19 +21,24 @@ pub(super) struct DocumentTimeline {
     pub default_material: SolidMaterial,
     pub materials: BTreeMap<String, SolidMaterial>,
     pub metadata: BTreeMap<String, FeatureMetadata>,
-    // Keep numbers even after a sheet is removed or stitched into a solid.
+    // Retain both sequences when objects are removed or converted.
+    pub body_numbers: BTreeMap<String, usize>,
     pub surface_numbers: BTreeMap<String, usize>,
     pub log: VecDeque<LogEntry>,
     pub sequence: u32,
 }
 impl DocumentTimeline {
-    pub(super) fn number_surfaces<'a>(&mut self, bodies: impl Iterator<Item = &'a BodyRef>) {
-        let mut new: Vec<_> = bodies.filter(|b| !self.surface_numbers.contains_key(&b.id)).collect();
-        // Body IDs are allocated monotonically, including for multi-output features.
-        new.sort_by_key(|b| b.id.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()));
-        for body in new {
-            let number = self.surface_numbers.len() + 1;
-            self.surface_numbers.entry(body.id.clone()).or_insert(number);
+    pub(super) fn number_outputs<'a>(&mut self, features: impl Iterator<Item = &'a Feature> + Clone) {
+        for (solid, numbers) in [(true, &mut self.body_numbers), (false, &mut self.surface_numbers)] {
+            let mut new: Vec<_> = features.clone()
+                .flat_map(|f| if solid { &f.new_solids } else { &f.new_surfaces })
+                .filter(|b| !numbers.contains_key(&b.id)).collect();
+            // IDs are allocated monotonically, including for multi-output features.
+            new.sort_by_key(|b| b.id.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()));
+            for body in new {
+                let number = numbers.len() + 1;
+                numbers.entry(body.id.clone()).or_insert(number);
+            }
         }
     }
 
@@ -64,6 +69,7 @@ impl DocumentTimeline {
             default_material: SolidMaterial::default(),
             materials: BTreeMap::new(),
             metadata: BTreeMap::new(),
+            body_numbers: BTreeMap::new(),
             surface_numbers: BTreeMap::new(),
             log: VecDeque::new(),
             sequence: 0,
@@ -84,7 +90,7 @@ impl Engine {
             return;
         };
         let scene = &self.scenes[id];
-        doc.number_surfaces(scene.features.values().flat_map(|f| f.data.new_surfaces.iter()));
+        doc.number_outputs(scene.features.values().map(|f| &f.data));
         let branch = doc.branches.get_mut(&doc.active).unwrap();
         branch.scene = scene.clone();
         branch.history = self.histories.get(id).cloned().unwrap_or_default();
@@ -562,7 +568,7 @@ impl Engine {
         }
         history.rekey(&canonical);
         let doc = self.timelines.get_mut(id).unwrap();
-        doc.number_surfaces(evaluated.features.values().flat_map(|f| f.data.new_surfaces.iter()));
+        doc.number_outputs(evaluated.features.values().map(|f| &f.data));
         let data = doc.branches.get_mut(branch).unwrap();
         data.scene = scene.clone();
         data.history = history.clone();
@@ -596,11 +602,18 @@ impl Engine {
         &mut self,
         mut input: FeatureMetadataUpdate,
     ) -> Result<FeatureMetadata> {
-        self.scene(&input.scene_id)?;
+        let scene = self.scene(&input.scene_id)?;
+        let object = scene.bodies.contains_key(&input.id) || scene.sketches.contains_key(&input.id)
+            || (input.id.starts_with("mesh-") && scene.mesh_bodies().contains_key(&input.id))
+            || scene.is_member_construction(&input.id)
+            || input.id.split_once("/region/").is_some_and(|(sketch, _)| {
+                let region = &input.id[sketch.len() + 1..];
+                scene.sketches.get(sketch).is_some_and(|s| s.regions.iter().any(|r| r.reference.id == region))
+            });
         let doc = self.timelines.get_mut(&input.scene_id).unwrap();
         // The root branch has an ID but no fork entry in the timeline.
         let is_branch = doc.branches.contains_key(&input.id);
-        if !is_branch
+        if !object && !is_branch
             && !doc
                 .branches
                 .values()
@@ -870,6 +883,21 @@ impl Engine {
                 impact.conflicts.join("; "),
             ));
         }
+        let prune = |doc: &mut DocumentTimeline| {
+            let live: BTreeSet<_> = doc.branches.values()
+                .flat_map(|b| b.info.entries.iter().map(|e| e.id().to_owned()))
+                .collect();
+            doc.sketches.retain(|key, _| live.contains(key));
+            doc.operations.retain(|key, _| live.contains(key));
+            let outputs: BTreeSet<_> = doc.branches.values().flat_map(|b| b.scene.features.values())
+                .filter(|f| live.contains(&f.data.id))
+                .flat_map(|f| f.data.new_solids.iter().chain(&f.data.new_surfaces).chain(&f.data.new_meshes))
+                .map(|body| &body.id).collect();
+            doc.metadata.retain(|key, _| live.contains(key) || doc.branches.contains_key(key)
+                || outputs.contains(key)
+                || key.split_once(":plane:").or_else(|| key.split_once('/'))
+                    .is_some_and(|(parent, _)| live.contains(parent)));
+        };
         if deleting_branch {
             let removed: BTreeSet<_> = paths.keys().cloned().collect();
             let mut fallback = doc.active.clone();
@@ -888,14 +916,7 @@ impl Engine {
             }
             let doc = self.timelines.get_mut(id).unwrap();
             doc.branches.retain(|key, _| !removed.contains(key));
-            let live: BTreeSet<_> = doc
-                .branches
-                .values()
-                .flat_map(|b| b.info.entries.iter().map(|e| e.id().to_owned()))
-                .collect();
-            doc.sketches.retain(|key, _| live.contains(key));
-            doc.operations.retain(|key, _| live.contains(key));
-            doc.metadata.retain(|key, _| live.contains(key) || doc.branches.contains_key(key));
+            prune(doc);
             doc.revision += 1;
             let active = doc.active.clone();
             self.log_timeline(
@@ -959,14 +980,7 @@ impl Engine {
                         index.checked_sub(1).map(|i| path[i].id().to_owned());
                 }
             }
-            let live: BTreeSet<_> = doc
-                .branches
-                .values()
-                .flat_map(|b| b.info.entries.iter().map(|e| e.id().to_owned()))
-                .collect();
-            doc.sketches.retain(|key, _| live.contains(key));
-            doc.operations.retain(|key, _| live.contains(key));
-            doc.metadata.retain(|key, _| live.contains(key) || doc.branches.contains_key(key));
+            prune(doc);
         }
         let active = doc.active.clone();
         self.log_timeline(

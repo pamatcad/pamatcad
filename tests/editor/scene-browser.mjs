@@ -44,6 +44,7 @@ export async function testSceneBrowser(browser, url) {
     await tab("Construction");
     await row("XY plane").click({ button: "right" });
     assert.equal(await page.getByRole("menuitem", { name: "Highlight in timeline" }).isDisabled(), true);
+    assert.equal(await page.getByRole("menuitem", { name: "Rename", exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await tab("Bodies");
     await page.locator("#home").click();
@@ -184,12 +185,27 @@ export async function testSceneBrowser(browser, url) {
     assert.equal(await roots.count(), 25);
     assert.equal(await caption.locator(".browser-count").textContent(), "25");
     assert.equal(await tree.locator("ul").count(), 0, "Ungrouped bodies form a flat list");
+    const rename = async (target, name) => {
+      await target.click({button:"right"});
+      await page.getByRole("menuitem", {name:"Rename", exact:true}).click();
+      const dialog=page.getByRole("dialog",{name:"Rename"});
+      await dialog.getByRole("textbox").fill(name);
+      await dialog.getByRole("button",{name:"Rename"}).click();
+      await row(name).waitFor();
+    };
+    assert.deepEqual(await roots.locator(".object-row").allTextContents(), Array.from({length:25},(_,i)=>"Body "+(i+1)));
+    await rename(row("Body 1"), "Plate / 10");
+    await row("Hide Plate / 10").waitFor();
     const captionPosition = await caption.boundingBox();
     await content.evaluate(element => { element.scrollTop = 140; });
     assert.deepEqual(await caption.boundingBox(), captionPosition);
     await tab("Sketches");
     assert.equal(await roots.count(), 25, "Sketch regions do not count as separate sketches");
     assert.equal(await roots.first().locator("ul[role=group]").count(), 1);
+    await rename(row("Sketch 1"),"Base outline");
+    if (await roots.first().getAttribute("aria-expanded") === "false") await row("Expand Base outline").click();
+    await rename(roots.first().getByRole("button",{name:"Region 1",exact:true}), "Footprint");
+    await row("Collapse Base outline").click();
     assert.equal(await content.evaluate(element => element.scrollTop), 0, "An unscrolled tab starts at the top");
     await content.evaluate(element => { element.scrollTop = 280; });
     await tab("Construction");
@@ -221,6 +237,13 @@ export async function testSceneBrowser(browser, url) {
     assert.equal(await caption.locator("h3").textContent(), "Sketches");
     assert.ok(await content.evaluate(element => element.scrollHeight > element.clientHeight), "Long trees scroll inside the card");
     await row("Sketch 25").focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    // All 24 circles share the same local region ID. Each row remains reachable.
+    assert.equal(await roots.last().locator(".object-row:focus").getAttribute("title"), "Region 1");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await page.locator(":focus").getAttribute("title"), "Sketch 25");
+    await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Home");
     await page.keyboard.press("End");
     assert.equal(await page.locator(":focus").getAttribute("title"), "Sketch 25", "Keyboard navigation reaches the last sketch");

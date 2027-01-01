@@ -4,7 +4,8 @@ use crate::model::mesh::MeshAsset;
 use std::sync::Arc;
 use crate::{model::{StoredFeature, face_identity::{FaceDefinition, FaceTopology, NAMING_VERSION}}, sketch::SavedSketch};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeSeq};
+use std::cell::{Cell, RefCell};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -53,6 +54,8 @@ struct Document {
     materials: BTreeMap<String, SolidMaterial>,
     metadata: BTreeMap<String, FeatureMetadata>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    body_numbers: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     surface_numbers: BTreeMap<String, usize>,
     active_branch: String,
     cursors: BTreeMap<String, usize>,
@@ -95,15 +98,67 @@ struct SavedScene {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Evaluation {
+struct Evaluation<T = Vec<SavedScene>> {
     source_hash: String,
     presentation: Option<String>,
-    branches: BTreeMap<String, Vec<SavedScene>>,
+    branches: BTreeMap<String, T>,
 }
+// Serialize one checkpoint at a time. Stop serializing as soon as the
+// uncompressed scene, references and unique geometry no longer fit.
+struct CacheWriter<'a> {
+    bytes: Vec<u8>,
+    geometry_bytes: &'a Cell<usize>,
+    limit: usize,
+}
+impl Write for CacheWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.bytes.len().saturating_add(data.len()).saturating_add(self.geometry_bytes.get()) > self.limit {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+struct SavedHistory<'a> {
+    branch: &'a branches::Branch,
+    artifacts: &'a timeline::ArtifactCache,
+    geometry: &'a RefCell<Geometry>,
+    geometry_bytes: &'a Cell<usize>,
+}
+impl Serialize for SavedHistory<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+        let source = &self.branch.scene;
+        let states = self.branch.history.archived_scenes(source, self.artifacts);
+        let mut seq = serializer.serialize_seq(Some(states.len().max(1)))?;
+        let mut geometry = self.geometry.borrow_mut();
+        if states.len() == 0 {
+            let mut empty = Scene::new(source.data.id.clone(), source.data.name.clone(), source.data.units);
+            empty.parameters = source.parameters.clone();
+            let saved = SavedScene::capture(&empty, &mut geometry).map_err(|e| S::Error::custom(e.message))?;
+            seq.serialize_element(&saved)?;
+        }
+        for state in states {
+            let saved = state.and_then(|s| SavedScene::capture(&s, &mut geometry))
+                .map_err(|e| S::Error::custom(e.message))?;
+            self.geometry_bytes.set(geometry.file_bytes);
+            seq.serialize_element(&saved)?;
+        }
+        seq.end()
+    }
+}
+
+fn cache_member(path: &str) -> bool {
+    matches!(path, "scene.json" | "references.json") || path.starts_with("brep/") || path.starts_with("meshes/")
+}
+
 // The existing OCCT codec has a small face-slot header followed by a standard BREP.
 // Keep the header in references.json so brep/ members remain ordinary OCCT files.
 #[derive(Default)]
 struct Geometry {
+    file_bytes: usize,
     files: BTreeMap<String, Vec<u8>>,
     mesh_files: BTreeMap<(String, u64), String>,
     references: BTreeMap<String, String>,
@@ -145,7 +200,10 @@ impl Geometry {
             .sum::<usize>();
         let path = format!("brep/{}.brep", hash(&bytes));
         self.references.insert(path.clone(), text[..offset].into());
-        self.files.insert(path.clone(), bytes[offset..].to_vec());
+        self.files.entry(path.clone()).or_insert_with(|| {
+            self.file_bytes = self.file_bytes.saturating_add(bytes.len() - offset);
+            bytes[offset..].to_vec()
+        });
         Ok(path)
     }
 }
@@ -190,7 +248,10 @@ impl SavedScene {
                         let path = geometry.mesh_files.entry((id.clone(), f.tool_revision)).or_insert_with(|| {
                             let bytes = asset.encode();
                             let path = format!("meshes/{}.mesh", hash(&bytes));
-                            geometry.files.entry(path.clone()).or_insert(bytes);
+                            geometry.files.entry(path.clone()).or_insert_with(|| {
+                                geometry.file_bytes = geometry.file_bytes.saturating_add(bytes.len());
+                                bytes
+                            });
                             path
                         });
                         Some(path.clone())
@@ -433,7 +494,69 @@ fn remapped<T: serde::de::DeserializeOwned>(bytes: &[u8], old: &str, new: &str) 
     serde_json::from_value(value).map_err(invalid)
 }
 impl Engine {
+    fn archive_thumbnail(&self, id: &str, presentation: Option<&str>) -> Result<Vec<u8>> {
+        let scene = self.scene(id)?;
+        let materials = self.material_map(scene);
+        let default = &self.timelines[id].default_material;
+        let status = self.timeline_status(id)?;
+        crate::capture::thumbnail(
+            scene,
+            presentation,
+            status.tessellated_sources.into_iter().chain(status.oriented_sources),
+            |body| self.artifacts.proxy(body, body.reference.clone(), body.revision.to_string()),
+            |id| &materials.get(id).copied().unwrap_or(default).appearance,
+        )
+    }
+
+    fn archive_cache_budget(&self) -> usize {
+        let budget = self.artifacts.document_budget();
+        // WASM also needs space for the document, parser and staged engine.
+        if cfg!(target_os = "emscripten") { budget.min(64 * 1024 * 1024) } else { budget }
+    }
+
+    fn archive_cache(&self, doc: &branches::DocumentTimeline, source_hash: String,
+        presentation: Option<String>, limit: usize) -> Result<BTreeMap<String, Vec<u8>>>
+    {
+        let geometry = RefCell::new(Geometry::default());
+        let geometry_bytes = Cell::new(0);
+        let mut evaluation = Evaluation {
+            source_hash, presentation,
+            branches: doc.branches.iter().map(|(key, branch)| (key.clone(), SavedHistory {
+                branch, artifacts: &self.artifacts, geometry: &geometry, geometry_bytes: &geometry_bytes,
+            })).collect(),
+        };
+        let mut writer = CacheWriter { bytes: Vec::new(), geometry_bytes: &geometry_bytes, limit };
+        let encoded = serde_json::to_writer_pretty(&mut writer, &evaluation).and_then(|_| {
+            let scene = std::mem::take(&mut writer.bytes);
+            writer.limit -= scene.len();
+            serde_json::to_writer_pretty(&mut writer, &geometry.borrow().references)?;
+            Ok(scene)
+        });
+        match encoded {
+            Ok(scene) => {
+                let mut files = geometry.take().files;
+                files.insert("scene.json".into(), scene);
+                files.insert("references.json".into(), writer.bytes);
+                Ok(files)
+            }
+            Err(error) if error.io_error_kind() == Some(std::io::ErrorKind::WriteZero) => {
+                // Incomplete histories cannot be restored. Keep presentation
+                // with the source and let the normal replay path rebuild it.
+                evaluation.branches.clear();
+                Ok(BTreeMap::from([("scene.json".into(), json(&evaluation)?)]))
+            }
+            Err(error) => Err(invalid(error)),
+        }
+    }
+
     pub(super) fn save_archive(&mut self, input: SaveScene) -> Result<SavedArchive> {
+        self.trim_cache();
+        let result = self.write_archive(input);
+        self.trim_cache();
+        result
+    }
+
+    fn write_archive(&mut self, input: SaveScene) -> Result<SavedArchive> {
         self.scene(&input.scene_id)?;
         let doc = self.timelines[&input.scene_id].clone();
         let scene = &doc.branches[&doc.active].scene;
@@ -494,6 +617,7 @@ impl Engine {
             default_material: doc.default_material.clone(),
             materials: doc.materials.clone(),
             metadata: doc.metadata.clone(),
+            body_numbers: doc.body_numbers.clone(),
             surface_numbers: doc.surface_numbers.clone(),
             active_branch: doc.active.clone(),
             cursors,
@@ -506,44 +630,20 @@ impl Engine {
                 .collect::<BTreeMap<_, _>>(),
         )?;
         let source_hash = hash(&[source.as_slice(), sketches.as_slice()].concat());
-        let mut geometry = Geometry::default();
-        let mut branches = BTreeMap::new();
-        for (id, b) in &doc.branches {
-            let mut states = b.history.archived_scenes(&b.scene, &mut self.artifacts)?;
-            if states.is_empty() {
-                let mut empty = Scene::new(b.scene.data.id.clone(), b.scene.data.name.clone(), b.scene.data.units);
-                empty.parameters = b.scene.parameters.clone();
-                states.push(empty);
-            }
-            // The branch's parameters may be newer than its retained geometry when it is stale.
-            let saved = states
-                .iter()
-                .map(|s| SavedScene::capture(s, &mut geometry))
-                .collect::<Result<_>>()?;
-            branches.insert(id.clone(), saved);
-        }
-        let thumbnail = crate::capture::thumbnail(self.scene(&input.scene_id)?)?;
-        let evaluation = Evaluation {
-            source_hash,
-            presentation: input.presentation,
-            branches,
-        };
+        let thumbnail = self.archive_thumbnail(&input.scene_id, input.presentation.as_deref())?;
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
-        let mut members = BTreeMap::from([
+        let members = BTreeMap::from([
             ("document.json".into(), source),
             ("sketches.json".into(), sketches),
-            ("scene.json".into(), json(&evaluation)?),
-            ("references.json".into(), json(&geometry.references)?),
             ("thumbnail.png".into(), thumbnail.clone()),
         ]);
-        members.extend(geometry.files);
-        let mut total_size = 0u64;
+        let total_size = Cell::new(0u64);
         let mut write_member = |path, bytes: &[u8]| -> Result<()> {
-            total_size = total_size.checked_add(bytes.len() as u64)
+            total_size.set(total_size.get().checked_add(bytes.len() as u64)
                 .filter(|total| *total <= MAX_ARCHIVE)
-                .ok_or_else(|| invalid("Document archive is too large"))?;
+                .ok_or_else(|| invalid("Document archive is too large"))?);
             zip.start_file(path, options).map_err(invalid)?;
             zip.write_all(bytes).map_err(invalid)?;
             Ok(())
@@ -564,6 +664,11 @@ impl Engine {
             if written_imports.insert(path.clone()) {
                 write_member(path, bytes)?;
             }
+        }
+        let remaining = (MAX_ARCHIVE - total_size.get()) as usize;
+        let cache = self.archive_cache(&doc, source_hash, input.presentation, self.archive_cache_budget().min(remaining))?;
+        for (path, bytes) in cache {
+            write_member(path, &bytes)?;
         }
         let bytes = zip.finish().map_err(invalid)?.into_inner();
         Ok(SavedArchive {
@@ -587,10 +692,13 @@ impl Engine {
         if zip.len() > 100_000 {
             return Err(invalid("Too many archive entries"));
         }
-        let mut files = BTreeMap::new();
+        // Inspect ZIP metadata before inflating any optional data. Keep
+        // validation of all names and declared sizes even for skipped members.
+        let mut names = BTreeSet::new();
         let mut total = 0u64;
+        let mut cache_size = 0u64;
         for i in 0..zip.len() {
-            let mut member = zip.by_index(i).map_err(invalid)?;
+            let member = zip.by_index(i).map_err(invalid)?;
             if member.is_dir() {
                 continue;
             }
@@ -601,14 +709,38 @@ impl Engine {
             if total > MAX_ARCHIVE
                 || path.starts_with('/')
                 || path.split('/').any(|p| p == "..")
-                || files.contains_key(&path)
+                || !names.insert(path.clone())
             {
                 return Err(invalid("Invalid archive members"));
             }
+            if cache_member(&path) {
+                cache_size += member.size();
+            }
+        }
+        let skip_cache = cache_size > self.archive_cache_budget() as u64;
+        let mut files = BTreeMap::new();
+        let mut saved_view = None;
+        for i in 0..zip.len() {
+            let mut member = zip.by_index(i).map_err(invalid)?;
+            if member.is_dir() { continue; }
+            let path = member.name().to_owned();
+            if skip_cache && cache_member(&path) {
+                if path == "scene.json" {
+                    // Older files embed the view in the cache. Stream past
+                    // unknown fields without allocating a checkpoint tree.
+                    #[derive(Deserialize)]
+                    struct View { presentation: Option<String> }
+                    let limit = member.size();
+                    let reader = std::io::BufReader::new(member.take(limit));
+                    saved_view = serde_json::from_reader::<_, View>(reader).ok().and_then(|v| v.presentation);
+                }
+                continue;
+            }
             let mut data = Vec::new();
+            let declared = member.size();
             member
                 .by_ref()
-                .take(MAX_ARCHIVE + 1)
+                .take(declared + 1)
                 .read_to_end(&mut data)
                 .map_err(invalid)?;
             if data.len() as u64 != member.size() {
@@ -703,12 +835,15 @@ impl Engine {
         timeline.default_material = document.default_material;
         timeline.materials = document.materials;
         timeline.metadata = document.metadata;
-        let numbers: BTreeSet<_> = document.surface_numbers.values().copied().collect();
-        if !numbers.into_iter().eq(1..=document.surface_numbers.len()) {
-            return Err(invalid("Invalid surface numbers"));
+        for (kind, numbers) in [("body", &document.body_numbers), ("surface", &document.surface_numbers)] {
+            let unique: BTreeSet<_> = numbers.values().copied().collect();
+            if !unique.into_iter().eq(1..=numbers.len()) {
+                return Err(invalid(format!("Invalid {kind} numbers")));
+            }
         }
+        timeline.body_numbers = document.body_numbers;
         timeline.surface_numbers = document.surface_numbers;
-        timeline.number_surfaces(document.features.values().flat_map(|f| f.new_surfaces.iter()));
+        timeline.number_outputs(document.features.values());
         timeline.cam = std::rc::Rc::new(document.cam);
         timeline.branches.clear();
         for (key, info) in &document.branches {
@@ -782,6 +917,7 @@ impl Engine {
         let presentation = evaluation
             .as_ref()
             .and_then(|e| e.presentation.as_ref())
+            .or(saved_view.as_ref())
             .and_then(|text| {
                 let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
                 remap(&mut value, &old, &id);
@@ -1044,7 +1180,7 @@ impl Engine {
         // Preview failures must never prevent an otherwise valid open.
         let embedded = &files["thumbnail.png"];
         let refreshed = if embedded.get(25) == Some(&2) { // IHDR color type: truecolor
-            staged.scene(&id).and_then(crate::capture::thumbnail).ok()
+            staged.archive_thumbnail(&id, presentation.as_deref()).ok()
         } else {
             None
         };

@@ -65,6 +65,49 @@ test("Align planes preserve lateral position, flip and edit without accumulating
   await assert.rejects(core.solid.align({...data,mode:"pointToPoint"}),/two points/i);
 });
 
+test("Align face centers account for holes and follow upstream edits and replay",async t=>{
+  const {core,scene}=await startCore(t,"Face centers");
+  const a=await block(core,scene,0,10);
+  const from=await a.feature.faces.endCap1({profile:a.profile}).only();
+  const sketch=await scene.sketches.create(scene.construction.builtin.planes.xy);
+  await sketch.primitives.add("rectangle",{from:[20,0],to:[30,10]});
+  const hole=await sketch.primitives.add("circle",{center:[22,5],diameter:2});
+  await sketch.complete();
+  const profile=(await sketch.getProxy()).regions.find(r=>r.holes.length===1)!.region;
+  const target=await core.solid.extrude(profile,{length1:6});
+  const to=await target.faces.endCap1({profile}).only();
+  const wall=await target.faces.sideFaces1({profile,edge:hole.curves[0]!}).only();
+  const command:SolidAlign={sceneId:scene.id,objects:{type:"bodies",bodies:[a.ref]},
+    from:{geometry:{type:"faceCenter",face:from}},to:{geometry:{type:"faceCenter",face:to}}};
+  await assert.rejects(core.solid.align({...command,to:{geometry:{type:"faceCenter",face:wall}}}),/planar face/i);
+  const x=25+3*Math.PI/(100-Math.PI);
+  const preview=await core.solid.align({...command,mode:"pointToPoint"},{preview:true});
+  assert.ok(preview.operation.type==="align"&&preview.operation.resolved);
+  near(preview.operation.resolved[0][3],x-5);
+  near(preview.operation.resolved[2][3],-4);
+  await scene.discardPreview();
+  const placed=await core.solid.align({...command,offset:2});
+  assert.ok(placed.operation.type==="align"&&placed.operation.guide);
+  assert.equal(placed.operation.guide.mode,"pointAndDirection");
+  const center=(await a.body.faces.properties(from)).centroid;
+  near(center[0],x);near(center[1],5);near(center[2],8);
+  near(await volume(a.body),1000);
+  await core.solid.extrude(profile,{length1:9},{editFeature:target.id});
+  near((await a.body.faces.properties(from)).centroid[2],11);
+  const {scene:doc}=await core.scene.open((await scene.save()).file.base64);
+  try{
+    for(let i=0;i<2;i++){
+      const report=await doc.timeline.replay({branch:(await doc.timeline.status()).branch,after:null});
+      assert.ok(report.success,JSON.stringify(report.diagnostics));
+      const feature=await doc.features.get(placed.id);
+      const body=await doc.bodies.get(feature.affectedSolids[0]!.id);
+      const top=await body.faces.query({origin:{feature:a.feature.id,role:"endCap1"}}).only();
+      const centroid=(await body.faces.properties(top)).centroid;
+      near(centroid[0],x);near(centroid[2],11);
+    }
+  }finally{await doc.close()}
+});
+
 test("Align vertices, rotation about a datum and secondary reference directions",async t=>{
   const {core,scene}=await startCore(t,"Align orientations");
   const a=await block(core,scene,0,10),b=await block(core,scene,25,6);
@@ -255,6 +298,9 @@ test("Align public commands replay through a fresh CLI", {skip:process.env.PAMAT
     from:vertex(await scene.getProxyFor(a.ref),0),to:{geometry:{type:"origin"}}});
   assert.equal(result.newSolids.length,2);
   near(await volume(await scene.bodies.get(result.newSolids[1]!.id)),400);
+  await core.solid.align({sceneId:scene.id,objects:{type:"bodies",bodies:[a.ref]},
+    from:{geometry:{type:"faceCenter",face:await a.feature.faces.endCap1({profile:a.profile}).only()}},
+    to:{geometry:{type:"faceCenter",face:await b.feature.faces.endCap1({profile:b.profile}).only()}}});
   const fresh=await startCore(t,"Align CLI"),replay=await WebSocketTransport.connect(fresh.url);
   t.after(()=>replay.close());
   for(const {method,params,result} of calls)assert.deepEqual(await replay.request(method,params),result);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { slotPlate } from "../support/fillet.ts";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
@@ -50,7 +51,7 @@ export async function testChamferEditor(browser) {
         throw new Error("Chamfer editor state " + JSON.stringify(state), {cause: error});
       }
     }
-    async function pick(world, kind) {
+    async function pick(world, kind, clickCount = 1) {
       const point = await page.evaluate(async world => {
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
@@ -62,7 +63,7 @@ export async function testChamferEditor(browser) {
       }, world);
       await page.mouse.move(point.x, point.y);
       await page.waitForFunction(expected => window.chamferViewport.hover?.kind === expected, kind);
-      await page.mouse.click(point.x, point.y);
+      await page.mouse.click(point.x, point.y, {clickCount});
     }
     async function highlightedSide() {
       return page.evaluate(() => {
@@ -150,6 +151,9 @@ export async function testChamferEditor(browser) {
     const afterFlip = await selectedSides();
     assert.equal(afterFlip.length, 2);
     afterFlip.forEach((face, index) => assert.notEqual(face, beforeFlip[index]));
+    await pick([10, 0, 2], "edge", 2);
+    await ready();
+    assert.deepEqual(await selectedSides(), afterFlip);
     await pick([10, 10, 5], "edge");
     await ready();
     assert.equal(await flip.count(), 1);
@@ -189,6 +193,43 @@ export async function testChamferEditor(browser) {
     await page.locator("#tool-panel").waitFor({state: "hidden"});
     assert.equal(await page.locator(".edge-grip,.edge-field").count(),0);
     assert.ok(Math.abs(await run('return (await(await scene.bodies.get((await scene.bodies.all())[0].id)).properties()).volume.value;') - 990) < 1e-6);
+    const archive = await run(`const {scene}=await (${slotPlate.toString()})(core);
+      const file=(await scene.save()).file.base64; await scene.close(); return file;`);
+    await page.locator("#toggle-output").click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => document.getElementById("menu-upload").click());
+    await (await chooser).setFiles({name:"chamfer-slot.pamatcad", mimeType:"application/octet-stream", buffer:Buffer.from(archive,"base64")});
+    await page.waitForFunction(() => window.chamferViewport.bodies.children[0]?.proxy.edges.length === 24 && document.querySelector("#progress").hidden);
+    await page.evaluate(() => {
+      const view = window.chamferViewport;
+      view.restoreView({...view.captureView(), position:[-45,-60,55], target:[0,0,2.5], span:55, zoom:1});
+    });
+    await chamfer.click();
+    await page.locator("#chamfer-distance").fill("0.5 mm");
+    await pick([-10.949952036,-2.5,5], "edge", 2);
+    await ready();
+    const rim = await page.evaluate(() => window.chamferViewport.selection.map(item => item.ref.edgeId));
+    assert.equal(new Set(rim).size, 4);
+    await pick([-7.949952036,4.054273483,5], "edge", 2);
+    await ready();
+    assert.deepEqual(await page.evaluate(() => window.chamferViewport.selection.map(item => item.ref.edgeId)), rim);
+    await page.locator("#apply").click();
+    await page.locator("#tool-panel").waitFor({state:"hidden"});
+    assert.deepEqual(await run(`const entry=(await scene.timeline.list()).find(e=>e.type==="chamfer");
+      const {edgeScope,edges}=(await scene.features.get(entry.id)).operation.inputs;
+      return {edgeScope, ids:edges.map(e=>e.edge.edgeId)};`), {edgeScope:"selectedEdges",ids:rim});
+    // Reopen the same contour with the older API scope and pick a different segment.
+    await run(`const entry=(await scene.timeline.list()).find(e=>e.type==="chamfer");
+      const {edges}= (await scene.features.get(entry.id)).operation.inputs;
+      await core.solid.chamfer([edges[0]],{type:"equalDistance",distance:0.5},{editFeature:entry.id,edgeScope:"tangentChain"});`);
+    await page.locator("#toggle-output").click();
+    await page.locator(".timeline-feature").last().click({button:"right"});
+    await page.getByRole("menuitem", {name:"Edit", exact:true}).click();
+    await ready();
+    await pick([-7.949952036,4.054273483,5], "edge", 2);
+    await ready();
+    assert.deepEqual(await page.evaluate(() => window.chamferViewport.selection.map(item => item.ref.edgeId)), [rim[0]]);
+    await page.locator("#cancel").click();
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

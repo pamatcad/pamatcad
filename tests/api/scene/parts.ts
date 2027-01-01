@@ -221,6 +221,60 @@ test("mirror repeats a cut on its target and Move Copy rotates around the picked
   near((await body.properties()).volume.value,960);
 });
 
+test("Move Copy keeps solid numbers and names across double-digit IDs, removal and reload", async t => {
+  const {core,scene}=await startCore(t,"Body numbering");
+  const {ref,profile}=await block(core,scene,0,10);
+  const xy=scene.construction.builtin.planes.xy;
+  for(let offset=1;offset<=6;offset++) await scene.construction.create({type:"offsetPlane",support:xy,offset});
+  const other=await rectangle(scene);
+  const region=profile.sketchId+"/"+profile.id;
+  await scene.features.metadata(region,{name:"Footprint",color:null});
+  await scene.features.metadata(profile.sketchId,{name:"Outline",color:"#123456"});
+  await assert.rejects(scene.features.metadata(xy.id,{name:"Origin plane",color:null}));
+  await assert.rejects(scene.features.metadata(scene.construction.builtin.axes.x.id,{name:"Origin axis",color:null}));
+  await scene.features.metadata(ref.id,{name:"Original",color:null});
+  await scene.history.undo();
+  assert.equal((await scene.timeline.status()).metadata[ref.id],undefined);
+  await scene.history.redo();
+  const move=await core.solid.move(scene.id,[ref],{copy:true,translation:[20,0,0],rotation:[0,0,0]});
+  const copy=move.newSolids[0]!;
+  assert.ok(copy.id<ref.id);
+  assert.equal((await scene.getProxyFor(ref)).bodyNumber,1);
+  assert.equal((await scene.getProxyFor(copy)).bodyNumber,2);
+  assert.equal((await scene.timeline.status()).metadata[copy.id],undefined);
+  await core.solid.move(scene.id,[ref],{copy:true,translation:[25,0,0],rotation:[0,0,0]},{editFeature:move.id});
+  await scene.features.metadata(copy.id,{name:"Duplicate",color:null});
+  await scene.remove([{type:"body",id:ref.id}]);
+  await scene.history.undo();
+  assert.equal((await scene.getProxyFor(ref)).bodyNumber,1);
+  await scene.history.redo();
+  const third=(await core.solid.move(scene.id,[copy],{copy:true,translation:[20,0,0],rotation:[0,0,0]})).newSolids[0]!;
+  const file=(await scene.save()).file.base64;
+  const files=unzipSync(Buffer.from(file,"base64"));
+  const doc=JSON.parse(strFromU8(files["document.json"]!));
+  assert.deepEqual(doc.bodyNumbers,{[ref.id]:1,[copy.id]:2,[third.id]:3});
+  delete doc.bodyNumbers;
+  files["document.json"]=strToU8(JSON.stringify(doc));
+  for(const archive of [file,Buffer.from(zipSync(files)).toString("base64")]){
+    const {scene:opened}=await core.scene.open(archive);
+    try {
+      assert.ok((await opened.timeline.replay({branch:"main",after:null})).success);
+      const names=(await opened.timeline.status()).metadata;
+      assert.equal(names[ref.id]?.name,"Original");
+      assert.equal(names[copy.id]?.name,"Duplicate");
+      assert.deepEqual(names[profile.sketchId],{name:"Outline",color:"#123456"});
+      assert.equal(names[region]?.name,"Footprint");
+      assert.equal(names[other.profile.sketchId+"/"+other.profile.id],undefined);
+      for(const [id,n,x] of [[copy.id,2,25],[third.id,3,45]] as const){
+        const proxy=await opened.getProxyFor({id,sceneId:opened.id});
+        assert.equal(proxy.bodyNumber,n);
+        near(Math.min(...proxy.vertices.map(v=>v.position[0])),x);
+        near((await (await opened.bodies.get(id)).properties()).volume.value,1000);
+      }
+    } finally {await opened.close();}
+  }
+});
+
 test("grouping a moved cube follows its input on replay and rotates copied Parts about their local origin", async t => {
   const {core, scene} = await startCore(t, "Group moved cube");
   const {ref} = await block(core, scene, 0, 10);

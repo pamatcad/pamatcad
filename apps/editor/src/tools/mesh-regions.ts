@@ -71,7 +71,7 @@ export class MeshRegionsTool {
       source.querySelector("#clear-regions")!.setAttribute("aria-label", "Clear region");
     }
     this.selector = new GeometrySelector(panel, "mesh", () => { this.picking = "body"; this.display(); },
-      () => this.choose(), () => this.body?.meshName);
+      () => this.choose());
     this.source = new GeometrySelector(panel, "regions", () => { this.picking = "regions"; this.display(); },
       () => { this.regions.clear(); this.triangles.clear(); this.picking = "regions"; this.change(); });
     const update = () => this.change(true);

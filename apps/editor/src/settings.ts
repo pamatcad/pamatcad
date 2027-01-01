@@ -202,7 +202,7 @@ export async function readDefaultMaterial(materials: Core["materials"]) {
     .find(material => material.id === id);
 }
 
-export function initSettings(performance: Core["performance"], materials: Core["materials"], evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void) {
+export function initSettings(performance: Core["performance"], materials: Core["materials"], evaluateLength: (expression: string) => Promise<number>, applyViewport: (settings: ViewportSettings) => void, scheduleCacheCleanup: (seconds: number) => void) {
   const dialog = document.createElement("dialog");
   dialog.className = "settings-dialog";
   dialog.setAttribute("aria-labelledby", "settings-title");
@@ -252,6 +252,14 @@ export function initSettings(performance: Core["performance"], materials: Core["
           </section>
           <section id="settings-performance" aria-labelledby="settings-performance-title" hidden>
             <h3 id="settings-performance-title">Performance</h3>
+            <details class="settings-section" open>
+              <summary id="settings-cache">Document cache</summary>
+              <fieldset aria-labelledby="settings-cache">
+                <label><span>Cache per document (MiB)</span><input type="number" name="cache-mib" min="0" max="512" step="1" required></label>
+                <label><span>Cleanup interval (seconds)</span><input type="number" name="cleanup-seconds" min="1" max="3600" step="1" required></label>
+                <small>Zero disables saved checkpoints. Larger histories rebuild on open.${import.meta.env.MODE === "desktop" ? "" : " Web archives use up to 64 MiB of cache."}</small>
+              </fieldset>
+            </details>
             <details class="settings-section" open>
               <summary id="settings-cpu">CPU</summary>
               <fieldset aria-labelledby="settings-cpu">
@@ -332,15 +340,25 @@ export function initSettings(performance: Core["performance"], materials: Core["
   const count = form.querySelector<HTMLOutputElement>("#settings-thread-count")!;
   const native = import.meta.env.MODE === "desktop";
   const defaultsCPU = {multithreading: true, spareThreads: 2};
+  const budget = form.querySelector<HTMLInputElement>('[name="cache-mib"]')!;
+  const interval = form.querySelector<HTMLInputElement>('[name="cleanup-seconds"]')!;
+  const cacheDefaults = {cacheMiB: 50, cleanupSeconds: 30};
+  let savedCache = cacheDefaults;
   let savedCPU = defaultsCPU;
   let policy: ThreadStatus | undefined;
-  if (native) {
-    try {
-      const value = JSON.parse(localStorage.getItem(performanceKey) ?? "null");
-      if (typeof value?.multithreading === "boolean" && Number.isSafeInteger(value.spareThreads) &&
-          value.spareThreads >= 0 && value.spareThreads <= 0xffffffff) savedCPU = value;
-    } catch { /* Use the engine defaults if storage is unavailable. */ }
-  }
+  try {
+    const value = JSON.parse(localStorage.getItem(performanceKey) ?? "null");
+    if (typeof value?.multithreading === "boolean" && Number.isSafeInteger(value.spareThreads) &&
+        value.spareThreads >= 0 && value.spareThreads <= 0xffffffff)
+      savedCPU = {multithreading: value.multithreading, spareThreads: value.spareThreads};
+    if (Number.isInteger(value?.cacheMiB) && value.cacheMiB >= 0 && value.cacheMiB <= 512 &&
+        Number.isInteger(value.cleanupSeconds) && value.cleanupSeconds >= 1 && value.cleanupSeconds <= 3600)
+      savedCache = {cacheMiB: value.cacheMiB, cleanupSeconds: value.cleanupSeconds};
+  } catch { /* Use the engine defaults if storage is unavailable. */ }
+  const setCacheDraft = (value: typeof cacheDefaults) => {
+    budget.valueAsNumber = value.cacheMiB;
+    interval.valueAsNumber = value.cleanupSeconds;
+  };
   const updateThreads = () => {
     enabled.disabled = !native || !policy;
     spare.disabled = enabled.disabled || !enabled.checked;
@@ -368,12 +386,14 @@ export function initSettings(performance: Core["performance"], materials: Core["
   spare.oninput = updateThreads;
   spare.max = "4294967295";
   setThreadDraft(savedCPU);
-  if (native) {
-    void performance(savedCPU).then(result => {
+  setCacheDraft(savedCache);
+  scheduleCacheCleanup(savedCache.cleanupSeconds);
+  if (native || savedCache.cacheMiB !== cacheDefaults.cacheMiB) {
+    void performance(native ? savedCPU : undefined, {cacheMiB: savedCache.cacheMiB}).then(result => {
       policy = result;
-      savedCPU = result.settings;
+      if (native) savedCPU = result.settings;
       updateThreads();
-    }).catch(() => { count.textContent = "Could not read the geometry thread limit."; });
+    }).catch(() => { count.textContent = "Could not apply performance settings."; });
   }
   const search = dialog.querySelector<HTMLInputElement>('input[type="search"]')!;
   const noMatches = form.querySelector<HTMLElement>(".settings-no-matches")!;
@@ -467,6 +487,7 @@ export function initSettings(performance: Core["performance"], materials: Core["
     material.value = satinId;
     setViewportDraft(viewportDefaults);
     setThreadDraft(defaultsCPU);
+    setCacheDraft(cacheDefaults);
     theme.reset();
     shortcuts.reset();
     error.hidden = true;
@@ -492,15 +513,18 @@ export function initSettings(performance: Core["performance"], materials: Core["
       if (!dialog.open || request !== revision) return;
       if (!Number.isFinite(size) || size <= 0) throw new Error("Viewport size must be a positive length.");
       const viewport: ViewportSettings = { expression, size, gridBase: gridBase.value === "imperial" ? "imperial" : "metric" };
-      if (native && policy) {
-        const next = {multithreading: enabled.checked, spareThreads: spare.valueAsNumber};
-        if (next.multithreading !== savedCPU.multithreading || next.spareThreads !== savedCPU.spareThreads) {
-          policy = await performance(next);
-          savedCPU = policy.settings;
-          localStorage.setItem(performanceKey, JSON.stringify(savedCPU));
-          if (!dialog.open || request !== revision) return;
-        }
+      const nextCPU = {multithreading: enabled.checked, spareThreads: spare.valueAsNumber};
+      const nextCache = {cacheMiB: budget.valueAsNumber, cleanupSeconds: interval.valueAsNumber};
+      const changeCPU = native && policy && (nextCPU.multithreading !== savedCPU.multithreading ||
+        nextCPU.spareThreads !== savedCPU.spareThreads);
+      if (changeCPU || nextCache.cacheMiB !== savedCache.cacheMiB) {
+        policy = await performance(changeCPU ? nextCPU : undefined, {cacheMiB: nextCache.cacheMiB});
+        if (changeCPU) savedCPU = policy.settings;
+        if (!dialog.open || request !== revision) return;
       }
+      if (nextCache.cleanupSeconds !== savedCache.cleanupSeconds) scheduleCacheCleanup(nextCache.cleanupSeconds);
+      savedCache = nextCache;
+      localStorage.setItem(performanceKey, JSON.stringify({...savedCPU, ...savedCache}));
       localStorage.setItem(storageKey, JSON.stringify(units));
       localStorage.setItem(viewportStorageKey, JSON.stringify(viewport));
       if (material.value === satinId) localStorage.removeItem(materialKey);
@@ -523,6 +547,7 @@ export function initSettings(performance: Core["performance"], materials: Core["
     setDraft(readDefaultUnits());
     setViewportDraft(readViewportSettings());
     setThreadDraft(savedCPU);
+    setCacheDraft(savedCache);
     theme.open();
     shortcuts.open();
     search.value = "";
