@@ -4,13 +4,15 @@ import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
 
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
-const files = { "index.html": readFileSync("build/viewer/viewer.html") };
+const version = readFileSync("VERSION", "utf8").trim();
+const template = readFileSync("build/viewer/viewer.html", "utf8");
+const files = { "index.html": Buffer.from(template.replaceAll("__PAMATCAD_VERSION__", version)) };
 // Both exporters prepend this loader to a base64 ZIP. Keep user data out of executable markup.
 const browserCheck = readFileSync("apps/editor/browser-check.js", "utf8");
 const loader = readFileSync("build/viewer/standalone.js", "utf8");
 if (/<\/script/i.test(browserCheck + loader)) throw new Error("Unsafe inline viewer loader");
 files["assets/standalone.html"] = Buffer.from(`<!doctype html>
-<html><head><meta charset="utf-8"><title>PamatCAD</title></head>
+<html><head><meta charset="utf-8"><meta name="generator" content="PamatCAD Web Export v${version}"><title>PamatCAD</title></head>
 <body data-standalone><p>Opening model…</p><script>${browserCheck}</script>
 <script type="module">${loader}</script>
 <script type="application/octet-stream" id="pamatcad-archive">`);
@@ -30,7 +32,7 @@ if (!files["licenses/LICENSE_LGPL_21.txt"] || !WebAssembly.validate(wasm["wasm/p
 }
 const sha256 = Object.fromEntries(Object.entries({...files, ...wasm}).map(([name, data]) =>
   [name, createHash("sha256").update(data).digest("hex")]).sort());
-files["runtime.json"] = Buffer.from(JSON.stringify({version: readFileSync("VERSION", "utf8").trim(), sha256}));
+files["runtime.json"] = Buffer.from(JSON.stringify({version, sha256}));
 const options = {level: 6, mtime: new Date(2000, 0, 1)};
 // The browser editor already serves the matching WASM pair.
 writeFileSync("apps/editor/public/viewer.zip", zipSync(files, options));

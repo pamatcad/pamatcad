@@ -234,6 +234,106 @@ test("dragging a vertical rectangle edge preserves the opposite edge", async t =
   sameContract(before, after);
 });
 
+for (const mode of ["separate parallels", "grouped parallels", "aligned junctions"]) test(`symmetric arc slides along a diagonal with ${mode}`, async t => {
+  const { scene } = await startCore(t, "diagonal-arc");
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const add = sketch.primitives.add;
+  const axis = await add("line", { from: [-5, 5], to: [5, -5], construction: true });
+  const r = 0.8 * Math.SQRT2;
+  const aligned = mode === "aligned junctions";
+  const vertical = aligned ? await add("line", { from: [0, -5], to: [0, 5], construction: true }) : undefined;
+  if (vertical) {
+    // The diagonal is constrained through the frame, so all three drags share a solver component.
+    const frame = await add("rectangle", { from: [-5, -5], to: [5, 5], construction: true });
+    await sketch.constraints.add("vertical", { curves: vertical.curves });
+    await sketch.constraints.add("midpoint", { points: [sketch.origin], curves: vertical.curves });
+    for (const i of [0, 1]) {
+      await sketch.constraints.add("pointOnCurve", { points: [vertical.points[i]!], curves: [frame.lines[2 * i]!] });
+      await sketch.constraints.add("coincident", { points: [axis.points[i]!, frame.points[i ? 1 : 5]!] });
+      await sketch.dimensions.add("length", { line: frame.lines[i]!, value: 10, mode: "driving" });
+    }
+    await sketch.dimensions.add("distance", { curves: [...vertical.curves, frame.lines[1]!], value: 5, mode: "driving" });
+  } else await sketch.constraints.add("fix", { curves: axis.curves });
+  const endY = aligned ? r : 1.5;
+  const upper = await add("line", { from: [-3 + r, 3], to: [-endY + r, endY] });
+  const lower = await add("line", { from: [-3, 3 - r], to: [-endY, endY - r] });
+  const sides = [upper.curves[0]!, lower.curves[0]!];
+  if (mode === "grouped parallels") {
+    await sketch.constraints.add("parallel", { curves: [...sides, ...axis.curves] });
+  } else {
+    for (const side of sides) await sketch.constraints.add("parallel", { curves: [...axis.curves, side] });
+  }
+  for (const i of [0, 1]) await sketch.constraints.add("symmetric", {
+    points: [upper.points[i]!, lower.points[i]!], curves: axis.curves,
+  });
+  const arc = await add("arc", { center: [-3, 3], radius: r, start: 0, end: 270 });
+  await sketch.constraints.add("coincident", { points: [upper.points[0]!, arc.points[1]!] });
+  await sketch.constraints.add("coincident", { points: [lower.points[0]!, arc.points[2]!] });
+  const spacing = await sketch.dimensions.add("distance", { curves: sides, value: 1.6, mode: "driving" });
+  if (vertical) {
+    const origin = (await add("point", { position: [0, 0] })).points[0]!;
+    await sketch.constraints.add("coincident", { points: [sketch.origin, origin] });
+    const right = await add("line", { from: [1, 0], to: [2, -1] });
+    const bottom = await add("line", { from: [0, -1], to: [1, -2] });
+    await sketch.constraints.add("parallel", { curves: [...right.curves, ...bottom.curves, ...axis.curves] });
+    for (const point of [upper.points[1]!, bottom.points[0]!]) {
+      await sketch.constraints.add("pointOnCurve", { points: [point], curves: vertical.curves });
+    }
+    await sketch.constraints.add("horizontal", { points: [origin, lower.points[1]!, right.points[0]!] });
+    const initial = await sketch.state();
+    for (const [point, x, y, expectedX, expectedY] of [
+      [right.points[0]!, 1.8, 0.1, 1.8, 0],
+      [bottom.points[0]!, 0.1, -1.4, 0, -1.4],
+      [upper.points[1]!, 0.2, 1.5, 0, r],
+      [lower.points[1]!, -1.5, 0.2, -r, 0],
+    ] as const) {
+      for (let i = 0; i < 2; i++) {
+        const state = await sketch.drag(point, [x, y]);
+        const [px, py] = position(state, point.id);
+        near(px, expectedX); near(py, expectedY);
+        assert.deepEqual(state.status, initial.status);
+        assert.deepEqual(state.constraints, initial.constraints);
+      }
+    }
+  }
+  const before = await sketch.state();
+  for (const [x, y] of [[-3.25, 3.25], [-3.6, 3.4], [-3.6, 3.4]] as const) {
+    const state = await sketch.drag(arc.points[0]!, [x, y]);
+    const d = (y - x) / 2;
+    for (const point of arc.points) {
+      const original = position(before, point.id), moved = position(state, point.id);
+      near(moved[0], original[0] - (d - 3)); near(moved[1], original[1] + (d - 3));
+    }
+    const g = state.entities.find(e => e.reference.id === arc.id)!.geometry;
+    if (g.type !== "arc") assert.fail("Expected arc");
+    near(g.radius, r); near(g.start, 0); near(g.end, 1.5 * Math.PI);
+    assert.deepEqual(state.constraints, before.constraints);
+    assert.deepEqual(state.status, before.status);
+    near(state.dimensions.find(d => d.id === spacing.id)!.computed.value, 1.6);
+  }
+  if (aligned) {
+    const joined = await sketch.drag(upper.points[0]!, [-3.1 + r, 3.3]);
+    near(position(joined, lower.points[0]!.id)[0], -3.2);
+    near(position(joined, lower.points[0]!.id)[1], 3.2 - r);
+    const moved = await sketch.drag(upper.curves[0]!, { from: [-3 + r, 3], to: [0.2, r - 0.2] });
+    near(position(moved, upper.points[0]!.id)[0], -3 + r);
+    near(position(moved, upper.points[1]!.id)[0], 0);
+    near(position(moved, upper.points[1]!.id)[1], r);
+    assert.deepEqual(moved.status, before.status);
+    assert.deepEqual(moved.constraints, before.constraints);
+    return;
+  }
+  const end = await sketch.drag(upper.points[1]!, [-1 + r, 1]);
+  near(position(end, lower.points[1]!.id)[0], -1);
+  near(position(end, lower.points[1]!.id)[1], 1 - r);
+  const moved = await sketch.drag(upper.curves[0]!, { from: [-3 + r, 3], to: [-0.5 + r, 0.5] });
+  near(position(moved, lower.points[0]!.id)[0], -3);
+  near(position(moved, lower.points[1]!.id)[0], -0.5);
+  near(moved.dimensions[0]!.computed.value, 1.6);
+  assert.deepEqual(moved.constraints, before.constraints);
+  assert.deepEqual(moved.status, before.status);
+});
+
 test("redundant arc endpoint incidence preserves connector drag and survives reopen", async t => {
   const { core, scene } = await startCore(t, "arc-connector");
   for (const redundant of [true, false]) {

@@ -53,7 +53,7 @@ InvalidParameter for unsupported input geometry, disconnected/branched paths, de
 - Automatic angle references for sketch lines, horizontal/oblique solid edges and vertical axes; explicit overrides, negative angles and full turns produce repeatable frames.
 - All eleven tools get numbered names; numbering spans branches, preview and invalid requests consume no numbers, and edit/rename/replay/save/load preserve names.
 - Arc and spline path percentages use arc length; explicit chains, reversed direction, endpoints and closed paths; disconnected/branched paths and sharp tangent joins fail appropriately.
-- Preview/cancel isolation; editable features; custom plane supports a sketch and custom axis supports Revolve. Parameter edits rebuild consumers, unrelated features reuse checkpoints, branches become stale correctly.
+- Preview/cancel isolation; editable features; custom plane supports a sketch and custom axis supports Revolve. Parameter edits rebuild consumers across branches and reuse unrelated checkpoints.
 - Custom axes drive repeated Revolve evaluations with stable volume; three-point planes support non-principal orientations. Editing a feature with a different operation is rejected atomically.
 - Invalid/missing references and ambiguous solid references leave committed geometry intact. Replay is repeatable.
 - Formula text respects centimetre/radian document units; numeric API inputs retain millimetre/degree units. Display-only edits leave modeling evaluation counts and timeline unchanged.

@@ -951,17 +951,30 @@ impl Engine {
 
     pub(super) fn evaluate_timeline(&mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize, force_after: Option<usize>, preview: Option<(String, ProposedChanges)>)
         -> Result<(Engine, RecomputeReport)> {
-        self.evaluate_timeline_with_progress(scene_id, branch, definitions, through, force_after, preview, &mut |_| {})
+        self.evaluate_timeline_with_progress(scene_id, branch, definitions, through, force_after, preview, &[], &mut |_| {})
     }
 
     pub(super) fn evaluate_timeline_with_progress(
         &mut self, scene_id: &str, branch: &str, definitions: &Scene, through: usize,
         force_after: Option<usize>, mut preview: Option<(String, ProposedChanges)>,
+        updated_branches: &[String],
         on_step: &mut dyn FnMut(&TimelineEntry),
     ) -> Result<(Engine, RecomputeReport)> {
         use super::modeling::ModelingCommand;
         let graph = Self::graph_for_scene(definitions, self.histories.get(scene_id));
-        let mut scene = Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units);
+        // Only branches evaluated in this parameter change have the same canonical
+        // definitions and inputs. A common ordered prefix has identical checkpoints.
+        let (source, shared) = updated_branches.iter().map(|key| {
+            let other = &self.timelines[scene_id].branches[key];
+            let count = definitions.timeline.iter().take(through.min(other.history.through()))
+                .zip(&other.info.entries).take_while(|(a, b)| a.id() == b.id()).count();
+            (key.as_str(), count)
+        }).max_by_key(|(_, count)| *count).unwrap_or(("", 0));
+        let mut scene = if shared > 0 {
+            self.branch_checkpoint(scene_id, Some(source), shared)?
+        } else {
+            Scene::new(scene_id.to_owned(), definitions.data.name.clone(), definitions.data.units)
+        };
         scene.apply_plane_displays(&definitions.data.construction.plane_displays);
         scene.parameters = definitions.parameters.clone();
         let mut rebuilt = Engine {next_id: self.next_id, next_revision: self.next_revision, glyph_cache: self.glyph_cache.clone(), ..Engine::default()};
@@ -981,7 +994,22 @@ impl Engine {
             }
         }
         let mut unavailable = std::collections::BTreeSet::new();
-        for (index, entry) in definitions.timeline.iter().take(through).enumerate() {
+        if shared > 0 {
+            let other = &self.timelines[scene_id].branches[source];
+            rebuilt.histories.insert(scene_id.into(), other.history.clone().prefix(shared));
+            report.diagnostics.extend(other.info.diagnostics.iter().filter(|d|
+                positions.get(d.feature.as_str()).is_some_and(|&index| index < shared)
+            ).cloned());
+            for entry in &definitions.timeline[..shared] {
+                if report.diagnostics.iter().any(|d| d.feature == entry.id() && matches!(d.kind.as_str(), "failed" | "blocked")) {
+                    unavailable.insert(entry.id());
+                } else {
+                    report.reused.push(entry.id().into());
+                }
+            }
+            self.log_timeline(scene_id, branch, None, "info", format!("Shared {shared} timeline steps with {source}"));
+        }
+        for (index, entry) in definitions.timeline.iter().take(through).enumerate().skip(shared) {
             on_step(entry);
             let id = entry.id();
             let mut dependencies = inputs.get(id).into_iter().flatten();

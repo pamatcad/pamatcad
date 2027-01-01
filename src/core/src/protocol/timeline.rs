@@ -214,6 +214,9 @@ pub struct TimelineRecompute {
     pub scope: String,
     #[serde(default)]
     pub branches: Vec<String>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<_>")]
+    pub through_head: bool,
 }
 #[cfg_attr(feature = "api-schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, TS)]

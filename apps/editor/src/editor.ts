@@ -2735,7 +2735,9 @@ export async function startEditor() {
       await refresh(false, timeline);
     }, true),
     create: (after, name) => timelineOperation(() => activeDocument!.scene.timeline.branches.create({after,name})),
-    recompute: branches => timelineOperation(() => activeDocument!.scene.timeline.recompute(branches ? {scope:"selected",branches} : {scope:"all"})),
+    recompute: branches => timelineOperation(() => activeDocument!.scene.timeline.recompute({
+      scope: branches ? "selected" : "all", branches, throughHead: true,
+    })),
     replay: after => timelineOperation(() => activeDocument!.scene.timeline.replay({branch:activeDocument!.timelineStatus!.branch,after})),
     inspect: (id, action) => activeDocument!.scene.timeline.inspectChange(id,action),
     apply: (id, action, revision) => timelineOperation(() => activeDocument!.scene.timeline.applyChange(id,action,revision)),

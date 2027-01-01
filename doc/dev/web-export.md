@@ -67,6 +67,7 @@ Reject invalid config, missing runtime and invalid initial geometry. Keep the la
 
 ## Test cases
 
+- Verify the linked PamatCAD credit and generator metadata use the build version in the default hosted and standalone pages. Keep custom HTML verbatim.
 - Check editor and CLI single-file output directly over `file://` with networking disabled. Verify custom markup and styles, regeneration, downloads, per-file storage, Reset, mode persistence, destination controls and explicit switch handling.
 - Publish a generated parameterized model through the editor and CLI. Check JSON round trip, ZIP and directory, assets under a subpath, numeric ranges and lists, branches, visibility, reset, invalid combinations, document download and source isolation.
 - Compare exported geometry across native and WASM, including individual and all or visible body exports. Reject unknown IDs, calculated inputs, bad defaults and conflicting outputs.

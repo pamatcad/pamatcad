@@ -568,7 +568,7 @@ impl Engine {
         let through = self.histories.get(&input.scene_id).map_or(0, |h| h.through());
         if input.after > through {
             let branch = self.timelines[&input.scene_id].active.clone();
-            self.recompute_branch(&input.scene_id, &branch, None, input.after)?;
+            self.recompute_branch(&input.scene_id, &branch, None, input.after, false, &[])?;
             return self.timeline_status(&input.scene_id);
         }
         let view = self.checkpoint_scene(&input.scene_id, input.after)?;
@@ -590,16 +590,22 @@ impl Engine {
     }
     // Restore an input state without publishing a cursor change (also used by feature edits).
     pub(super) fn checkpoint_scene(&mut self, id: &str, after: usize) -> Result<Scene> {
-        if after == 0 && self.histories.get(id).is_none_or(|h| h.states.is_empty()) {
+        self.branch_checkpoint(id, None, after)
+    }
+
+    pub(super) fn branch_checkpoint(&mut self, id: &str, branch: Option<&str>, after: usize) -> Result<Scene> {
+        let history = match branch {
+            Some(key) => Some(&self.timelines[id].branches[key].history),
+            None => self.histories.get(id),
+        };
+        if after == 0 && history.is_none_or(|h| h.states.is_empty()) {
             let scene = self.scene(id)?;
             let mut view = Scene::new(id.into(), scene.data.name.clone(), scene.data.units);
             view.parameters = scene.parameters.clone();
             view.apply_plane_displays(&scene.data.construction.plane_displays);
             return Ok(view);
         }
-        let snapshot = self
-            .histories
-            .get(id)
+        let snapshot = history
             .and_then(|h| h.states.get(after))
             .ok_or_else(|| CoreError::new(ErrorCode::InvalidState, "Checkpoint is unavailable"))?;
         let mut view = Scene::new(

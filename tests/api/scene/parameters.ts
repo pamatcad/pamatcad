@@ -202,16 +202,26 @@ test("parameter bindings in working dimensions, offsets and text survive rename 
   await s.complete();assert.deepEqual((await scene.timeline.recompute({scope:"active"}))[0]!.evaluated,[]);
 });
 
-test("shared parameter changes stale only dependent branches and rollback restores evaluated values", async t=>{
+test("shared parameter changes update dependent branches once and rollback restores evaluated values", async t=>{
   const {scene,core}=await startCore(t,"parameter-branches");
   const p=await scene.parameters.add({name:"height",unit:"mm",formula:10});
   const {profile}=await rectangle(scene);const a=await core.solid.extrude(profile,{length1:"parameters[height]"});
   const consumer=await scene.timeline.branches.create({after:a.id,name:"Consumer"});await scene.timeline.branches.activate("main");
-  const independent=await scene.timeline.branches.create({after:profile.sketchId,name:"Independent"});await core.solid.extrude(profile,{length1:3});await scene.timeline.branches.activate("main");
+  const independent=await scene.timeline.branches.create({after:profile.sketchId,name:"Independent"});await core.solid.extrude(profile,{length1:3});
+  const independentBefore = await scene.bodies.revisions();
+  await scene.timeline.branches.activate("main");
+  const count = (await scene.cache.breakdown()).modelingEvaluations;
   await scene.parameters.update(p.id,{formula:"20"});
-  const status=await scene.timeline.status();assert.equal(status.branches.find(b=>b.id===consumer.id)!.state,"stale");assert.equal(status.branches.find(b=>b.id===independent.id)!.state,"upToDate");
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations - count, 1);
+  const updated = await scene.bodies.revisions();
+  const status=await scene.timeline.status();assert.equal(status.branches.find(b=>b.id===consumer.id)!.state,"upToDate");assert.equal(status.branches.find(b=>b.id===independent.id)!.state,"upToDate");
+  assert.ok(status.branches.every(b => !b.changed.length));
+  await scene.timeline.branches.activate(consumer.id);
+  assert.deepEqual(await scene.bodies.revisions(), updated);
+  await scene.timeline.branches.activate("main");
   const unused=await scene.parameters.add({name:"clearance",unit:"mm",formula:"2"});
   await scene.timeline.branches.activate(independent.id);
+  assert.deepEqual(await scene.bodies.revisions(), independentBefore);
   near((await scene.evaluateFormula("parameters[height] + parameters[clearance]",{expectedDimension:"length"})).computed.value,22);
   await scene.timeline.seek(0);near((await scene.evaluateFormula("parameters[height]",{expectedDimension:"length"})).computed.value,20);
   await scene.timeline.seek((await scene.timeline.list()).length);await scene.timeline.branches.activate("main");
@@ -224,6 +234,38 @@ test("shared parameter changes stale only dependent branches and rollback restor
   near((await(await scene.bodies.get(a.newSolids[0]!.id)).properties()).volume.value,2000);
   near((await scene.evaluateFormula("parameters[height]",{expectedDimension:"length"})).computed.value,20);
   await scene.timeline.replay({branch:consumer.id,after:null});near((await(await scene.bodies.get(a.newSolids[0]!.id)).properties()).volume.value,2000);
+});
+
+test("parameter updates isolate inactive failures and recover shared descendants", async t => {
+  const {scene, core} = await startCore(t, "Branch parameter failures");
+  const depth = await scene.parameters.add({name:"depth", unit:"mm", formula:2});
+  const {profile} = await rectangle(scene);
+  const base = await core.solid.extrude(profile, {length1:10});
+  const shared = await core.solid.extrude(profile, {mode:"cut", length1:"depth"});
+  const small = await scene.timeline.branches.create({after:shared.id, name:"Small cut"});
+  const cut = await core.solid.extrude(profile, {mode:"cut", length1:2.5});
+  const nested = await scene.timeline.branches.create({after:cut.id, name:"Nested"});
+  await scene.timeline.branches.activate("main");
+  await core.solid.extrude(profile, {mode:"cut", length1:5});
+  const body = await scene.bodies.get(base.newSolids[0]!.id);
+  await scene.parameters.update(depth.id, {formula:3});
+  const status = await scene.timeline.status();
+  assert.equal(status.branch, "main");
+  near((await body.properties()).volume.value, 500);
+  for (const id of [small.id, nested.id]) {
+    const branch = status.branches.find(b => b.id === id)!;
+    assert.equal(branch.state, "needsRepair");
+    assert.ok(branch.diagnostics.some(d => d.feature === cut.id && d.kind === "failed"));
+  }
+  await scene.parameters.update(depth.id, {formula:1});
+  assert.ok((await scene.timeline.status()).branches.every(b => b.state === "upToDate" && !b.diagnostics.length));
+  await scene.timeline.branches.activate(nested.id);
+  near((await body.properties()).volume.value, 750);
+  const table = await scene.parameters.list(), revisions = await scene.bodies.revisions();
+  await assert.rejects(scene.parameters.update(depth.id, {formula:3}));
+  assert.deepEqual(await scene.parameters.list(), table);
+  assert.deepEqual(await scene.bodies.revisions(), revisions);
+  assert.ok((await scene.timeline.status()).branches.every(b => b.state === "upToDate"));
 });
 
 test("parameter batches preview without publication and reject invalid dependency cycles",async t=>{

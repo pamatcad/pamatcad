@@ -353,31 +353,52 @@ impl<'a> System<'a> {
                         Ok(sub(b, a)[coordinate].clone())
                     }).collect::<Result<Vec<_>>>()?
                 } else {
-                    points(2)?;
                     curves(0)?;
-                    vec![sub(self.point(&p.points[1].id)?, self.point(&p.points[0].id)?)[coordinate].clone()]
+                    if p.points.len() < 2 {
+                        return Err(invalid("Alignment requires at least two points"));
+                    }
+                    let first = self.point(&p.points[0].id)?[coordinate].clone();
+                    p.points[1..].iter().map(|point| {
+                        Ok(self.point(&point.id)?[coordinate].clone().sub(first.clone()))
+                    }).collect::<Result<Vec<_>>>()?
                 }
             }
+            Parallel | Collinear | Concentric if p.curves.len() < 2 => {
+                return Err(invalid("Constraint requires at least two curves"));
+            }
             Parallel | Perpendicular | Collinear => {
-                curves(2)?;
-                let (a, b) = self.line(&p.curves[0].id)?;
-                let (c0, d) = self.line(&p.curves[1].id)?;
-                let u = sub(b, a.clone());
-                let v = sub(d, c0.clone());
-                let normalizer = length(u.clone()).mul(length(v.clone()));
-                let mut equations = vec![if c.kind == Perpendicular {
-                    dot(u.clone(), v).div(normalizer)
+                if c.kind == Perpendicular {
+                    curves(2)?;
                 } else {
-                    cross(u.clone(), v).div(normalizer)
-                }];
-                if c.kind == Collinear {
-                    equations.push(cross(sub(c0, a), u.clone()).div(length(u)));
+                    points(0)?;
+                }
+                let (a, b) = self.line(&p.curves[0].id)?;
+                let u = sub(b, a.clone());
+                let first_length = length(u.clone());
+                let mut equations = vec![];
+                for curve in &p.curves[1..] {
+                    let (c0, d) = self.line(&curve.id)?;
+                    let v = sub(d, c0.clone());
+                    let normalizer = first_length.clone().mul(length(v.clone()));
+                    equations.push(if c.kind == Perpendicular {
+                        dot(u.clone(), v).div(normalizer)
+                    } else {
+                        cross(u.clone(), v).div(normalizer)
+                    });
+                    if c.kind == Collinear {
+                        equations.push(cross(sub(c0, a.clone()), u.clone()).div(first_length.clone()));
+                    }
                 }
                 equations
             }
             Concentric => {
-                curves(2)?;
-                sub(self.center(&p.curves[0].id)?, self.center(&p.curves[1].id)?).to_vec()
+                points(0)?;
+                let first = self.center(&p.curves[0].id)?;
+                let mut equations = vec![];
+                for curve in &p.curves[1..] {
+                    equations.extend(sub(first.clone(), self.center(&curve.id)?));
+                }
+                equations
             }
             Equal => {
                 points(0)?;
@@ -853,12 +874,49 @@ pub(super) fn solve(
     }
     let mut validation_only = Vec::new();
     let mut fallback = Vec::new();
+    // A driving line distance already enforces parallelism. During a drag,
+    // keep an independent set of directions so redundant rows cannot stall
+    // the cursor solve. A grouped Parallel contributes one edge per member.
+    let mut line_indices = BTreeMap::new();
+    let mut directions = Vec::new();
+    let mut link_parallel = |a: &SketchEntityRef, b: &SketchEntityRef| {
+        let [first, other] = [a, b].map(|curve| {
+            let index = *line_indices.entry(curve.id.clone()).or_insert_with(|| {
+                let i = directions.len();
+                directions.push(i);
+                i
+            });
+            components::root(&mut directions, index)
+        });
+        directions[other] = first;
+        first != other
+    };
+    if !drag.is_empty() {
+        for dim in sketch.dimensions.values() {
+            if dim.kind == DimensionKind::Distance && dim.parameters.mode == DimensionMode::Driving {
+                if let [a, b] = dim.parameters.curves.as_slice() {
+                    link_parallel(a, b);
+                }
+            }
+        }
+    }
     for (index, constraint) in sketch.constraints.values().enumerate() {
         if constraint.kind == ConstraintKind::Fix {
             continue;
         }
         let mut branch = None;
         let mut equations = system.constraint(constraint, &mut branch)?;
+        if constraint.kind == ConstraintKind::Parallel && !drag.is_empty() {
+            let curves = &constraint.parameters.curves;
+            for (curve, equation) in curves[1..].iter().zip(equations) {
+                if link_parallel(&curves[0], curve) {
+                    residuals.push((index as i32 + 1, equation));
+                } else {
+                    validation_only.push((&constraint.id, equation));
+                }
+            }
+            continue;
+        }
         if drag.is_empty() {
             if let Some(equation) = branch {
                 fallback.push((residuals.len(), std::mem::replace(&mut equations[0], equation)));

@@ -58,6 +58,97 @@ test("solid pattern body placements, editing and eligibility", async (t) => {
   const proxy = await scene.getProxyFor(along.newSolids[1]!, { preview: true, revision: along.revision });
   near(Math.min(...proxy.positions.filter((_, i) => i % 3 === 1)), 30);
 });
+test("solid pattern auto-join preserves the source and cleans seams in every layout", async (t) => {
+  const { core, scene } = await startCore(t, "Pattern auto-join");
+  const block = await core.solid.extrude((await rectangle(scene, [0, 0], [4, 4])).profile, { length1: 2 });
+  const body = await scene.bodies.get(block.newSolids[0]!.id);
+  const other = await core.solid.extrude((await rectangle(scene, [5, 1], [6, 2])).profile, { length1: 3, mode: "newBody" });
+  const sketch = await scene.sketches.create(scene.construction.builtin.planes.xy);
+  const line = await sketch.primitives.add("line", { from: [0, 0], to: [0, 20] });
+  await sketch.complete();
+  const command: SolidPattern = {
+    sceneId: scene.id, source: { kind: "bodies", bodies: block.newSolids }, autoJoin: true, layout: rectangular(2, 4),
+  };
+  await assert.rejects(core.solid.pattern({ ...command, source: { kind: "features", features: [block.id] } }), /auto-join/i);
+  const circular = { type: "circular", mode: "full", axis: { type: "global", axis: "z" }, count: 3 } as const;
+  const layouts: [SolidPatternLayout, number][] = [
+    [command.layout, 96],
+    [{ type: "line", path: { curves: [{ type: "sketch", curve: line.curves[0]! }] },
+      mode: "spacing", orientation: "keep", count: 2, distance: 3 }, 80],
+    [circular, 128],
+  ];
+  let editFeature: string | undefined;
+  for (const [layout, expected] of layouts) {
+    const preview = await core.solid.pattern({ ...command, layout }, { preview: true, editFeature });
+    assert.deepEqual(preview.affectedSolids, block.newSolids);
+    assert.deepEqual(preview.newSolids, []);
+    const proxy = await scene.getProxyFor(body, { preview: true, revision: preview.revision });
+    assert.equal(proxy.faces.length, 6);
+    assert.equal(proxy.edges.length, 12);
+    const pattern = await core.solid.pattern({ ...command, layout }, { editFeature });
+    editFeature = pattern.id;
+    assert.deepEqual(pattern.affectedSolids, block.newSolids);
+    assert.deepEqual(pattern.newSolids, []);
+    assert.equal((await scene.bodies.all()).length, 2);
+    near(await volume(body), expected);
+    near(await volume(await scene.bodies.get(other.newSolids[0]!.id)), 3);
+    const keys = (await scene.getProxyFor(body)).faces.map(face => face.faceKeys).sort();
+    assert.ok((await scene.timeline.replay({ branch: "main", after: null })).success);
+    assert.deepEqual((await scene.getProxyFor(body)).faces.map(face => face.faceKeys).sort(), keys);
+    const { scene: opened } = await core.scene.open((await scene.save()).file.base64);
+    const restored = await opened.bodies.get(body.id);
+    near(await volume(restored), expected);
+    assert.deepEqual((await opened.getProxyFor(restored)).faces.map(face => face.faceKeys).sort(), keys);
+    await opened.close();
+  }
+  const edgeOnly = await core.solid.pattern({ ...command, layout: { ...circular, count: 1 } }, { editFeature });
+  assert.equal(edgeOnly.newSolids.length, 1);
+  near(await volume(body), 32);
+  const off = await core.solid.pattern({ ...command, autoJoin: false }, { editFeature });
+  assert.equal(off.newSolids.length, 2);
+  near(await volume(body), 32);
+  const zero = await core.solid.pattern({ ...command, layout: rectangular(0, 4) }, { editFeature });
+  assert.deepEqual(zero.newSolids, []);
+  assert.deepEqual(zero.affectedSolids, []);
+});
+test("solid pattern auto-join handles copy-only groups and multiple sources", async (t) => {
+  const { core, scene } = await startCore(t, "Pattern groups");
+  const a = await core.solid.extrude((await rectangle(scene, [0, 0], [2, 2])).profile, { length1: 2 });
+  const b = await core.solid.extrude((await rectangle(scene, [2, 0], [4, 2])).profile, { length1: 2, mode: "newBody" });
+  const command: SolidPattern = {
+    sceneId: scene.id, source: { kind: "bodies", bodies: [...b.newSolids, ...a.newSolids] },
+    autoJoin: true, layout: rectangular(2, 10),
+  };
+  const groups = await core.solid.pattern(command);
+  assert.equal(groups.newSolids.length, 2);
+  assert.deepEqual(groups.affectedSolids, []);
+  assert.equal((await scene.bodies.all()).length, 4);
+  for (const copy of groups.newSolids) {
+    near(await volume(await scene.bodies.get(copy.id)), 16);
+    assert.equal((await scene.getProxyFor(copy)).faces.length, 6);
+  }
+  const editFeature = groups.id;
+  const more = await core.solid.pattern({ ...command, layout: rectangular(3, 10) }, { editFeature });
+  assert.deepEqual(more.newSolids.slice(0, 2), groups.newSolids);
+  const fused = await core.solid.pattern({ ...command, layout: rectangular(2, 1) }, { editFeature });
+  assert.deepEqual(fused.newSolids, []);
+  assert.deepEqual(fused.removedSolids, b.newSolids);
+  assert.deepEqual(fused.affectedSolids, a.newSolids);
+  assert.equal((await scene.bodies.all()).length, 1);
+  near(await volume(await scene.bodies.get(a.newSolids[0]!.id)), 24);
+});
+test("solid pattern auto-join leaves a coincident source unchanged", async (t) => {
+  const { core, scene } = await startCore(t, "Coincident copies");
+  const block = await core.solid.extrude((await rectangle(scene, [-2, -2], [2, 2])).profile, { length1: 2 });
+  const result = await core.solid.pattern({
+    sceneId: scene.id, source: { kind: "bodies", bodies: block.newSolids }, autoJoin: true,
+    layout: { type: "circular", mode: "full", axis: { type: "global", axis: "z" }, count: 3 },
+  });
+  assert.deepEqual(result.newSolids, []);
+  assert.deepEqual(result.affectedSolids, []);
+  assert.deepEqual(await scene.bodies.all(), block.newSolids);
+  near(await volume(await scene.bodies.get(block.newSolids[0]!.id)), 32);
+});
 test("solid patterns retain formulas and source geometry at zero copies", async (t) => {
   const { core, scene } = await startCore(t, "Pattern zero");
   const total = await scene.parameters.add({ name: "total", unit: "scalar", formula: "1" });
@@ -389,6 +480,11 @@ test(
       layout: rectangular(3, 6),
     }, { editFeature: empty.id });
     near(await volume(await scene.bodies.get(f.newSolids[0]!.id)), 40);
+    await core.solid.pattern({
+      sceneId: scene.id, source: { kind: "bodies", bodies: seed.newSolids },
+      layout: rectangular(2, 2), autoJoin: true,
+    });
+    near(await volume(await scene.bodies.get(seed.newSolids[0]!.id)), 120);
     const other = await startCore(t, "Solid pattern CLI"),
       replay = await WebSocketTransport.connect(other.url);
     t.after(() => replay.close());

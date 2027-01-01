@@ -45,13 +45,18 @@ export async function testSolidPatterns(browser, url) {
     assert.equal(await selection.textContent(), "Sketch 1");
     await page.locator("#cancel").click();
     await page.locator("#bodies-tab").click();
+    const autoJoin = page.getByRole("checkbox", { name: "Auto-join results" });
     for (const kind of ["line", "circular"]) {
       await page.locator("#pattern-" + kind).click();
       assert.equal(await page.locator("#pattern-copy").inputValue(), "bodies");
+      assert.ok(await autoJoin.isVisible());
+      assert.equal(await autoJoin.isChecked(), false);
       await page.locator("#cancel").click();
     }
     await page.locator("#pattern-rectangular").click();
+    await autoJoin.check();
     await page.locator("#pattern-copy").selectOption("features");
+    assert.ok(await autoJoin.isHidden());
     const feature = page.getByRole("button", { name: "Extrude 1 timeline feature", exact: true });
     await feature.click();
     assert.match(await page.locator("#pick-source").textContent(), /extrude/i);
@@ -199,6 +204,14 @@ export async function testSolidPatterns(browser, url) {
     await page.locator("#pattern-canvas-distance").fill("55"); await page.waitForFunction(()=>document.querySelector("#pattern-error").textContent);
     assert.ok(await page.locator("#apply").isDisabled()); assert.ok(await station.isVisible());
     await page.locator("#pattern-canvas-distance").fill("30"); await ready();
+    await page.locator("#pattern-reverse").uncheck(); await ready();
+    await page.locator("#pattern-canvas-distance").fill("4"); await ready();
+    await autoJoin.check(); await ready();
+    await page.locator("#apply").click();
+    await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
+    await page.locator('.timeline-feature[data-icon="pattern-line"]').click({button:"right"});
+    await page.getByRole("menuitem",{name:"Edit",exact:true}).click(); await ready();
+    assert.ok(await autoJoin.isChecked());
     await page.locator("#cancel").click(); await page.waitForFunction(()=>document.querySelector("#tool-panel").hidden);
     assert.equal(await station.count(),0);
     assert.deepEqual(errors, []);

@@ -454,6 +454,72 @@ test("shared edits mark inherited branches stale and recompute selected branches
   assert.ok((await scene.log.read()).entries.some(e=>e.branch===alternative.id));
 });
 
+test("full branch recalculation rebuilds past zero and intermediate cursors without moving them", async t => {
+  const {core, scene} = await startCore(t, "Branch from start");
+  const depth = await scene.parameters.add({name:"depth", unit:"mm", formula:10});
+  const {profile} = await rectangle(scene);
+  const base = await core.solid.extrude(profile, {length1:"depth"});
+  const body = await scene.bodies.get(base.newSolids[0]!.id);
+  await core.solid.extrude(profile, {mode:"cut", length1:2});
+  await scene.timeline.seek(2);
+  const child = await scene.timeline.branches.create({after:base.id, name:"With lip"});
+  const last = await core.solid.extrude(profile, {mode:"cut", length1:3});
+  await scene.timeline.seek(0);
+  const independent = await scene.timeline.branches.create({after:null, name:"Baseplate"});
+  const countBefore = (await scene.cache.breakdown()).modelingEvaluations;
+  await scene.parameters.update(depth.id, {formula:12});
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations - countBefore, 3, "One shared base and two distinct cuts");
+  assert.ok((await scene.timeline.status()).branches.every(b => b.state === "upToDate"));
+  const [selected] = await scene.timeline.recompute({scope:"selected", branches:[child.id], throughHead:true});
+  assert.ok(selected!.success && selected!.reused.includes(last.id));
+  assert.equal((await scene.timeline.status()).branch, independent.id);
+  const childState = await scene.timeline.branches.activate(child.id);
+  assert.equal(childState.cursor, 0);
+  assert.equal(childState.branches.find(b => b.id === child.id)!.state, "upToDate");
+  assert.deepEqual(await scene.bodies.all(), []);
+
+  await scene.parameters.update(depth.id, {formula:14});
+  const updated = await scene.timeline.status();
+  assert.equal(updated.cursor, 0);
+  assert.ok(updated.branches.every(b => b.state === "upToDate"));
+  assert.equal((await scene.cache.breakdown()).modelingEvaluations - countBefore, 6);
+  const reports = await scene.timeline.recompute({scope:"all", throughHead:true});
+  assert.ok(reports.every(r => r.success));
+  assert.ok(reports.find(r => r.branch === child.id)!.reused.includes(last.id));
+  const status = await scene.timeline.status();
+  assert.ok(status.branches.every(b => b.state === "upToDate"));
+  assert.equal(status.cursor, 0);
+  assert.equal(status.branch, child.id);
+  assert.deepEqual(await scene.bodies.all(), []);
+  assert.equal((await scene.timeline.branches.activate("main")).cursor, 2);
+  near((await body.properties()).volume.value, 1400);
+  await scene.timeline.recompute({scope:"active", throughHead:true});
+  assert.equal((await scene.timeline.status()).cursor, 2);
+  near((await body.properties()).volume.value, 1400);
+  const {scene: copy, rebuilt} = await core.scene.open((await scene.save()).file.base64);
+  assert.equal(rebuilt, false);
+  assert.equal((await copy.timeline.status()).cursor, 2);
+  const restored = await copy.timeline.branches.activate(child.id);
+  assert.equal(restored.cursor, 0);
+  assert.ok(restored.branches.every(b => b.state === "upToDate"));
+  assert.deepEqual(await copy.bodies.all(), []);
+  const count = (await copy.cache.breakdown()).modelingEvaluations;
+  await copy.timeline.seek(restored.head);
+  near((await (await copy.bodies.get(body.id)).properties()).volume.value, 1100);
+  assert.equal((await copy.cache.breakdown()).modelingEvaluations, count);
+  await copy.close();
+
+  // Direct feature edits still defer the other branch until explicitly requested.
+  for (const scope of ["selected", "all"] as const) {
+    await core.solid.extrude(profile, {length1:scope === "selected" ? 16 : 18}, {editFeature:base.id});
+    const request = scope === "selected" ? {scope, branches:[child.id]} : {scope};
+    const result = await scene.timeline.recompute({...request, throughHead:true});
+    assert.ok(result.find(r => r.branch === child.id)!.evaluated.includes(last.id));
+    assert.equal((await scene.timeline.branches.activate(child.id)).cursor, 0);
+    assert.equal((await scene.timeline.branches.activate("main")).cursor, 2);
+  }
+});
+
 test("branch renaming preserves identities, geometry and names across save/open", async t => {
   const {core,scene} = await startCore(t, "branch-renaming");
   await scene.features.metadata("main", {name:"  Original  ", color:null});

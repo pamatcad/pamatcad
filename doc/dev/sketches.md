@@ -16,7 +16,7 @@ Straight-text frames use five shared points and six construction lines. Shaped a
 
 ## Constraint domains
 
-Coincidence uses points; point-on-curve supports lines and conics. Horizontal/vertical constraints accept a line or two points. Parallel, perpendicular, collinear and midpoint use lines. Equality supports line lengths or circular radii; concentricity uses conic centers. Tangency supports line/circle/arc combinations. At a coincident line/arc endpoint, use the perpendicular radius/line equation to avoid a singular distance-to-circle equation during dragging. Symmetry reflects two points across a line. Invalid combinations report a parameter error.
+Coincidence uses points; point-on-curve supports lines and conics. Horizontal/vertical constraints accept one or more lines or two or more points. Parallel, perpendicular, collinear and midpoint use lines. Equality supports line lengths or circular radii; concentricity uses conic centers. Tangency supports line/circle/arc combinations. At a coincident line/arc endpoint, use the perpendicular radius/line equation to avoid a singular distance-to-circle equation during dragging. Symmetry reflects two points across a line. Invalid combinations report a parameter error.
 
 Lengths measure lines; distances measure point pairs, point-to-infinite-line perpendiculars, or parallel-line separation. A driving line-pair distance owns a parallelism equation; nonparallel line-pair distances are invalid. Radius/diameter measure circles/arcs; major/minor radius measure ellipses. Angles measure two lines, one line’s orientation, an arc’s span, or an ellipse’s orientation. Unitless expression results use the scene’s units; numeric API values retain mm/degree semantics.
 

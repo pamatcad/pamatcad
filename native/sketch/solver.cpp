@@ -123,6 +123,21 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
         GCS::VEC_pD parameters;
         std::vector<size_t> active;
         for (size_t i=0; i<geometry_count; ++i) if(!fixed[i]) { parameters.push_back(values+i); active.push_back(i); }
+        std::vector<int> free_column(count, -1);
+        for(size_t i=0; i<active.size(); ++i) free_column[active[i]]=static_cast<int>(i);
+        const auto linearize = [&]() {
+            Eigen::MatrixXd jacobian(permanent_count, active.size());
+            for (size_t i=0; i<permanent_count; ++i)
+                for (size_t j=0; j<active.size(); ++j) jacobian(i,j)=constraints[i]->grad(values+active[j]);
+            if (!jacobian.allFinite()) throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
+            return jacobian;
+        };
+        const auto freedoms = [](const Eigen::MatrixXd& jacobian) -> Eigen::MatrixXd {
+            if (!jacobian.size()) return Eigen::MatrixXd::Identity(jacobian.cols(), jacobian.cols());
+            Eigen::JacobiSVD<Eigen::MatrixXd> svd(jacobian,Eigen::ComputeFullV);
+            svd.setThreshold(1e-9);
+            return svd.matrixV().rightCols(jacobian.cols() - svd.rank());
+        };
         int status = GCS::Success;
         if (dragging) {
             // The permanent equations below also supply the final residual/DOF checks.
@@ -181,6 +196,44 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
             // constraints prevent that, find an attainable cursor position, then retain it
             // while minimizing the remaining movement. Preferences never weaken geometry.
             const bool hasPreferred = std::any_of(preferred, preferred + count, [](uint8_t p) { return p != 0; });
+            // Redundant relations can stall the auxiliary solve at the original cursor.
+            // Fit only the dragged coordinates in the same nullspace used for DOF.
+            // The tangent step is a proposal, never a relaxation of the equations.
+            const auto retryStalled = [&]() {
+                if (!drag_count || count != geometry_count || active.empty()) return false;
+                Eigen::VectorXd delta(indices.size());
+                for (size_t i = 0; i < indices.size(); ++i) {
+                    if (std::abs(values[indices[i]] - original[indices[i]]) > 1e-9) return false;
+                    delta[i] = target[i] - original[indices[i]];
+                }
+                if (delta.norm() <= 1e-9) return false;
+                const std::vector<double> stalled(values, values + count);
+                std::copy(original.begin(), original.end(), values);
+                const auto basis = freedoms(linearize());
+                std::copy(stalled.begin(), stalled.end(), values);
+                if (!basis.cols()) return false;
+                Eigen::MatrixXd cursor = Eigen::MatrixXd::Zero(indices.size(), basis.cols());
+                for (size_t i = 0; i < indices.size(); ++i) {
+                    const int col = free_column[indices[i]];
+                    if (col >= 0) cursor.row(i) = basis.row(col);
+                }
+                Eigen::JacobiSVD<Eigen::MatrixXd> fit(cursor, Eigen::ComputeThinU | Eigen::ComputeThinV);
+                // Use the absolute cutoff from the entity freedom calculation. A
+                // fixed point can have tiny nonzero rows from roundoff.
+                if (fit.singularValues()[0] <= 1e-7) return false;
+                fit.setThreshold(1e-7 / fit.singularValues()[0]);
+                const Eigen::VectorXd weights = fit.solve(delta);
+                if ((cursor * weights).norm() <= 1e-9) return false;
+                const Eigen::VectorXd step = basis * weights;
+                if (!step.allFinite()) return false;
+                for (size_t i = 0; i < active.size(); ++i) seed[active[i]] += step[i];
+                for (size_t i = 0; i < indices.size(); ++i) target[i] = seed[indices[i]];
+                // A tangent displacement may still need a nonlinear correction,
+                // for example when moving a joined endpoint changes an arc's sweep.
+                if (attempt(true, false)) return true;
+                std::copy(stalled.begin(), stalled.end(), values);
+                return false;
+            };
             // With no cursor in this component, an already valid input has the
             // exact minimum movement (zero). Keep its bits rather than introduce
             // numerical drift. Residuals and freedom are still recomputed below.
@@ -188,13 +241,29 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
                 const double residual = relation->error();
                 return std::isfinite(residual) && std::abs(residual) <= 1e-7;
             });
-            if (!unchanged && !(hasPreferred && attempt(true, true, true)) && !attempt(true, true)) {
-                if (!attempt(false, false)) throw std::runtime_error("Could not solve sketch drag");
-                for (size_t axis = 0; axis < indices.size(); ++axis) target[axis] = values[indices[axis]];
-                // Diagnose the pinned system at the feasible solution, while retaining
-                // original positions as the minimum-movement preferences.
-                seed.assign(values, values + count);
-                if (!attempt(true, true)) throw std::runtime_error("Could not preserve sketch drag target");
+            if (!unchanged && !(hasPreferred && attempt(true, true, true))) {
+                const bool exact = attempt(true, true);
+                bool recovered = false;
+                if (!exact) {
+                    if (!attempt(false, false)) throw std::runtime_error("Could not solve sketch drag");
+                    recovered = retryStalled();
+                    for (size_t axis = 0; axis < indices.size(); ++axis) target[axis] = values[indices[axis]];
+                }
+                // Only center drags prefer a rigid arc (rim drags add cursor variables).
+                // Find a feasible translation at the attainable cursor before
+                // minimizing other movement. Keep the feasible seed if refinement fails.
+                const bool translate = hasPreferred && count == geometry_count;
+                if (!exact || translate) {
+                    seed.assign(values, values + count);
+                    const bool rigid = translate && attempt(true, false, true);
+                    if (rigid) seed.assign(values, values + count);
+                    if (exact && !rigid) {
+                        std::copy(seed.begin(), seed.end(), values);
+                    } else if (!attempt(true, true, rigid)) {
+                        if (rigid || recovered) std::copy(seed.begin(), seed.end(), values);
+                        else throw std::runtime_error("Could not preserve sketch drag target");
+                    }
+                }
             }
         } else {
             status = equation_count && !active.empty() ? solve(system, parameters) : GCS::Success;
@@ -205,15 +274,14 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
         *diagnostic_count = std::min(capacity, conflicts.size());
         std::copy_n(conflicts.begin(), *diagnostic_count, diagnostic_tags);
         if (profile) profile->prepare_ms += elapsed();
-        Eigen::MatrixXd jacobian(permanent_count, active.size());
+        const auto jacobian = linearize();
         double residual = 0.;
         for (size_t i=0; i<permanent_count; ++i) {
             const double value = constraints[i]->error();
             if (!std::isfinite(value)) throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
             residual = std::max(residual,std::abs(value));
-            for (size_t j=0; j<active.size(); ++j) jacobian(i,j)=constraints[i]->grad(values+active[j]);
         }
-        if (!jacobian.allFinite() || !std::all_of(values, values + count, [](double v) { return std::isfinite(v); })) {
+        if (!std::all_of(values, values + count, [](double v) { return std::isfinite(v); })) {
             throw std::runtime_error("Sketch calculation overflowed or produced an invalid number. Reduce the values or simplify the formula.");
         }
         // Convergence flags alone do not guarantee satisfied equations. Only
@@ -234,22 +302,10 @@ extern "C" int pamat_sketch_solve(double* values, size_t count, size_t geometry_
         }
         if (profile) profile->jacobian_ms += elapsed();
         std::fill_n(movable,count,0);
-        for(auto i:active)movable[i]=1;
-        *dof = static_cast<int32_t>(active.size());
-        Eigen::MatrixXd nullspace;
-        if (!active.empty() && permanent_count) {
-            Eigen::JacobiSVD<Eigen::MatrixXd> svd(jacobian,Eigen::ComputeFullV);
-            svd.setThreshold(1e-9);
-            const auto rank = svd.rank();
-            *dof = static_cast<int32_t>(active.size()-rank);
-            nullspace = svd.matrixV().rightCols(*dof);
-            for (size_t i=0; i<active.size(); ++i)
-                movable[active[i]] = nullspace.row(i).squaredNorm() > 1e-12;
-        } else {
-            nullspace = Eigen::MatrixXd::Identity(active.size(), active.size());
-        }
-        std::vector<int> free_column(count, -1);
-        for(size_t i=0; i<active.size(); ++i) free_column[active[i]]=static_cast<int>(i);
+        const auto nullspace = freedoms(jacobian);
+        *dof = static_cast<int32_t>(nullspace.cols());
+        for (size_t i=0; i<active.size(); ++i)
+            movable[active[i]] = nullspace.row(i).squaredNorm() > 1e-12;
         for(size_t g=0; g<group_count; ++g) {
             const auto& group=groups[g];
             Eigen::MatrixXd freedom=Eigen::MatrixXd::Zero(group.count,*dof);

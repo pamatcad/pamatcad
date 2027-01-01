@@ -228,6 +228,50 @@ export async function testSketchModes(page) {
     }, equalCircles); await idle();
     console.log("Equal: four-circle preselection, one group, equal radii, all markers, duplicate application and active pairs passed");
 
+    for (const kind of ["parallel", "collinear", "concentric", "horizontal", "vertical"]) {
+      const points = kind === "horizontal" || kind === "vertical";
+      const members = await page.evaluate(async ({ kind, points }) => {
+        const t = window.modeCheck.tool, add = t.sketch.primitives.add, refs = [];
+        for (const i of [-1, 0, 1]) {
+          if (points) refs.push((await add("point", { position: [12 * i, 8 * i + 4] })).points[0]);
+          else if (kind === "concentric") refs.push((await add("circle", { center: [i, 5], diameter: 12 + 6 * i })).curves[0]);
+          else refs.push((await add("line", { from: [18 * i - 5, 6 * i + 4], to: [18 * i + 5, 6 * i + 4] })).curves[0]);
+        }
+        await t.reload(); return refs;
+      }, { kind, points });
+      if (kind === "parallel") {
+        await click([-18, -2]);
+        await page.keyboard.down("Shift");
+        try { await click([0, 4]); await click([18, 10]); }
+        finally { await page.keyboard.up("Shift"); }
+        assert.deepEqual(await selected(), members.map(r => r.id));
+        assert.equal(await button("perpendicular").isDisabled(), true);
+      } else await select(members);
+      assert.equal(await button(kind).isDisabled(), false, kind);
+      await button(kind).click(); await idle();
+      assert.deepEqual(await selected(), []);
+      const constraints = await page.evaluate(kind => window.modeCheck.tool.state.constraints.filter(c => c.kind === kind), kind);
+      assert.equal(constraints.length, 1, kind);
+      assert.deepEqual(constraints[0].parameters[points ? "points" : "curves"], members);
+      const markers = await page.evaluate(id => window.modeCheck.tool.viewport.sketchDisplay.buckets.filter(b => b.constraints.some(c => c.id === id)).length, constraints[0].id);
+      assert.equal(markers, kind === "concentric" ? 1 : members.length, kind);
+      await page.keyboard.press("Escape");
+      await select([...members].reverse()); await button(kind).click(); await idle();
+      assert.deepEqual(await page.evaluate(kind => window.modeCheck.tool.state.constraints.filter(c => c.kind === kind), kind), constraints);
+      await page.keyboard.press("Escape");
+      await select([...members, await page.evaluate(() => window.modeCheck.tool.sketch.origin)]);
+      assert.equal(await button(kind).isDisabled(), !points, kind);
+      await page.keyboard.press("Escape"); await button(kind).click();
+      await pick(members[0]); await pick(members[1]);
+      assert.deepEqual(await selected(), []);
+      assert.equal(await page.evaluate(kind => window.modeCheck.tool.state.constraints.filter(c => c.kind === kind).length, kind), 2);
+      await page.keyboard.press("Escape");
+      await page.evaluate(async members => {
+        const t = window.modeCheck.tool; await t.sketch.remove(members.map(r => r.id)); await t.reload();
+      }, members); await idle();
+    }
+    console.log("Grouped constraint preselection, shared markers and active pairs passed");
+
     // A new rectangle starts with fresh inputs but retains its variant and geometry mode.
     await page.getByRole("button", { name: "Construction geometry", exact: true }).click();
     await page.locator('[data-tool="rectangle"]').click();

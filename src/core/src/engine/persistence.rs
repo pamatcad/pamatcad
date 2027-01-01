@@ -789,7 +789,6 @@ impl Engine {
             });
         let archive_profile = std::env::var_os("PAMATCAD_ARCHIVE_PROFILE")
             .map(|_| std::time::Instant::now());
-        let total = staged.timelines[&id].branches.values().map(|branch| branch.cursor).sum::<usize>();
         let mut restored = false;
         let needs_fillet_references = staged.timelines[&id].operations.values().any(|operation|
             matches!(operation, Operation::Fillet { inputs, .. } if inputs.edges.iter().any(|e| e.faces.is_empty())));
@@ -806,6 +805,8 @@ impl Engine {
                 .and_then(|b| parse(b));
             if let (Some(evaluation), Ok(references)) = (evaluation, refs) {
                 // Decode everything before replacing any branch or checkpoint.
+                // A rolled-back branch can have valid results beyond its display cursor.
+                let total = evaluation.branches.values().map(|states| states.len().saturating_sub(1)).sum();
                 let mut shapes = BTreeMap::new();
                 let mut meshes = BTreeMap::new();
                 // Saved checkpoints repeat unchanged sketch definitions. Reuse an
@@ -816,9 +817,9 @@ impl Engine {
                     .branches
                     .into_iter()
                     .map(|(key, states)| {
-                        let limit = staged.timelines[&id].branches.get(&key)
-                            .ok_or_else(|| invalid("Unexpected evaluated branch"))?.cursor;
-                        let branch = &staged.timelines[&id].branches[&key];
+                        let branch = staged.timelines[&id].branches.get(&key)
+                            .ok_or_else(|| invalid("Unexpected evaluated branch"))?;
+                        let limit = branch.info.entries.len().min(states.len().saturating_sub(1)).max(branch.cursor);
                         let mut scenes: Vec<Scene> = Vec::new();
                         for saved in states.into_iter().take(limit + 1) {
                             // Each branch starts with an empty checkpoint.
@@ -996,6 +997,7 @@ impl Engine {
         }
         if !restored {
             staged.histories.clear();
+            let total = staged.timelines[&id].branches.values().map(|branch| branch.cursor).sum();
             super::parameters::evaluate_parameters(
                 &id,
                 &mut staged.timelines.get_mut(&id).unwrap().parameters,
@@ -1013,7 +1015,7 @@ impl Engine {
                 let definitions = staged.branch_definitions(&id, key)?;
                 let cursor = staged.timelines[&id].branches[key].cursor;
                 let (mut rebuilt, mut report) = staged.evaluate_timeline_with_progress(
-                    &id, key, &definitions, cursor, Some(0), None, &mut replay_step,
+                    &id, key, &definitions, cursor, Some(0), None, &[], &mut replay_step,
                 )?;
                 // Preserve known diagnostics beyond a deliberately saved historical cursor.
                 report.diagnostics.extend(document.branches[key].diagnostics.iter().filter(|d|

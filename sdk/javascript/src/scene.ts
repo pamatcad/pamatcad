@@ -97,7 +97,7 @@ export class Scene {
         create: (options: {after: string | null; name: string}) => transport.request("scene.timeline.branches.create", {sceneId:this.id, ...options}),
         activate: (branch: string) => transport.request("scene.timeline.branches.activate", {sceneId:this.id, branch}),
       },
-      recompute: (options: {scope: "active" | "selected" | "all"; branches?: string[]}) => transport.request("scene.timeline.recompute", {sceneId:this.id, branches:[], ...options}),
+      recompute: (options: {scope: "active" | "selected" | "all"; branches?: string[]; throughHead?: boolean}) => transport.request("scene.timeline.recompute", {sceneId:this.id, branches:[], ...options}),
       replay: (options: {branch: string; after: string | null}) => transport.request("scene.timeline.replay", {sceneId:this.id, ...options}),
       inspectChange: (id: string, action: TimelineAction) => transport.request("scene.timeline.mutate", {sceneId:this.id, id, action, apply:false, expectedRevision:null}),
       applyChange: (id: string, action: TimelineAction, expectedRevision: string) => transport.request("scene.timeline.mutate", {sceneId:this.id, id, action, apply:true, expectedRevision}),

@@ -387,6 +387,11 @@ impl ModelingCommand for SolidPattern {
         }
     }
     fn evaluate(mut self, scene: &Scene) -> Result<ProposedChanges> {
+        if self.auto_join && (matches!(self.source, SolidPatternSources::Features { .. })
+            || matches!(self.layout, SolidPatternLayout::Transform { .. }))
+        {
+            return Err(invalid("Auto-join results requires a body pattern"));
+        }
         let placements = self.layout.placements(scene)?;
         if let SolidPatternLayout::Transform { copy, transform } = &self.layout {
             if matches!(transform, SpatialTransform::Move { .. }) &&
@@ -404,8 +409,69 @@ impl ModelingCommand for SolidPattern {
             }
         }
         let source = self.source.clone();
-        evaluate_copies(scene, &source, &placements, self.operation())
+        let auto_join = self.auto_join;
+        let mut changes = evaluate_copies(scene, &source, &placements, self.operation())?;
+        if auto_join && !changes.created.is_empty() {
+            let SolidPatternSources::Bodies { bodies } = &source else { unreachable!() };
+            join_body_copies(&targets(scene, Some(bodies))?, &mut changes)?;
+        }
+        Ok(changes)
     }
+}
+
+// Partition all placements together so a chain of copies can bridge sources or
+// form a separate solid. Keep the existing placement keys and named face slots.
+fn join_body_copies(sources: &[&Body], changes: &mut ProposedChanges) -> Result<()> {
+    let Operation::Pattern { output_keys, .. } = &mut changes.operation else { unreachable!() };
+    let keys = std::mem::take(output_keys);
+    let copies = std::mem::take(&mut changes.created);
+    let targets = sources.iter().map(|body| &body.shape).collect::<Vec<_>>();
+    let mut partition = CellPartition::new(&targets, &copies, ExtrudeMode::Join)?;
+    for group in 0..partition.group_count {
+        let (bodies, tools) = partition.members(group);
+        if bodies.is_empty() && tools.len() == 1 {
+            output_keys.push(keys[tools[0]].clone());
+            changes.created.push(copies[tools[0]].clone());
+            continue;
+        }
+        let survivor = bodies.iter().copied().min_by_key(|&i| sources[i].created_at);
+        // The native builder ignores the survivor index for copy-only groups.
+        let (mut solids, material_changed) = partition.result(group, survivor.unwrap_or(0))?;
+        let Some(mut shape) = solids.pop() else {
+            // Copies entirely inside a single source leave it unchanged.
+            continue;
+        };
+        let (bodies, tools) = partition.members(group);
+        let mut offset = 0;
+        // The builder emits the surviving source first, then other sources, then tools.
+        for i in survivor.into_iter().chain(bodies.iter().copied().filter(|&i| Some(i) != survivor)) {
+            let body = sources[i];
+            if Some(i) != survivor {
+                changes.removed.push(body.reference.clone());
+            }
+            for slot in 0..body.shape.slot_count() {
+                let descendants = shape.face_ids(Some(offset + slot..offset + slot + 1))?;
+                shape.inherited_faces.push(((body.reference.id.clone(), slot), descendants));
+            }
+            offset += body.shape.slot_count();
+        }
+        for &i in tools {
+            shape.profile_slots.extend(copies[i].profile_slots.iter().map(|(origin, slots)| {
+                (*origin, offset + slots.start..offset + slots.end)
+            }));
+            offset += copies[i].slot_count();
+        }
+        if let Some(i) = survivor {
+            changes.updated.push(BodyUpdate {
+                body: Body { shape, reference: sources[i].reference.clone(), created_at: sources[i].created_at, revision: 0 },
+                material_changed,
+            });
+        } else {
+            output_keys.push(keys[tools[0]].clone());
+            changes.created.push(shape);
+        }
+    }
+    Ok(())
 }
 
 impl ModelingCommand for SolidMove {

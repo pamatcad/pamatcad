@@ -301,7 +301,8 @@ extern "C" int pamat_partition_result(PamatPartition* p, size_t index, size_t su
                                       int* changed, char* error, size_t error_size) {
     return checked([&] {
         const auto& g = p->groups.at(index);
-        *changed = g.result_cells != p->inputs.at(survivor).cells;
+        // A disconnected pattern group consists entirely of copies and has no target.
+        *changed = g.targets.empty() || g.result_cells != p->inputs.at(survivor).cells;
         if (g.result_cells.empty() || (!*changed && g.targets.size() == 1)) return;
  
         NCollection_List<TopoDS_Shape> avoid;
@@ -379,7 +380,7 @@ extern "C" int pamat_partition_result(PamatPartition* p, size_t index, size_t su
             auto append = [&](size_t i) {
                 append_faces(*result, *p->inputs[i].shape, builder, simplify.History(), faces);
             };
-            append(survivor);
+            if (!g.targets.empty()) append(survivor);
             for (auto i : g.targets) if (i != survivor) append(i);
             for (auto i : g.tools) append(p->target_count + i);
             results.push_back(std::move(result));

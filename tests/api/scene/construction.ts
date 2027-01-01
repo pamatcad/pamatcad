@@ -110,7 +110,7 @@ test("construction shared branches, dependent axes, rename and removal preserve 
   await scene.timeline.branches.activate("main");
   await scene.parameters.update(distance.id,{formula:6,name:"height"});
   const table=await scene.parameters.list();assert.equal(table.parameters.find(p=>p.id===distance.id)!.name,"height");assert.ok((await scene.features.related(distance.id)).features.includes(first.id));
-  const status=await scene.timeline.status();assert.equal(status.branches.find(b=>b.id===branch.id)!.state,"stale");
+  const status=await scene.timeline.status();assert.equal(status.branches.find(b=>b.id===branch.id)!.state,"upToDate");
   const reports=await scene.timeline.recompute({scope:"all"});assert.ok(reports.every(r=>r.success));
   const report=reports.find(r=>r.branch===branch.id)!;assert.ok(report.reused.includes(independent.id));
   await scene.timeline.branches.activate(branch.id);

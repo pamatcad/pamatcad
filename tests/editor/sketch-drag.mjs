@@ -260,6 +260,34 @@ export async function testSketchDragging(page) {
     near([translated.radius,translated.start,translated.end],[resized.geometry.radius,0,Math.PI]);
     assert.deepEqual(await page.evaluate(()=>window.dragCheck.viewport.captureView()),spaced.view);
     await page.screenshot({path:"/private/tmp/pamatcad-arc-drag.png"});
+    const diagonal = await page.evaluate(async () => {
+      const { tool } = window.dragCheck, s = tool.sketch, add = s.primitives.add;
+      const axis = await add("line", { from: [-14, 14], to: [-2, 2], construction: true });
+      await s.constraints.add("fix", { curves: axis.curves });
+      const r = 0.8 * Math.SQRT2;
+      const a = await add("line", { from: [-8 + r, 8], to: [-4 + r, 4] });
+      const b = await add("line", { from: [-8, 8 - r], to: [-4, 4 - r] });
+      await s.constraints.add("parallel", { curves: [...axis.curves, ...a.curves, ...b.curves] });
+      for (const i of [0, 1]) await s.constraints.add("symmetric", { points: [a.points[i], b.points[i]], curves: axis.curves });
+      const cap = await add("arc", { center: [-8, 8], radius: r, start: 0, end: 270 });
+      await s.constraints.add("coincident", { points: [a.points[0], cap.points[1]] });
+      await s.constraints.add("coincident", { points: [b.points[0], cap.points[2]] });
+      await s.dimensions.add("distance", { curves: [...a.curves, ...b.curves], value: 1.6, mode: "driving" });
+      await tool.reload(); tool.selected.clear(); tool.choose("select");
+      window.dragCheck.calls = [];
+      return cap.points.map(p => p.id);
+    });
+    await page.mouse.move(...await screen([-8, 8])); await page.mouse.down();
+    // Keep the release clear of the translated arc endpoints, even if the last move has already rendered.
+    await page.mouse.move(...await screen([-13, 8]), { steps: 5 }); await page.mouse.up(); await idle();
+    const [picked, cursor] = await page.evaluate(() => window.dragCheck.calls.at(-1));
+    assert.equal(picked.id, diagonal[0]);
+    const d = (cursor[1] - cursor[0]) / 2;
+    assert.ok(d > 10 && Math.abs(cursor[0] + cursor[1]) > 0.1);
+    near(await point(diagonal[0]), [-d, d]);
+    near(await point(diagonal[1]), [-d + 0.8 * Math.SQRT2, d]);
+    near(await point(diagonal[2]), [-d, d - 0.8 * Math.SQRT2]);
+    assert.deepEqual(await page.evaluate(() => window.dragCheck.viewport.captureView()), spaced.view);
     await page.locator("#apply").click();
     await page.waitForFunction(() => !document.querySelector("#new-sketch").disabled && document.querySelector("#features").children.length === 1);
     console.log("Sketch dragging: points, edges, arc rim/center, constrained endpoint projection, stable unrelated geometry, snapping, latest/release targets and camera preservation passed");

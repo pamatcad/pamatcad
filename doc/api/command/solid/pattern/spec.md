@@ -17,12 +17,14 @@ Repeat the evaluated shape at each placement. Editing the sources regenerates th
 Select distinct existing bodies, or earlier features whose command declares `supportsPatterns`. Extrude, Revolve and Sweep opt in. Multiple features apply in timeline order. Directions and rotation axes accept the existing Revolve axis selections. Line uses a connected sketch-curve or body-edge path.
 
 # Parameters
-`core.solid.pattern({sceneId, source, layout}, {preview?, editFeature?})` creates, previews or edits a pattern. Source selects `bodies` by body reference or `features` by timeline ID. Layout is `rectangular`, `circular` or `line`.
+`core.solid.pattern({sceneId, source, layout, autoJoin?}, {preview?, editFeature?})` creates, previews or edits a pattern. Source selects `bodies` by body reference or `features` by timeline ID. Layout is `rectangular`, `circular` or `line`.
+
+**Auto-join results** (`autoJoin`, default `false`) is available only for Bodies. Join copies that overlap or share a face with each other or selected sources. Each connected group forms one solid. Edge or point contact leaves bodies separate. Unselected bodies and contacts solely between originals are ignored.
 
 Use the [sketch pattern](../../sketch/patterns/spec.md) count, spacing, total, side, reverse, full/partial angle and seam conventions. Rectangular directions are resolved in 3D; Circular rotates about the selected axis. Line translates from the path start or also rotates to follow its tangent. Counts, distances and angles accept formulas. Limit each pattern to 10,000 placements and 100,000 copied solids.
 
 # Preview, results and effects
-Body copies produce separate bodies. Feature copies use each original evaluated tool solid and its effective New Body, Join, Cut or Intersect mode, respecting its target selection. A bounded extent retains its evaluated shape at each placement. Apply the repeated tools together for each Boolean feature against bodies at the pattern’s position in the timeline, including for Intersect. Preview and commit use the same evaluation.
+Body copies produce separate bodies by default. Joined groups retain the oldest participating source or create a body if the group contains only copies. Feature copies use each original evaluated tool solid and its effective New Body, Join, Cut or Intersect mode, respecting its target selection. A bounded extent retains its evaluated shape at each placement. Apply the repeated tools together for each Boolean feature against bodies at the pattern’s position in the timeline, including for Intersect. Preview and commit use the same evaluation.
 
 # Topology and references
 Follow the [solid operation output rule](../../../../dev/command.md#solid-operation-output). Retain the pattern entry and surviving output identities through parameter edits, source recompute and replay.
@@ -31,6 +33,7 @@ Follow the [solid operation output rule](../../../../dev/command.md#solid-operat
 Reject unsupported features, invalid selections, degenerate layouts, excessive counts and failed Boolean operations atomically.
 
 # Test cases
+- Check Auto-join results in all three layouts, off by default, hidden and rejected for feature sources. Verify preview, Apply, edits, zero copies, CLI replay, save/open, face references, seam cleanup and union volume on native and WASM. Cover overlap, face and edge contact, coincident copies, multiple sources, disconnected copy groups, isolated copies and unrelated intersecting bodies.
 - Preview and apply zero copies in all layouts. Change a formula from two copies to zero and back, including save/open and replay. Verify the source is unchanged, placement formulas survive and copies return. Reject negative, fractional and excessive counts.
 - Editor grips follow the selected bodies or features. Check two directions and both sides, zero counts, reverse, spacing and total, path travel, full-circle count, signed partial angles, single placement, shared formulas, clearing references, cancel and timeline editing.
 - Reuse a matching preview on creation or edit. Check that edits preserve surviving body IDs and replay downstream changes. Changing inputs or document revision, or discarding the preview, requires a fresh evaluation.

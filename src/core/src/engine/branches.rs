@@ -345,7 +345,7 @@ impl Engine {
         self.require_idle_timeline(&input.scene_id)?;
         if let Some(branch) = self.timelines[&input.scene_id].branches.get(&input.branch) {
             if branch.cursor > branch.history.through() {
-                self.recompute_branch(&input.scene_id, &input.branch, None, branch.cursor)?;
+                self.recompute_branch(&input.scene_id, &input.branch, None, branch.cursor, false, &[])?;
             }
         }
         let branch = self.timelines[&input.scene_id]
@@ -459,7 +459,8 @@ impl Engine {
         }
         let mut reports = vec![];
         for branch in branches {
-            reports.push(self.recompute_branch(&input.scene_id, &branch, None, self.evaluation_cursor(&input.scene_id, &branch))?);
+            let cursor = self.evaluation_cursor(&input.scene_id, &branch);
+            reports.push(self.recompute_branch(&input.scene_id, &branch, None, cursor, input.through_head, &[])?);
         }
         Ok(reports)
     }
@@ -479,19 +480,24 @@ impl Engine {
                     + 1
             }
         };
-        self.recompute_branch(&input.scene_id, &input.branch, Some(after), scene.timeline.len())
+        self.recompute_branch(&input.scene_id, &input.branch, Some(after), scene.timeline.len(), false, &[])
     }
     pub(super) fn recompute_branch(
         &mut self,
         id: &str,
         branch: &str,
         force_after: Option<usize>,
-        through: usize,
+        cursor: usize,
+        through_head: bool,
+        updated_branches: &[String],
     ) -> Result<RecomputeReport> {
         let definitions = self.branch_definitions(id, branch)?;
+        let through = if through_head { definitions.timeline.len() } else { cursor };
         let history = self.timelines[id].branches[branch].history.clone();
         let active_history = self.histories.insert(id.into(), history);
-        let evaluated = self.evaluate_timeline(id, branch, &definitions, through, force_after, None);
+        let evaluated = self.evaluate_timeline_with_progress(
+            id, branch, &definitions, through, force_after, None, updated_branches, &mut |_| {},
+        );
         if let Some(history) = active_history {
             self.histories.insert(id.into(), history);
         } else {
@@ -504,7 +510,21 @@ impl Engine {
                 definitions.timeline.iter().skip(through).any(|entry| entry.id() == d.feature)
             ).cloned());
         }
+        // Restore the displayed prefix from the new checkpoints before publishing.
+        // A failed restore must leave the original branch and cursor intact.
+        let view = if cursor < through && self.timelines[id].active == branch {
+            Some(rebuilt.checkpoint_scene(id, cursor)?)
+        } else {
+            None
+        };
         self.publish_branch_result(id, branch, &definitions, &mut rebuilt, &report);
+        if cursor < through {
+            self.timelines.get_mut(id).unwrap().branches.get_mut(branch).unwrap().cursor = cursor;
+            if let Some(view) = view {
+                self.timeline_views.insert(id.into(), view);
+                self.trim_cache();
+            }
+        }
         Ok(report)
     }
     pub(super) fn publish_branch_result(

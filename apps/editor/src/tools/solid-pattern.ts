@@ -141,6 +141,7 @@ export class SolidPatternTool {
       this.update();
       return;
     }
+    this.toggle("autoJoin", "Auto-join results");
     this.patternPivot = document.createElement("span");
     this.patternPivot.className = kind === "circular" ? "revolve-origin" : "sweep-pivot";
     this.patternPivot.innerHTML = pivotMarker;
@@ -417,6 +418,7 @@ export class SolidPatternTool {
         continue;
       }
       row.hidden = (id==="space" && this.input("copy").value!=="instances") ||
+        (id === "autoJoin" && this.features) ||
         (id.startsWith("second") && !this.input("two").checked) ||
         ((id === "start" || id === "end") && this.input("mode").value !== "partial") ||
         (id.includes("Back") && !this.input(id.split("Back")[0] + "Sides").checked);
@@ -533,7 +535,7 @@ export class SolidPatternTool {
         orientation: this.input("orientation").value as "keep" | "tangent",
       };
     }
-    return { sceneId: this.scene.id, source, layout };
+    return { sceneId: this.scene.id, source, layout, autoJoin: source.kind === "bodies" && this.input("autoJoin").checked };
   }
   async load(feature: ToolInput) {
     this.editFeature = feature.id;
@@ -577,6 +579,7 @@ export class SolidPatternTool {
     } else if (feature.operation.type==="pattern") {
       const source=feature.operation.parameters.source;
       layout=feature.operation.parameters.layout;
+      if (layout.type !== "transform") this.input("autoJoin").checked = !!feature.operation.parameters.autoJoin;
       this.input("copy").value = source.kind;
       if (source.kind === "features") this.featureIds = [...source.features];
       else this.items.source = source.bodies.map((b) => ({ kind: "body", id: b.id }));

@@ -17,7 +17,7 @@ export async function testBranches(page) {
     try {
         await page.evaluate(() => document.querySelector("#menu-new").click());
         await idle();
-        await script(`const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();const p=await s.regions.only();await core.solid.extrude(p,{length1:10});await core.solid.extrude(p,{length1:2,mode:"cut"});`);
+        await script(`await scene.parameters.add({name:"box_height",unit:"mm",formula:10});const s=await scene.sketches.create(scene.construction.builtin.planes.xy);await s.primitives.add("rectangle",{from:[0,0],to:[10,10]});await s.complete();const p=await s.regions.only();await core.solid.extrude(p,{length1:"box_height"});await core.solid.extrude(p,{length1:2,mode:"cut"});`);
         await page.waitForFunction(() => document.querySelectorAll("#features .timeline-feature").length === 3);
         const docId = await page.locator('#document-tabs [aria-selected="true"]').getAttribute("data-document");
         await open(1);
@@ -38,6 +38,13 @@ export async function testBranches(page) {
         const alternative = await page.locator(".timeline-current-branch").getAttribute("data-branch");
         await script(`const s=await scene.sketches.get((await scene.timeline.list()).find(e=>e.type==="sketch").id);await core.solid.extrude(await s.regions.only(),{length1:3,mode:"cut"});`);
         await page.getByRole("button", {name:"Show all", exact:true}).click();
+        await script(`const height=(await scene.parameters.list()).parameters.find(p=>p.name==="box_height");
+            await scene.parameters.update(height.id,{formula:12});`);
+        const volume = () => page.evaluate(async () => { const scene = window.branchCheck.tool.scene; const body = (await scene.bodies.all())[0]; return (await (await scene.bodies.get(body.id)).properties()).volume.value; });
+        assert.ok(Math.abs(await volume() - 900) < 1e-6);
+        assert.equal(await page.locator(".timeline-current-branch").getAttribute("data-branch"), alternative);
+        assert.match(await page.locator('.timeline-branch-row[data-branch="main"]').getAttribute("aria-label"), /Up to date/);
+        assert.equal(await page.locator('#features [data-diagnostic="stale"]').count(), 0);
         await page.locator('.timeline-branch-row[data-branch="main"]').dblclick();
         await idle();
         await page.getByRole("button", {name:"Show active", exact:true}).click();
@@ -54,7 +61,6 @@ export async function testBranches(page) {
         await idle();
         assert.equal(await page.locator("#new-sketch").isEnabled(), true);
         assert.equal(await page.locator(".branch-notice").isVisible(), false);
-        const volume = () => page.evaluate(async () => { const scene = window.branchCheck.tool.scene; const body = (await scene.bodies.all())[0]; return (await (await scene.bodies.get(body.id)).properties()).volume.value; });
         assert.ok(Math.abs(await volume() - 1700) < 1e-6);
         await page.getByRole("button", { name: "Recalculate all", exact: true }).click();
         await idle();
@@ -168,6 +174,16 @@ export async function testBranches(page) {
             await page.getByRole("button", {name:"Show active",exact:true}).click();
         }
         const header = page.locator(".timeline-current-branch");
+        await cursor.press("Home"); await idle();
+        await page.getByRole("button", {name:"Recalculate all", exact:true}).click();
+        await idle();
+        assert.match(await header.getAttribute("aria-label"), /Up to date/);
+        assert.equal(await cursor.getAttribute("data-after"), "0");
+        await cursor.press("ArrowRight"); await idle();
+        await header.click();
+        await page.getByRole("menuitem", {name:"Recalculate branch", exact:true}).click();
+        await idle();
+        assert.equal(await cursor.getAttribute("data-after"), "1");
         const renameItem = page.getByRole("menuitem", {name:"Rename branch…"});
         const rename = page.getByRole("dialog", {name:"Rename branch"});
         const name = rename.getByLabel("Branch name");

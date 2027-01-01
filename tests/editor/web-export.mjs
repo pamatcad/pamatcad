@@ -76,6 +76,9 @@ export async function testWebExport(browser, url) {
       page.waitForRequest(/\/viewer-[0-9a-f]{16}\.zip$/),
     ]);
     const template = templateBytes.toString();
+    const generator = "PamatCAD Web Export v" + (await readFile("VERSION", "utf8")).trim();
+    const metadata = `<meta name="generator" content="${generator}">`;
+    assert.ok(template.includes(metadata));
     const stylesheet = (await download(cssRow.getByText("Download default"))).toString();
     assert.match(template, /src="\.\/viewer\.js"/);
     assert.match(template, /href="\.\/viewer\.css"/);
@@ -241,8 +244,12 @@ export async function testWebExport(browser, url) {
     await page.context().setOffline(true);
     page.on("request", track);
     for (const file of ["editor.html", "cli.html"]) {
+      assert.ok((await readFile(join(dir, file), "utf8")).includes(metadata));
       await page.goto(pathToFileURL(join(dir, file)).href);
       await ready();
+      assert.equal(await page.locator('meta[name="generator"]').getAttribute("content"), generator);
+      assert.equal(await page.locator("#viewer-credit").innerText(), "Created with " + generator);
+      assert.equal(await page.getByRole("link", {name:"PamatCAD", exact:true}).getAttribute("href"), "https://pamatcad.com/");
       assert.ok(await page.locator("#branch, #inputs select").evaluateAll(fields => fields.length === 2 &&
         fields.every(field => getComputedStyle(field).backgroundImage !== "none")), "Offline viewer dropdowns include their chevrons");
       assert.equal(await input.inputValue(), "12");
@@ -386,6 +393,10 @@ export async function testWebExport(browser, url) {
     await page.setViewportSize({width:390,height:820});
     await page.goto(url + "/" + basename(dir) + "/fixed/index.html");
     await ready();
+    assert.equal(await page.locator('meta[name="generator"]').getAttribute("content"), generator);
+    assert.ok(await page.locator("#viewer-credit").isVisible());
+    assert.equal(await page.locator("#viewer-credit").innerText(), "Created with " + generator);
+    assert.equal(await page.getByRole("link", {name:"PamatCAD", exact:true}).getAttribute("href"), "https://pamatcad.com/");
     assert.equal(await page.locator("#storage-warning").isVisible(), true);
     assert.equal(await page.locator("#branch").isVisible(), false);
     assert.equal(await page.locator("#document").count(), 0);

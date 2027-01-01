@@ -914,8 +914,30 @@ impl Engine {
                 std::rc::Rc::make_mut(f).data.operation = d.clone();
             }
         }
-        let (mut rebuilt, report) = self
-            .evaluate_timeline(id, &active, &definitions, before_cursor.unwrap_or(definitions.timeline.len()), None, None)?;
+        let mut affected = BTreeMap::new();
+        for branch in candidate.branches.keys() {
+            let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?, Some(&self.timelines[id].branches[branch].history));
+            let mut features = BTreeSet::new();
+            for key in &changed_ids {
+                if serde_json::to_value(old.get(key)).unwrap()
+                    != serde_json::to_value(next.get(key)).unwrap()
+                {
+                    features.extend(graph.affected.get(key).into_iter().flatten().filter_map(
+                        |node| {
+                            graph
+                                .nodes
+                                .iter()
+                                .find(|n| &n.id == node)
+                                .and_then(|n| n.feature.clone())
+                        },
+                    ));
+                }
+            }
+            affected.insert(branch.clone(), features);
+        }
+        let active_affected = !affected[&active].is_empty();
+        let through = if active_affected { definitions.timeline.len() } else { before_cursor.unwrap_or(definitions.timeline.len()) };
+        let (mut rebuilt, report) = self.evaluate_timeline(id, &active, &definitions, through, None, None)?;
         let existing = &self.timelines[id].branches[&active].info.diagnostics;
         if let Some(diagnostic) = report.diagnostics.iter().find(|d|
             matches!(d.kind.as_str(), "failed" | "blocked") && !existing.iter().any(|old|
@@ -975,40 +997,13 @@ impl Engine {
             }
             edit_view = draft.scenes.remove(id);
         }
-        let return_after =
-            editing
-                .as_ref()
-                .and_then(|(_, after)| *after)
-                .or(if editing.is_none() {
-                    before_cursor
-                } else {
-                    None
-                });
-        if let Some(after) = return_after {
-            return_view = Some(rebuilt.checkpoint_scene(id, after.min(rebuilt.scenes[id].timeline.len()))?);
-        } else if editing.is_some() && rebuilt.scenes[id].timeline.len() < definitions.timeline.len() {
-            return_view = Some(rebuilt.checkpoint_scene(id, rebuilt.scenes[id].timeline.len())?);
-        }
-        let mut affected = BTreeMap::new();
-        for branch in candidate.branches.keys() {
-            let graph = Self::graph_for_scene(&self.branch_definitions(id, branch)?, Some(&self.timelines[id].branches[branch].history));
-            let mut features = BTreeSet::new();
-            for key in &changed_ids {
-                if serde_json::to_value(old.get(key)).unwrap()
-                    != serde_json::to_value(next.get(key)).unwrap()
-                {
-                    features.extend(graph.affected.get(key).into_iter().flatten().filter_map(
-                        |node| {
-                            graph
-                                .nodes
-                                .iter()
-                                .find(|n| &n.id == node)
-                                .and_then(|n| n.feature.clone())
-                        },
-                    ));
-                }
+        // A full rebuild must not advance a sketch's cancel boundary past the
+        // displayed edit cursor, even when later geometry is already available.
+        if let Some(cursor) = before_cursor {
+            let after = editing.as_ref().and_then(|(_, previous)| *previous).unwrap_or(cursor).min(cursor);
+            if editing.is_none() || after < definitions.timeline.len() {
+                return_view = Some(rebuilt.checkpoint_scene(id, after)?);
             }
-            affected.insert(branch.clone(), features);
         }
         let doc = self.timelines.get_mut(id).unwrap();
         cam.resolve(&rebuilt.scenes[id])?;
@@ -1016,6 +1011,7 @@ impl Engine {
         doc.parameters = next;
         doc.sketches = candidate.sketches;
         doc.operations = candidate.operations;
+        let mut pending = Vec::new();
         for (branch, features) in affected {
             let data = doc.branches.get_mut(&branch).unwrap();
             if !features.is_empty() {
@@ -1024,6 +1020,9 @@ impl Engine {
                     if branch == active {
                         if let Some(history) = self.histories.get_mut(id) { history.invalidate_after(first); }
                     }
+                }
+                if branch != active {
+                    pending.push((branch, data.cursor));
                 }
                 let info = &mut data.info;
                 info.state = BranchState::Stale;
@@ -1037,6 +1036,24 @@ impl Engine {
             }
         }
         self.publish_branch_result(id, &active, &definitions, &mut rebuilt, &report);
+        if let Some(cursor) = before_cursor {
+            self.timelines.get_mut(id).unwrap().branches.get_mut(&active).unwrap().cursor = cursor;
+        }
+        let mut updated = Vec::new();
+        if active_affected {
+            updated.push(active.clone());
+        }
+        for (branch, cursor) in pending {
+            match self.recompute_branch(id, &branch, None, cursor, true, &updated) {
+                Ok(_) => updated.push(branch),
+                Err(error) => {
+                    // Feature errors are published as diagnostics. A failed checkpoint
+                    // restore must not discard the other branches' committed results.
+                    self.timelines.get_mut(id).unwrap().branches.get_mut(&branch).unwrap().info.state = BranchState::Failed;
+                    self.log_timeline(id, &branch, None, "error", error.message);
+                }
+            }
+        }
         if let Some((sketch, _)) = editing {
             self.timeline_views.insert(id.clone(), edit_view.unwrap());
             self.sketch_edits.insert(

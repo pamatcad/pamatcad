@@ -62,4 +62,7 @@ pub struct SolidPattern {
     pub scene_id: String,
     pub source: SolidPatternSources,
     pub layout: SolidPatternLayout,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<_>")]
+    pub auto_join: bool,
 }

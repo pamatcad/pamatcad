@@ -34,7 +34,7 @@ struct Component {
     groups: BTreeMap<usize, Vec<usize>>,
 }
 
-fn root(parent: &mut [usize], mut index: usize) -> usize {
+pub(super) fn root(parent: &mut [usize], mut index: usize) -> usize {
     while parent[index] != index {
         parent[index] = parent[parent[index]];
         index = parent[index];
